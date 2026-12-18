@@ -4783,6 +4783,7 @@
             const selItems = allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || '')));
             const selTotalCnt = selItems.length;
             const selPosCnt = snap.positions.filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || ''))).length;
+            const selOrdCnt = Math.max(0, selTotalCnt - selPosCnt);
             const selPnl = snap.positions
                 .filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || '')))
                 .reduce((acc, p) => acc + (brokerKey === 'mt5' ? (this.estimateMt5PosLivePnl(p, targetId).pnl || 0) : Number(p.profit || 0)), 0);
@@ -4790,13 +4791,18 @@
             const multiTicker = allTickers.length > 1;
             const chips = multiTicker ? allTickers.map((sym) => {
                 const on = exitSelSet.has(sym);
-                const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
-                return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cnt}</span></button>`;
+                const pCnt = snap.positions.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
+                const oCnt = snap.orders.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
+                const cntTxt = (pCnt > 0 && oCnt > 0) ? `${pCnt}p+${oCnt}o` : String(pCnt || oCnt);
+                return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cntTxt}</span></button>`;
             }).join('') : '';
             const selPnlCol = selPnl > 0.004 ? '#089981' : (selPnl < -0.004 ? '#f23645' : theme.muted);
             const selPnlHtml = (selPosCnt > 0)
                 ? `<span style="font-size:11px;font-weight:700;color:${selPnlCol};font-variant-numeric:tabular-nums;flex-shrink:0;">Est. ${fmtSignedMoney(selPnl, snap.currencySym)}</span>`
                 : '';
+            const scopeCountTxt = (selPosCnt > 0 && selOrdCnt > 0)
+                ? `${selPosCnt} pos + ${selOrdCnt} ord`
+                : (selPosCnt > 0 ? `${selPosCnt} pos` : `${selOrdCnt} ord`);
             const leftHtml = multiTicker
                 ? `
                     <span style="font-size:11px;font-weight:600;color:${theme.muted};flex-shrink:0;">Close (${exitSelSet.size}/${allTickers.length})</span>
@@ -4807,11 +4813,13 @@
                     ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
                 `
                 : `
-                    <span style="font-size:11px;font-weight:600;color:${theme.text};flex-shrink:0;">Close ${escHtml(allTickers[0] || 'All')} (${selTotalCnt} ${openCnt > 0 ? 'pos' : 'ord'})</span>
+                    <span style="font-size:11px;font-weight:600;color:${theme.text};flex-shrink:0;">Close ${escHtml(allTickers[0] || 'All')} (${scopeCountTxt})</span>
                     ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
                 `;
             const confirmBtnLabel = selTotalCnt > 0
-                ? (openCnt > 0 ? `Confirm Exit (${selTotalCnt})` : `Confirm Cancel (${selTotalCnt})`)
+                ? (selPosCnt > 0
+                    ? (selOrdCnt > 0 ? `Confirm Exit (${selPosCnt} + ${selOrdCnt} ord)` : `Confirm Exit (${selPosCnt})`)
+                    : `Confirm Cancel (${selOrdCnt})`)
                 : 'Select Ticker';
             return `
                 <div class="tv-bp-exit-left">${leftHtml}</div>
