@@ -3487,7 +3487,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     return false;
                 }
                 const pSym = (p && p.symbol) ? String(p.symbol).split(':').pop().toUpperCase().trim() : '';
-                return pSym === currentSym;
+                if (pSym !== currentSym) return false;
+                const qVal = p && (p.netQty !== undefined ? p.netQty : (p.lots !== undefined ? p.lots : p.qty));
+                return qVal === undefined || Math.abs(Number(qVal)) > 0;
             });
             const activeTickets = new Set(symPositions.map(p => p.ticket));
             this._symPositionCount = symPositions.length;

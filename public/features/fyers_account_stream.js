@@ -4578,7 +4578,7 @@
                     },
                     getActiveAccount: () => (this.api ? this.api.getActiveAccount() : null),
                     getAccountSummary: () => this.getReadOnlyAccountSummary(),
-                    getPositions: async () => (this.getReadOnlySnapshot().positions || []),
+                    getPositions: async () => (this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0),
                     getOrders: async () => (this.getReadOnlySnapshot().orders || []),
                     getHistory: async () => {
                         const s = this.getReadOnlySnapshot();
@@ -4600,7 +4600,7 @@
                         this._listeners.add((_d, evName) => {
                             if (evName === 'fyers_positions_updated' || evName === 'fyers_account_snapshot_updated' || evName === 'fyers_quote_m2m_updated') {
                                 if (global.TradingEngine.getActiveBrokerKey() === 'fyers') {
-                                    cb(this.getReadOnlySnapshot().positions || []);
+                                    cb((this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0));
                                 }
                             }
                         });
@@ -4610,7 +4610,7 @@
                 ['fyers_positions_updated', 'fyers_orders_updated', 'fyers_account_snapshot_updated'].forEach((ev) => {
                     global.addEventListener(ev, () => {
                         if (global.TradingEngine && global.TradingEngine.getActiveBrokerKey() === 'fyers') {
-                            global.TradingEngine.notifyPositionListeners(this.getReadOnlySnapshot().positions || []);
+                            global.TradingEngine.notifyPositionListeners((this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0));
                         }
                     });
                 });

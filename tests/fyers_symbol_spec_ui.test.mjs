@@ -250,3 +250,11 @@ test('datafeed, trade_ui, watchlist_ui, main, and fyers_history_reconcile cleanl
     assert.match(main, /features\/fyers_ui_specs\.js/);
     assert.match(fhr, /FyersUiSpecs\.enrichBrokerPanelSlot/);
 });
+
+test('Closed 0-qty FYERS positions stay in Positions panel snapshot but are filtered from TradingEngine and TradeUI chart lines', () => {
+    const fas = fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8');
+    const tui = fs.readFileSync(path.join(ROOT, 'public/trade_ui.js'), 'utf8');
+
+    assert.match(fas, /getPositions:\s*async \(\) => \(this\.getReadOnlySnapshot\(\)\.positions \|\| \[\]\)\.filter\(\(p\) => p && Math\.abs\(Number\(p\.netQty \?\? p\.lots \?\? p\.qty \?\? 0\)\) > 0\)/);
+    assert.match(tui, /qVal === undefined \|\| Math\.abs\(Number\(qVal\)\) > 0/);
+});
