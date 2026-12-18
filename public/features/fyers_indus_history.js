@@ -43,8 +43,37 @@
         return global.FyersExpiredFno || null;
     }
 
+    function resolveIndusRelayUrl() {
+        let raw = global.TV_FYERS_INDUS_PROXY || '';
+        if (!raw) {
+            try { raw = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_fyers_cors_proxy_url')) || ''; } catch (_) {}
+        }
+        const s = String(raw || '').trim().replace(/\/+$/, '');
+        return /^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(s) ? s : '';
+    }
+
+    function isIndusExtensionEnabled() {
+        try {
+            return typeof localStorage !== 'undefined' && localStorage.getItem('tv_fyers_cors_ext_enabled') === '1';
+        } catch (_) { return false; }
+    }
+
+    function getRelayHeaders() {
+        try {
+            const k = typeof localStorage !== 'undefined' ? String(localStorage.getItem('tv_fyers_cors_relay_key') || '').trim() : '';
+            return k ? { 'X-Relay-Key': k } : {};
+        } catch (_) { return {}; }
+    }
+
+    function isThirdPartyWebOrigin() {
+        const h = String(global.location?.hostname || '').toLowerCase().trim();
+        return Boolean(h && !h.endsWith('.fyers.in'));
+    }
+
     function isCorsBlocked() {
-        return !global.TV_FYERS_INDUS_PROXY && Date.now() < _indusCorsBlockedUntil;
+        const relay = resolveIndusRelayUrl();
+        if (isThirdPartyWebOrigin() && !relay && !isIndusExtensionEnabled()) return true;
+        return Date.now() < _indusCorsBlockedUntil;
     }
 
     function resetCorsState() {
@@ -59,7 +88,7 @@
         const isTouchOnly = Boolean(typeof global.matchMedia === 'function' && global.matchMedia('(pointer: coarse)').matches && !global.matchMedia('(pointer: fine)').matches);
         if (_corsNoticeShown) return;
         _corsNoticeShown = true;
-        const msg = 'FYERS Indus API (/indus/history for 5S & 1Y/20Y) is blocked by browser CORS. Load or reload tv-app/tools/fyers-browser-cors-ext in Chrome/Brave extensions (100% browser-only).';
+        const msg = 'FYERS Indus API (/indus/history for 5S & 1Y/20Y) is unreachable due to CORS. Set your free Cloudflare Worker / VPS Relay URL in Fyers Engine Settings (zero extension needed).';
         console.warn('[FyersIndus]', msg);
         if (!needsIndusOnly || isTouchOnly) return;
         try {
@@ -137,7 +166,8 @@
         if (!isWebuiAccessJwt(tok)) {
             return { ok: false, unsupportedTokenType: true, error: 'verify_token_webui_access_only' };
         }
-        if (!global.TV_FYERS_INDUS_PROXY && Date.now() < _verifyCorsBlockedUntil) {
+        const relay = resolveIndusRelayUrl();
+        if ((isThirdPartyWebOrigin() && !relay && !isIndusExtensionEnabled()) || (!relay && Date.now() < _verifyCorsBlockedUntil)) {
             return { ok: false, inconclusive: true };
         }
         const sig = tok.slice(-24);
@@ -145,11 +175,11 @@
             return { ok: true, cached: true };
         }
         try {
-            const url = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/verify_token` : VERIFY_TOKEN_URL;
+            const url = relay ? `${relay}/verify_token` : VERIFY_TOKEN_URL;
             const res = await fetch(url, {
                 method: 'GET',
                 credentials: 'omit',
-                headers: { authorization: tok },
+                headers: { authorization: tok, ...(relay ? getRelayHeaders() : {}) },
                 _tvFrSilent: true,
                 signal: AbortSignal.timeout(6000)
             });
@@ -161,7 +191,7 @@
             }
             return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
         } catch (e) {
-            if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _verifyCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
+            if (e && e.name === 'TypeError' && !relay) _verifyCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
             return { ok: false, inconclusive: true };
         }
     }
@@ -286,12 +316,14 @@
             countback: String(Math.max(300, Number(countback) || 500)),
             currencyCode: 'INR'
         });
-        const base = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/history` : INDUS_HISTORY_URL;
+        const relay = resolveIndusRelayUrl();
+        const base = relay ? `${relay}/history` : INDUS_HISTORY_URL;
         return `${base}?${params.toString()}`;
     }
 
     async function fetchIndusChunk(opts = {}, api = global.FyersAPI) {
         if (!canUseIndusDirect()) return { ok: false, bars: [], error: 'indus_cors_origin_restricted', corsBlocked: true };
+        const relay = resolveIndusRelayUrl();
         let tokenId = await resolveWebuiTokenId(api, false);
         if (!tokenId) return { ok: false, bars: [], error: 'no_webui_token_id', noAuth: true };
 
@@ -299,6 +331,10 @@
             const url = buildIndusUrl({ ...opts, tokenId });
             try {
                 const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
+                if (relay) {
+                    const rh = getRelayHeaders();
+                    if (Object.keys(rh).length) fetchOpts.headers = rh;
+                }
                 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
                     fetchOpts.signal = AbortSignal.timeout(15000);
                 }
@@ -314,7 +350,7 @@
                 const parsed = parseIndusHistoryPayload(json);
                 return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
             } catch (e) {
-                if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) {
+                if (e && e.name === 'TypeError' && !relay) {
                     _indusCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
                     return { ok: false, bars: [], verifiedHttp200: false, corsBlocked: true, error: (e && e.message) || 'indus_cors_origin_restricted' };
                 }
@@ -575,6 +611,8 @@
     global.FyersIndusHistory = {
         INDUS_HISTORY_URL,
         VERIFY_TOKEN_URL,
+        resolveIndusRelayUrl,
+        isIndusExtensionEnabled,
         isCorsBlocked,
         resetCorsState,
         isWebuiAccessJwt,

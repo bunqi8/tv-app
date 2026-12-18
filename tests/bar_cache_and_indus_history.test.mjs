@@ -229,6 +229,7 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     const sb = {
         window: {},
         indexedDB,
+        localStorage: { getItem: (k) => (k === 'tv_fyers_cors_ext_enabled' ? '1' : null), setItem: () => {} },
         URLSearchParams,
         URL,
         atob: (s) => Buffer.from(s, 'base64').toString('binary'),
@@ -317,6 +318,7 @@ test('FyersSymbolSpec avoids CORS spam on third-party origins, loads *_sym_maste
     const sb = {
         window: {},
         location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: (k) => (k === 'tv_fyers_cors_ext_enabled' ? '1' : null), setItem: () => {} },
         indexedDB,
         FyersAPI: { getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: 'tok_abc' }) },
         fetch: async (url) => {
@@ -396,8 +398,10 @@ test('at_hash JWT claim, /gk/verify_token WebUI-only guard, CORS isolation, and 
     const jwtApiToken = makeJwt({ fy_id: 'ID1', app_id: 'APP123', exp: Math.floor(Date.now() / 1000) + 10800 });
     const jwtRefreshToken = makeJwt({ fy_id: 'ID1', token_type: 'refresh', exp: Math.floor(Date.now() / 1000) + 864000 });
     const calls = [];
+    const lsStore = new Map([['tv_fyers_cors_ext_enabled', '1']]);
     const sb = {
         window: {},
+        localStorage: { getItem: (k) => lsStore.get(k) ?? null, setItem: (k, v) => lsStore.set(k, String(v)) },
         indexedDB: makeFakeIndexedDb(),
         URLSearchParams,
         URL,
@@ -467,8 +471,10 @@ test('CORS rules.json covers github.io + *.hf.space and FyersExpiredFno fetches 
     const urls = [];
     let indusCalls = 0;
     const marchBarSec = Math.floor(Date.UTC(2025, 2, 26, 9, 15, 0) / 1000);
+    const lsStore = new Map([['tv_fyers_cors_ext_enabled', '1']]);
     const sb = {
         window: {},
+        localStorage: { getItem: (k) => lsStore.get(k) ?? null, setItem: (k, v) => lsStore.set(k, String(v)) },
         indexedDB: makeFakeIndexedDb(),
         URLSearchParams,
         URL,
@@ -542,4 +548,76 @@ test('CORS rules.json covers github.io + *.hf.space and FyersExpiredFno fetches 
     const searchHits = sb.FyersExpiredFno.getSearchFallbackSymbols('NSE:NIFTY25MAR22000CE', '', '');
     assert.equal(searchHits.length, 1);
     assert.equal(searchHits[0].type, 'option');
+});
+
+test('Zero-extension default makes 0 unproxied /indus or /gk CORS calls; Cloudflare Worker relay enforces strict security', async () => {
+    const calledUrls = [];
+    const jwtWithAtHash = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_ZERO_CORS', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            calledUrls.push(String(url));
+            return { ok: true, status: 200, json: async () => ({ s: 'ok', candles: [] }) };
+        },
+        FyersAPI: {
+            token: 'APP123:API_TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'a1', webuiAccessToken: jwtWithAtHash }],
+            getActiveAccount: () => ({ id: 'a1', webuiAccessToken: jwtWithAtHash }),
+            isWebuiExpired: () => false,
+            getHistory: async () => [],
+            getDeepHistory: async (_s, _r, f) => ({ data: [{ time: f * 1000, open: 1, high: 2, low: 1, close: 2, volume: 10 }], verifiedHttp200: true, hadError: false })
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const out = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', nowSec - 3600, nowSec - 60);
+    assert.equal(out.data.length, 1);
+    assert.equal(calledUrls.some((u) => u.includes('/indus/') || u.includes('/gk/')), false);
+    const vSkip = await sb.FyersIndusHistory.verifyWebuiToken(jwtWithAtHash);
+    assert.equal(vSkip.ok, false);
+    assert.equal(calledUrls.some((u) => u.includes('/gk/verify_token')), false);
+
+    // Load & verify Cloudflare Worker CORS relay security rules
+    const workerSrc = fs.readFileSync(path.join(ROOT, 'tools/fyers-cors-worker/worker.js'), 'utf8').replace('export default ', 'globalThis.__workerExport = ');
+    const upstreamCalls = [];
+    const wSb = {
+        URL,
+        URLSearchParams,
+        Headers,
+        Response,
+        fetch: async (target, init) => {
+            upstreamCalls.push({ target: String(target), init });
+            return new Response(JSON.stringify({ s: 'ok' }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+    };
+    vm.runInNewContext(workerSrc, wSb);
+    const mkReq = (u, origin = 'https://bunqi8.github.io', method = 'GET', hdrs = {}) => ({
+        url: u,
+        method,
+        headers: new Headers({ ...(origin ? { Origin: origin } : {}), ...hdrs })
+    });
+    assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/indus/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=t', 'https://evil.com'))).status, 403);
+    assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/data/history', 'https://bunqi8.github.io'))).status, 404);
+    assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/indus/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=t', 'https://bunqi8.github.io', 'POST'))).status, 405);
+    assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/gk/verify_token', 'https://bunqi8.github.io', 'GET', { Authorization: 'not_a_jwt' }))).status, 401);
+    const okRes = await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=tid_ok&extra_bad=1', 'https://bunqi8-tv-app-feat-unified-order-ui.static.hf.space', 'GET', { Cookie: 'secret=1' }));
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('Access-Control-Allow-Origin'), 'https://bunqi8-tv-app-feat-unified-order-ui.static.hf.space');
+    assert.equal(upstreamCalls[0].target.includes('https://api-t1.fyers.in/indus/history'), true);
+    assert.equal(upstreamCalls[0].target.includes('extra_bad'), false);
+    assert.equal(upstreamCalls[0].init.headers.Origin, 'https://trade.fyers.in');
 });

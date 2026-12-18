@@ -266,8 +266,22 @@
         return `NSE:${s}`;
     }
 
+    function resolveIndusRelayUrl() {
+        let raw = global.TV_FYERS_INDUS_PROXY || '';
+        if (!raw) {
+            try { raw = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_fyers_cors_proxy_url')) || ''; } catch (_) {}
+        }
+        const s = String(raw || '').trim().replace(/\/+$/, '');
+        return /^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(s) ? s : '';
+    }
+
     function canUseIndusDirect() {
-        if (global.TV_FYERS_INDUS_PROXY) return true;
+        const relay = resolveIndusRelayUrl();
+        const h = String(global.location?.hostname || '').toLowerCase().trim();
+        const isThirdParty = Boolean(h && !h.endsWith('.fyers.in'));
+        let extOn = false;
+        try { extOn = typeof localStorage !== 'undefined' && localStorage.getItem('tv_fyers_cors_ext_enabled') === '1'; } catch (_) {}
+        if (isThirdParty && !relay && !extOn) return false;
         return Date.now() >= _indusCorsBlockedUntil;
     }
 
@@ -324,17 +338,20 @@
 
         const out = {};
         const chunkSize = 25;
+        const relay = resolveIndusRelayUrl();
+        let relayKey = '';
+        try { relayKey = typeof localStorage !== 'undefined' ? String(localStorage.getItem('tv_fyers_cors_relay_key') || '').trim() : ''; } catch (_) {}
         const doFetch = async (url, tokenStr) => fetch(url, {
             method: 'GET',
             credentials: 'omit',
-            headers: { authorization: tokenStr },
+            headers: { authorization: tokenStr, ...(relay && relayKey ? { 'X-Relay-Key': relayKey } : {}) },
             _tvFrSilent: true,
             signal: AbortSignal.timeout(8000)
         });
 
         for (let i = 0; i < cleanList.length; i += chunkSize) {
             const batch = cleanList.slice(i, i + chunkSize);
-            const baseEndpoint = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/multiSymbols` : MULTI_URL;
+            const baseEndpoint = relay ? `${relay}/multiSymbols` : MULTI_URL;
             const url = `${baseEndpoint}?symbol=${encodeURIComponent(batch.join(','))}`;
             try {
                 let res = await doFetch(url, tok);

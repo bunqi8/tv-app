@@ -2143,6 +2143,24 @@ class FyersUI {
                         </div>
                     </div>
 
+                    <!-- Indus WebUI / 5S CORS Relay (Zero Extension) -->
+                    <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px 14px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+                            <label style="font-size: 12px; font-weight: 600;">Indus WebUI / 5S CORS Relay URL <span style="color:${theme.textMuted};font-weight:400;">(No Extension)</span></label>
+                            <span style="font-size:11px;font-weight:600;color:${(localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? theme.success : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? theme.primary : theme.textMuted)};">
+                                ${(localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? '🟢 Cloud Relay Active' : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? '🔵 Extension Mode' : '⚪ Official CORS-Open APIs Only')}
+                            </span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;">
+                            <input type="text" id="bm-input-indus-relay" class="tv-bm-input" value="${(localStorage.getItem('tv_fyers_cors_proxy_url') || '').replace(/"/g, '&quot;')}" placeholder="https://your-relay.workers.dev (optional)" style="font-family:monospace;font-size:11.5px;">
+                            <input type="password" id="bm-input-relay-key" class="tv-bm-input" value="${(localStorage.getItem('tv_fyers_cors_relay_key') || '').replace(/"/g, '&quot;')}" placeholder="Optional X-Relay-Key" style="font-family:monospace;font-size:11.5px;">
+                        </div>
+                        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:${theme.textMuted};cursor:pointer;">
+                            <input type="checkbox" id="bm-check-indus-ext" ${localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? 'checked' : ''} style="accent-color:${theme.primary};cursor:pointer;">
+                            <span>Enable direct browser extension mode (leave OFF unless using a desktop header extension — keeps DevTools 0 CORS errors)</span>
+                        </label>
+                    </div>
+
                     <!-- Auto-Refresh Toggle -->
                     <div style="
                         background: ${theme.cardBg}; 
@@ -2246,6 +2264,9 @@ window.FyersPrivateEngine = {
         const inputRepo = modal.querySelector('#bm-input-engine-repo');
         const inputFile = modal.querySelector('#bm-input-engine-file');
         const checkAuto = modal.querySelector('#bm-check-auto-refresh');
+        const inputRelay = modal.querySelector('#bm-input-indus-relay');
+        const inputRelayKey = modal.querySelector('#bm-input-relay-key');
+        const checkRelayExt = modal.querySelector('#bm-check-indus-ext');
         const btnTogglePat = modal.querySelector('#bm-btn-toggle-pat');
         const btnSave = modal.querySelector('#bm-btn-save-engine');
         const btnTest = modal.querySelector('#bm-btn-test-engine');
@@ -2297,6 +2318,17 @@ window.FyersPrivateEngine = {
                 }
 
                 if (window.FyersAPI) {
+                    try {
+                        const rUrl = inputRelay ? inputRelay.value.trim().replace(/\/+$/, '') : '';
+                        if (rUrl) localStorage.setItem('tv_fyers_cors_proxy_url', rUrl);
+                        else localStorage.removeItem('tv_fyers_cors_proxy_url');
+                        const rKey = inputRelayKey ? inputRelayKey.value.trim() : '';
+                        if (rKey) localStorage.setItem('tv_fyers_cors_relay_key', rKey);
+                        else localStorage.removeItem('tv_fyers_cors_relay_key');
+                        if (checkRelayExt && checkRelayExt.checked) localStorage.setItem('tv_fyers_cors_ext_enabled', '1');
+                        else localStorage.removeItem('tv_fyers_cors_ext_enabled');
+                        window.FyersIndusHistory?.resetCorsState?.();
+                    } catch (_) {}
                     window.FyersAPI.saveEngineConfig({
                         githubPat,
                         repo,
