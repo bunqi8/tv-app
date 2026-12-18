@@ -179,3 +179,30 @@ test('Bridges view isolates gateway telemetry & DNS Auto-Recover without duplica
     assert.ok(pqHtml.includes('mt5-btn-clean-expired-parquet'));
     assert.ok(pqHtml.includes('community-ds'));
 });
+
+test('TVBrokerUIKit and FyersUI render minimal Indicators-style buttons, hover/active CSS, and mobile layout', () => {
+    const sb = {
+        window: {},
+        document: {
+            documentElement: { classList: { contains: () => false } },
+            body: { classList: { contains: () => false }, appendChild: () => {} },
+            getElementById: () => null,
+        },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        console,
+        setInterval: () => 0,
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/broker_ui_kit.js'), 'utf8'), sb);
+    const theme = makeTheme();
+    const fyersCss = sb.window.TVBrokerUIKit.buildFyersCss(theme);
+    assert.ok(fyersCss.includes('@media (max-width: 768px)'));
+    assert.ok(fyersCss.includes('.tv-bm-btn-primary:hover'));
+    assert.ok(fyersCss.includes('.tv-bm-btn:active'));
+    assert.ok(fyersCss.includes('.tv-bm-btn-danger:hover'));
+
+    const mt5Css = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/styles.js'), 'utf8');
+    assert.ok(mt5Css.includes('@media (max-width: 768px)'));
+    assert.ok(mt5Css.includes('.tv-fm-filter-chip'));
+    assert.ok(mt5Css.includes('.tv-fm-btn:active'));
+});

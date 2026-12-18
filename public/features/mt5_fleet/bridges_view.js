@@ -243,7 +243,7 @@
                             ${isOnline ? `<span class="tv-fm-chip" style="background:${wsOpen ? theme.successSoft : theme.warningSoft};color:${wsOpen ? theme.success : theme.warning};border-color:${wsOpen ? theme.successBorder : theme.warningBorder};">${SVG.bolt}<span>${wsOpen ? 'WS Stream' : 'REST'}</span></span>` : ''}
                             <span class="tv-fm-chip">${hostedAccs.length} acc</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        <div class="tv-fm-acc-actions">
                             ${hostedAccs.length === 0 ? `<button type="button" class="mt5-btn-deploy-to-bridge tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(ep.id)}">${SVG.plus}<span>Deploy Acc</span></button>` : ''}
                             <button type="button" class="mt5-btn-ping-endpoint tv-fm-btn tv-fm-btn-sm" data-id="${esc(ep.id)}" title="Run DoH pre-check + Ping">${SVG.sync}<span>Ping</span></button>
                             ${hasGist ? `<button type="button" class="mt5-btn-sync-single-gist tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(ep.id)}" title="Sync latest rotated tunnel URL from private Gist">${SVG.bolt}<span>Sync</span></button>` : ''}
@@ -291,7 +291,7 @@
                         ${onlineEps.length}/${enabledEps.length} Online${dnsRecoverEps.length > 0 ? ` · ${dnsRecoverEps.length} Tunnel DNS Recovering` : ''}
                     </span>
                 </div>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <div class="tv-fm-action-bar">
                     <button id="mt5-btn-sync-all-gists" type="button" class="tv-fm-btn tv-fm-btn-soft" title="Sync all Auto-Discovery Gists & verify DoH DNS">${SVG.bolt}<span>Sync Gists</span></button>
                     <button id="mt5-btn-test-conn" type="button" class="tv-fm-btn" title="Ping all bridges using DoH pre-flight">${SVG.sync}<span>Ping All</span></button>
                     <button id="mt5-btn-toggle-add-bridge" type="button" class="tv-fm-btn ${ctx.showAddBridgeForm ? 'tv-fm-btn-warn' : 'tv-fm-btn-primary'}">${ctx.showAddBridgeForm ? SVG.close : SVG.plus}<span>${ctx.showAddBridgeForm ? 'Close' : 'Add Bridge'}</span></button>

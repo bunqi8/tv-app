@@ -76,13 +76,15 @@
 
     function renderVaultChip(acc, theme, SVG, esc) {
         const m = acc.vault_mode;
-        let bg = theme.warningSoft, col = theme.warning, brd = theme.warningBorder, icon = SVG.lock;
-        if (m === 'local_rejected') { bg = theme.errorSoft; col = theme.error; brd = theme.errorBorder; icon = SVG.close; }
-        else if (m === 'dual_vaulted') { bg = theme.successSoft; col = theme.success; brd = theme.successBorder; icon = SVG.shield; }
-        else if (m === 'bridge_secured' || m === 'mt5_native_vault' || m === 'local_vaulted') { bg = theme.primarySoft; col = theme.primary; brd = theme.primaryBorder; }
-        else if (m === 'awaiting_credentials') { icon = SVG.key; }
         const verSuffix = (acc.is_verified && (m === 'dual_vaulted' || m === 'bridge_secured' || m === 'local_vaulted' || m === 'mt5_native_vault')) ? ' ✓' : '';
-        return `<span class="tv-fm-chip" style="background:${bg};color:${col};border-color:${brd};" title="${esc(acc.last_error || acc.vault_label)}">${icon}<span>${esc(acc.vault_label)}${verSuffix}</span></span>`;
+        if (m === 'local_rejected' || m === 'awaiting_credentials') {
+            const isRej = m === 'local_rejected';
+            const bg = isRej ? theme.errorSoft : theme.warningSoft;
+            const col = isRej ? theme.error : theme.warning;
+            const brd = isRej ? theme.errorBorder : theme.warningBorder;
+            return `<span class="tv-fm-chip" style="background:${bg};color:${col};border-color:${brd};" title="${esc(acc.last_error || acc.vault_label)}">${isRej ? SVG.close : SVG.key}<span>${esc(acc.vault_label)}</span></span>`;
+        }
+        return `<span style="color:${m === 'dual_vaulted' ? theme.success : theme.textMuted};font-weight:600;display:inline-flex;align-items:center;gap:3px;" title="${esc(acc.last_error || acc.vault_label)}">${SVG.shield}<span>${esc(acc.vault_label)}${verSuffix}</span></span>`;
     }
 
     function renderAccountsHtml(ctx, theme, accounts, activeAcc) {
@@ -141,55 +143,58 @@
             const statusDotCol = isPaused ? theme.textMuted : (acc.is_connected ? theme.success : (acc.is_verification_failed ? theme.error : theme.warning));
             const statusDotText = isPaused ? 'Paused' : (acc.is_connected ? 'Live' : (acc.is_verification_failed ? 'Rejected' : (isDnsPending ? 'Tunnel DNS' : 'Standby')));
 
-            // Bridge pills (deduplicated: single informative chip per configured route)
+            // Quiet minimal bridge route chip
             const routePills = combinedEpIds.map(epId => {
                 const ep = allEndpoints.find(e => e.id === epId);
                 if (!ep) return '';
                 const isRouted = routedEp && routedEp.id === ep.id;
                 const on = ep.status === 'online' && activeEpIds.has(ep.id);
                 const dns = ep.status === 'offline' && ep._offlineReason === 'tunnel_dns_nxdomain';
-                const col = on ? theme.success : (dns ? theme.warning : (ep.status === 'online' ? theme.primary : theme.error));
-                const bg = on ? theme.successSoft : (dns ? theme.warningSoft : (ep.status === 'online' ? theme.primarySoft : theme.errorSoft));
-                const brd = isRouted ? theme.primary : (on ? theme.successBorder : (dns ? theme.warningBorder : theme.border));
+                const dotCol = on ? theme.success : (dns ? theme.warning : (ep.status === 'online' ? theme.primary : theme.error));
                 const stateTxt = on ? (ep.ping ? `${ep.ping}ms` : 'Online') : (dns ? 'DNS' : (ep.status === 'online' ? 'Standby' : 'Offline'));
-                return `<span class="tv-fm-chip" style="background:${bg};color:${col};border-color:${brd};" title="${esc(ep.name)} · ${isRouted ? 'Primary Execution Route' : 'Authorized Bridge'} (${stateTxt})">${isRouted ? SVG.bolt : SVG.bridges}<span>${esc(ep.name)}</span><span style="opacity:0.85;">· ${stateTxt}</span></span>`;
+                return `<span class="tv-fm-chip" style="background:transparent;" title="${esc(ep.name)} · ${isRouted ? 'Primary Execution Route' : 'Authorized Bridge'} (${stateTxt})"><span style="width:5.5px;height:5.5px;border-radius:50%;background:${dotCol};display:inline-block;"></span><span style="color:${theme.text};">${esc(ep.name)}</span><span>· ${stateTxt}</span></span>`;
             }).filter(Boolean).join('');
 
             const ab = acc.async_bridge;
             const asyncChip = (acc.is_connected && ab && ab.attached)
-                ? `<span class="tv-fm-chip" style="background:${ab.ready ? (theme.isDark ? 'rgba(139,92,246,0.16)' : 'rgba(124,58,237,0.10)') : theme.warningSoft};color:${ab.ready ? '#8b5cf6' : theme.warning};border-color:${ab.ready ? 'rgba(139,92,246,0.35)' : theme.warningBorder};" title="High-Speed MQL5 Async Order Bridge (${esc(ab.version || 'EX5')}${ab.stale_sec != null ? `, heartbeat ${Number(ab.stale_sec).toFixed(2)}s` : ''})">${SVG.cpu}<span>Async ${esc(ab.version || 'EX5')}${ab.ready ? '' : ' (Warmup)'}</span></span>`
+                ? `<span style="color:${ab.ready ? '#8b5cf6' : theme.warning};font-weight:600;display:inline-flex;align-items:center;gap:3px;" title="MQL5 Async Order Bridge (${esc(ab.version || 'EX5')})">${SVG.cpu}<span>Async ${esc(ab.version || 'EX5')}${ab.ready ? '' : ' (Warmup)'}</span></span>`
                 : '';
 
             const algoChip = acc.is_connected
-                ? `<button type="button" class="mt5-btn-toggle-algo tv-fm-btn tv-fm-btn-sm ${acc.trade_allowed ? 'tv-fm-btn-success' : 'tv-fm-btn-danger'}" data-id="${esc(acc.id)}" data-enabled="${acc.trade_allowed ? '1' : '0'}" title="${acc.trade_allowed ? 'AutoTrading ON — click to disable in MT5' : 'AutoTrading OFF — click to enable execution & SL/TP drag in MT5'}">${SVG.bolt}<span>${acc.trade_allowed ? 'Algo ON' : 'Algo OFF'}</span></button>`
+                ? `<button type="button" class="mt5-btn-toggle-algo tv-fm-btn tv-fm-btn-sm ${acc.trade_allowed ? 'tv-fm-btn-success' : ''}" data-id="${esc(acc.id)}" data-enabled="${acc.trade_allowed ? '1' : '0'}" title="${acc.trade_allowed ? 'AutoTrading ON — click to disable in MT5' : 'AutoTrading OFF — click to enable execution & SL/TP drag in MT5'}"><span style="width:6px;height:6px;border-radius:50%;background:${acc.trade_allowed ? theme.success : theme.textMuted};display:inline-block;"></span><span>${acc.trade_allowed ? 'Algo ON' : 'Algo OFF'}</span></button>`
                 : '';
 
             const multiHostChip = activeInstances.length > 1
-                ? `<span class="tv-fm-chip" style="background:rgba(147,51,234,0.12);color:#a855f7;border-color:rgba(147,51,234,0.3);" title="High-Availability Multi-Bridge routing across ${activeInstances.length} servers">${SVG.shield}<span>HA ×${activeInstances.length}</span></span>`
+                ? `<span class="tv-fm-chip" style="color:${theme.primary};" title="Multi-Bridge routing across ${activeInstances.length} servers">${SVG.shield}<span>HA ×${activeInstances.length}</span></span>`
                 : '';
 
             const pnl = Number(acc.equity || 0) - Number(acc.balance || 0);
             const openCnt = Array.isArray(acc.positions) ? acc.positions.length : 0;
 
             return `
-                <div class="mt5-account-card tv-fm-card ${isActive ? 'is-feed' : ''}" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="opacity:${isPaused ? '0.82' : '1'};">
+                <div class="mt5-account-card tv-fm-card ${isActive ? 'is-feed' : ''}" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="opacity:${isPaused ? '0.78' : '1'};">
                     <span class="tv-fm-accent" style="background:${accentCol};"></span>
                     <div class="tv-fm-row">
-                        <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 260px;flex-wrap:wrap;">
-                            <input type="checkbox" class="mt5-check-multi" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" ${isChecked ? 'checked' : ''} ${isPaused ? 'disabled' : ''} title="${isPaused ? 'Account paused' : 'Select for Multi-Account Copy'}" style="cursor:${isPaused ? 'not-allowed' : 'pointer'};width:14px;height:14px;accent-color:${theme.primary};flex-shrink:0;margin:0;" />
-                            <span class="mt5-card-status-dot" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" title="${statusDotText}" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:${statusDotCol};">
-                                <span style="width:7px;height:7px;border-radius:50%;background:${statusDotCol};display:inline-block;${acc.is_connected ? 'box-shadow:0 0 6px ' + statusDotCol + ';' : ''}"></span>
-                            </span>
-                            <span class="mt5-link-details" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="cursor:pointer;font-weight:700;font-size:12.5px;color:${theme.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="Open Account Details">${esc(acc.nickname || `MT5 #${acc.login}`)}</span>
-                            ${isActive ? `<span class="tv-fm-chip" style="background:${theme.primary};color:#fff;border-color:transparent;">FEED</span>` : ''}
-                            ${isPaused ? `<span class="tv-fm-chip" style="background:${theme.warningSoft};color:${theme.warning};border-color:${theme.warningBorder};">PAUSED</span>` : ''}
-                            ${multiHostChip}
-                            ${renderVaultChip(acc, theme, SVG, esc)}
-                            ${asyncChip}
-                            <span style="font-size:10.5px;color:${theme.textMuted};font-family:monospace;">#${esc(acc.login)} · ${esc(acc.server)}</span>
+                        <div class="tv-fm-acc-main">
+                            <input type="checkbox" class="mt5-check-multi" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" ${isChecked ? 'checked' : ''} ${isPaused ? 'disabled' : ''} title="${isPaused ? 'Account paused' : 'Select for Multi-Account Copy'}" style="cursor:${isPaused ? 'not-allowed' : 'pointer'};width:14px;height:14px;accent-color:${theme.primary};flex-shrink:0;margin:3px 0 0 0;" />
+                            <div style="min-width:0;flex:1;">
+                                <div class="tv-fm-acc-title">
+                                    <span class="mt5-card-status-dot" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" title="${statusDotText}" style="width:7px;height:7px;border-radius:50%;background:${statusDotCol};display:inline-block;flex-shrink:0;"></span>
+                                    <span class="mt5-link-details" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="cursor:pointer;font-weight:700;font-size:13px;color:${theme.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="Open Account Details">${esc(acc.nickname || `MT5 #${acc.login}`)}</span>
+                                    ${isActive ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">FEED</span>` : ''}
+                                    ${isPaused ? `<span class="tv-fm-chip" style="background:${theme.warningSoft};color:${theme.warning};border-color:${theme.warningBorder};">PAUSED</span>` : ''}
+                                    ${multiHostChip}
+                                </div>
+                                <div class="tv-fm-acc-sub">
+                                    <span style="font-family:monospace;">#${esc(acc.login)} · ${esc(acc.server)}</span>
+                                    <span style="opacity:0.4;">·</span>
+                                    ${renderVaultChip(acc, theme, SVG, esc)}
+                                    ${asyncChip ? `<span style="opacity:0.4;">·</span>${asyncChip}` : ''}
+                                </div>
+                            </div>
                         </div>
-                        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                            ${!isActive ? `<button type="button" class="mt5-btn-set-active tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(acc.id)}" title="Switch live chart feed to this account (0ms)">${SVG.bolt}<span>Feed</span></button>` : ''}
+                        <div class="tv-fm-acc-actions">
+                            ${!isActive ? `<button type="button" class="mt5-btn-set-active tv-fm-btn tv-fm-btn-sm tv-fm-btn-primary" data-id="${esc(acc.id)}" title="Switch live chart feed to this account (0ms)">${SVG.bolt}<span>Feed</span></button>` : ''}
                             ${algoChip}
                             <button type="button" class="mt5-btn-config-bridges tv-fm-btn tv-fm-btn-sm" data-login="${esc(acc.login)}" data-server="${esc(acc.server)}" data-id="${esc(acc.id)}" title="Authorized bridge routing">${SVG.link}<span>Bridges (${combinedEpIds.length})</span></button>
                             ${isPaused
@@ -205,7 +210,7 @@
                             <span style="color:${theme.textMuted};">Bal <strong class="mt5-card-bal" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="color:${theme.text};">${fmtMoney(acc.balance)}</strong></span>
                             <span style="color:${theme.textMuted};">Eq <strong class="mt5-card-eq" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="color:${pnl >= 0 ? theme.success : theme.error};">${fmtMoney(acc.equity)}</strong></span>
                             <span class="mt5-card-pnl" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="color:${pnl >= 0 ? theme.success : theme.error};font-weight:700;">${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}</span>
-                            ${openCnt > 0 ? `<span class="tv-fm-chip">${SVG.activity || ''}<span>${openCnt} Open</span></span>` : ''}
+                            ${openCnt > 0 ? `<span class="tv-fm-chip">${openCnt} Open</span>` : ''}
                         </div>
                         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                             ${routePills || `<span class="tv-fm-chip">${esc(acc.endpointName || 'Bridge')}</span>`}
@@ -217,7 +222,7 @@
 
         const filterPill = (key, lbl, cnt = null) => {
             const on = flt === key;
-            return `<button type="button" class="tv-fm-acc-filter tv-fm-btn tv-fm-btn-sm ${on ? 'tv-fm-btn-soft' : ''}" data-filter="${key}">${lbl}${cnt != null ? ` (${cnt})` : ''}</button>`;
+            return `<button type="button" class="tv-fm-acc-filter tv-fm-filter-chip ${on ? 'is-active' : ''}" data-filter="${key}">${lbl}${cnt != null ? ` (${cnt})` : ''}</button>`;
         };
         const issuesCnt = deduped.filter(isIssueAcc).length;
 
@@ -245,19 +250,19 @@
             </div>
 
             <div class="tv-fm-toolbar">
-                <div style="display:flex;align-items:center;gap:6px;flex:1 1 320px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:7px;flex:1 1 320px;flex-wrap:wrap;min-width:0;">
                     <div class="tv-fm-search-wrap">
                         ${SVG.search}
                         <input id="tv-fm-acc-search" class="tv-fm-input" type="search" value="${esc(ctx.fleetSearchQuery || '')}" placeholder="Filter accounts, #login, server…" style="padding-left:28px;" />
                     </div>
-                    <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <div class="tv-fm-filter-bar">
                         ${filterPill('all', 'All', deduped.length)}
                         ${filterPill('online', 'Live', connCnt)}
                         ${filterPill('copy', 'Copy', selectedCount)}
                         ${issuesCnt > 0 ? filterPill('issues', 'Alerts', issuesCnt) : ''}
                     </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <div class="tv-fm-action-bar">
                     <button id="mt5-btn-fleet-sync" type="button" class="tv-fm-btn" title="Run Gist auto-discovery, DoH tunnel check, and sync all bridges">${SVG.sync}<span>Sync Fleet</span></button>
                     <button id="mt5-btn-toggle-select-all" type="button" class="tv-fm-btn ${selectedCount > 0 ? 'tv-fm-btn-soft' : ''}" title="Select / clear all active accounts for trade copying">${SVG.check}<span>Copy (${selectedCount})</span></button>
                     <button id="mt5-btn-add-account-view" type="button" class="tv-fm-btn tv-fm-btn-primary">${SVG.plus}<span>Add Account</span></button>
