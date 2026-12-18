@@ -13,6 +13,7 @@
 
     const DB_NAME = 'tv_compressed_bar_cache_v1';
     const DB_VERSION = 1;
+    const SCHEMA_VER = 2;
     const META_STORE = 'meta';
     const BLOB_STORE = 'blobs';
     const ONE_DAY_MS = 86400 * 1000;
@@ -450,7 +451,13 @@
                     nowSec: Math.floor(nowMs / 1000)
                 });
             }
-            let mergedRanges = mergeCoverageRanges(existingMeta ? existingMeta.ranges : [], newRange);
+            let prevRanges = existingMeta ? (existingMeta.ranges || []) : [];
+            if (existingMeta && existingMeta.broker === 'FYERS' && Number(existingMeta.schemaVer || 0) < SCHEMA_VER) {
+                prevRanges = existingBars.length > 0
+                    ? [{ start: Math.floor(existingBars[0].time / 1000), end: Math.floor(existingBars[existingBars.length - 1].time / 1000), isEnd: false }]
+                    : [];
+            }
+            let mergedRanges = mergeCoverageRanges(prevRanges, newRange);
 
             if (tier === 'seconds') {
                 const trimmed = applySecondsRetention(mergedBars, mergedRanges, nowMs);
@@ -467,6 +474,7 @@
                 symbol: String(symbol || '').toUpperCase().trim(),
                 res: canonResolution(res),
                 tier,
+                schemaVer: SCHEMA_VER,
                 ranges: mergedRanges,
                 barCount: mergedBars.length,
                 codec: encoded.codec,
@@ -502,6 +510,15 @@
         const blob = await idbGet(BLOB_STORE, key);
         let bars = blob ? await decodeBars(blob, key) : [];
         let ranges = meta.ranges || [];
+        if (meta.broker === 'FYERS' && Number(meta.schemaVer || 0) < SCHEMA_VER) {
+            ranges = bars.length > 0
+                ? [{ start: Math.floor(bars[0].time / 1000), end: Math.floor(bars[bars.length - 1].time / 1000), isEnd: false }]
+                : [];
+            meta.ranges = ranges;
+            meta.schemaVer = SCHEMA_VER;
+            setMemMeta(meta);
+            idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
+        }
         if (meta.tier === 'seconds') {
             const trimmed = applySecondsRetention(bars, ranges, nowMs);
             bars = trimmed.bars;

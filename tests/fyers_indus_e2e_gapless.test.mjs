@@ -328,3 +328,75 @@ test('Expired F&O routes straight to Expired endpoint without calling Indus, bri
     assert.equal(coalesced[0].from, 1000);
     assert.equal(coalesced[0].to, 15000);
 });
+
+test('SCHEMA_VER 2 heals stale IDB ranges, background prefetch fills full 1y past 100d Indus caps, and HTTP 200 error retries 100d on Indus', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const reqs = [];
+    let backupCalls = 0;
+    let firstErrRetried = false;
+
+    const { sb } = createSandbox(async (url) => {
+        const u = String(url);
+        reqs.push(u);
+        if (u.includes('/api/fyers-relay/history')) {
+            const qp = new URL(u).searchParams;
+            const sym = qp.get('symbol');
+            const f = Number(qp.get('from'));
+            const t = Number(qp.get('to'));
+            if (sym === 'NSE:SHRINK-EQ' && (t - f) > 120 * 86400) {
+                firstErrRetried = true;
+                return { ok: true, status: 200, json: async () => ({ s: 'error', code: -99, message: 'range_too_large' }) };
+            }
+            const chunkStart = Math.max(f, t - 100 * 86400);
+            const count = 420;
+            const step = Math.max(300, Math.floor((t - chunkStart) / count));
+            const bars = Array.from({ length: count }, (_, i) => [chunkStart + i * step, 100, 105, 95, 102, 50]);
+            return { ok: true, status: 200, json: async () => ({ s: 'ok', candles: bars }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+    });
+    sb.FyersAPI.getDeepHistory = async function (s, r, f, t) {
+        return { data: [], isEnd: false, hadError: true };
+    };
+    delete sb.FyersAPI._indusHistoryHooked;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+    sb.FyersAPI.getDeepHistory = (() => {
+        const hooked = sb.FyersAPI.getDeepHistory;
+        return async function (...args) {
+            if (args[0] === 'NSE:NEVER_CALLED') backupCalls++;
+            return hooked.apply(this, args);
+        };
+    })();
+
+    // 1. Pre-v2 stale IDB record with bogus isEnd:true and only 1 recent bar heals cleanly on readBars
+    const idb = await new Promise((r) => { const req = sb.indexedDB.open('tv_compressed_bar_cache_v1', 1); req.onsuccess = () => r(req.result); });
+    const recentTs = (nowSec - 3 * 86400) * 1000;
+    const staleKey = 'FYERS|MCX:GOLDM26DEC121000PE|5';
+    const enc = await sb.TVBarCache.encodeBars([{ time: recentTs, open: 10, high: 12, low: 9, close: 11, volume: 5 }], staleKey);
+    await new Promise((resolve) => {
+        const tx = idb.transaction(['meta', 'blobs'], 'readwrite');
+        tx.objectStore('meta').put({ key: staleKey, broker: 'FYERS', symbol: 'MCX:GOLDM26DEC121000PE', res: '5', tier: 'intraday', ranges: [{ start: nowSec - 365 * 86400, end: nowSec - 60, isEnd: true }], barCount: 1, codec: enc.codec, compressedBytes: enc.payload.byteLength, earliestMs: recentTs, latestMs: recentTs, updatedAt: Date.now() });
+        tx.objectStore('blobs').put({ key: staleKey, codec: enc.codec, payload: enc.payload, updatedAt: Date.now() });
+        tx.oncomplete = resolve;
+    });
+    const healed = await sb.FyersAPI.getDeepHistory('MCX:GOLDM26DEC121000PE', '5', nowSec - 90 * 86400, nowSec - 5 * 86400);
+    assert.equal(healed.data.length > 100, true);
+    assert.equal(healed.isEnd, false);
+
+    // 2. Server-capped 100d Indus response schedules background 1y completion -> scrollbacks use 0 extra calls
+    const n1 = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', nowSec - 5 * 86400, nowSec - 60);
+    assert.equal(n1.data.length > 0, true);
+    await sb.FyersIndusHistory.waitForBackgroundFill();
+    const afterBg = reqs.filter((u) => u.includes('NSE%3ANIFTY50-INDEX')).length;
+    assert.equal(afterBg > 1, true);
+    const s180 = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', nowSec - 180 * 86400, nowSec - 160 * 86400);
+    const s300 = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', nowSec - 300 * 86400, nowSec - 280 * 86400);
+    assert.equal(s180.data.length > 0 && s300.data.length > 0, true);
+    assert.equal(reqs.filter((u) => u.includes('NSE%3ANIFTY50-INDEX')).length, afterBg);
+
+    // 3. HTTP 200 { s: 'error' } on 365d retries 100d directly on Indus with 0 Data API fallback
+    const sh = await sb.FyersAPI.getDeepHistory('NSE:SHRINK-EQ', '5', nowSec - 5 * 86400, nowSec - 60);
+    assert.equal(firstErrRetried, true);
+    assert.equal(sh.data.length > 0, true);
+    assert.equal(backupCalls, 0);
+});

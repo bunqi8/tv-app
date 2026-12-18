@@ -37,6 +37,8 @@
     let _lastRefreshAt = 0;
     let _authInFlight = null;
     const _historyLocks = new Map();
+    const _bgFillScheduled = new Set();
+    const _bgPromises = new Map();
 
     function getExpiredMod() {
         return global.FyersExpiredFno || null;
@@ -491,11 +493,11 @@
             return list;
         };
 
-        api.getDeepHistory = async function (symbol, resolution, from, to) {
-            const normSym = typeof this.normalizeSymbol === 'function' ? this.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
+        const innerDeep = async (symbol, resolution, from, to, opts = {}) => {
+            const normSym = typeof api.normalizeSymbol === 'function' ? api.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
             if (!normSym) return { data: [], isEnd: false };
             const expMod = await ensureExpiredFnoLoaded();
-            const inv = checkInvalidSymbol(this, normSym);
+            const inv = checkInvalidSymbol(api, normSym);
             const bc = global.TVBarCache;
             const nowSec = Math.floor(Date.now() / 1000);
             const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
@@ -503,7 +505,7 @@
             if (inv) return { data: preRead.bars || [], isEnd: true, invalidSymbol: true, hadError: false, errorMsg: '' };
             const windowSec = getMaxChunkWindowSec(resolution);
             const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
-            if (bc) {
+            if (bc && !(opts && opts._bgFill)) {
                 const preGaps = bc.findUncoveredGaps(preRead.ranges, from, to, { nowSec, intervalSec, liveTailSec: intervalSec * 2 });
                 const plannedPre = bc.planGapRequests ? bc.planGapRequests(preGaps, { nowSec, liveTailSec: intervalSec * 2, updatedAtMs: preRead.updatedAt, windowSec }) : preGaps;
                 if (plannedPre.length === 0) {
@@ -513,11 +515,13 @@
 
             const lockKey = `${normSym}|${bc ? bc.canonResolution(resolution) : String(resolution || '').toUpperCase().trim()}`;
             const prevLock = _historyLocks.get(lockKey) || Promise.resolve();
+            const isBgFill = Boolean(opts && opts._bgFill);
+            let bgPendingRange = null;
             const runTask = prevLock.catch(() => {}).then(async () => {
                 const tNow = Math.floor(Date.now() / 1000);
                 const existing = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], allBars: [], ranges: [], updatedAt: 0 };
                 const rawGaps = bc ? bc.findUncoveredGaps(existing.ranges, from, to, { nowSec: tNow, intervalSec, liveTailSec: intervalSec * 2 }) : [{ from, to }];
-                const canIndus = hasWebuiHistoryAuth(this);
+                const canIndus = hasWebuiHistoryAuth(api);
                 let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym, tNow));
                 const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : 95 * SEC_PER_DAY;
                 const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
@@ -525,7 +529,7 @@
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
                 let hadError = false, errorMsg = '', expiredRecoveredBars = [];
 
-                if ((canIndus || this.token) && gaps.length > 0) {
+                if ((canIndus || api.token) && gaps.length > 0) {
                     const sortedRanges = (existing.ranges || []).slice().sort((a, b) => a.start - b.start);
                     const minCoverageForEnd = Math.min(windowSec * 0.5, /^\d*(S|T)$/.test(String(resolution || '').toUpperCase()) ? 7 * SEC_PER_DAY : 30 * SEC_PER_DAY);
                     for (let gi = gaps.length - 1; gi >= 0; gi--) {
@@ -533,18 +537,27 @@
                         for (const sr of sortedRanges) { if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end); }
                         const approxExpEnd = isFno && expMod ? expMod.inferFnoApproxEndSec(normSym) : 0;
                         const effectiveFrom = useExpiredFno ? gapFrom : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin));
-                        let jumpedToExpiry = false, emptyExpChunks = 0;
+                        let jumpedToExpiry = false, emptyExpChunks = 0, loopCount = 0;
 
-                        while (curTo > effectiveFrom) {
+                        while (curTo > effectiveFrom && (!isBgFill || loopCount < 5)) {
+                            loopCount++;
                             const chunkWin = useExpiredFno && expMod ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                             let curFrom = Math.max(effectiveFrom, curTo - chunkWin);
                             let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false;
 
                             if (canIndus && canUseIndusDirect() && !useExpiredFno) {
-                                const countback = Math.min(50000, Math.max(500, Math.ceil((curTo - curFrom) / Math.max(1, intervalSec)) + 20));
-                                const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback, minCoverageForEnd }, this);
+                                const indusAttempt = async (fSec, tSec) => {
+                                    const cb = Math.min(50000, Math.max(500, Math.ceil((tSec - fSec) / Math.max(1, intervalSec)) + 20));
+                                    return fetchIndusChunk({ symbol: normSym, resolution, fromSec: fSec, toSec: tSec, countback: cb, minCoverageForEnd }, api);
+                                };
+                                let r = await indusAttempt(curFrom, curTo);
+                                if (!r.ok && (r.status === 200 || r.status === 422) && !r.corsBlocked && !r.noAuth && (curTo - curFrom) > 100 * SEC_PER_DAY && !isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
+                                    const shrunkFrom = Math.max(curFrom, curTo - 100 * SEC_PER_DAY);
+                                    const r2 = await indusAttempt(shrunkFrom, curTo);
+                                    if (r2.ok && r2.verifiedHttp200) { r = r2; curFrom = shrunkFrom; verifiedStartSec = shrunkFrom; }
+                                }
                                 if (r.ok && r.verifiedHttp200) {
-                                    if (isFno && expMod && this.token && r.noData && r.bars.length === 0 && !(existing.allBars || []).length && (!approxExpEnd || tNow > approxExpEnd - 7 * SEC_PER_DAY)) {
+                                    if (isFno && expMod && api.token && r.noData && r.bars.length === 0 && !(existing.allBars || []).length && (!approxExpEnd || tNow > approxExpEnd - 7 * SEC_PER_DAY)) {
                                         useExpiredFno = true;
                                         expMod.markExpiredFnoSymbol(normSym);
                                     } else {
@@ -560,15 +573,15 @@
                                 } else {
                                     if (r.corsBlocked) indusCorsFail = true;
                                     errorMsg = r.error || errorMsg;
-                                    if (isFno && expMod && this.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
+                                    if (isFno && expMod && api.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
                                         useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
-                                    } else if (markInvalidSymbol(this, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
+                                    } else if (markInvalidSymbol(api, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
                                         isEnd = true; hadError = false; break;
                                     }
                                 }
                             }
 
-                            if (!chunkOk && !isEnd && !useExpiredFno && origGetDeepHistory && this.token && curTo > gapFrom) {
+                            if (!chunkOk && !isEnd && !useExpiredFno && origGetDeepHistory && api.token && curTo > gapFrom) {
                                 curFrom = Math.max(gapFrom, curTo - backupWin);
                                 verifiedStartSec = curFrom;
                                 const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
@@ -581,7 +594,7 @@
                                 } else if (bRes?.invalidSymbol) { isEnd = true; hadError = false; break; }
                             }
 
-                            if (!chunkOk && !isEnd && useExpiredFno && expMod && this.token) {
+                            if (!chunkOk && !isEnd && useExpiredFno && expMod && api.token) {
                                 const expWin = expMod.getExpiredFnoChunkWindowSec(resolution);
                                 const minEpoch = expMod.getExpiredFnoMinEpochSec(normSym);
                                 let eTo = curTo;
@@ -592,7 +605,7 @@
                                 }
                                 curFrom = Math.max(minEpoch, eTo - expWin);
                                 verifiedStartSec = curFrom;
-                                const eRes = await expMod.fetchExpiredFnoChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: eTo }, this);
+                                const eRes = await expMod.fetchExpiredFnoChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: eTo }, api);
                                 if (eRes.ok && eRes.verifiedHttp200) {
                                     chunkOk = true; chunkHttp200 = true; chunkBars = eRes.bars || []; curTo = eTo;
                                     emptyExpChunks = chunkBars.length === 0 ? emptyExpChunks + 1 : 0;
@@ -600,7 +613,7 @@
                                     if (chunkBars.length > 0 && eTo < from) expiredRecoveredBars = chunkBars.concat(expiredRecoveredBars);
                                 } else {
                                     errorMsg = eRes.error || errorMsg;
-                                    if (markInvalidSymbol(this, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) {
+                                    if (markInvalidSymbol(api, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) {
                                         isEnd = true; hadError = false; break;
                                     }
                                 }
@@ -617,13 +630,18 @@
                             }
                             if (chunkIsEnd) { isEnd = true; break; }
                             curTo = nextJumpToSec > 0 ? Math.min(curFrom, nextJumpToSec) : (verifiedStartSec > curFrom ? verifiedStartSec : curFrom);
-                            if (curTo <= gapFrom) break;
+                            if (!isBgFill && curTo <= gapFrom) {
+                                if (canIndus && canUseIndusDirect() && !useExpiredFno && !isEnd && curTo > effectiveFrom + intervalSec * 50) {
+                                    bgPendingRange = { from: effectiveFrom, to: curTo };
+                                }
+                                break;
+                            }
                         }
                         if (hadError || isEnd) break;
                     }
                 }
 
-                const isInvalidSym = Boolean(checkInvalidSymbol(this, normSym));
+                const isInvalidSym = Boolean(checkInvalidSymbol(api, normSym));
                 if (bc) {
                     const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                     const nextBarTimeSec = bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(finalRead.allBars, from) : 0;
@@ -632,14 +650,23 @@
                     return { data: [], isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError, errorMsg };
                 }
                 if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd, invalidSymbol: false, hadError: false, errorMsg: '' };
-                if (origGetDeepHistory && this.token && !useExpiredFno) return await origGetDeepHistory(normSym, resolution, from, to);
+                if (origGetDeepHistory && api.token && !useExpiredFno) return await origGetDeepHistory(normSym, resolution, from, to);
                 return { data: [], isEnd, hadError, errorMsg };
             });
             _historyLocks.set(lockKey, runTask);
             try { return await runTask; } finally {
                 if (_historyLocks.get(lockKey) === runTask) _historyLocks.delete(lockKey);
+                if (bgPendingRange && !isBgFill && !_bgFillScheduled.has(lockKey)) {
+                    _bgFillScheduled.add(lockKey);
+                    const p = new Promise((r) => { const t = setTimeout(r, 80); if (t && typeof t.unref === 'function') t.unref(); })
+                        .then(() => api.getDeepHistory(normSym, resolution, bgPendingRange.from, bgPendingRange.to, { _bgFill: true }))
+                        .catch(() => {})
+                        .finally(() => { if (_bgPromises.get(lockKey) === p) _bgPromises.delete(lockKey); });
+                    _bgPromises.set(lockKey, p);
+                }
             }
         };
+        api.getDeepHistory = function (symbol, resolution, from, to, opts = {}) { return innerDeep(symbol, resolution, from, to, opts); };
     }
 
     installFyersHistoryHooks();
@@ -743,6 +770,7 @@
         parseIndusHistoryPayload,
         buildIndusUrl,
         fetchIndusChunk,
-        installFyersHistoryHooks
+        installFyersHistoryHooks,
+        waitForBackgroundFill: () => Promise.allSettled(Array.from(_bgPromises.values()))
     };
 })(typeof window !== 'undefined' ? window : globalThis);
