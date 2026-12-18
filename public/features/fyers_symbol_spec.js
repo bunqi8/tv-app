@@ -286,10 +286,11 @@
         if (!ep || ep.status !== 'online' || !ep.url) return null;
         const clean = String(ep.url).trim().replace(/\/+$/, '');
         if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
+        const epApiKey = (typeof mt5._getCleanSecret === 'function' ? mt5._getCleanSecret(ep.apiKey || '') : String(ep.apiKey || '').trim());
         const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
         delete hdrs.Authorization;
         delete hdrs['Content-Type'];
-        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs };
+        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
     }
 
     function resolveSpecTransports() {
@@ -369,13 +370,25 @@
 
         const out = {};
         const chunkSize = 25;
-        const doFetch = async (tr, url, tokenStr) => fetch(url, {
-            method: 'GET',
-            credentials: 'omit',
-            headers: { ...tr.headers, ...(tr.kind === 'bridge' ? { 'X-Fyers-Auth': tokenStr } : { authorization: tokenStr }) },
-            _tvFrSilent: true,
-            signal: AbortSignal.timeout(8000)
-        });
+        const buildBridgeHeaders = async (tr, tokenStr) => {
+            if (tr && tr.mt5Api && typeof tr.mt5Api.encryptE2EPayload === 'function' && tr.epApiKey) {
+                try {
+                    const enc = await tr.mt5Api.encryptE2EPayload(JSON.stringify({ auth: tokenStr, ts: Date.now() }), tr.epApiKey);
+                    if (enc) return { 'X-Fyers-Auth-E2E': enc };
+                } catch (_) {}
+            }
+            return { 'X-Fyers-Auth': tokenStr };
+        };
+        const doFetch = async (tr, url, tokenStr) => {
+            const authHdrs = tr.kind === 'bridge' ? await buildBridgeHeaders(tr, tokenStr) : { authorization: tokenStr };
+            return fetch(url, {
+                method: 'GET',
+                credentials: 'omit',
+                headers: { ...tr.headers, ...authHdrs },
+                _tvFrSilent: true,
+                signal: AbortSignal.timeout(8000)
+            });
+        };
 
         for (let i = 0; i < cleanList.length; i += chunkSize) {
             const batch = cleanList.slice(i, i + chunkSize);
