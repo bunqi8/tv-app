@@ -499,3 +499,85 @@ test('TVFyersHistoryReconcile normalizes MCX tradebook lots + value and renders 
     });
     assert.equal(eqCell, '15');
 });
+
+test('FyersSymbolSpec loads public segment specs, openBrokerSymbolChart switches tickers cleanly, and MT5 ledger has no errBanner ReferenceError', async () => {
+    const bpCode = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
+    const renderBodyMatch = bpCode.match(/if \(activeSub === 'ledger' && brokerKey === 'mt5'\)[\s\S]{0,400}/);
+    assert.ok(renderBodyMatch, 'MT5 ledger branch should exist in broker_panel.js');
+    assert.doesNotMatch(renderBodyMatch[0], /errBanner/, 'renderBodyHtml MT5/Fyers ledger must not reference undefined errBanner');
+
+    const switched = [];
+    const focused = [];
+    const jumped = [];
+    const sb = {
+        window: {},
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        console,
+        AbortSignal,
+        setTimeout: (fn) => { fn(); return 0; },
+        clearTimeout: () => {},
+        fetch: async (url) => {
+            if (String(url).includes('NSE_FO.csv')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    text: async () => '101126122935000,NIFTY 26 DEC FUT,14,65,0.05,,0915-1530,2026-12-18,1798538400,NSE:NIFTY26DECFUT,10,11,35000,NIFTY,26000,-1.0,XX,101000000026000\n'
+                };
+            }
+            return { ok: false, status: 404 };
+        },
+        tvWidget: {
+            activeChart: () => ({
+                symbol: () => 'DERIV:XAUUSD',
+                setSymbol: (sym, cb) => { switched.push(sym); if (typeof cb === 'function') cb(); }
+            })
+        },
+        TradeUIInstance: {
+            setFocusedOrderTicket: (t) => focused.push(t)
+        },
+        MT5API: {
+            getCleanBrokerExchange: () => 'DERIV'
+        },
+        FyersAPI: {},
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8'), sb);
+
+    // 1. Synchronous fallback spec works immediately for MCX
+    const gSpec = sb.window.FyersAPI.getSymbolSpec('MCX:GOLDM26DEC121000PE');
+    assert.equal(gSpec.qty_multiplier, 10);
+    assert.equal(gSpec.min_lot, 1);
+
+    // 2. Async ensureSymbolSpec fetches exact NSE_FO CSV spec (no token required) & refines F&O lot breakdown
+    const nSpec = await sb.window.FyersAPI.ensureSymbolSpec('NSE:NIFTY26DECFUT');
+    assert.equal(nSpec.min_lot, 65);
+    assert.equal(nSpec.tick_size, 0.05);
+    const nBd = sb.window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown({ symbol: 'NSE:NIFTY26DECFUT', tradedQty: 130, lots: 130 }, null, 'trade');
+    assert.equal(nBd.lotsUsed, 2);
+    assert.equal(nBd.perLotSize, 65);
+
+    // 3. openBrokerSymbolChart handles MT5 position ticket switch + Tradebook execution jump
+    const fakePanel = {
+        jumpChartToTrade: (it) => { jumped.push(it.tradeNumber || it.ticket); return true; },
+        setChartHoverTicket: () => {}
+    };
+    sb.window.TVFyersHistoryReconcile.openBrokerSymbolChart({
+        panel: fakePanel,
+        brokerKey: 'mt5',
+        symbol: 'EURUSD',
+        item: { ticket: 991122, symbol: 'EURUSD' },
+        snap: { targetAccount: { id: 'a1' } }
+    });
+    assert.deepEqual(switched, ['DERIV:EURUSD']);
+    assert.deepEqual(focused, [991122]);
+
+    sb.window.TVFyersHistoryReconcile.openBrokerSymbolChart({
+        panel: fakePanel,
+        brokerKey: 'fyers',
+        symbol: 'MCX:GOLDM26DEC121000PE',
+        item: { tradeNumber: 'T123', isExecutionFill: true, symbol: 'MCX:GOLDM26DEC121000PE', time: 1797600000000, tradePrice: 718 },
+        snap: { brokerKey: 'fyers' }
+    });
+    assert.deepEqual(jumped, ['T123']);
+});

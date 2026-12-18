@@ -6160,7 +6160,7 @@
                     ${errBanner}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}" title="Net Quantity &amp; Lots Breakdown">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th>
+                            <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}" title="Net Quantity &amp; Lots Breakdown">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
                         <tbody>
                             ${positions.map((p) => {
@@ -6173,7 +6173,7 @@
                                 const uCol = Number(p.unrealized_profit || 0) >= 0 ? '#089981' : '#f23645';
                                 const tCol = Number(p.pl || 0) >= 0 ? '#089981' : '#f23645';
                                 return `
-                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(p.symbol)}" style="opacity:${isFlat ? '0.68' : '1'};">
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(p.symbol)}" data-row-kind="pos" style="cursor:pointer;opacity:${isFlat ? '0.68' : '1'};">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(p.symbol)}</strong>${p.exchangeName ? ` <span style="color:${theme.muted};font-size:10.5px;">${escHtml(p.exchangeName)}</span>` : ''}</td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || '—')}</span></td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${sideBg};color:${sideCol};">${sideLbl}</span></td>
@@ -6184,6 +6184,7 @@
                                         <td data-col="unr" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${uCol};" data-live="fyers-pos-unr-${escHtml(p.ticket)}">${isFlat ? '—' : symFmtCol(p.unrealized_profit)}</td>
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${tCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${symFmtCol(p.pl)}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-row-kind="pos" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;" title="Open ${escHtml(p.symbol)} on chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -6218,7 +6219,7 @@
                     ${ttSectionHtml}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Remarks / Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
+                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Remarks / Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
                         <tbody>
                             ${shownOrders.slice(0, 150).map((o) => {
@@ -6227,7 +6228,7 @@
                                     ? `${fmtNum(o.limitPrice, 2)} / Tr ${fmtNum(o.stopPrice, 2)}`
                                     : (o.limitPrice > 0 ? fmtNum(o.limitPrice, 2) : (o.stopPrice > 0 ? `Tr ${fmtNum(o.stopPrice, 2)}` : 'Market'));
                                 return `
-                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}">
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}" data-row-kind="order" style="cursor:pointer;">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
@@ -6237,6 +6238,7 @@
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode, o.status)}">${escHtml(o.status)}</span></td>
                                         <td data-col="msg" style="border-bottom:1px solid ${theme.border};max-width:220px;overflow:hidden;text-overflow:ellipsis;color:${theme.muted};font-size:11px;" title="${escHtml(o.message || '')}">${o.orderTag ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};margin-right:4px;">${escHtml(o.orderTag)}</span>` : ''}${escHtml(o.message || '—')}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-sym-chart-btn" data-symbol="${escHtml(o.symbol)}" data-row-kind="order" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;" title="Open ${escHtml(o.symbol)} on chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -6254,7 +6256,7 @@
                     ${errBanner}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}" title="Total Quantity &amp; Lots Breakdown">Qty (Lots)</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th>
+                            <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}" title="Total Quantity &amp; Lots Breakdown">Qty (Lots)</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
                         <tbody>
                             ${shownTrades.slice(0, 150).map((t, idx) => {
@@ -6264,7 +6266,7 @@
                                     this._renderedHistoryIsPaired = false;
                                 }
                                 return `
-                                    <tr class="tv-bp-hist-row tv-bp-fyers-row" data-symbol="${escHtml(t.symbol)}" data-hist-idx="${idx}" title="Click to jump chart to execution candle">
+                                    <tr class="tv-bp-hist-row tv-bp-fyers-row" data-symbol="${escHtml(t.symbol)}" data-row-kind="trade" data-hist-idx="${idx}" style="cursor:pointer;" title="Click to open chart at execution candle">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(t.tradeNumber)}</span></td>
                                         <td data-col="ord" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">#${escHtml(t.orderNumber)}${t.exchangeOrderNo ? ` · ${escHtml(t.exchangeOrderNo)}` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(t.type)}</span></td>
@@ -6273,6 +6275,7 @@
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
                                         <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(t.tradeValue, 2)}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-sym-chart-btn" data-symbol="${escHtml(t.symbol)}" data-row-kind="trade" data-hist-idx="${idx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;" title="Open ${escHtml(t.symbol)} chart at execution">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -6297,13 +6300,13 @@
                     </div>
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / ISIN</th><th style="${thStyle}">Type</th><th style="${thStyle}">Qty (Rem / T1)</th><th style="${thStyle}">Avg Cost</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Market Value</th><th style="${thStyle}">P&amp;L</th><th style="${thStyle}">P&amp;L %</th>
+                            <th style="${thStyle}">Symbol / ISIN</th><th style="${thStyle}">Type</th><th style="${thStyle}">Qty (Rem / T1)</th><th style="${thStyle}">Avg Cost</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Market Value</th><th style="${thStyle}">P&amp;L</th><th style="${thStyle}">P&amp;L %</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
                         <tbody>
                             ${shownHold.map((h) => {
                                 const pCol = Number(h.pl || 0) >= 0 ? '#089981' : '#f23645';
                                 return `
-                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(h.symbol)}">
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(h.symbol)}" data-row-kind="holding" style="cursor:pointer;">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">${escHtml(h.isin || '')}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.holdingType || 'CNC')}</span></td>
                                         <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(h.quantity)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(h.remainingQuantity)}/${escHtml(h.t1Quantity)} T1)</span></td>
@@ -6312,6 +6315,7 @@
                                         <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-val-${escHtml(h.id)}">₹${fmtNum(h.marketVal, 2)}</td>
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};" data-live="fyers-hold-pnl-${escHtml(h.id)}">${fmtSignedMoney(h.pl, '₹')} (${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%)</td>
                                         <td data-col="msg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};">${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-sym-chart-btn" data-symbol="${escHtml(h.symbol)}" data-row-kind="holding" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;" title="Open ${escHtml(h.symbol)} on chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -7269,7 +7273,7 @@
                                         : (isConfirmDel
                                             ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
-                                            : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                            : `<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Open ${escHtml(p.symbol)} on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
@@ -7317,14 +7321,14 @@
                     ${otherPaperBannerHtml}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
+                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
                         <tbody>
                             ${shownAll.slice(0, 150).map((o) => {
                                 const isBuy = Number(o.side) === 1;
                                 const pxStr = o.limitPrice > 0 ? fmtNum(o.limitPrice, 2) : (o.stopPrice > 0 ? `Tr ${fmtNum(o.stopPrice, 2)}` : 'Market');
                                 return `
-                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}">
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}" data-row-kind="order" style="cursor:pointer;">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span></td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || 'INTRADAY')}</span></td>
@@ -7334,6 +7338,7 @@
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode)}">${escHtml(o.status)}</span></td>
                                         <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderTag || o.ordSource || o.message || '—')}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(this.formatHistoryTime(o.time || o.ts || o.orderDateTime, snap, o))}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-sym-chart-btn" data-symbol="${escHtml(o.symbol)}" data-row-kind="order" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;" title="Open ${escHtml(o.symbol)} on chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -7437,7 +7442,7 @@
                                             ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-pos-close-last" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Exit at Last Close Limit (or instant Market if already favored)" style="background:#0284c7;color:#fff;height:22px;min-block-size:22px;padding:0 6px;">Last Close</button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
-                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Open ${escHtml(p.symbol)} on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Position (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Close Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
@@ -7567,7 +7572,7 @@
                                         : (isConfirmDel
                                             ? `<button type="button" class="tv-bp-btn tv-bp-ord-cancel-confirm" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Cancel</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Keep</span></button>`
-                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-ord-edit" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Edit Order / SL / TP / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(o.symbol)}" data-ticket="${escHtml(tid)}" data-row-kind="order" title="Open ${escHtml(o.symbol)} on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-ord-edit" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Edit Order / SL / TP / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                ${this._isHybridExecMode(brokerKey, accId, o.symbol, o) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-ord-rev" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Reverse Pending Order (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Cancel Order" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
@@ -7711,11 +7716,11 @@
             }
 
             if (activeSub === 'ledger' && brokerKey === 'mt5') {
-                return `${errBanner}${(window.TVMt5Ledger && window.TVMt5Ledger.renderFromPanel) ? window.TVMt5Ledger.renderFromPanel(this, snap, theme, thStyle) : `<div style="padding:28px;text-align:center;color:${theme.muted};">Loading MT5 Ledger…</div>`}`;
+                return (window.TVMt5Ledger && window.TVMt5Ledger.renderFromPanel) ? window.TVMt5Ledger.renderFromPanel(this, snap, theme, thStyle) : `<div style="padding:28px;text-align:center;color:${theme.muted};">Loading MT5 Ledger…</div>`;
             }
 
             if (activeSub === 'ledger' && brokerKey !== 'paper') {
-                return `${errBanner}${this.renderFyersLedgerView(snap, theme, thStyle)}`;
+                return this.renderFyersLedgerView(snap, theme, thStyle);
             }
 
             if (activeSub === 'pnl') {
@@ -10071,7 +10076,9 @@
                 };
             });
 
+            if (window.TVFyersHistoryReconcile && typeof window.TVFyersHistoryReconcile.bindRowChartNav === 'function') window.TVFyersHistoryReconcile.bindRowChartNav(slot, { panel: this, brokerKey, snap });
             slot.querySelectorAll('.tv-bp-hist-row').forEach((row) => {
+                if (row.getAttribute('data-row-kind') === 'trade') return;
                 row.onclick = (e) => {
                     if (e && e.target && e.target.closest && e.target.closest('button, input, a')) return;
                     if (row.classList.contains('tv-bp-hist-leg-row')) {

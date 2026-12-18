@@ -195,7 +195,25 @@
             const root = extractMcxRootSymbol(sym);
             if (root && MCX_QTY_MULTIPLIERS[root] > 1) return MCX_QTY_MULTIPLIERS[root];
         }
+        if (sym && global.FyersSymbolSpec && typeof global.FyersSymbolSpec.getCachedOnly === 'function') {
+            const spec = global.FyersSymbolSpec.getCachedOnly(sym);
+            if (spec && Number(spec.qty_multiplier) > 1) return Number(spec.qty_multiplier);
+        }
         return 1;
+    }
+
+    function getExactContractMinLot(symbolOrRow, qtyToCheck = 0) {
+        const sym = typeof symbolOrRow === 'string'
+            ? symbolOrRow
+            : String((symbolOrRow && symbolOrRow.symbol) || '');
+        if (!sym || !global.FyersSymbolSpec || typeof global.FyersSymbolSpec.getCachedOnly !== 'function') return 1;
+        const spec = global.FyersSymbolSpec.getCachedOnly(sym);
+        const ml = Number((spec && (spec.min_lot || spec.lot_step)) || 1);
+        if (!(ml > 1)) return 1;
+        if (Number(spec.qty_multiplier || 1) > 1) return 1;
+        const q = Math.abs(Number(qtyToCheck || 0));
+        if (q > 0 && (q % ml) !== 0) return 1;
+        return ml;
     }
 
     function normalizeTradebookUnits(t, positionsOrMap = null) {
@@ -347,6 +365,15 @@
                 lotsUsed,
                 totalQty: qRaw,
                 hasBreakdown: qRaw > 0
+            };
+        }
+        const fnoMinLot = getExactContractMinLot(item, qRaw);
+        if (fnoMinLot > 1 && qRaw > 0) {
+            return {
+                perLotSize: fnoMinLot,
+                lotsUsed: roundUnits(qRaw / fnoMinLot),
+                totalQty: qRaw,
+                hasBreakdown: true
             };
         }
         return {
@@ -551,6 +578,104 @@
         return Array.from(histMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
     }
 
+    function openBrokerSymbolChart({ panel, brokerKey, symbol, item = null, snap = null } = {}) {
+        const rawSymInput = String(symbol || (item && (item.rawSymbol || item.symbol)) || '').trim();
+        if (!rawSymInput) return false;
+        const isExecFill = Boolean(item && (item.isExecutionFill || item.tradeNumber || (Number(item.tradedPrice || 0) > 0 && Number(item.time || item.updatedAtMs || 0) > 0)));
+        if (isExecFill && panel && typeof panel.jumpChartToTrade === 'function') {
+            return panel.jumpChartToTrade(item, false, snap, null);
+        }
+        const cleanSym = (s) => String(s || '').trim().toUpperCase().split(':').pop();
+        const rawFull = String((item && (item.rawSymbol || item.symbol)) || rawSymInput).trim();
+        const bareSym = cleanSym(rawFull);
+        const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || Boolean(global.TradingEngine && typeof global.TradingEngine.getMarketType === 'function' && global.TradingEngine.getMarketType(rawFull) === 'indian');
+        const exch = (global.MT5API && typeof global.MT5API.getCleanBrokerExchange === 'function')
+            ? global.MT5API.getCleanBrokerExchange(snap ? snap.targetAccount : null)
+            : 'MT5';
+        const targetSym = rawFull.includes(':')
+            ? rawFull
+            : (isIndianSym ? `NSE:${bareSym}` : (exch ? `${exch}:${bareSym}` : bareSym));
+        if (brokerKey === 'fyers' && global.FyersAPI && typeof global.FyersAPI.ensureSymbolSpec === 'function') {
+            global.FyersAPI.ensureSymbolSpec(targetSym, snap && snap.positions).catch(() => {});
+        }
+        const widget = global.tvWidget;
+        const chart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : null;
+        const curFull = String((chart && typeof chart.symbol === 'function') ? chart.symbol() : '').trim();
+        const symAlreadyMatches = (isIndianSym || rawFull.includes(':'))
+            ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || cleanSym(rawFull) === cleanSym(curFull)))
+            : (bareSym && bareSym === cleanSym(curFull));
+
+        let prevVisRange = null;
+        try { if (chart && typeof chart.getVisibleRange === 'function') prevVisRange = chart.getVisibleRange(); } catch (_) {}
+        if (global.TVBottomDock && typeof global.TVBottomDock.minimizeForChartJump === 'function') {
+            global.TVBottomDock.minimizeForChartJump({ prevSymbol: curFull, prevVisibleRange: prevVisRange });
+        }
+
+        const focusTicketOnChart = () => {
+            if (!item || !item.ticket || (snap && snap.isInspectingOther)) return;
+            const ui = global.TradeUIInstance;
+            if (ui && typeof ui.setFocusedOrderTicket === 'function') {
+                const n = Number(item.ticket);
+                ui.setFocusedOrderTicket(Number.isFinite(n) && String(n) === String(item.ticket) ? n : item.ticket);
+            }
+            if (panel && typeof panel.setChartHoverTicket === 'function') {
+                panel.setChartHoverTicket(String(item.ticket), rawFull, false);
+            }
+        };
+
+        if (symAlreadyMatches) {
+            focusTicketOnChart();
+            return true;
+        }
+        if (chart && typeof chart.setSymbol === 'function') {
+            try {
+                chart.setSymbol(targetSym, () => focusTicketOnChart());
+                return true;
+            } catch (_) {}
+        }
+        if (typeof global.loadSymbol === 'function') {
+            try {
+                global.loadSymbol(targetSym);
+                setTimeout(focusTicketOnChart, 250);
+                return true;
+            } catch (_) {}
+        }
+        return false;
+    }
+
+    function bindRowChartNav(slot, { panel, brokerKey, snap } = {}) {
+        if (!slot) return;
+        slot.querySelectorAll('.tv-bp-sym-chart-btn, .tv-bp-fyers-row').forEach((el) => {
+            if (el.classList.contains('tv-bp-sym-chart-btn')) {
+                el.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    const hIdx = el.getAttribute('data-hist-idx');
+                    const rows = panel && panel._renderedHistoryRows;
+                    const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows)
+                        ? rows[Number(hIdx)]
+                        : (el.getAttribute('data-ticket') ? { ticket: el.getAttribute('data-ticket'), symbol: el.getAttribute('data-symbol') } : null);
+                    openBrokerSymbolChart({ panel, brokerKey, symbol: el.getAttribute('data-symbol') || '', item, snap });
+                };
+            } else if (!el.classList.contains('tv-bp-hist-row') || el.getAttribute('data-row-kind') === 'trade') {
+                el.onclick = (e) => {
+                    if (e && e.target && e.target.closest && e.target.closest('button, input, a, select')) return;
+                    const hIdx = el.getAttribute('data-hist-idx');
+                    const rows = panel && panel._renderedHistoryRows;
+                    const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows) ? rows[Number(hIdx)] : null;
+                    openBrokerSymbolChart({ panel, brokerKey, symbol: el.getAttribute('data-symbol') || '', item, snap });
+                };
+            }
+        });
+        if (brokerKey === 'fyers' && global.FyersSymbolSpec && typeof global.FyersSymbolSpec.ensureSymbolSpec === 'function' && !slot._tvFyersSpecWarm) {
+            slot._tvFyersSpecWarm = true;
+            const syms = new Set();
+            [snap && snap.positions, snap && snap.orders, snap && snap.trades, snap && snap.holdings].forEach((arr) => {
+                for (const r of (arr || [])) if (r && r.symbol) syms.add(r.symbol);
+            });
+            Promise.all(Array.from(syms).slice(0, 12).map((s) => global.FyersSymbolSpec.ensureSymbolSpec(s, snap && snap.positions))).catch(() => {});
+        }
+    }
+
     global.TVFyersHistoryReconcile = {
         MCX_QTY_MULTIPLIERS,
         normalizeIstDayStr,
@@ -570,6 +695,8 @@
         formatOrderQtyCell,
         countCachedRowsForFy,
         reconcileManifestRowCounts,
-        buildUnifiedExecutionHistory
+        buildUnifiedExecutionHistory,
+        openBrokerSymbolChart,
+        bindRowChartNav
     };
 })(typeof window !== 'undefined' ? window : globalThis);

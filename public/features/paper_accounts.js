@@ -2864,7 +2864,7 @@
             });
         }
         if (typeof window.TVLazyLoadFeature === 'function') {
-            try { window.TVLazyLoadFeature('features/fyers_history_reconcile.js').then(() => window.TVLazyLoadFeature('features/fyers_account_stream.js')).catch(() => {}); } catch (_) {}
+            try { Promise.all([window.TVLazyLoadFeature('features/fyers_history_reconcile.js'), window.TVLazyLoadFeature('features/fyers_symbol_spec.js')]).then(() => window.TVLazyLoadFeature('features/fyers_account_stream.js')).catch(() => {}); } catch (_) {}
         }
         // Lightweight synchronous fallback matching Fyers official rates when FyersAccountStream hasn't mounted yet
         const symU = prefSym.toUpperCase();
