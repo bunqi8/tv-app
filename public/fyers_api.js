@@ -366,9 +366,9 @@ class FyersEngine {
     async _ensureBarHistoryHooks() {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
-            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc5', { immediate: true })
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc6', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef3', { immediate: true }))
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih14', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih15', { immediate: true })));
         } catch (_) {}
     }
 

@@ -195,12 +195,8 @@
         const merged = [];
         for (const r of all) {
             const prev = merged[merged.length - 1];
-            if (prev && r.start <= prev.end) {
-                prev.end = Math.max(prev.end, r.end);
-                prev.isEnd = prev.isEnd || r.isEnd;
-            } else {
-                merged.push({ ...r });
-            }
+            if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
+            else merged.push({ ...r });
         }
         return merged;
     }
@@ -273,13 +269,26 @@
         const groups = [];
         for (const g of sorted) {
             const prev = groups[groups.length - 1];
-            if (prev && (g.to - prev.from) <= windowSec) {
+            const bridgeSpan = prev ? (g.from - prev.to) : Infinity;
+            if (prev && bridgeSpan <= Math.min(4 * 86400, windowSec * 0.1) && (g.to - prev.from) <= windowSec) {
                 prev.to = Math.max(prev.to, g.to);
             } else {
                 groups.push({ from: g.from, to: g.to });
             }
         }
         return groups;
+    }
+
+    function subtractCoveredFromSpans(spans = [], covStart = 0, covEnd = 0) {
+        if (!Array.isArray(spans) || !spans.length || !(covEnd > covStart)) return Array.isArray(spans) ? spans : [];
+        const out = [];
+        for (const sp of spans) {
+            if (!sp || !(sp.to > sp.from)) continue;
+            if (sp.to <= covStart || sp.from >= covEnd) { out.push({ ...sp }); continue; }
+            if (sp.from < covStart) out.push({ ...sp, to: covStart });
+            if (sp.to > covEnd) out.push({ ...sp, from: covEnd });
+        }
+        return out;
     }
 
     function findNextEarlierBarSec(bars = [], beforeSec = 0) {
@@ -468,6 +477,10 @@
             if (mergedBars.length === 0 && mergedRanges.length === 0) return { saved: 0, codec: 'none', confirmedDb: false };
 
             const encoded = await encodeBars(mergedBars, key);
+            let failedSpans = Array.isArray(existingMeta?.failedSpans) ? existingMeta.failedSpans.slice() : [];
+            if (newRange && coverageInfo && coverageInfo.verifiedHttp200 === true) {
+                failedSpans = subtractCoveredFromSpans(failedSpans, newRange.start, newRange.end);
+            }
             const meta = {
                 key,
                 broker: String(broker || 'FYERS').toUpperCase(),
@@ -476,6 +489,9 @@
                 tier,
                 schemaVer: SCHEMA_VER,
                 ranges: mergedRanges,
+                failedSpans: failedSpans.slice(-30),
+                callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-20) : [],
+                lastCallStatus: existingMeta?.lastCallStatus || null,
                 barCount: mergedBars.length,
                 codec: encoded.codec,
                 compressedBytes: encoded.payload.byteLength,
@@ -544,6 +560,105 @@
         await hydrateMeta();
         const key = makeSeriesKey(broker, symbol, res);
         return _metaCache.get(key) || await idbGet(META_STORE, key);
+    }
+
+    async function recordCallAttempt(broker, symbol, res, entry = {}) {
+        await hydrateMeta();
+        const key = makeSeriesKey(broker, symbol, res);
+        const nowMs = Date.now();
+        return withKeyLock(key, async () => {
+            let meta = _metaCache.get(key) || await idbGet(META_STORE, key);
+            if (!meta) {
+                meta = { key, broker: String(broker || 'FYERS').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier: classifyResolution(res), schemaVer: SCHEMA_VER, ranges: [], failedSpans: [], callHistory: [], barCount: 0, codec: 'none', compressedBytes: 0, earliestMs: 0, latestMs: 0, lastOpenedAt: nowMs, updatedAt: nowMs };
+            }
+            const fSec = Math.floor(Number(entry.fromSec || 0));
+            const tSec = Math.ceil(Number(entry.toSec || 0));
+            const ok = Boolean(entry.ok);
+            const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90) };
+            const callHistory = Array.isArray(meta.callHistory) ? meta.callHistory.slice(-19) : [];
+            callHistory.push(logItem);
+            let failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.slice() : [];
+            if (ok && tSec > fSec) {
+                failedSpans = subtractCoveredFromSpans(failedSpans, fSec, tSec);
+            } else if (!ok && tSec > fSec) {
+                const prevIdx = failedSpans.findIndex((s) => s && s.from === fSec && s.to === tSec);
+                const rec = { from: fSec, to: tSec, status: logItem.status, error: logItem.error, attempts: (prevIdx >= 0 ? (failedSpans[prevIdx].attempts || 1) + 1 : 1), atMs: nowMs };
+                if (prevIdx >= 0) failedSpans[prevIdx] = rec;
+                else failedSpans.push(rec);
+            }
+            const nextMeta = { ...meta, callHistory, lastCallStatus: logItem, failedSpans: failedSpans.slice(-30) };
+            setMemMeta(nextMeta);
+            await idbPutMany([{ store: META_STORE, key, val: nextMeta }]);
+            return nextMeta;
+        });
+    }
+
+    function getSeriesReport(meta, nowMs = Date.now()) {
+        if (!meta) return null;
+        const ranges = mergeCoverageRanges(meta.ranges || []);
+        const spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0);
+        const spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
+        const nowSec = Math.floor(nowMs / 1000);
+        const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [];
+        const failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
+        let ttlInfo = { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
+        if (meta.tier !== 'daily') {
+            const idleExp = Number(meta.lastOpenedAt || meta.updatedAt || nowMs) + INTRADAY_IDLE_TTL_MS;
+            const secExp = (meta.tier === 'seconds' && meta.earliestMs > 0) ? (meta.earliestMs + SECONDS_RETENTION_MS) : Infinity;
+            const expiresAtMs = Math.min(idleExp, secExp);
+            const remainingMs = Math.max(0, expiresAtMs - nowMs);
+            const hrs = Math.floor(remainingMs / 3600000);
+            const label = remainingMs <= 0 ? 'Expired (Pending Clean)' : (hrs >= 24 ? `${Math.floor(hrs / 24)}d ${hrs % 24}h left` : `${hrs}h left`);
+            ttlInfo = { neverExpires: false, expiresAtMs, remainingMs, label };
+        }
+        return {
+            key: meta.key, broker: meta.broker, symbol: meta.symbol, res: meta.res, tier: meta.tier,
+            barCount: Number(meta.barCount || 0), codec: meta.codec || 'none', compressedBytes: Number(meta.compressedBytes || 0),
+            earliestMs: Number(meta.earliestMs || 0), latestMs: Number(meta.latestMs || 0),
+            spanStartSec, spanEndSec, ranges, internalGaps, failedSpans,
+            isEndReached: ranges.some((r) => Boolean(r.isEnd)),
+            lastCall: meta.lastCallStatus || null,
+            callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [],
+            updatedAt: Number(meta.updatedAt || 0),
+            ttlInfo
+        };
+    }
+
+    async function listAllCaches(nowMs = Date.now()) {
+        await hydrateMeta();
+        const rows = await idbGetAll(META_STORE);
+        const list = rows.map((m) => getSeriesReport(m, nowMs)).filter(Boolean);
+        list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        return list;
+    }
+
+    async function deleteSeries(broker, symbol, res) {
+        const key = makeSeriesKey(broker, symbol, res);
+        return withKeyLock(key, async () => { _metaCache.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
+    }
+    async function clearAllCaches() {
+        const rows = await idbGetAll(META_STORE), writes = [];
+        for (const m of rows) { if (m && m.key) { _metaCache.delete(m.key); writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key }); } }
+        return writes.length ? await idbPutMany(writes) : true;
+    }
+
+    async function resetSeriesCoverage(broker, symbol, res, opts = {}) {
+        const key = makeSeriesKey(broker, symbol, res);
+        return withKeyLock(key, async () => {
+            const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
+            if (!meta) return false;
+            if (opts && opts.purgeBars) {
+                _metaCache.delete(key);
+                return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]);
+            }
+            let nextRanges = [];
+            if (opts && Number.isFinite(opts.fromSec) && Number.isFinite(opts.toSec)) {
+                nextRanges = subtractCoveredFromSpans(meta.ranges || [], opts.fromSec, opts.toSec);
+            }
+            const nextMeta = { ...meta, ranges: nextRanges, failedSpans: [], schemaVer: SCHEMA_VER, updatedAt: Date.now() };
+            setMemMeta(nextMeta);
+            return await idbPutMany([{ store: META_STORE, key, val: nextMeta }]);
+        });
     }
 
     function hasCachedSymbol(broker, symbol, res) {
@@ -647,9 +762,16 @@
         findUncoveredGaps,
         isRangeCovered,
         planGapRequests,
+        subtractCoveredFromSpans,
         findNextEarlierBarSec,
         saveBars,
         readBars,
+        recordCallAttempt,
+        getSeriesReport,
+        listAllCaches,
+        deleteSeries,
+        clearAllCaches,
+        resetSeriesCoverage,
         getMeta,
         hasCachedSymbol,
         pruneStaleCaches,
