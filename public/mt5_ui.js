@@ -67,6 +67,8 @@
             this.editingEndpointId = null; // Endpoint currently open in edit mode
             this.showAddBridgeForm = false; // Toggle collapsible add bridge server drawer
             this.accumulatedOcrText = ''; // Cumulative OCR / paste text buffer
+            this.fleetSearchQuery = '';
+            this.fleetFilter = 'all';
 
             // Universe Mode: 'MAJOR' (~666 liquid universe) or 'ALL' (12,197)
             this.tickerUniverseMode = 'MAJOR';
@@ -160,8 +162,8 @@
                             const accounts = (window.MT5API && window.MT5API.accounts) ? window.MT5API.accounts : [];
                             const uniqueAccountsCount = new Set(accounts.map(a => `${String(a.login || '').trim()}::${String(a.server || '').trim().toLowerCase()}`)).size;
                             const hasEmptyPlaceholder = modal ? Boolean(modal.querySelector('.mt5-modal-body div[style*="dashed"]')) : false;
-                            // If account count changed, or if placeholder was showing and accounts arrived, do a full re-render
-                            if (renderedCards.length !== uniqueAccountsCount || (hasEmptyPlaceholder && accounts.length > 0)) {
+                            const isFiltered = Boolean(this.fleetSearchQuery || (this.fleetFilter && this.fleetFilter !== 'all'));
+                            if (!isFiltered && (renderedCards.length !== uniqueAccountsCount || (hasEmptyPlaceholder && accounts.length > 0))) {
                                 this.renderModal();
                             } else {
                                 this.updateFleetCardsInPlace();
@@ -502,11 +504,14 @@
             if (modal) {
                 const badge = modal.querySelector(`.mt5-ping-badge[data-id="${epId}"]`);
                 if (badge) {
-                    badge.innerText = `🟢 Online (${pingMs}ms)`;
                     badge.style.color = '#089981';
                     badge.style.background = 'rgba(8,153,129,0.12)';
-                    badge.style.border = '1px solid rgba(8,153,129,0.25)';
-                    badge.style.padding = '1px 6px';
+                    badge.style.borderColor = 'rgba(8,153,129,0.3)';
+                    if (badge.classList.contains('tv-fm-chip')) {
+                        badge.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#089981;box-shadow:0 0 6px #089981;"></span><span>Online (${pingMs}ms)</span>`;
+                    } else {
+                        badge.innerText = `🟢 Online (${pingMs}ms)`;
+                    }
                 }
             }
             const activeEp = window.MT5API ? window.MT5API.getActiveEndpoint() : null;
@@ -636,6 +641,9 @@
             }
 
             modal.style.display = 'flex';
+            if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261218fm1', { immediate: true }).catch(() => {});
+            }
             this.renderModal();
 
             // Background status sync for Parquet engine
@@ -645,18 +653,16 @@
                 }).catch(() => {});
             }
 
-            // Auto-heal on open: if any bridge is offline/unknown or 0 accounts, proactively trigger auto-discovery and account sync!
+            // Auto-heal on open via DoH-aware fast recovery without blind dead-tunnel probes
             if (window.MT5API) {
                 const endpoints = window.MT5API.getEndpoints() || [];
                 const hasOffline = endpoints.some(e => e.enabled && (e.status === 'offline' || e.status === 'unknown'));
                 const hasNoAccounts = (window.MT5API.accounts || []).length === 0;
-
                 if (hasOffline || hasNoAccounts) {
-                    window.MT5API.syncAllEndpointsFromGist(false).then(() => {
-                        return window.MT5API.syncAccounts(true);
-                    }).then(() => {
-                        if (this.isOpen) this.renderModal();
-                    }).catch(() => {});
+                    const recPromise = window.TVMt5TunnelGuard?.fastRecoverEndpoints
+                        ? window.TVMt5TunnelGuard.fastRecoverEndpoints(window.MT5API, { manual: false })
+                        : window.MT5API.syncAllEndpointsFromGist(false).then(() => window.MT5API.syncAccounts(false));
+                    recPromise.then(() => { if (this.isOpen) this.renderModal(); }).catch(() => {});
                 }
             }
         }
@@ -687,9 +693,17 @@
             const activeAcc = window.MT5API ? window.MT5API.getActiveAccount() : null;
             const endpoints = window.MT5API ? window.MT5API.getEndpoints() : [];
             const isConn = window.MT5API ? window.MT5API.isConnected : false;
-            const discoveryAuthors = (window.MT5ParquetIndex && typeof window.MT5ParquetIndex.getDiscoveryAuthors === 'function') 
-                ? window.MT5ParquetIndex.getDiscoveryAuthors() 
+            const discoveryAuthors = (window.MT5ParquetIndex && typeof window.MT5ParquetIndex.getDiscoveryAuthors === 'function')
+                ? window.MT5ParquetIndex.getDiscoveryAuthors()
                 : [];
+
+            if (window.TVMt5FleetUI && typeof window.TVMt5FleetUI.isReady === 'function' && window.TVMt5FleetUI.isReady()) {
+                modal.innerHTML = window.TVMt5FleetUI.buildModalHtml(this, theme, accounts, activeAcc, endpoints, discoveryAuthors);
+                this.bindEvents(modal);
+                window.TVMt5FleetUI.bindFleetEnhancements(this, modal);
+                this._restoreModalScroll(modal, scrollMap);
+                return;
+            }
 
             modal.innerHTML = `
                 <style>
@@ -856,8 +870,11 @@
             `;
 
             this.bindEvents(modal);
+            this._restoreModalScroll(modal, scrollMap);
+        }
 
-            // Restore scroll positions smoothly
+        _restoreModalScroll(modal, scrollMap) {
+            if (!modal || !scrollMap) return;
             if (scrollMap.has('modal-body')) {
                 const newBody = modal.querySelector('.mt5-modal-body');
                 if (newBody) newBody.scrollTop = scrollMap.get('modal-body');
@@ -875,6 +892,10 @@
                     if (el) el.scrollTop = top;
                 }
             });
+        }
+
+        _renderLegacySubViewHtml(theme, accounts, activeAcc) {
+            return this.getFleetHtml(theme, accounts, activeAcc);
         }
 
         getFleetHtml(theme, accounts, activeAcc) {
@@ -3618,7 +3639,15 @@
                 });
                 modal.querySelectorAll(qDot).forEach(el => {
                     const isPaused = window.MT5API ? window.MT5API.isAccountPaused(accId) : false;
-                    el.textContent = isPaused ? '⚪' : (anyConnected ? '🟢' : '🟡');
+                    const innerDot = el.querySelector('span');
+                    if (innerDot) {
+                        const col = isPaused ? theme.textMuted : (anyConnected ? theme.success : theme.warning);
+                        innerDot.style.background = col;
+                        innerDot.style.boxShadow = anyConnected && !isPaused ? `0 0 6px ${col}` : 'none';
+                        el.style.color = col;
+                    } else {
+                        el.textContent = isPaused ? '⚪' : (anyConnected ? '🟢' : '🟡');
+                    }
                 });
             });
 
