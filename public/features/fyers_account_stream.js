@@ -807,6 +807,16 @@
             return fyObj[endpoint];
         }
 
+        _countCachedRowsForFy(fyKey, epName) {
+            const R = global.TVFyersHistoryReconcile;
+            return R ? R.countCachedRowsForFy(this.state, fyKey, epName) : 0;
+        }
+
+        _reconcileManifestRowCounts() {
+            const R = global.TVFyersHistoryReconcile;
+            return R ? R.reconcileManifestRowCounts(this.state, this._historySyncMeta) : false;
+        }
+
         _computeSyncHealth() {
             const man = (this._historySyncMeta && this._historySyncMeta.syncManifest) || {};
             const fyKeys = Object.keys(man).sort().reverse();
@@ -1097,6 +1107,7 @@
                     this.state.historyMeta.priorFyLoaded = true;
                     this.state.historyMeta.fullHistoryComplete = fullDone;
                 }
+                this._reconcileManifestRowCounts();
                 this._computeSyncHealth();
             }
 
@@ -2420,7 +2431,7 @@
                     for (let yr = curFyStart - 1; yr >= Math.max(2016, curFyStart - 10); yr--) {
                         const b = fyBoundsForStartYear(yr);
                         if (opts.onlyFailed && !existingMan[b.fyKey]) {
-                            break;
+                            continue;
                         }
                         const trC = this._getManifestCell(b.fyKey, 'trades');
                         const orC = this._getManifestCell(b.fyKey, 'orders');
@@ -2436,7 +2447,7 @@
                             leC && leC.status === 'verified' && Number(leC.rowCount || 0) === 0 &&
                             Number(fyCounts[b.fyKey] || 0) === 0) {
                             cachedEmptyStreak++;
-                            if (cachedEmptyStreak >= 2) break;
+                            if (cachedEmptyStreak >= 2 && !opts.onlyFailed) break;
                             continue;
                         }
                         cachedEmptyStreak = 0;
@@ -2700,7 +2711,7 @@
                             const noTradesInFy = !trC || (trC.status === 'verified' && Number(trC.rowCount || 0) === 0);
                             if (allEmptyReports && noTradesInFy) {
                                 emptyReportStreak++;
-                                if (emptyReportStreak >= 2 && !opts.forceFull) break;
+                                if (emptyReportStreak >= 2 && !opts.forceFull && !opts.onlyFailed) break;
                             } else if (reC || chC || leC) {
                                 emptyReportStreak = 0;
                             }
@@ -2901,14 +2912,24 @@
                     epRows += len;
                     totalRows += len;
                     if (len < pageSize) {
+                        const fyB = fyBoundsFromKey(fyKeyNorm);
+                        const existingCell = epName === 'trades' ? existingTradesCell : existingOrdersCell;
+                        const isIncrementalSlice = Boolean(fromDate && fyB && fyB.fromDate && fromDate > fyB.fromDate);
+                        const cachedFyCount = this._countCachedRowsForFy(fyKeyNorm, epName);
+                        const resolvedRowCount = isIncrementalSlice
+                            ? Math.max(epRows, cachedFyCount, Number((existingCell && existingCell.rowCount) || 0))
+                            : Math.max(epRows, cachedFyCount);
+                        const resolvedFromDate = (isIncrementalSlice && existingCell && existingCell.fromDate)
+                            ? existingCell.fromDate
+                            : (fromDate || (fyB && fyB.fromDate) || '');
                         this._setManifestCell(fyKeyNorm, epName, {
                             status: 'verified',
                             httpStatus: lastHttpStatus || 200,
                             verifiedAt: Date.now(),
                             lastAttemptAt: Date.now(),
                             pagesFetched: page,
-                            rowCount: epRows,
-                            fromDate,
+                            rowCount: resolvedRowCount,
+                            fromDate: resolvedFromDate,
                             toDate,
                             error: ''
                         });
@@ -3030,10 +3051,8 @@
                     let curOk = false;
 
                     if (isAlreadyFull && !opts.onlyFailed) {
-                        const incDate = sm.lastIncrementalDate || todayIst;
-                        const rawFrom = (incDate === todayIst)
-                            ? (shiftIstDateStr(todayIst, -1) || todayIst)
-                            : incDate;
+                        const incAnchor = (sm.lastIncrementalDate && sm.lastIncrementalDate <= todayIst) ? sm.lastIncrementalDate : todayIst;
+                        const rawFrom = shiftIstDateStr(incAnchor, -2) || incAnchor;
                         const fromInc = (rawFrom && rawFrom >= fyStartFloor) ? rawFrom : fyStartFloor;
                         const incRes = await this._paginateHistoryWindow({
                             fromDate: fromInc,
@@ -3052,6 +3071,8 @@
                         }
                         if (curOk) {
                             this._commitHistoryArrays('all');
+                            this._reconcileManifestRowCounts();
+                            fyCounts[fyNow] = this._countCachedRowsForFy(fyNow, 'trades') + this._countCachedRowsForFy(fyNow, 'orders');
                             this._historySyncMeta = {
                                 ...this._historySyncMeta,
                                 manifestVersion: HISTORY_MANIFEST_VERSION,
@@ -3095,10 +3116,12 @@
                     const curNeedWork = opts.forceFull || !trCurC || trCurC.status !== 'verified' || !orCurC || orCurC.status !== 'verified' || !opts.onlyFailed;
                     if (curNeedWork) {
                         const curTrDone = !opts.forceFull && trCurC && trCurC.status === 'verified' && orCurC && orCurC.status === 'verified';
-                        const curFromInc = curTrDone && sm.lastIncrementalDate
-                            ? (sm.lastIncrementalDate >= fyStartFloor ? sm.lastIncrementalDate : fyStartFloor)
-                            : '';
-                        const curToInc = curTrDone ? todayIst : '';
+                        const incAnchor = (sm.lastIncrementalDate && sm.lastIncrementalDate <= todayIst) ? sm.lastIncrementalDate : todayIst;
+                        const curRawFrom = curTrDone && sm.lastIncrementalDate
+                            ? (shiftIstDateStr(incAnchor, -2) || incAnchor)
+                            : fyStartFloor;
+                        const curFromInc = (curRawFrom && curRawFrom >= fyStartFloor) ? curRawFrom : fyStartFloor;
+                        const curToInc = todayIst;
                         const curWin = await this._paginateHistoryWindow({
                             fromDate: curFromInc,
                             toDate: curToInc,
@@ -3113,7 +3136,8 @@
                         curOk = curWin.complete;
                         if (curWin.complete) {
                             this._commitHistoryArrays('all');
-                            fyCounts[fyNow] = Number(fyCounts[fyNow] || 0) + curWin.rowCount;
+                            this._reconcileManifestRowCounts();
+                            fyCounts[fyNow] = this._countCachedRowsForFy(fyNow, 'trades') + this._countCachedRowsForFy(fyNow, 'orders');
                             this._historySyncMeta = {
                                 ...this._historySyncMeta,
                                 manifestVersion: HISTORY_MANIFEST_VERSION,
@@ -3148,6 +3172,16 @@
                         const fyCandidates = [];
                         for (let yr = curFyStart - 1; yr >= minYear; yr--) fyCandidates.push(yr);
                         const totalBackfillFys = Math.max(1, fyCandidates.length);
+                        const hasRemainingManifestWork = (fromIdx) => {
+                            if (!opts.onlyFailed) return false;
+                            for (let j = fromIdx + 1; j < fyCandidates.length; j++) {
+                                const bRem = fyBoundsForStartYear(fyCandidates[j]);
+                                const tRem = this._getManifestCell(bRem.fyKey, 'trades');
+                                const oRem = this._getManifestCell(bRem.fyKey, 'orders');
+                                if ((tRem && tRem.status !== 'verified') || (oRem && oRem.status !== 'verified')) return true;
+                            }
+                            return false;
+                        };
                         for (let cIdx = 0; cIdx < fyCandidates.length; cIdx++) {
                             const yr = fyCandidates[cIdx];
                             if (this._getCacheKey() !== accountKey || this._historySyncUserPaused) { allBackfillOk = false; break; }
@@ -3158,7 +3192,7 @@
                             if (bothPrevVerified && !opts.forceFull) {
                                 const cachedCnt = Number(fyCounts[b.fyKey] || (trPrev.rowCount || 0) + (orPrev.rowCount || 0));
                                 emptyStreak = cachedCnt === 0 ? (emptyStreak + 1) : 0;
-                                if (emptyStreak >= 2) break;
+                                if (emptyStreak >= 2 && !hasRemainingManifestWork(cIdx)) break;
                                 continue;
                             }
                             const fyBasePct = 26 + Math.round((cIdx / totalBackfillFys) * 38);
@@ -3212,7 +3246,7 @@
                                 });
                             } else {
                                 emptyStreak++;
-                                if (emptyStreak >= 2) break;
+                                if (emptyStreak >= 2 && !hasRemainingManifestWork(cIdx)) break;
                             }
                         }
                     }
@@ -3653,67 +3687,10 @@
         }
 
         buildUnifiedExecutionHistory(positions = [], trades = [], historyTrades = []) {
-            const multBySym = new Map();
-            for (const p of (positions || [])) {
-                if (!p) continue;
-                const m = Number(p.qtyMulti_com || 1);
-                if (m > 1 && p.symbol) {
-                    const u = String(p.symbol).toUpperCase().trim();
-                    multBySym.set(u, m);
-                    multBySym.set(cleanSymKey(u), m);
-                }
-            }
-            const keyOf = (t) => String(t.tradeNumber || t.id || t.ticket || `${t.orderNumber || ''}_${t.time || t.updatedAtMs || ''}`);
-            const histMap = new Map();
-            const histIdSet = new Set();
-            for (const t of (historyTrades || [])) {
-                if (!t) continue;
-                const key = keyOf(t);
-                if (!key) continue;
-                histIdSet.add(key);
-                const merged = { ...t };
-                if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
-                if (!merged.closeTime) merged.closeTime = merged.time;
-                if (merged.price == null) merged.price = Number(merged.tradePrice || merged.close_price || 0);
-                if (merged.volume == null) merged.volume = Number(merged.lots ?? merged.tradedQty ?? 0);
-                if (merged.lots == null) merged.lots = merged.volume;
-                if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
-                merged.isExecutionFill = true;
-                merged.open_price = 0;
-                histMap.set(key, merged);
-            }
-            for (const t of (trades || [])) {
-                if (!t) continue;
-                const key = keyOf(t);
-                if (!key || histIdSet.has(key)) continue;
-                const merged = { ...t };
-                if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
-                if (!merged.closeTime) merged.closeTime = merged.time;
-                const px = Number(merged.tradePrice ?? merged.price ?? merged.close_price ?? 0);
-                if (merged.price == null) merged.price = px;
-                let q = Number(merged.tradedQty ?? merged.lots ?? merged.volume ?? 0);
-                let tv = Number(merged.tradeValue ?? (q * px));
-                const uSym = String(merged.symbol || '').toUpperCase().trim();
-                const mult = multBySym.get(uSym) || multBySym.get(cleanSymKey(uSym)) || 1;
-                // Fyers /tradebook returns MCX quantities in lots (1 * px) whereas /trade-history returns contract units (lots * qtyMulti_com * px)
-                if (mult > 1 && !merged._qtyMultiApplied && q > 0 && px > 0 && Math.abs(tv - (q * px)) <= Math.max(1, px * 0.05)) {
-                    q = Math.round(q * mult * 10000) / 10000;
-                    tv = Math.round(tv * mult * 100) / 100;
-                    merged.tradedQty = q;
-                    merged.lots = q;
-                    merged.volume = q;
-                    merged.tradeValue = tv;
-                    merged._qtyMultiApplied = mult;
-                } else {
-                    if (merged.volume == null) merged.volume = q;
-                    if (merged.lots == null) merged.lots = q;
-                }
-                if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
-                merged.isExecutionFill = true;
-                merged.open_price = 0;
-                histMap.set(key, merged);
-            }
-            return Array.from(histMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+            const R = global.TVFyersHistoryReconcile;
+            return R
+                ? R.buildUnifiedExecutionHistory(positions, trades, historyTrades, cleanSymKey)
+                : [...(historyTrades || []), ...(trades || [])];
         }
 
         _recomputePositionsOverall() {

@@ -269,6 +269,7 @@ test('Fyers buildUnifiedExecutionHistory scales MCX /tradebook lots by qtyMulti_
         rateLimiter: {},
     };
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/prop_audit.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8'), sb);
 
     const positions = [{ symbol: 'MCX:GOLDM26DEC121000PE', productType: 'MARGIN', netQty: 0, qtyMulti_com: 10, realized_profit: 1200 }];
@@ -328,4 +329,80 @@ test('MT5API and FyersAPI formatAccountLabel include both Nickname/Name and ID',
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8'), sb);
     const fy = sb.window.FyersAPI;
     assert.equal(fy.formatAccountLabel({ id: 'fy1', fyId: 'YA11841', displayName: 'ABHINAV UPADHYAY' }), 'ABHINAV UPADHYAY (YA11841)');
+});
+
+test('Fyers incremental sync preserves current-FY manifest rowCount when 2-day delta returns 0 rows', async () => {
+    const urls = [];
+    const curStart = (() => {
+        const d = new Date(Date.now() + 19800000);
+        const y = d.getUTCFullYear();
+        const m = d.getUTCMonth() + 1;
+        return m >= 4 ? y : (y - 1);
+    })();
+    const curFyKey = `FY${curStart}-${curStart + 1}`;
+    const fyFloor = `${curStart}-04-01`;
+    const todayIst = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+
+    const sb = {
+        window: {},
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+        URLSearchParams,
+        console,
+        setTimeout: (fn, ms, ...a) => setTimeout(fn, Math.min(Number(ms) || 0, 20), ...a),
+        clearTimeout,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        fetch: async (url) => {
+            urls.push(String(url));
+            return { ok: true, status: 200, json: async () => ({ s: 'ok', data: [] }) };
+        },
+    };
+    sb.window = sb;
+    sb.window.FyersAPI = {
+        token: 'APP123:tok',
+        getAccounts: () => [{ id: 'TEST01', fyId: 'TEST01', apiAccessToken: 'APP123:tok' }],
+        getActiveAccount: () => ({ id: 'TEST01', fyId: 'TEST01', apiAccessToken: 'APP123:tok' }),
+        getActiveAccountId: () => 'TEST01',
+        addAccountUpdatedListener: () => {},
+        rateLimiter: {},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8'), sb);
+    const engine = sb.window.FyersAPI.accountStream;
+    clearTimeout(engine._eagerHistoryTimer);
+
+    // Seed cached FY rows (e.g. 2 trades & 3 orders from earlier in current FY) whose manifest was overwritten to 0
+    engine.state.historyTrades = [
+        { tradeNumber: 't1', updatedAtMs: Date.parse(`${curStart}-06-15T10:00:00+05:30`), time: Date.parse(`${curStart}-06-15T10:00:00+05:30`) },
+        { tradeNumber: 't2', updatedAtMs: Date.parse(`${curStart}-07-10T10:00:00+05:30`), time: Date.parse(`${curStart}-07-10T10:00:00+05:30`) },
+    ];
+    engine.state.historyOrders = [
+        { id_fyers: 'o1', updatedAtMs: Date.parse(`${curStart}-06-15T10:00:00+05:30`), time: Date.parse(`${curStart}-06-15T10:00:00+05:30`) },
+        { id_fyers: 'o2', updatedAtMs: Date.parse(`${curStart}-07-10T10:00:00+05:30`), time: Date.parse(`${curStart}-07-10T10:00:00+05:30`) },
+        { id_fyers: 'o3', updatedAtMs: Date.parse(`${curStart}-08-12T10:00:00+05:30`), time: Date.parse(`${curStart}-08-12T10:00:00+05:30`) },
+    ];
+    engine._historySyncMeta.fyKey = curFyKey;
+    engine._historySyncMeta.fullHistoryComplete = true;
+    engine._historySyncMeta.lastIncrementalDate = todayIst;
+    engine._setManifestCell(curFyKey, 'trades', { status: 'verified', httpStatus: 200, rowCount: 0, fromDate: todayIst, toDate: todayIst });
+    engine._setManifestCell(curFyKey, 'orders', { status: 'verified', httpStatus: 200, rowCount: 0, fromDate: todayIst, toDate: todayIst });
+    engine._reconcileManifestRowCounts();
+    assert.equal(engine._getManifestCell(curFyKey, 'trades').rowCount, 2);
+    assert.equal(engine._getManifestCell(curFyKey, 'orders').rowCount, 3);
+
+    // Run incremental sync returning 0 new rows -> rowCount must remain 2 & 3, NOT reset to 0
+    await engine.syncAllHistoricalReports({ force: true, includeReports: false });
+    assert.equal(engine._getManifestCell(curFyKey, 'trades').rowCount, 2);
+    assert.equal(engine._getManifestCell(curFyKey, 'orders').rowCount, 3);
+    assert.equal(engine._getManifestCell(curFyKey, 'trades').fromDate, fyFloor);
+
+    // Force-full current FY must pass explicit from_date & to_date instead of omitting them
+    urls.length = 0;
+    await engine.syncAllHistoricalReports({ force: true, forceFull: true, includeBackfill: false, includeReports: false });
+    const trCall = urls.find((u) => u.includes('/trade-history'));
+    assert.ok(trCall && trCall.includes(`from_date=${fyFloor}`) && trCall.includes(`to_date=${todayIst}`));
 });
