@@ -23,13 +23,13 @@ const ROUTES = {
     upstream: '/indus/history',
     params: new Set(['symbol', 'resolution', 'from', 'to', 'token_id', 'dataReq', 'contFlag', 'countback', 'currencyCode']),
     required: ['symbol', 'resolution', 'from', 'to', 'token_id'],
-    requireAuth: false
+    requireAuth: true
   },
   '/history': {
     upstream: '/indus/history',
     params: new Set(['symbol', 'resolution', 'from', 'to', 'token_id', 'dataReq', 'contFlag', 'countback', 'currencyCode']),
     required: ['symbol', 'resolution', 'from', 'to', 'token_id'],
-    requireAuth: false
+    requireAuth: true
   },
   '/indus/data/v1/multiSymbols': {
     upstream: '/indus/data/v1/multiSymbols',

@@ -614,12 +614,15 @@ test('Zero-extension default makes 0 unproxied /indus or /gk CORS calls; Cloudfl
     assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/data/history', 'https://bunqi8.github.io'))).status, 404);
     assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/indus/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=t', 'https://bunqi8.github.io', 'POST'))).status, 405);
     assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/gk/verify_token', 'https://bunqi8.github.io', 'GET', { Authorization: 'not_a_jwt' }))).status, 401);
-    const okRes = await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=tid_ok&extra_bad=1', 'https://bunqi8-tv-app-feat-unified-order-ui.static.hf.space', 'GET', { Cookie: 'secret=1' }));
+    assert.equal((await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=tid_ok', 'https://bunqi8.github.io'))).status, 401);
+    const okRes = await wSb.__workerExport.fetch(mkReq('https://relay.workers.dev/history?symbol=NSE:NIFTY50-INDEX&resolution=1D&from=1&to=2&token_id=tid_ok&extra_bad=1', 'https://bunqi8-tv-app-feat-unified-order-ui.static.hf.space', 'GET', { Cookie: 'secret=1', Authorization: jwtWithAtHash }));
     assert.equal(okRes.status, 200);
     assert.equal(okRes.headers.get('Access-Control-Allow-Origin'), 'https://bunqi8-tv-app-feat-unified-order-ui.static.hf.space');
     assert.equal(upstreamCalls[0].target.includes('https://api-t1.fyers.in/indus/history'), true);
     assert.equal(upstreamCalls[0].target.includes('extra_bad'), false);
     assert.equal(upstreamCalls[0].init.headers.Origin, 'https://trade.fyers.in');
+    assert.equal(upstreamCalls[0].init.headers.Authorization, jwtWithAtHash);
+    assert.equal(upstreamCalls[0].init.headers.Authorization.startsWith('Bearer '), false);
 });
 
 test('Bridge relay runs first, fails over to Worker then Data API, and NIFTY2631024500CE opens cleanly via Expired F&O', async () => {
@@ -682,17 +685,22 @@ test('Bridge relay runs first, fails over to Worker then Data API, and NIFTY2631
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
 
-    // 1. Bridge primary runs first for Indus
+    // 1. Bridge primary runs first for Indus & passes raw WebUI token in X-Fyers-Auth (no Bearer prefix)
     const rBridge = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', mar10Sec - 1800, mar10Sec + 300);
     assert.equal(rBridge.data.length, 1);
     assert.equal(reqLog[0].url.startsWith('https://my-bridge.example.com/gw_abc/api/fyers-relay/history'), true);
     assert.equal(reqLog[0].headers['X-Bridge-Key'], 'br_k');
+    assert.equal(reqLog[0].headers['X-Fyers-Auth'], jwtWithAtHash);
+    assert.equal(reqLog[0].headers['X-Fyers-Auth'].startsWith('Bearer '), false);
 
-    // 2. When Bridge fails, it immediately fails over to Worker relay
+    // 2. When Bridge fails, it fails over to Worker relay & passes raw WebUI token in authorization (no Bearer prefix)
     bridgeFail = true;
     const rWorker = await sb.FyersAPI.getDeepHistory('NSE:BANKNIFTY-INDEX', '5', mar10Sec - 1800, mar10Sec + 300);
     assert.equal(rWorker.data.length, 1);
-    assert.equal(reqLog.some((x) => x.url.startsWith('https://my-relay.workers.dev/history')), true);
+    const workerHit = reqLog.find((x) => x.url.startsWith('https://my-relay.workers.dev/history'));
+    assert.ok(workerHit);
+    assert.equal(workerHit.headers.authorization, jwtWithAtHash);
+    assert.equal(workerHit.headers.authorization.startsWith('Bearer '), false);
 
     // 3. Weekly expired option NIFTY2631024500CE routes cleanly to Expired F&O with date_format=1 and resolution=1D
     const expMod = sb.FyersExpiredFno;

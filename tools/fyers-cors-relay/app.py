@@ -36,13 +36,13 @@ ROUTE_TABLE: Dict[str, Dict] = {
         "upstream": "/indus/history",
         "params": {"symbol", "resolution", "from", "to", "token_id", "dataReq", "contFlag", "countback", "currencyCode"},
         "require_params": ("symbol", "resolution", "from", "to", "token_id"),
-        "require_auth": False,
+        "require_auth": True,
     },
     "/history": {
         "upstream": "/indus/history",
         "params": {"symbol", "resolution", "from", "to", "token_id", "dataReq", "contFlag", "countback", "currencyCode"},
         "require_params": ("symbol", "resolution", "from", "to", "token_id"),
-        "require_auth": False,
+        "require_auth": True,
     },
     "/indus/data/v1/multiSymbols": {
         "upstream": "/indus/data/v1/multiSymbols",

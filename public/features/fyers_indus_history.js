@@ -25,6 +25,7 @@
 
     let _cachedTokenAccId = '';
     let _cachedTokenId = '';
+    let _cachedTokenRaw = '';
     let _indusCorsBlockedUntil = 0;
     let _verifyCorsBlockedUntil = 0;
     let _bridgeRelayCooldownUntil = 0;
@@ -232,13 +233,13 @@
         return { ok: false, inconclusive: true };
     }
 
-    async function resolveWebuiTokenId(api = global.FyersAPI, forceRefresh = false) {
-        if (!api) return '';
+    async function resolveWebuiAuth(api = global.FyersAPI, forceRefresh = false) {
+        if (!api) return { tokenId: '', rawWebui: '' };
         let acc = typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null;
         if ((!acc || !acc.webuiAccessToken) && typeof api.getAccounts === 'function') {
             acc = (api.getAccounts() || []).find((a) => a && a.webuiAccessToken) || acc;
         }
-        if (!acc || !acc.webuiAccessToken) return '';
+        if (!acc || !acc.webuiAccessToken) return { tokenId: '', rawWebui: '' };
 
         const readDecrypted = async (targetAcc) => {
             let raw = targetAcc.webuiAccessToken || '';
@@ -269,13 +270,14 @@
                     acc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
                     _cachedTokenAccId = '';
                     _cachedTokenId = '';
+                    _cachedTokenRaw = '';
                     rawWebui = await readDecrypted(acc);
                 }
             } catch (_) {}
         }
 
-        if (!forceRefresh && _cachedTokenId && _cachedTokenAccId === String(acc.id || '')) {
-            return _cachedTokenId;
+        if (!forceRefresh && _cachedTokenId && _cachedTokenRaw && _cachedTokenAccId === String(acc.id || '')) {
+            return { tokenId: _cachedTokenId, rawWebui: _cachedTokenRaw };
         }
         let tid = extractTokenIdFromJwt(rawWebui);
         if (!tid && !forceRefresh && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
@@ -295,8 +297,14 @@
         if (tid) {
             _cachedTokenAccId = String(acc.id || '');
             _cachedTokenId = tid;
+            _cachedTokenRaw = rawWebui;
         }
-        return tid;
+        return { tokenId: tid, rawWebui };
+    }
+
+    async function resolveWebuiTokenId(api = global.FyersAPI, forceRefresh = false) {
+        const res = await resolveWebuiAuth(api, forceRefresh);
+        return res.tokenId || '';
     }
 
     function parseIndusHistoryPayload(data) {
@@ -360,7 +368,7 @@
     async function fetchIndusChunk(opts = {}, api = global.FyersAPI) {
         const transports = resolveIndusTransports();
         if (!transports.length) return { ok: false, bars: [], error: 'indus_cors_origin_restricted', corsBlocked: true };
-        let tokenId = await resolveWebuiTokenId(api, false);
+        let { tokenId, rawWebui } = await resolveWebuiAuth(api, false);
         if (!tokenId) return { ok: false, bars: [], error: 'no_webui_token_id', noAuth: true };
 
         let lastErr = { ok: false, bars: [], verifiedHttp200: false, error: 'network_error' };
@@ -369,8 +377,13 @@
             while (true) {
                 const url = buildIndusUrl({ ...opts, tokenId, baseOverride: tr.base });
                 try {
+                    const hdrs = { ...(tr.headers || {}) };
+                    if (rawWebui) {
+                        if (tr.kind === 'bridge') hdrs['X-Fyers-Auth'] = rawWebui;
+                        else hdrs.authorization = rawWebui;
+                    }
                     const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
-                    if (tr.headers && Object.keys(tr.headers).length) fetchOpts.headers = tr.headers;
+                    if (Object.keys(hdrs).length) fetchOpts.headers = hdrs;
                     if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
                         fetchOpts.signal = AbortSignal.timeout(15000);
                     }
@@ -383,8 +396,12 @@
                     }
                     if (isFyersTokenErr && !authRetried) {
                         authRetried = true;
-                        const refreshed = await resolveWebuiTokenId(api, true);
-                        if (refreshed && refreshed !== tokenId) { tokenId = refreshed; continue; }
+                        const refreshed = await resolveWebuiAuth(api, true);
+                        if (refreshed.tokenId && (refreshed.tokenId !== tokenId || refreshed.rawWebui !== rawWebui)) {
+                            tokenId = refreshed.tokenId;
+                            rawWebui = refreshed.rawWebui;
+                            continue;
+                        }
                     }
                     if (!res || res.status !== 200) {
                         return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
