@@ -1018,6 +1018,7 @@
                 }
                 if (Array.isArray(snapRec.trades) && !this.state.trades.length) {
                     this.state.trades = snapRec.trades;
+                    if (global.TVFyersHistoryReconcile) global.TVFyersHistoryReconcile.reconcileTradesWithPositions(this.state.trades, this.state.positions);
                     restored = true;
                 }
                 if (snapRec.lastUpdatedMs && !this.state.lastUpdatedMs) {
@@ -1400,7 +1401,7 @@
             const updatedAtMs = parseOmsTimestampMs(orderDateTime) || Date.now();
             const qty = Number(t.tradedQty || 0);
             const price = Number(t.tradePrice || 0);
-            return {
+            const out = {
                 id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
                 ticket: String(t.tradeNumber || t.orderNumber || ''),
                 order: String(t.orderNumber || ''),
@@ -1433,6 +1434,7 @@
                 isExecutionFill: true,
                 readOnly: true
             };
+            return global.TVFyersHistoryReconcile ? global.TVFyersHistoryReconcile.normalizeTradebookUnits(out, this.state && this.state.positions) : out;
         }
 
         normalizeHolding(raw) {
@@ -1944,6 +1946,7 @@
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.netPositions) ? data.netPositions : [];
                 this.state.positions = rawList.map((p, i) => this.normalizePosition(p, i));
+                if (global.TVFyersHistoryReconcile && this.state.trades.length) global.TVFyersHistoryReconcile.reconcileTradesWithPositions(this.state.trades, this.state.positions);
                 this.state.positionsOverall = data.overall || {
                     count_total: this.state.positions.length,
                     count_open: this.state.positions.filter((p) => p.netQty !== 0).length,

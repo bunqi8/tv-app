@@ -6160,7 +6160,7 @@
                     ${errBanner}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th>
+                            <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}" title="Net Quantity &amp; Lots Breakdown">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th>
                         </tr></thead>
                         <tbody>
                             ${positions.map((p) => {
@@ -6177,7 +6177,7 @@
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(p.symbol)}</strong>${p.exchangeName ? ` <span style="color:${theme.muted};font-size:10.5px;">${escHtml(p.exchangeName)}</span>` : ''}</td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || '—')}</span></td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${sideBg};color:${sideCol};">${sideLbl}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(p.netQty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(p.buyQty)}B/${escHtml(p.sellQty)}S)</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatPositionQtyCell(p, theme) : `<strong>${escHtml(p.netQty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(p.buyQty)}B/${escHtml(p.sellQty)}S)</span>`}</td>
                                         <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${p.netAvg > 0 ? fmtNum(p.netAvg, 2) : '—'}</td>
                                         <td data-col="ltp" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="pos-px-${escHtml(p.ticket)}">${p.ltp > 0 ? fmtNum(p.ltp, 2) : '—'}</td>
                                         <td data-col="realized" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${rCol};">${symFmtCol(p.realized_profit)}</td>
@@ -6231,7 +6231,7 @@
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatOrderQtyCell(o, snap.positions, theme, 'live') : `<strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span>`}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
                                         <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode, o.status)}">${escHtml(o.status)}</span></td>
@@ -6254,7 +6254,7 @@
                     ${errBanner}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th>
+                            <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}" title="Total Quantity &amp; Lots Breakdown">Qty (Lots)</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th>
                         </tr></thead>
                         <tbody>
                             ${shownTrades.slice(0, 150).map((t, idx) => {
@@ -6269,7 +6269,7 @@
                                         <td data-col="ord" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">#${escHtml(t.orderNumber)}${t.exchangeOrderNo ? ` · ${escHtml(t.exchangeOrderNo)}` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(t.type)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType || '—')}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(t.tradedQty)}</td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: t, positions: snap.positions, qtyDec: 0, theme, isFyers: true }) : escHtml(t.tradedQty)}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
                                         <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(t.tradeValue, 2)}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
@@ -6404,7 +6404,7 @@
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(ordIdStr)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(tradedQtyVal)}</strong> / ${escHtml(o.qty)}</td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatOrderQtyCell(o, snap.positions, theme, 'hist') : `<strong>${escHtml(tradedQtyVal)}</strong> / ${escHtml(o.qty)}`}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stStyle}">${escHtml(o.status)}</span></td>
                                         <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || o.message || '')}">${escHtml(ordSrcStr)}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
@@ -6742,7 +6742,7 @@
                                             <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ ${ordLabel}${lOrdType ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(lOrdType, !lIsBuy)}">${escHtml(lOrdType)}</span>` : ''}${fillSubBadge}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
                                             ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
                                             <td data-col="side" style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
-                                            <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: lg, totalQtyOverride: lQty, positions: snap.positions, qtyDec, theme, isFyers }) : fmtNum(lQty, qtyDec)}</td>
                                             <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)}${lAsked > 0 && Math.abs(lAsked - lPx) > 1e-6 ? ` <span style="color:#d97706;font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : ''} <span style="color:${theme.muted};font-size:10px;">· Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)}</span></td>
                                             ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};font-size:10px;color:${theme.muted};">${lg.reason ? escHtml(lg.reason) : ''}</td>` : ''}
                                             ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
@@ -6759,7 +6759,7 @@
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
                                         ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: r, totalQtyOverride: r.lots, extraTotalLots: r.isPartialExit ? Number(r.totalPosLots || 0) : 0, positions: snap.positions, qtyDec, theme, isFyers }) : `${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}`}</td>
                                         <td data-col="open" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${openAskHtml}</td>
                                         <td data-col="close" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
                                         ${showSlTp ? `<td data-col="sltp" class="${hasSlTpTargets ? '' : 'tv-bp-hist-empty-sltp'}" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
@@ -6850,7 +6850,7 @@
                                     <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(h.ticket || h.tradeNumber || h.deal || '')}${h.orderNumber ? ` · Ord #${escHtml(h.orderNumber)}` : ''}</span></td>
                                     ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.productType || '—')}</span></td>` : ''}
                                     <td data-col="side" style="border-bottom:1px solid ${theme.border};">${sideBadge}</td>
-                                    <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(qtyVal || '—')}</td>
+                                    <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${(isFyers && window.TVFyersHistoryReconcile && qtyVal > 0) ? window.TVFyersHistoryReconcile.formatQtyCell({ item: h, totalQtyOverride: qtyVal, positions: snap.positions, qtyDec, theme, isFyers: true }) : escHtml(qtyVal || '—')}</td>
                                     ${isFyers ? `
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${escHtml(snap.currencySym || '₹')}${fmtNum(pxVal, 2)}${rEBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rEBadge, false)}">${escHtml(rEBadge)}</span>` : ''}${rXBadge && pxVal !== Number(h.open_price || 0) ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rXBadge, true)}">${escHtml(rXBadge)}</span>` : ''}</span>${Number(h.open_price || 0) > 0 && pxVal > 0 && Number(h.open_price) !== pxVal ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">In ${fmtNum(h.open_price, pxDec)} → Out ${fmtNum(pxVal, pxDec)}</span>` : ''}</span></td>
                                         <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${escHtml(snap.currencySym || '₹')}${fmtNum(valAmt, 2)}</span>${slTpHtml ? `<span class="tv-bp-hist-submeta">${slTpHtml}</span>` : ''}</span></td>
@@ -7328,7 +7328,7 @@
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span></td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || 'INTRADAY')}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatOrderQtyCell(o, snap.positions, theme, 'live') : `<strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span>`}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
                                         <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode)}">${escHtml(o.status)}</span></td>
@@ -10779,19 +10779,20 @@
             const isFyersExp = brokerKey === 'fyers' || (brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers'));
             if (rawCsvText === null) {
                 if (sub === 'history' && isFyersExp && this.fyersHistoryMode === 'orders') {
-                    rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,TradedQty,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
-                    (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o) && this.matchesFyersOrderStatus(o, this.fyersHistOrderStatuses)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
+                    rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,TotalQty,FilledQty,Lots,PerLotSize,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
+                    (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o) && this.matchesFyersOrderStatus(o, this.fyersHistOrderStatuses)).forEach((o) => { const b = window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(o, snap.positions, 'order') : { totalQty: o.qty, filledUnits: o.tradedQty, lotsUsed: o.qty, perLotSize: 1 }; rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${b.totalQty},${b.filledUnits},${b.lotsUsed},${b.perLotSize},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`); });
                 } else if (sub === 'history') {
                     const paired = this.getPairedHistoryRows(brokerKey, snap);
                     if (paired && this.historyViewMode !== 'raw') {
-                        rows.push(`PositionId,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,GrossProfit,Swap,Commission,NetProfit,OpenTime(${this.getHistoryTzLabel(snap)}),CloseTime(${this.getHistoryTzLabel(snap)})`);
-                        paired.filter((r) => this.matchesSymbolFilter(r.symbol) && this.matchesHistoryDateFilter(r)).forEach((r) => rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${r.lots},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`));
+                        rows.push(`PositionId,Symbol,Side,Qty,Lots,PerLotSize,OpenPrice,ClosePrice,SL,TP,GrossProfit,Swap,Commission,NetProfit,OpenTime(${this.getHistoryTzLabel(snap)}),CloseTime(${this.getHistoryTzLabel(snap)})`);
+                        paired.filter((r) => this.matchesSymbolFilter(r.symbol) && this.matchesHistoryDateFilter(r)).forEach((r) => { const b = (isFyersExp && window.TVFyersHistoryReconcile) ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(r, snap.positions, 'trade') : { totalQty: r.lots, lotsUsed: r.lots, perLotSize: 1 }; rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${b.totalQty},${b.lotsUsed},${b.perLotSize},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`); });
                     } else {
-                        rows.push(`Ticket,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,Swap,Commission,Profit,Time(${this.getHistoryTzLabel(snap)})`);
+                        rows.push(`Ticket,Symbol,Side,Qty,Lots,PerLotSize,OpenPrice,ClosePrice,SL,TP,Swap,Commission,Profit,Time(${this.getHistoryTzLabel(snap)})`);
                         (snap.history || []).filter((h) => this.matchesSymbolFilter(h.symbol) && this.matchesHistoryDateFilter(h)).forEach((h) => {
                             const fyBrk = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function') ? window.FyersAPI.estimateTradeCharges(h) : null;
                             const feeVal = fyBrk ? -Number(fyBrk.total || 0) : (Number(h.commission || 0) + Number(h.fee || 0));
-                            rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
+                            const b = (isFyersExp && window.TVFyersHistoryReconcile) ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(h, snap.positions, 'trade') : { totalQty: h.lots ?? h.tradedQty ?? h.volume ?? '', lotsUsed: h.lots ?? h.tradedQty ?? h.volume ?? '', perLotSize: 1 };
+                            rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${b.totalQty},${b.lotsUsed},${b.perLotSize},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
                         });
                     }
                 } else if (isFyersExp) {
@@ -10800,11 +10801,11 @@
                             ? (snap.allOrders || snap.orders).filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses))
                             : snap.orders
                         ).filter((o) => this.matchesSymbolFilter(o.symbol));
-                        rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,FilledQty,RemainingQty,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
-                        list.forEach((o) => rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.filledQty},${o.remainingQuantity},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`));
+                        rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,TotalQty,FilledQty,RemainingQty,Lots,PerLotSize,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
+                        list.forEach((o) => { const b = window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(o, snap.positions, 'order') : { totalQty: o.qty, filledUnits: o.filledQty, remUnits: o.remainingQuantity, lotsUsed: o.qty, perLotSize: 1 }; rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${b.totalQty},${b.filledUnits},${b.remUnits},${b.lotsUsed},${b.perLotSize},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`); });
                     } else if (sub === 'trades') {
-                        rows.push('TradeNo,OrderNo,ExchOrderNo,Symbol,Type,Product,Qty,Price,Value,OrderDateTime');
-                        (snap.trades || []).forEach((t) => rows.push(`"${t.tradeNumber}","${t.orderNumber}","${t.exchangeOrderNo}","${t.symbol}","${t.type}","${t.productType}",${t.tradedQty},${t.tradePrice},${t.tradeValue},"${t.orderDateTime}"`));
+                        rows.push('TradeNo,OrderNo,ExchOrderNo,Symbol,Type,Product,TotalQty,LotsUsed,PerLotSize,Price,Value,OrderDateTime');
+                        (snap.trades || []).forEach((t) => { const b = window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(t, snap.positions, 'trade') : { totalQty: t.tradedQty, lotsUsed: t.tradedQty, perLotSize: 1 }; rows.push(`"${t.tradeNumber}","${t.orderNumber}","${t.exchangeOrderNo}","${t.symbol}","${t.type}","${t.productType}",${b.totalQty},${b.lotsUsed},${b.perLotSize},${t.tradePrice},${t.tradeValue},"${t.orderDateTime}"`); });
                     } else if (sub === 'holdings') {
                         rows.push('Symbol,ISIN,Type,Qty,RemainingQty,T1Qty,CostPrice,LTP,MarketValue,PnL,PnLPct');
                         (snap.holdings || []).forEach((h) => rows.push(`"${h.symbol}","${h.isin}","${h.holdingType}",${h.quantity},${h.remainingQuantity},${h.t1Quantity},${h.costPrice},${h.ltp},${h.marketVal},${h.pl},${Number(h.pnlPercent || 0).toFixed(2)}`));
@@ -10812,8 +10813,8 @@
                         rows.push('Date,VoucherNo,Type,Description,Credit,Debit,RunningBalance');
                         (snap.historyLedger || []).forEach((l) => rows.push(`"${l.dateStr}","${l.voucherNumber || ''}","${l.transactionType || ''}","${String(l.description || '').replace(/"/g, '""')}",${l.credit || 0},${l.debit || 0},${l.runningBalance || 0}`));
                     } else {
-                        rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
-                        snap.positions.forEach((p) => rows.push(`"${p.id || p.ticket}","${p.symbol}","${p.productType || 'INTRADAY'}","${p.type}",${p.netQty ?? p.lots},${p.buyAvg || p.open_price || 0},${p.sellAvg || 0},${p.netAvg || p.open_price || 0},${p.ltp || p.current_price || 0},${p.realized_profit || 0},${p.unrealized_profit ?? p.profit ?? 0},${p.pl ?? p.profit ?? 0}`));
+                        rows.push('Id,Symbol,Product,Side,NetQty,NetLots,PerLotSize,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
+                        snap.positions.forEach((p) => { const b = window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.resolveFyersQtyBreakdown(p, null, 'position') : { totalQty: p.netQty ?? p.lots, lotsUsed: p.netQty ?? p.lots, perLotSize: 1 }; rows.push(`"${p.id || p.ticket}","${p.symbol}","${p.productType || 'INTRADAY'}","${p.type}",${b.totalQty},${b.netLots ?? b.lotsUsed},${b.perLotSize},${p.buyAvg || p.open_price || 0},${p.sellAvg || 0},${p.netAvg || p.open_price || 0},${p.ltp || p.current_price || 0},${p.realized_profit || 0},${p.unrealized_profit ?? p.profit ?? 0},${p.pl ?? p.profit ?? 0}`); });
                     }
                 } else if (sub === 'orders') {
                     rows.push('Ticket,Symbol,Type,Lots,Price,TP,SL,Status');
@@ -11573,7 +11574,7 @@
                         const isBuy = sideRaw.includes('BUY');
                         const col = isBuy ? '#089981' : '#f23645';
                         const idNum = targetItem.ticket || targetItem.tradeNumber || targetItem.id_fyers || targetItem.id || '';
-                        const qPart = qVal > 0 ? ` ${fmtNum(qVal, qtyDec)}` : '';
+                        const qPart = qVal > 0 ? ` ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline(targetItem, snap && snap.positions, qtyDec, true) : fmtNum(qVal, qtyDec)}` : '';
                         const fillSec = closeSec || primarySec;
                         const singleLeg = [{ sec: fillSec, px, side: isBuy ? 'BUY' : 'SELL', qty: qVal, label: `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}`, shortLabel: `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}` }];
                         if (typeof activeChart.createShape === 'function') {
@@ -11727,7 +11728,7 @@
                                 const prefix = isEntryLeg ? (cIdx === 0 ? 'IN' : 'ADD') : (isFinalExit ? 'OUT' : 'PARTIAL');
                                 const suffix = isFinalExit ? ` (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})` : '';
                                 const lbl = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}${suffix}`;
-                                const shortLabel = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
+                                const shortLabel = `${prefix} ${g.side} ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline({ ...item, tradedQty: g.qty, lots: g.qty }, snap && snap.positions, qtyDec, true) : fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
                                 plottedPoints.push({ sec: g.sec, side: g.side, px: g.px, qty: g.qty, label: lbl, shortLabel });
                                 const col = g.side === 'BUY' ? '#089981' : '#f23645';
                                 trackShape(activeChart.createShape({ time: g.sec, price: g.px }, {
@@ -11940,7 +11941,7 @@
                     const isFinalExit = !item.isOpenInventory && cIdx === lastExitIdx;
                     const prefix = isEntryLeg ? (cIdx === 0 ? 'IN' : 'ADD') : (isFinalExit ? 'OUT' : 'PARTIAL');
                     const suffix = isFinalExit ? ` (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})` : '';
-                    const shortLabel = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
+                    const shortLabel = `${prefix} ${g.side} ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline({ ...item, tradedQty: g.qty, lots: g.qty }, snap && snap.positions, qtyDec, true) : fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
                     legsOut.push({ sec: g.sec, side: g.side, px: g.px, qty: g.qty, label: `${shortLabel}${suffix}`, shortLabel, isFinalExit });
                 });
             } else {
@@ -11950,11 +11951,11 @@
                 const openSecPt = openSecRaw || focusSec;
                 const closeSecPt = closeSecRaw || focusSec;
                 if (pOpen > 0 && openSecPt > 0) {
-                    const inLbl = `IN ${entrySide} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`;
+                    const inLbl = `IN ${entrySide} ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline(item, snap && snap.positions, qtyDec, true) : fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`;
                     legsOut.push({ sec: openSecPt, side: entrySide, px: pOpen, qty: Number(item.lots || 0), label: inLbl, shortLabel: inLbl, isFinalExit: false });
                 }
                 if (pClose > 0 && closeSecPt > 0 && !item.isOpenInventory) {
-                    const outShort = `OUT ${exitSide} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pClose, pxDec)}`;
+                    const outShort = `OUT ${exitSide} ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline(item, snap && snap.positions, qtyDec, true) : fmtNum(item.lots, qtyDec)} @ ${fmtNum(pClose, pxDec)}`;
                     const outLbl = `${outShort} (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})`;
                     legsOut.push({ sec: closeSecPt, side: exitSide, px: pClose, qty: Number(item.lots || 0), label: outLbl, shortLabel: outShort, isFinalExit: true });
                 }

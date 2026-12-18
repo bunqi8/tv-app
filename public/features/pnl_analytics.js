@@ -1016,7 +1016,7 @@
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <strong style="font-size:13.5px;">${escHtml(item.symbol || '—')}</strong>
                         ${item.productType ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(item.productType)}</span>` : ''}
-                        <span class="tv-bp-pill" style="background:${item.type === 'BUY' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${item.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(item.type)} ${fmtNum(item.lots, qtyDec)}</span>
+                        <span class="tv-bp-pill" style="background:${item.type === 'BUY' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${item.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(item.type)} ${escHtml(window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline(item, snap && snap.positions, qtyDec, isFyers) : fmtNum(item.lots, qtyDec))}</span>
                         <span style="font-size:12px;font-weight:700;color:${netCol};">Net ${fmtSigned(net, sym)}</span>
                         <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
                     </div>
@@ -1063,7 +1063,7 @@
                                         <tr>
                                             <td data-col="ord" style="padding:5px 8px;border-bottom:1px solid ${theme.border};"><strong>#${escHtml(og.oid)}</strong>${og.fills.length > 1 ? ` <span style="color:${theme.muted};">(${og.fills.length} fills)</span>` : ''}</td>
                                             <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${og.side === 'BUY' ? '#089981' : '#f23645'};">${escHtml(ordTypeLbl)}</td>
-                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(og.qty, qtyDec)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: og, totalQtyOverride: og.qty, positions: snap && snap.positions, qtyDec, theme, isFyers }) : fmtNum(og.qty, qtyDec)}</td>
                                             <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.avgPx, pxDec)}</td>
                                             <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.val, 2)}</td>
                                             <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;" title="${escHtml(brkTip)}">${og.effectiveCharge > 0 ? `-${sym}${fmtNum(og.effectiveCharge, 2)}` : '—'}</td>
@@ -1101,7 +1101,7 @@
                                         <tr class="tv-bp-detail-leg-row" data-leg-idx="${lIdx}" style="cursor:pointer;" title="Point chart to Fill #${lIdx + 1} while displaying full campaign flow">
                                             <td data-col="fill" style="padding:5px 8px;border-bottom:1px solid ${theme.border};">#${escHtml(lg.tradeNumber || lg.ticket || (lIdx + 1))}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
                                             <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${lSide === 'BUY' ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
-                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: lg, totalQtyOverride: lQty, positions: snap && snap.positions, qtyDec, theme, isFyers }) : fmtNum(lQty, qtyDec)}</td>
                                             <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lPx, pxDec)}</td>
                                             <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lVal, 2)}</td>
                                             <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">${lFee > 0 ? `-${sym}${fmtNum(lFee, 2)}` : '—'}</td>
@@ -1688,7 +1688,7 @@
                                             return `
                                                 <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
                                                     <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
-                                                    <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}</td>
+                                                    <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatSideQtyCell(t, snap && snap.positions, qtyDec, theme, isFyers) : `${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}`}</td>
                                                     <td data-col="px" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
                                                     <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
                                                     <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>

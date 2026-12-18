@@ -1,15 +1,84 @@
 /**
- * FYERS History & Manifest Reconciliation Helpers
+ * FYERS History, Contract Multiplier & Lot/Quantity Reconciliation Helpers
  * ---------------------------------------------------------------------------
- * Modular helper module extracted from fyers_account_stream.js:
- *  1) IST FY key/date helpers & cached FY row counting (prevents incremental
- *     2-day sync deltas from overwriting full-FY manifest rowCounts to 0).
+ * Modular helper module extracted from fyers_account_stream.js / broker_panel.js:
+ *  1) IST FY key/date helpers & cached FY row counting.
  *  2) Manifest reconciliation & healing for stale cached HTTP 200 zero counts.
- *  3) Unified execution history builder scaling MCX /tradebook lots by qtyMulti_com
- *     to match /trade-history contract units cleanly.
+ *  3) Official MCX contract multiplier (qtyMulti_com) table & lot/unit breakdown:
+ *     - FYERS /positions, /orders, /order-history, and /tradebook return MCX in LOTS
+ *       (with /tradebook tradeValue unscaled = lots * price), while /trade-history
+ *       returns total contract UNITS (lots * qtyMulti_com) and full value.
+ *     - Normalizes MCX /tradebook fills cleanly to units + true turnover and
+ *       renders both Total Qty, Lots Used, and Per-Lot Size across all tables.
  */
 (function (global) {
     'use strict';
+
+    // Verified against https://public.fyers.in/sym_details/MCX_COM_sym_master.json (qtyMultiplier)
+    const MCX_QTY_MULTIPLIERS = {
+        ALUMINI: 1000,
+        ALUMINIUM: 5000,
+        CARDAMOM: 100,
+        COPPER: 2500,
+        COTTON: 25,
+        COTTONOIL: 500,
+        CRUDEOILM: 10,
+        CRUDEOIL: 100,
+        ELECDMBL: 50,
+        GOLDGUINEA: 1,
+        GOLDPETAL: 1,
+        GOLDTEN: 1,
+        GOLDM: 10,
+        GOLD: 100,
+        KAPAS: 200,
+        LEADMINI: 1000,
+        LEAD: 5000,
+        MCXBULLDEX: 30,
+        MCXMETLDEX: 40,
+        MENTHAOIL: 360,
+        NATGASMINI: 250,
+        NATURALGAS: 1250,
+        NICKEL: 250,
+        SILVER100: 10,
+        SILVERMIC: 1,
+        SILVERM: 5,
+        SILVER: 30,
+        STEELREBAR: 5,
+        SUNOIL: 500,
+        ZINCMINI: 1000,
+        ZINC: 5000
+    };
+    const MCX_ROOTS_DESC = Object.keys(MCX_QTY_MULTIPLIERS).sort((a, b) => b.length - a.length);
+
+    function escHtmlSafe(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function fmtNumSafe(val, dec = 0) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '0';
+        const d = Math.max(0, Number(dec) || 0);
+        const rounded = d === 0 ? Math.round(n) : Number(n.toFixed(d));
+        return rounded.toLocaleString('en-IN', {
+            minimumFractionDigits: d,
+            maximumFractionDigits: d
+        });
+    }
+
+    function fmtQtyNum(val, maxDec = 2) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '0';
+        if (Math.abs(n - Math.round(n)) < 1e-6) return Math.round(n).toLocaleString('en-IN');
+        return Number(n.toFixed(maxDec)).toLocaleString('en-IN', { maximumFractionDigits: maxDec });
+    }
+
+    function roundUnits(n) {
+        return Math.round((Number(n) || 0) * 10000) / 10000;
+    }
 
     function normalizeIstDayStr(val) {
         if (!val) return '';
@@ -54,6 +123,325 @@
         const m = /^(?:FY)?(\d{4})-(\d{4})$/i.exec(String(fk || '').trim());
         if (!m) return { fyKey: fk, fromDate: '', toDate: '' };
         return { fyKey: `FY${m[1]}-${m[2]}`, fromDate: `${m[1]}-04-01`, toDate: `${m[2]}-03-31` };
+    }
+
+    function extractMcxRootSymbol(symbol = '') {
+        const u = String(symbol || '').toUpperCase().trim();
+        if (!u) return '';
+        const bare = u.includes(':') ? u.split(':').pop() : u;
+        for (let i = 0; i < MCX_ROOTS_DESC.length; i++) {
+            const r = MCX_ROOTS_DESC[i];
+            if (bare === r || bare.startsWith(r)) {
+                const rest = bare.slice(r.length);
+                if (!rest || /^\d/.test(rest)) return r;
+            }
+        }
+        return bare.replace(/\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC).*$/i, '');
+    }
+
+    function isMcxSymbolOrRow(symbolOrRow, rowObj = null) {
+        const sym = typeof symbolOrRow === 'string'
+            ? symbolOrRow
+            : String((symbolOrRow && symbolOrRow.symbol) || (rowObj && rowObj.symbol) || '');
+        const obj = (symbolOrRow && typeof symbolOrRow === 'object') ? symbolOrRow : rowObj;
+        const uSym = sym.toUpperCase().trim();
+        if (uSym.startsWith('MCX:')) return true;
+        if (obj && (Number(obj.exchange || 0) === 11 || Number(obj.segment || 0) === 20)) return true;
+        if (obj && String(obj.exchangeName || '').toUpperCase() === 'MCX') return true;
+        return false;
+    }
+
+    function buildPositionMultiplierMap(positions = []) {
+        const multBySym = new Map();
+        if (positions instanceof Map) return positions;
+        for (const p of (positions || [])) {
+            if (!p || !p.symbol) continue;
+            const m = Number(p.qtyMulti_com || p.lotSize || p.perLotSize || 1);
+            if (m > 1) {
+                const u = String(p.symbol).toUpperCase().trim();
+                const bare = u.includes(':') ? u.split(':').pop() : u;
+                multBySym.set(u, m);
+                multBySym.set(bare, m);
+            }
+        }
+        return multBySym;
+    }
+
+    function getFyersContractMultiplier(symbolOrRow, positionsOrMap = null) {
+        const row = (symbolOrRow && typeof symbolOrRow === 'object') ? symbolOrRow : null;
+        const sym = typeof symbolOrRow === 'string' ? symbolOrRow : String((row && row.symbol) || '');
+        if (row) {
+            const explicit = Number(row._qtyMultiApplied || row.perLotSize || row.qtyMulti_com || row.lotSize || row.minLotSize || 0);
+            if (explicit > 1) return explicit;
+            if (Array.isArray(row.legs) && row.legs.length) {
+                for (let i = 0; i < row.legs.length; i++) {
+                    const lm = getFyersContractMultiplier(row.legs[i], positionsOrMap);
+                    if (lm > 1) return lm;
+                }
+            }
+            if (row.ref) {
+                const rm = getFyersContractMultiplier(row.ref, positionsOrMap);
+                if (rm > 1) return rm;
+            }
+        }
+        if (sym && positionsOrMap) {
+            const map = buildPositionMultiplierMap(positionsOrMap);
+            const u = sym.toUpperCase().trim();
+            const bare = u.includes(':') ? u.split(':').pop() : u;
+            const hit = map.get(u) || map.get(bare);
+            if (hit > 1) return hit;
+        }
+        if (isMcxSymbolOrRow(sym, row)) {
+            const root = extractMcxRootSymbol(sym);
+            if (root && MCX_QTY_MULTIPLIERS[root] > 1) return MCX_QTY_MULTIPLIERS[root];
+        }
+        return 1;
+    }
+
+    function normalizeTradebookUnits(t, positionsOrMap = null) {
+        if (!t || typeof t !== 'object') return t;
+        const px = Number(t.tradePrice ?? t.price ?? t.close_price ?? 0);
+        const mult = getFyersContractMultiplier(t, positionsOrMap);
+        let q = Number(t.tradedQty ?? t.volume ?? t.lots ?? 0);
+        let tv = Number(t.tradeValue ?? 0);
+
+        if (mult > 1) {
+            if (t._qtyMultiApplied && Number(t._qtyMultiApplied) > 1) {
+                const curMult = Number(t._qtyMultiApplied);
+                const lotsCnt = t.lotsCount != null ? Number(t.lotsCount) : roundUnits(q / curMult);
+                t.lotsCount = lotsCnt;
+                t.lotSize = curMult;
+                t.perLotSize = curMult;
+                t.qtyMulti_com = curMult;
+                t.unitsQty = q;
+                if (!(tv > 0) && q > 0 && px > 0) t.tradeValue = Math.round(q * px * 100) / 100;
+                return t;
+            }
+            // /tradebook returns lots (e.g. 1) & unscaled tradeValue (1 * 718 = 718)
+            if (q > 0 && (px === 0 || tv === 0 || Math.abs(tv - (q * px)) <= Math.max(1, px * 0.05))) {
+                const rawLots = q;
+                const scaledQty = roundUnits(rawLots * mult);
+                const scaledVal = Math.round((tv > 0 ? tv * mult : scaledQty * px) * 100) / 100;
+                t.rawLots = rawLots;
+                t.lotsCount = rawLots;
+                t.lotSize = mult;
+                t.perLotSize = mult;
+                t.qtyMulti_com = mult;
+                t.tradedQty = scaledQty;
+                t.unitsQty = scaledQty;
+                t.lots = scaledQty;
+                t.volume = scaledQty;
+                t.tradeValue = scaledVal;
+                t._qtyMultiApplied = mult;
+                t._tradebookScaled = true;
+                return t;
+            }
+            // Already in contract units (e.g. tv ≈ q * px where q already multiplied)
+            t.lotSize = mult;
+            t.perLotSize = mult;
+            t.qtyMulti_com = mult;
+            t.unitsQty = q;
+            t.lotsCount = roundUnits(q / mult);
+            t._qtyMultiApplied = mult;
+            return t;
+        }
+        t.lotSize = Number(t.lotSize || 1) || 1;
+        t.perLotSize = t.lotSize;
+        t.unitsQty = q;
+        t.lotsCount = t.lotSize > 1 ? roundUnits(q / t.lotSize) : q;
+        return t;
+    }
+
+    function reconcileTradesWithPositions(trades = [], positions = []) {
+        if (!Array.isArray(trades) || !trades.length) return trades;
+        const map = buildPositionMultiplierMap(positions);
+        for (let i = 0; i < trades.length; i++) {
+            normalizeTradebookUnits(trades[i], map);
+        }
+        return trades;
+    }
+
+    function resolveFyersQtyBreakdown(item, positionsOrMap = null, kind = 'trade', qtyOverride = null) {
+        if (!item || typeof item !== 'object') {
+            const q0 = Number(qtyOverride || 0);
+            return { perLotSize: 1, lotsUsed: q0, totalQty: q0, hasBreakdown: false };
+        }
+        const perLot = getFyersContractMultiplier(item, positionsOrMap);
+        if (kind === 'position') {
+            const rawNet = Number(item.netQty ?? item.qty ?? 0);
+            const rawBuy = Number(item.buyQty || 0);
+            const rawSell = Number(item.sellQty || 0);
+            if (perLot > 1) {
+                return {
+                    perLotSize: perLot,
+                    lotsUsed: Math.abs(rawNet),
+                    netLots: rawNet,
+                    buyLots: rawBuy,
+                    sellLots: rawSell,
+                    totalQty: roundUnits(rawNet * perLot),
+                    buyUnits: roundUnits(rawBuy * perLot),
+                    sellUnits: roundUnits(rawSell * perLot),
+                    hasBreakdown: true
+                };
+            }
+            return {
+                perLotSize: 1,
+                lotsUsed: Math.abs(rawNet),
+                netLots: rawNet,
+                buyLots: rawBuy,
+                sellLots: rawSell,
+                totalQty: rawNet,
+                buyUnits: rawBuy,
+                sellUnits: rawSell,
+                hasBreakdown: false
+            };
+        }
+        if (kind === 'order') {
+            const rawQty = Number(item.qty || 0);
+            const rawFill = Number((item.tradedQty != null && item.tradedQty !== '') ? item.tradedQty : (item.filledQty != null ? item.filledQty : 0));
+            const rawRem = Number(item.remainingQuantity !== undefined ? item.remainingQuantity : Math.max(0, rawQty - rawFill));
+            if (perLot > 1) {
+                return {
+                    perLotSize: perLot,
+                    lotsUsed: rawQty,
+                    filledLots: rawFill,
+                    remLots: rawRem,
+                    totalQty: roundUnits(rawQty * perLot),
+                    filledUnits: roundUnits(rawFill * perLot),
+                    remUnits: roundUnits(rawRem * perLot),
+                    hasBreakdown: true
+                };
+            }
+            return {
+                perLotSize: 1,
+                lotsUsed: rawQty,
+                filledLots: rawFill,
+                remLots: rawRem,
+                totalQty: rawQty,
+                filledUnits: rawFill,
+                remUnits: rawRem,
+                hasBreakdown: false
+            };
+        }
+
+        const qRaw = qtyOverride != null
+            ? Number(qtyOverride)
+            : Number(item.tradedQty ?? item.lots ?? item.volume ?? 0);
+        const px = Number(item.tradePrice ?? item.price ?? item.close_price ?? 0);
+        const tv = Number(item.tradeValue || 0);
+        if (perLot > 1) {
+            const looksUnscaled = !item._qtyMultiApplied && qRaw > 0 && px > 0 && tv > 0 && Math.abs(tv - (qRaw * px)) <= Math.max(1, px * 0.05) && isMcxSymbolOrRow(item);
+            if (looksUnscaled) {
+                return {
+                    perLotSize: perLot,
+                    lotsUsed: qRaw,
+                    totalQty: roundUnits(qRaw * perLot),
+                    hasBreakdown: qRaw > 0
+                };
+            }
+            const lotsUsed = item.lotsCount != null && Number(item.lotsCount) > 0 && qtyOverride == null
+                ? Number(item.lotsCount)
+                : roundUnits(qRaw / perLot);
+            return {
+                perLotSize: perLot,
+                lotsUsed,
+                totalQty: qRaw,
+                hasBreakdown: qRaw > 0
+            };
+        }
+        return {
+            perLotSize: 1,
+            lotsUsed: qRaw,
+            totalQty: qRaw,
+            hasBreakdown: false
+        };
+    }
+
+    function formatLotMultLabel(lotsUsed, perLotSize) {
+        const lStr = fmtQtyNum(lotsUsed, 2);
+        const unitWord = Math.abs(Number(lotsUsed || 0) - 1) < 1e-6 ? 'lot' : 'lots';
+        return `${lStr} ${unitWord} × ${fmtQtyNum(perLotSize, 0)}`;
+    }
+
+    function formatQtyInline(item, positions = null, qtyDec = 0, isFyers = true, kind = 'trade') {
+        const b = isFyers
+            ? resolveFyersQtyBreakdown(item, positions, kind)
+            : { totalQty: Number((item && (item.lots ?? item.tradedQty ?? item.volume)) || 0), hasBreakdown: false };
+        const qTxt = fmtNumSafe(b.totalQty, qtyDec);
+        if (!b.hasBreakdown) return qTxt;
+        return `${qTxt} (${formatLotMultLabel(b.lotsUsed, b.perLotSize)})`;
+    }
+
+    function formatQtyCell({ item, totalQtyOverride = null, extraTotalLots = 0, positions = null, qtyDec = 0, theme = {}, isFyers = true } = {}) {
+        const fallbackQty = totalQtyOverride != null ? Number(totalQtyOverride) : Number((item && (item.lots ?? item.tradedQty ?? item.volume)) || 0);
+        if (!isFyers) {
+            const baseTxt = fmtNumSafe(fallbackQty, qtyDec);
+            return extraTotalLots > fallbackQty
+                ? `${baseTxt}<span style="color:${escHtmlSafe(theme.muted || '#64748b')};font-size:10.5px;"> / ${fmtNumSafe(extraTotalLots, qtyDec)}</span>`
+                : baseTxt;
+        }
+        const b = resolveFyersQtyBreakdown(item, positions, 'trade', totalQtyOverride);
+        const qTxt = fmtNumSafe(b.totalQty, qtyDec);
+        const muted = escHtmlSafe(theme.muted || '#64748b');
+        const extraHtml = extraTotalLots > b.totalQty
+            ? `<span style="color:${muted};font-size:10.5px;"> / ${fmtNumSafe(extraTotalLots, qtyDec)}</span>`
+            : '';
+        if (!b.hasBreakdown) return `${qTxt}${extraHtml}`;
+        const lotLbl = formatLotMultLabel(b.lotsUsed, b.perLotSize);
+        return `<span style="display:inline-flex;flex-direction:column;vertical-align:top;line-height:1.25;" title="${escHtmlSafe(`${lotLbl} = ${qTxt} qty`)}"><span><strong>${qTxt}</strong> <span style="font-size:10px;color:${muted};font-weight:500;">qty</span>${extraHtml}</span><span class="tv-bp-hist-submeta" style="color:${muted};">${escHtmlSafe(lotLbl)}</span></span>`;
+    }
+
+    function formatSideQtyCell(item, positions = null, qtyDec = 0, theme = {}, isFyers = true) {
+        const sideTxt = escHtmlSafe((item && item.type) || 'TRADE');
+        const muted = escHtmlSafe(theme.muted || '#64748b');
+        if (!isFyers) {
+            return `${sideTxt} ${fmtNumSafe(item && item.lots, qtyDec)}`;
+        }
+        const b = resolveFyersQtyBreakdown(item, positions, 'trade');
+        const qTxt = fmtNumSafe(b.totalQty, qtyDec);
+        if (!b.hasBreakdown) return `${sideTxt} ${qTxt}`;
+        const lotLbl = formatLotMultLabel(b.lotsUsed, b.perLotSize);
+        return `<span style="display:inline-flex;flex-direction:column;vertical-align:top;line-height:1.25;" title="${escHtmlSafe(`${lotLbl} = ${qTxt} qty`)}"><span>${sideTxt} ${qTxt}</span><span class="tv-bp-hist-submeta" style="color:${muted};font-weight:500;">${escHtmlSafe(lotLbl)}</span></span>`;
+    }
+
+    function formatPositionQtyCell(pos, theme = {}) {
+        const b = resolveFyersQtyBreakdown(pos, null, 'position');
+        const muted = escHtmlSafe(theme.muted || '#64748b');
+        if (!b.hasBreakdown) {
+            return `<strong>${escHtmlSafe(pos && pos.netQty)}</strong> <span style="color:${muted};font-size:10.5px;">(${escHtmlSafe(pos && pos.buyQty)}B/${escHtmlSafe(pos && pos.sellQty)}S)</span>`;
+        }
+        const netU = fmtQtyNum(b.totalQty);
+        const buyU = fmtQtyNum(b.buyUnits);
+        const sellU = fmtQtyNum(b.sellUnits);
+        const netL = fmtQtyNum(b.netLots);
+        const buyL = fmtQtyNum(b.buyLots);
+        const sellL = fmtQtyNum(b.sellLots);
+        const multTxt = fmtQtyNum(b.perLotSize, 0);
+        const lotWord = Math.abs(Number(b.netLots || 0)) === 1 ? 'lot' : 'lots';
+        const tip = `${netL} ${lotWord} × ${multTxt}/lot = ${netU} qty (${buyL}B/${sellL}S lots · ${buyU}B/${sellU}S qty)`;
+        return `<span style="display:inline-flex;flex-direction:column;vertical-align:top;line-height:1.25;" title="${escHtmlSafe(tip)}"><span><strong>${netU}</strong> <span style="font-size:10px;color:${muted};">qty</span> <span style="color:${muted};font-size:10.5px;">(${buyU}B/${sellU}S)</span></span><span class="tv-bp-hist-submeta" style="color:${muted};">${escHtmlSafe(`${netL} ${lotWord} (${buyL}B/${sellL}S) · ×${multTxt}/lot`)}</span></span>`;
+    }
+
+    function formatOrderQtyCell(order, positions = null, theme = {}, variant = 'live') {
+        const b = resolveFyersQtyBreakdown(order, positions, 'order');
+        const muted = escHtmlSafe(theme.muted || '#64748b');
+        if (!b.hasBreakdown) {
+            if (variant === 'hist') {
+                return `<strong>${escHtmlSafe(b.filledUnits)}</strong> / ${escHtmlSafe(b.totalQty)}`;
+            }
+            return `<strong>${escHtmlSafe(b.totalQty)}</strong> <span style="color:${muted};font-size:10.5px;">(${escHtmlSafe(b.filledUnits)}/${escHtmlSafe(b.remUnits)})</span>`;
+        }
+        const uTot = fmtQtyNum(b.totalQty);
+        const uFill = fmtQtyNum(b.filledUnits);
+        const uRem = fmtQtyNum(b.remUnits);
+        const lTot = fmtQtyNum(b.lotsUsed);
+        const lFill = fmtQtyNum(b.filledLots);
+        const lRem = fmtQtyNum(b.remLots);
+        const multTxt = fmtQtyNum(b.perLotSize, 0);
+        if (variant === 'hist') {
+            return `<span style="display:inline-flex;flex-direction:column;vertical-align:top;line-height:1.25;" title="${escHtmlSafe(`${lFill}/${lTot} lots × ${multTxt} = ${uFill}/${uTot} qty`)}"><span><strong>${uFill}</strong> / ${uTot} <span style="font-size:10px;color:${muted};">qty</span></span><span class="tv-bp-hist-submeta" style="color:${muted};">${escHtmlSafe(`${lFill} / ${lTot} lot × ${multTxt}`)}</span></span>`;
+        }
+        return `<span style="display:inline-flex;flex-direction:column;vertical-align:top;line-height:1.25;" title="${escHtmlSafe(`${lTot} lot × ${multTxt} = ${uTot} qty (${lFill} filled / ${lRem} rem lots)`)}"><span><strong>${uTot}</strong> <span style="font-size:10px;color:${muted};">qty</span> <span style="color:${muted};font-size:10.5px;">(${uFill}/${uRem})</span></span><span class="tv-bp-hist-submeta" style="color:${muted};">${escHtmlSafe(`${lTot} lot × ${multTxt} (${lFill}/${lRem})`)}</span></span>`;
     }
 
     function countCachedRowsForFy(state, fyKey, epName) {
@@ -117,19 +505,7 @@
     }
 
     function buildUnifiedExecutionHistory(positions = [], trades = [], historyTrades = [], cleanSymKeyFn = null) {
-        const cleanFn = typeof cleanSymKeyFn === 'function'
-            ? cleanSymKeyFn
-            : (s) => String(s || '').toUpperCase().trim().split(':').pop();
-        const multBySym = new Map();
-        for (const p of (positions || [])) {
-            if (!p) continue;
-            const m = Number(p.qtyMulti_com || 1);
-            if (m > 1 && p.symbol) {
-                const u = String(p.symbol).toUpperCase().trim();
-                multBySym.set(u, m);
-                multBySym.set(cleanFn(u), m);
-            }
-        }
+        const multBySym = buildPositionMultiplierMap(positions);
         const keyOf = (t) => String(t.tradeNumber || t.id || t.ticket || `${t.orderNumber || ''}_${t.time || t.updatedAtMs || ''}`);
         const histMap = new Map();
         const histIdSet = new Set();
@@ -145,6 +521,13 @@
             if (merged.volume == null) merged.volume = Number(merged.lots ?? merged.tradedQty ?? 0);
             if (merged.lots == null) merged.lots = merged.volume;
             if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
+            const mult = getFyersContractMultiplier(merged, multBySym);
+            if (mult > 1) {
+                merged.lotSize = mult;
+                merged.perLotSize = mult;
+                merged.qtyMulti_com = mult;
+                merged.lotsCount = roundUnits(Number(merged.tradedQty ?? merged.lots ?? 0) / mult);
+            }
             merged.isExecutionFill = true;
             merged.open_price = 0;
             histMap.set(key, merged);
@@ -156,25 +539,10 @@
             const merged = { ...t };
             if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
             if (!merged.closeTime) merged.closeTime = merged.time;
-            const px = Number(merged.tradePrice ?? merged.price ?? merged.close_price ?? 0);
-            if (merged.price == null) merged.price = px;
-            let q = Number(merged.tradedQty ?? merged.lots ?? merged.volume ?? 0);
-            let tv = Number(merged.tradeValue ?? (q * px));
-            const uSym = String(merged.symbol || '').toUpperCase().trim();
-            const mult = multBySym.get(uSym) || multBySym.get(cleanFn(uSym)) || 1;
-            // Fyers /tradebook returns MCX quantities in lots (1 * px) whereas /trade-history returns contract units (lots * qtyMulti_com * px)
-            if (mult > 1 && !merged._qtyMultiApplied && q > 0 && px > 0 && Math.abs(tv - (q * px)) <= Math.max(1, px * 0.05)) {
-                q = Math.round(q * mult * 10000) / 10000;
-                tv = Math.round(tv * mult * 100) / 100;
-                merged.tradedQty = q;
-                merged.lots = q;
-                merged.volume = q;
-                merged.tradeValue = tv;
-                merged._qtyMultiApplied = mult;
-            } else {
-                if (merged.volume == null) merged.volume = q;
-                if (merged.lots == null) merged.lots = q;
-            }
+            if (merged.price == null) merged.price = Number(merged.tradePrice ?? merged.close_price ?? 0);
+            normalizeTradebookUnits(merged, multBySym);
+            if (merged.volume == null) merged.volume = Number(merged.tradedQty ?? 0);
+            if (merged.lots == null) merged.lots = merged.volume;
             if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
             merged.isExecutionFill = true;
             merged.open_price = 0;
@@ -184,10 +552,22 @@
     }
 
     global.TVFyersHistoryReconcile = {
+        MCX_QTY_MULTIPLIERS,
         normalizeIstDayStr,
         fyKeyForDateStr,
         normalizeFyKey,
         fyBoundsFromKey,
+        extractMcxRootSymbol,
+        getFyersContractMultiplier,
+        normalizeTradebookUnits,
+        reconcileTradesWithPositions,
+        resolveFyersQtyBreakdown,
+        formatLotMultLabel,
+        formatQtyInline,
+        formatQtyCell,
+        formatSideQtyCell,
+        formatPositionQtyCell,
+        formatOrderQtyCell,
         countCachedRowsForFy,
         reconcileManifestRowCounts,
         buildUnifiedExecutionHistory

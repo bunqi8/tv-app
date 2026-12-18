@@ -406,3 +406,96 @@ test('Fyers incremental sync preserves current-FY manifest rowCount when 2-day d
     const trCall = urls.find((u) => u.includes('/trade-history'));
     assert.ok(trCall && trCall.includes(`from_date=${fyFloor}`) && trCall.includes(`to_date=${todayIst}`));
 });
+
+test('TVFyersHistoryReconcile normalizes MCX tradebook lots + value and renders Lots x Size = Qty across Positions, Orders, Trades & P&L', () => {
+    const sb = {
+        window: {},
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+        console,
+        setTimeout: (fn) => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+    };
+    sb.window = sb;
+    sb.window.FyersAPI = {
+        getAccounts: () => [],
+        getActiveAccount: () => null,
+        getActiveAccountId: () => '',
+        addAccountUpdatedListener: () => {},
+        rateLimiter: {},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8'), sb);
+
+    const R = sb.window.TVFyersHistoryReconcile;
+    const engine = sb.window.FyersAPI.accountStream;
+    const theme = makeTheme();
+
+    // 1. normalizeTrade converts MCX /tradebook raw 1 lot @ 718 (val 718) -> 10 qty (1 lot x 10), value 7180 without double-scaling
+    const normTb = engine.normalizeTrade({
+        id_fill: '26121800001038-870000528',
+        id: '26121800001038',
+        symbol: 'MCX:GOLDM26DEC121000PE',
+        product_type: 'MARGIN',
+        tran_side: -1,
+        qty_traded: 1,
+        price_traded: 718,
+        traded_val: 718,
+        fill_time: '18-Dec-2026 09:00:09'
+    });
+    assert.equal(normTb.tradedQty, 10);
+    assert.equal(normTb.tradeValue, 7180);
+    assert.equal(normTb.lotsCount, 1);
+    assert.equal(normTb.lotSize, 10);
+
+    // Calling buildUnifiedExecutionHistory afterward must keep 10 / 7180 (never 100 / 71800)
+    const unified = engine.buildUnifiedExecutionHistory([], [normTb], []);
+    assert.equal(unified.length, 1);
+    assert.equal(unified[0].tradedQty, 10);
+    assert.equal(unified[0].tradeValue, 7180);
+
+    // 2. Position cell renders BOTH total qty & lots (0 qty (10B/10S) + 0 lots (1B/1S) · ×10/lot)
+    const posHtml = R.formatPositionQtyCell({
+        symbol: 'MCX:GOLDM26DEC121000PE',
+        netQty: 0,
+        buyQty: 1,
+        sellQty: 1,
+        qtyMulti_com: 10
+    }, theme);
+    assert.ok(posHtml.includes('10B/10S'));
+    assert.ok(posHtml.includes('0 lots (1B/1S)'));
+    assert.ok(posHtml.includes('×10/lot'));
+
+    // 3. Order cell renders total qty & lot x size (10 / 10 qty + 1 / 1 lot x 10)
+    const ordHtml = R.formatOrderQtyCell({
+        symbol: 'MCX:GOLDM26DEC121000PE',
+        qty: 1,
+        tradedQty: 1,
+        filledQty: 1,
+        remainingQuantity: 0
+    }, null, theme, 'hist');
+    assert.ok(ordHtml.includes('10'));
+    assert.ok(ordHtml.includes('1 / 1 lot × 10'));
+
+    // 4. Trade / History / P&L cells render BOTH 90 qty and 9 lots x 10 for MCX:GOLDM26NOV125000CE
+    const histCell = R.formatQtyCell({
+        item: { symbol: 'MCX:GOLDM26NOV125000CE', tradedQty: 90, lots: 90, type: 'BUY' },
+        theme,
+        isFyers: true
+    });
+    assert.ok(histCell.includes('<strong>90</strong>'));
+    assert.ok(histCell.includes('9 lots × 10'));
+
+    // 5. Equity cash remains clean single number without x1 noise
+    const eqCell = R.formatQtyCell({
+        item: { symbol: 'NSE:RELIANCE-EQ', tradedQty: 15, lots: 15, type: 'BUY' },
+        theme,
+        isFyers: true
+    });
+    assert.equal(eqCell, '15');
+});
