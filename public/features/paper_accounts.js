@@ -6453,7 +6453,12 @@
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
-                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
+                if (params.reduceOnly) {
+                    const oppSide = sideU === 'BUY' ? 'SELL' : 'BUY';
+                    const oppLots = (hot.positions || []).filter(p => cleanSym(p.symbol) === cSym && String(p.type || '').toUpperCase() === oppSide).reduce((s, p) => s + (Number(p.lots) || 0), 0);
+                    if (oppLots <= 1e-8) return { success: false, code: 'REDUCE_ONLY_NO_OPPOSING_POSITION', error: `Reduce-Only requires an open ${oppSide} position on ${cSym}.` };
+                }
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf, _reduceOnly: Boolean(params.reduceOnly) });
                 applyStealthOnPlace(pos.ticket, cSym, isHybridMode);
                 recordPlacedReplay(pos.ticket);
                 this._persistHot(hot.scopeKey, 'place');

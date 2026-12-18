@@ -226,4 +226,75 @@ test('paper_accounts modifyOrder and mt5_api forward reduceOnly cleanly without 
     const modCall = fetchCalls.find(c => c.url.endsWith('/api/orders/pending/modify'));
     assert.ok(modCall);
     assert.equal(modCall.body.reduce_only, false);
+
+    // Verify Paper exact_limit immediate favorable fill respects reduceOnly & rejects if 0 opposing
+    hot.positions = [];
+    sandbox.TradeUIInstance = { currentSymbol: 'XAUUSD', currentBid: 3695, currentAsk: 3696 };
+    const exRej = pt.placeOrder({ symbol: 'XAUUSD', type: 'BUY', orderType: 'exact_limit', price: 3700, lots: 0.02, reduceOnly: true });
+    assert.equal(exRej.success, false);
+    assert.equal(exRej.code, 'REDUCE_ONLY_NO_OPPOSING_POSITION');
+});
+
+test('MT5Client circuit breaker curbs dead-tunnel poll/WS storms while recovering immediately on URL change', async () => {
+    const store = new Map();
+    const ls = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+    let netCalls = [];
+    let shouldFail = true;
+    const sb = {
+        window: {},
+        localStorage: ls,
+        sessionStorage: ls,
+        document: { addEventListener: () => {}, visibilityState: 'visible', hidden: false },
+        navigator: { onLine: true },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => {},
+        console,
+        setTimeout,
+        clearTimeout,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        performance,
+        AbortController,
+        AbortSignal,
+        WebSocket: { OPEN: 1, CONNECTING: 0 },
+        fetch: async (url) => {
+            netCalls.push(String(url));
+            if (shouldFail) throw new Error('Failed to fetch');
+            return { ok: true, status: 200, json: async () => ({ accounts: [{ id: 'acc1', login: 202905108, is_connected: true }] }) };
+        },
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8'), sb);
+    const api = sb.window.MT5API;
+    await api._bootGistGatePromise?.catch?.(() => {});
+    await api._activeSyncPromise?.catch?.(() => {});
+    const ep = { id: 'ep1', name: 'oracle', url: 'https://dead-bridge.example.invalid', enabled: true, status: 'unknown', apiKey: 'k' };
+    api.endpoints = [ep];
+    api.activeEndpointId = 'ep1';
+    api._bootGistGateSettled = true;
+    api._secretsDecrypted = true;
+
+    // 1st failure marks ep offline with backoff and stops subsequent background poll within cooldown
+    netCalls = [];
+    await api.syncAccounts(false);
+    assert.equal(ep.status, 'offline');
+    assert.equal(ep._failCount, 1);
+    assert.ok(ep._nextRetryAt > Date.now());
+    const countAfterFirst = netCalls.length;
+    assert.equal(countAfterFirst, 1);
+
+    // Background sync, fetchQuotes, and fetchPositions must skip dead REST URL during cooldown
+    await api.syncAccounts(false);
+    await api.fetchQuotes(['EURUSD'], 'acc1');
+    await api.fetchPositions('acc1');
+    assert.equal(netCalls.length, countAfterFirst);
+
+    // Forced wake or network recovery resets backoff and recovers immediately when tunnel comes up
+    shouldFail = false;
+    await api.executeSelfHealingWakeRoutine(true);
+    assert.equal(ep.status, 'online');
+    assert.equal(ep._failCount, 0);
+    assert.equal(ep._nextRetryAt, 0);
 });

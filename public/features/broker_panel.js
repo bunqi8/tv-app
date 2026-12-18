@@ -12070,6 +12070,8 @@
 
             const target = this.getTargetMt5Account();
             if (!target || !target.id) return;
+            const ep = typeof api.getEndpointForAccount === 'function' ? api.getEndpointForAccount(target.id) : null;
+            if (ep && ep.status !== 'online') return;
             const targetId = String(target.id);
             const activeId = api.activeAccountId ? String(api.activeAccountId) : '';
             const isInspecting = Boolean(this.inspectedMt5AccountId && activeId && targetId !== activeId);
@@ -12099,11 +12101,9 @@
         }
 
         _syncInspectQuoteLoop() {
-            const dock = window.TVBottomDock;
-            const shouldRun = Boolean(
-                dock && dock.isOpen && this._resolveVisibleBrokerKey() === 'mt5' &&
-                window.MT5API && window.MT5API.isConnected
-            );
+            const dock = window.TVBottomDock, api = window.MT5API;
+            const hasOnlineEp = Boolean(api && (api.endpoints || []).some(e => e && e.enabled && e.status === 'online'));
+            const shouldRun = Boolean(dock && dock.isOpen && this._resolveVisibleBrokerKey() === 'mt5' && api && api.isConnected && hasOnlineEp);
             if (!shouldRun) {
                 if (this._inspectQuoteTimer) {
                     clearInterval(this._inspectQuoteTimer);
