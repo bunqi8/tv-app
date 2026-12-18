@@ -79,26 +79,38 @@
             return { ok: Array.isArray(bars) && bars.length > 0, count: (bars || []).length };
         }
         if (global.FyersAPI?.getDeepHistory) {
-            const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec);
+            const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec, { reason: forceRefresh ? 'force_refresh' : 'manual' });
             return { ok: !r?.hadError, count: (r?.data || []).length, error: r?.errorMsg || '' };
         }
         return { ok: false, error: 'api_unavailable' };
     }
 
+    function fmtDur(sec) {
+        const s = Math.max(0, Math.round(Number(sec || 0)));
+        if (s >= 86400) return `${(s / 86400).toFixed(1).replace(/\.0$/, '')}d`;
+        if (s >= 3600) return `${(s / 3600).toFixed(1).replace(/\.0$/, '')}h`;
+        return `${Math.round(s / 60)}m`;
+    }
+
     function renderCallHistoryHtml(rep) {
         const calls = rep?.callHistory || [];
         if (!calls.length) return `<div style="font-size:10.5px;color:var(--fr-mut);padding:6px 0;">No tracked API calls yet for this series.</div>`;
-        return `<div style="max-height:130px;overflow:auto;border:1px solid var(--fr-bd);border-radius:6px;margin-top:6px;">
+        return `<div style="max-height:145px;overflow:auto;border:1px solid var(--fr-bd);border-radius:6px;margin-top:6px;">
             <table style="width:100%;border-collapse:collapse;font-size:10px;">
-                <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:4px 6px;">Time (IST)</th><th style="padding:4px 6px;">Requested Span</th><th style="padding:4px 6px;">Status</th><th style="padding:4px 6px;">Bars</th><th style="padding:4px 6px;">Note</th></tr></thead>
-                <tbody>${calls.slice(0, 12).map((c) => {
+                <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:4px 6px;">Time (IST)</th><th style="padding:4px 6px;">Requested Span</th><th style="padding:4px 6px;">Range vs Cache</th><th style="padding:4px 6px;">Source / Why</th><th style="padding:4px 6px;">Status</th><th style="padding:4px 6px;">Bars</th></tr></thead>
+                <tbody>${calls.slice(0, 15).map((c) => {
                     const col = c.ok ? (c.outcome === 'no_data' ? '#d97706' : '#16a34a') : '#dc2626';
+                    const ovPct = Number(c.overlapPct || 0);
+                    const state = c.coverageState || (ovPct >= 99 ? 'duplicate' : (ovPct > 0 ? 'partial' : 'new'));
+                    const ovCol = state === 'duplicate' ? '#dc2626' : (state === 'partial' ? '#d97706' : '#16a34a');
+                    const ovText = state === 'duplicate' ? `100% CACHED (${fmtDur(c.reqSec)} wasted)` : (state === 'partial' ? `${ovPct}% cached · +${fmtDur(c.newSec)} new` : `100% New (${fmtDur(c.reqSec)})`);
                     return `<tr style="border-top:1px solid var(--fr-bd);">
                         <td style="padding:3px 6px;white-space:nowrap;">${esc(fmtIst(Math.floor((c.atMs || 0) / 1000)))}</td>
                         <td style="padding:3px 6px;white-space:nowrap;">${esc(fmtIst(c.fromSec))} → ${esc(fmtIst(c.toSec))}</td>
-                        <td style="padding:3px 6px;font-weight:700;color:${col};">${c.status || 0} ${esc(c.outcome || '')}</td>
+                        <td style="padding:3px 6px;font-weight:700;color:${ovCol};white-space:nowrap;">${ovText}</td>
+                        <td style="padding:3px 6px;color:var(--fr-mut);white-space:nowrap;">${esc(c.endpoint || '—')} · ${esc(c.reason || 'auto')}</td>
+                        <td style="padding:3px 6px;font-weight:700;color:${col};white-space:nowrap;">${c.status || 0} ${esc(c.outcome || '')}${c.error ? ` (${esc(c.error)})` : ''}</td>
                         <td style="padding:3px 6px;">${c.bars ?? 0}</td>
-                        <td style="padding:3px 6px;color:var(--fr-mut);">${esc(c.error || '—')}</td>
                     </tr>`;
                 }).join('')}</tbody>
             </table>
@@ -132,11 +144,18 @@
         const totalBytes = items.reduce((a, b) => a + (b.compressedBytes || 0), 0);
         const totalBars = items.reduce((a, b) => a + (b.barCount || 0), 0);
         const totalGaps = items.reduce((a, b) => a + (b.internalGaps?.length || 0) + (b.failedSpans?.length || 0), 0);
+        const aggWs = items.reduce((a, b) => {
+            const w = b.wasteStats || {};
+            a.calls += w.totalCalls || 0; a.dup += w.duplicateCalls || 0; a.partial += w.partialCalls || 0; a.req += w.totalReqSec || 0; a.ovl += w.totalOverlapSec || 0;
+            return a;
+        }, { calls: 0, dup: 0, partial: 0, req: 0, ovl: 0 });
+        const aggOvlPct = aggWs.req > 0 ? Math.round((aggWs.ovl / aggWs.req) * 100) : 0;
 
         const q = STATE.search.trim().toUpperCase();
         const filtered = items.filter((it) => {
             if (q && !it.symbol.includes(q) && !it.broker.includes(q) && !it.res.includes(q)) return false;
             if (STATE.filter === 'gaps') return (it.internalGaps.length + it.failedSpans.length) > 0;
+            if (STATE.filter === 'wasted') return ((it.wasteStats?.duplicateCalls || 0) + (it.wasteStats?.partialCalls || 0)) > 0;
             if (STATE.filter === 'current') return it.symbol === normCurSym || it.symbol === curChart.symbol;
             if (STATE.filter === 'intraday' || STATE.filter === 'daily' || STATE.filter === 'seconds') return it.tier === STATE.filter;
             return true;
@@ -164,6 +183,7 @@
                     <span>Coverage: <b>${selected.ranges?.length || 0}</b> block(s) [${esc(fmtIst(selected.spanStartSec))} → ${esc(fmtIst(selected.spanEndSec))}]</span>
                     <span>End-of-Data (` + '`isEnd`' + `): <b style="color:${selected.isEndReached ? '#d97706' : '#16a34a'};">${selected.isEndReached ? 'Reached' : 'Open (can load older)'}</b></span>
                     <span>Open Gaps: <b style="color:${selected.internalGaps?.length ? '#d97706' : '#16a34a'};">${selected.internalGaps?.length || 0}</b> · Failed Spans: <b style="color:${selected.failedSpans?.length ? '#dc2626' : '#16a34a'};">${selected.failedSpans?.length || 0}</b></span>
+                    <span>API Calls: <b>${selected.wasteStats?.totalCalls || 0}</b> (<b style="color:${selected.wasteStats?.duplicateCalls ? '#dc2626' : '#16a34a'};">${selected.wasteStats?.duplicateCalls || 0} dup</b> · <b>${selected.wasteStats?.partialCalls || 0} partial</b> · <b>${selected.wasteStats?.totalReqSec ? Math.round((selected.wasteStats.totalOverlapSec / selected.wasteStats.totalReqSec) * 100) : 0}% overlap</b>)</span>
                 </div>
                 ${(selected.internalGaps?.length || selected.failedSpans?.length) ? `<div style="margin-top:5px;font-size:10px;color:#dc2626;">
                     ${selected.internalGaps.map((g) => `<span style="display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border-radius:4px;background:rgba(217,119,6,0.12);color:#d97706;">Gap: ${esc(fmtIst(g.from))} → ${esc(fmtIst(g.to))}</span>`).join('')}
@@ -196,7 +216,7 @@
             ${crashHtml}${tabsRibbonHtml}
             <div style="padding:9px 12px;overflow:auto;flex:1 1 auto;min-height:0;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
-                    <div><b>${items.length}</b> series · <b>${totalBars.toLocaleString()}</b> bars · <b>${fmtBytes(totalBytes)}</b> · <span style="color:${totalGaps ? '#dc2626' : '#16a34a'};font-weight:700;">${totalGaps} gap/failed</span></div>
+                    <div><b>${items.length}</b> series · <b>${totalBars.toLocaleString()}</b> bars · <b>${fmtBytes(totalBytes)}</b> · <span style="color:${totalGaps ? '#dc2626' : '#16a34a'};font-weight:700;">${totalGaps} gap/failed</span> · Calls: <b>${aggWs.calls}</b> (<span style="color:${aggWs.dup ? '#dc2626' : '#16a34a'};font-weight:700;">${aggWs.dup} wasted</span> · <b>${aggOvlPct}% ovl</b>)</div>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <button type="button" class="fr-btn-sm" id="tv-cm-refresh">⟳ Refresh</button>
                         <button type="button" class="fr-btn-sm" id="tv-cm-prune">Clean Expired</button>
@@ -207,21 +227,25 @@
                 ${selectedHtml}
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
                     <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                        ${[['all', 'All'], ['gaps', 'Gaps/Failed'], ['current', 'Current Ticker'], ['intraday', 'Intraday'], ['daily', 'Daily+'], ['seconds', 'Seconds']].map(([k, l]) => `<button type="button" class="fr-chip ${STATE.filter === k ? 'active' : ''}" data-cm-filter="${k}">${l}</button>`).join('')}
+                        ${[['all', 'All'], ['gaps', 'Gaps/Failed'], ['wasted', 'Wasted Calls'], ['current', 'Current Ticker'], ['intraday', 'Intraday'], ['daily', 'Daily+'], ['seconds', 'Seconds']].map(([k, l]) => `<button type="button" class="fr-chip ${STATE.filter === k ? 'active' : ''}" data-cm-filter="${k}">${l}</button>`).join('')}
                     </div>
                     <input id="tv-cm-search" type="search" value="${esc(STATE.search)}" placeholder="Filter symbol, broker, res…" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;min-width:160px;">
                 </div>
                 <div style="border:1px solid var(--fr-bd);border-radius:7px;overflow:auto;max-height:260px;">
                     <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
-                        <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:5px 7px;">Ticker</th><th style="padding:5px 7px;">Bars / Size</th><th style="padding:5px 7px;">Gaps / Failed</th><th style="padding:5px 7px;">TTL Left</th><th style="padding:5px 7px;">Last API</th><th style="padding:5px 7px;">Actions</th></tr></thead>
+                        <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:5px 7px;">Ticker</th><th style="padding:5px 7px;">Bars / Size</th><th style="padding:5px 7px;">Gaps / Failed</th><th style="padding:5px 7px;">API Waste</th><th style="padding:5px 7px;">TTL Left</th><th style="padding:5px 7px;">Last API</th><th style="padding:5px 7px;">Actions</th></tr></thead>
                         <tbody>${filtered.length ? filtered.map((it) => {
                             const gCnt = it.internalGaps.length + it.failedSpans.length;
                             const activeRow = selected && selected.key === it.key;
                             const lc = it.lastCall;
+                            const ws = it.wasteStats || {};
+                            const ovPct = ws.totalReqSec > 0 ? Math.round((ws.totalOverlapSec / ws.totalReqSec) * 100) : 0;
+                            const wCol = ws.duplicateCalls ? '#dc2626' : (ws.partialCalls ? '#d97706' : '#16a34a');
                             return `<tr style="border-top:1px solid var(--fr-bd);${activeRow ? 'background:rgba(37,99,235,0.08);' : ''}">
                                 <td style="padding:5px 7px;"><b>${esc(it.symbol)}</b> <span style="color:var(--fr-mut);">(${esc(it.broker)} · ${esc(it.res)})</span></td>
                                 <td style="padding:5px 7px;white-space:nowrap;">${it.barCount.toLocaleString()} · ${fmtBytes(it.compressedBytes)}<div style="font-size:9.5px;color:var(--fr-mut);">${esc(it.codec)}</div></td>
                                 <td style="padding:5px 7px;font-weight:700;color:${gCnt ? '#dc2626' : '#16a34a'};">${gCnt ? `${it.internalGaps.length}g / ${it.failedSpans.length}f` : 'Gapless'}</td>
+                                <td style="padding:5px 7px;font-size:10px;font-weight:700;color:${wCol};white-space:nowrap;">${ws.totalCalls ? `${ws.totalCalls}c · ${ws.duplicateCalls} dup · ${ovPct}%` : '—'}</td>
                                 <td style="padding:5px 7px;white-space:nowrap;">${esc(it.ttlInfo.label)}</td>
                                 <td style="padding:5px 7px;font-size:10px;color:${lc ? (lc.ok ? '#16a34a' : '#dc2626') : 'var(--fr-mut)'};">${lc ? `${lc.status} ${esc(lc.outcome)}` : '—'}</td>
                                 <td style="padding:5px 7px;white-space:nowrap;">
@@ -230,7 +254,7 @@
                                     <button type="button" class="fr-btn-sm" data-cm-del="${esc(it.key)}" style="color:var(--fr-err);">Del</button>
                                 </td>
                             </tr>`;
-                        }).join('') : `<tr><td colspan="6" style="padding:14px;text-align:center;color:var(--fr-mut);">No matching cached tickers found.</td></tr>`}</tbody>
+                        }).join('') : `<tr><td colspan="7" style="padding:14px;text-align:center;color:var(--fr-mut);">No matching cached tickers found.</td></tr>`}</tbody>
                     </table>
                 </div>
             </div>`;

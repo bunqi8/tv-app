@@ -121,8 +121,22 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
     assert.equal(rep.isEndReached, false);
     assert.equal(rep.lastCall.status, 200);
     assert.equal(rep.lastCall.outcome, 'no_data');
+    assert.equal(rep.lastCall.overlapPct, 0);
+    assert.equal(rep.lastCall.coverageState, 'new');
+    assert.equal(rep.wasteStats.duplicateCalls, 0);
 
-    // 3. listAllCaches, resetSeriesCoverage, deleteSeries, clearAllCaches work cleanly
+    // 3. Partial overlap vs full duplicate overlap tracked accurately in wasteStats
+    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '5', { ok: true, status: 200, fromSec: nowSec - 45 * 86400, toSec: nowSec - 35 * 86400, outcome: 'ok', barsCount: 10, reason: 'scroll_back', endpoint: 'indus' });
+    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '5', { ok: true, status: 200, fromSec: nowSec - 35 * 86400, toSec: nowSec - 25 * 86400, outcome: 'ok', barsCount: 10, reason: 'live_tail', endpoint: 'indus' });
+    const repOv = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '5'));
+    assert.equal(repOv.callHistory[1].coverageState, 'partial');
+    assert.equal(repOv.callHistory[1].overlapPct, 50);
+    assert.equal(repOv.callHistory[0].coverageState, 'duplicate');
+    assert.equal(repOv.callHistory[0].overlapPct, 100);
+    assert.equal(repOv.wasteStats.partialCalls, 1);
+    assert.equal(repOv.wasteStats.duplicateCalls, 1);
+
+    // 4. listAllCaches, resetSeriesCoverage, deleteSeries work cleanly
     const list1 = await sb.TVBarCache.listAllCaches();
     assert.equal(list1.length, 1);
     await sb.TVBarCache.resetSeriesCoverage('FYERS', sym, '5', { fromSec: nowSec - 25 * 86400, toSec: nowSec - 15 * 86400 });

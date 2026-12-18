@@ -28,20 +28,8 @@
     let _hydratePromise = null;
     let _pruneScheduled = false;
 
-    function canonResolution(res) {
-        const s = String(res || '1').toUpperCase().trim();
-        if (s === '1D' || s === 'D') return 'D';
-        if (s === '1W' || s === 'W') return 'W';
-        if (s === '1M' || s === 'M') return 'M';
-        return s || '1';
-    }
-
-    function classifyResolution(res) {
-        const s = canonResolution(res);
-        if (/^(\d*S|\d*T)$/.test(s)) return 'seconds';
-        if (/^(\d*[DWM])$/.test(s)) return 'daily';
-        return 'intraday';
-    }
+    function canonResolution(res) { const s = String(res || '1').toUpperCase().trim(); return s === '1D' || s === 'D' ? 'D' : (s === '1W' || s === 'W' ? 'W' : (s === '1M' || s === 'M' ? 'M' : (s || '1'))); }
+    function classifyResolution(res) { const s = canonResolution(res); return /^(\d*S|\d*T)$/.test(s) ? 'seconds' : (/^(\d*[DWM])$/.test(s) ? 'daily' : 'intraday'); }
 
     function getResolutionIntervalSec(res) {
         const s = canonResolution(res);
@@ -291,6 +279,18 @@
         return out;
     }
 
+    function calcSpanOverlapSec(ranges = [], fromSec = 0, toSec = 0) {
+        const f = Math.floor(Number(fromSec)), t = Math.ceil(Number(toSec));
+        if (!(t > f)) return 0;
+        let cov = 0;
+        for (const r of mergeCoverageRanges(ranges)) {
+            if (r.end <= f) continue;
+            if (r.start >= t) break;
+            cov += Math.max(0, Math.min(t, r.end) - Math.max(f, r.start));
+        }
+        return Math.min(t - f, cov);
+    }
+
     function findNextEarlierBarSec(bars = [], beforeSec = 0) {
         if (!Array.isArray(bars) || bars.length === 0) return 0;
         const limitMs = Math.floor(Number(beforeSec) || 0) * 1000;
@@ -330,6 +330,18 @@
             out[i] = { time: arr[off], open: arr[off + 1], high: arr[off + 2], low: arr[off + 3], close: arr[off + 4], volume: arr[off + 5] };
         }
         return out;
+    }
+
+    function calcSpanOverlapSec(ranges = [], fromSec = 0, toSec = 0) {
+        const f = Math.floor(Number(fromSec)), t = Math.ceil(Number(toSec));
+        if (!(t > f)) return 0;
+        let cov = 0;
+        for (const r of mergeCoverageRanges(ranges)) {
+            if (r.end <= f) continue;
+            if (r.start >= t) break;
+            cov += Math.max(0, Math.min(t, r.end) - Math.max(f, r.start));
+        }
+        return Math.min(t - f, cov);
     }
 
     async function gzipBytes(u8, mode) {
@@ -490,8 +502,9 @@
                 schemaVer: SCHEMA_VER,
                 ranges: mergedRanges,
                 failedSpans: failedSpans.slice(-30),
-                callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-20) : [],
+                callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [],
                 lastCallStatus: existingMeta?.lastCallStatus || null,
+                wasteStats: existingMeta?.wasteStats || null,
                 barCount: mergedBars.length,
                 codec: encoded.codec,
                 compressedBytes: encoded.payload.byteLength,
@@ -571,22 +584,27 @@
             if (!meta) {
                 meta = { key, broker: String(broker || 'FYERS').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier: classifyResolution(res), schemaVer: SCHEMA_VER, ranges: [], failedSpans: [], callHistory: [], barCount: 0, codec: 'none', compressedBytes: 0, earliestMs: 0, latestMs: 0, lastOpenedAt: nowMs, updatedAt: nowMs };
             }
-            const fSec = Math.floor(Number(entry.fromSec || 0));
-            const tSec = Math.ceil(Number(entry.toSec || 0));
-            const ok = Boolean(entry.ok);
-            const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90) };
-            const callHistory = Array.isArray(meta.callHistory) ? meta.callHistory.slice(-19) : [];
+            const fSec = Math.floor(Number(entry.fromSec || 0)), tSec = Math.ceil(Number(entry.toSec || 0));
+            const ok = Boolean(entry.ok), reqSec = Math.max(0, tSec - fSec);
+            const overlapSec = calcSpanOverlapSec(meta.ranges || [], fSec, tSec);
+            const newSec = Math.max(0, reqSec - overlapSec), overlapPct = reqSec > 0 ? Math.round((overlapSec / reqSec) * 100) : 0;
+            const coverageState = overlapPct >= 99 ? 'duplicate' : (overlapPct > 0 ? 'partial' : 'new');
+            const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, reqSec, overlapSec, newSec, overlapPct, coverageState, reason: String(entry.reason || 'auto'), endpoint: String(entry.endpoint || ''), status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90) };
+            const callHistory = Array.isArray(meta.callHistory) ? meta.callHistory.slice(-29) : [];
             callHistory.push(logItem);
+            const ws = { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0, ...(meta.wasteStats || {}) };
+            ws.totalCalls++; ws.totalReqSec += reqSec; ws.totalOverlapSec += overlapSec;
+            if (coverageState === 'duplicate' && logItem.reason !== 'force_refresh') ws.duplicateCalls++;
+            else if (coverageState === 'partial') ws.partialCalls++;
+            else ws.newCalls++;
             let failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.slice() : [];
-            if (ok && tSec > fSec) {
-                failedSpans = subtractCoveredFromSpans(failedSpans, fSec, tSec);
-            } else if (!ok && tSec > fSec) {
+            if (ok && tSec > fSec) failedSpans = subtractCoveredFromSpans(failedSpans, fSec, tSec);
+            else if (!ok && tSec > fSec) {
                 const prevIdx = failedSpans.findIndex((s) => s && s.from === fSec && s.to === tSec);
                 const rec = { from: fSec, to: tSec, status: logItem.status, error: logItem.error, attempts: (prevIdx >= 0 ? (failedSpans[prevIdx].attempts || 1) + 1 : 1), atMs: nowMs };
-                if (prevIdx >= 0) failedSpans[prevIdx] = rec;
-                else failedSpans.push(rec);
+                if (prevIdx >= 0) failedSpans[prevIdx] = rec; else failedSpans.push(rec);
             }
-            const nextMeta = { ...meta, callHistory, lastCallStatus: logItem, failedSpans: failedSpans.slice(-30) };
+            const nextMeta = { ...meta, callHistory, lastCallStatus: logItem, wasteStats: ws, failedSpans: failedSpans.slice(-30) };
             setMemMeta(nextMeta);
             await idbPutMany([{ store: META_STORE, key, val: nextMeta }]);
             return nextMeta;
@@ -618,6 +636,7 @@
             spanStartSec, spanEndSec, ranges, internalGaps, failedSpans,
             isEndReached: ranges.some((r) => Boolean(r.isEnd)),
             lastCall: meta.lastCallStatus || null,
+            wasteStats: meta.wasteStats || { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0 },
             callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [],
             updatedAt: Number(meta.updatedAt || 0),
             ttlInfo
@@ -726,13 +745,7 @@
             if (Array.isArray(liveBars) && liveBars.length > 0) {
                 const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000);
                 const reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
-                saveBars('MT5', cleanSym, resolution, liveBars, {
-                    fromSec: reqFrom,
-                    toSec: reqTo,
-                    isEnd: false,
-                    verifiedHttp200: true,
-                    maxBarsInChunk: Math.max(4000, Number(count) || 500)
-                }).catch(() => {});
+                saveBars('MT5', cleanSym, resolution, liveBars, { fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true, maxBarsInChunk: Math.max(4000, Number(count) || 500) }).catch(() => {});
                 return liveBars;
             }
             // Offline fallback when MT5 bridge unavailable
@@ -752,31 +765,11 @@
     wrapMt5Api();
 
     global.TVBarCache = {
-        canonResolution,
-        classifyResolution,
-        getResolutionIntervalSec,
-        makeSeriesKey,
-        sanitizeBars,
-        mergeCoverageRanges,
-        computeSafeCoveredRange,
-        findUncoveredGaps,
-        isRangeCovered,
-        planGapRequests,
-        subtractCoveredFromSpans,
-        findNextEarlierBarSec,
-        saveBars,
-        readBars,
-        recordCallAttempt,
-        getSeriesReport,
-        listAllCaches,
-        deleteSeries,
-        clearAllCaches,
-        resetSeriesCoverage,
-        getMeta,
-        hasCachedSymbol,
-        pruneStaleCaches,
-        wrapMt5Api,
-        encodeBars,
-        decodeBars
+        canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,
+        mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
+        planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
+        saveBars, readBars, recordCallAttempt, getSeriesReport, listAllCaches,
+        deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol,
+        pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
 })(typeof window !== 'undefined' ? window : globalThis);
