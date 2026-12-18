@@ -261,10 +261,7 @@
 
     function canUseIndusDirect() {
         if (global.TV_FYERS_INDUS_PROXY) return true;
-        if (_indusCorsBlocked) return false;
-        const host = global.location && typeof global.location.hostname === 'string' ? global.location.hostname.toLowerCase() : '';
-        if (host && host !== 'trade.fyers.in' && !host.endsWith('.fyers.in')) return false;
-        return true;
+        return !_indusCorsBlocked;
     }
 
     function parseMcxJsonToMap(jsonObj) {
@@ -322,6 +319,7 @@
         const chunkSize = 25;
         const doFetch = async (url, tokenStr) => fetch(url, {
             method: 'GET',
+            credentials: 'omit',
             headers: { authorization: tokenStr },
             _tvFrSilent: true,
             signal: AbortSignal.timeout(8000)

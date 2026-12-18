@@ -355,7 +355,7 @@ class FyersEngine {
             appId: payload.app_id || payload.client_id || payload.aud || null,
             exp: payload.exp ? Number(payload.exp) : null,
             iat: payload.iat ? Number(payload.iat) : null,
-            tokenId: payload.token_id || payload.tokenId || null
+            tokenId: payload.athash || payload.token_id || payload.tokenId || null
         };
     }
 
@@ -366,8 +366,8 @@ class FyersEngine {
     async _ensureBarHistoryHooks() {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
-            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc1', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih2', { immediate: true })));
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc2', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih3', { immediate: true })));
         } catch (_) {}
     }
 
@@ -1935,7 +1935,7 @@ class FyersEngine {
         if (!symbol) return { data: [], isEnd: false };
         if (this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
         const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
-        let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'';
+        let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
         while (!inv && currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
             if (currentTo - currentFrom < maxRangeSec) {
@@ -1964,19 +1964,24 @@ class FyersEngine {
                 const datet = new Date((currentTo + 19800) * 1000).toISOString().split('T')[0];
                 const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
                 let chunkFetchedOk = false;
+                let chunkHttp200 = false;
                 let fetchedBars = [];
                 for (let attempt = 0; attempt < 3; attempt++) {
                     try {
                         const res = await fetch(url, { headers: { 'Authorization': this.token } });
                         const data = await res.json().catch(() => null);
-                        if (res.ok && data?.s === 'ok' && data.candles) {
+                        if (res.status === 200 && data?.s === 'ok' && data.candles) {
                             fetchedBars = data.candles.map(c => ({ id: `${symbol_res}_${c[0] * 1000}`, symbol_res, time: c[0] * 1000, open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] }));
                             chunkFetchedOk = true;
+                            chunkHttp200 = true;
+                            allHttp200 = true;
                             break;
                         }
-                        if (data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
+                        if (res.status === 200 && data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
                             chunkIsEnd = true;
                             chunkFetchedOk = true;
+                            chunkHttp200 = true;
+                            allHttp200 = true;
                             break;
                         }
                         if (res.status === 401 || /token|expired|unauthori/i.test(data?.message || '')) {
@@ -1990,7 +1995,7 @@ class FyersEngine {
                         if (Number(data?.code) === -50 || /seconds resolution is not available/i.test(JSON.stringify(data || ''))) {
                             this._unsupportedDataResolutions ||= new Set();
                             this._unsupportedDataResolutions.add(String(resolution || '').toUpperCase());
-                            globalIsEnd = true; chunkIsEnd = true; chunkFetchedOk = true; break;
+                            globalIsEnd = true; chunkIsEnd = true; chunkFetchedOk = true; chunkHttp200 = false; allHttp200 = false; break;
                         }
                         if (this._markSymbolInvalid(symbol, data, res.status)) {
                             lastErrorMsg = this._invalidSymbols.get(symbol)?.msg || lastErrorMsg;
@@ -2010,21 +2015,23 @@ class FyersEngine {
                         console.error("Fyers deep history error:", e);
                     }
                 }
-                if (!chunkFetchedOk) { hadError = true; break; }
-                if (fetchedBars.length === 0 && !chunkIsEnd && (currentTo - currentFrom) >= (maxRangeSec - 86400)) chunkIsEnd = true;
-                const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
-                if (fetchedBars.length > 0) {
-                    const barStore = tx.objectStore('deep_history_bars');
-                    fetchedBars.forEach(b => barStore.put(b));
+                if (!chunkFetchedOk) { hadError = true; allHttp200 = false; break; }
+                if (chunkHttp200) {
+                    if (fetchedBars.length === 0 && !chunkIsEnd && (currentTo - currentFrom) >= (maxRangeSec - 86400)) chunkIsEnd = true;
+                    const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
+                    if (fetchedBars.length > 0) {
+                        const barStore = tx.objectStore('deep_history_bars');
+                        fetchedBars.forEach(b => barStore.put(b));
+                    }
+                    const merged = [];
+                    for (const r of [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }].sort((a, b) => a.start - b.start)) {
+                        const prev = merged[merged.length - 1];
+                        if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
+                        else merged.push({ ...r });
+                    }
+                    tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
+                    await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
                 }
-                const merged = [];
-                for (const r of [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }].sort((a, b) => a.start - b.start)) {
-                    const prev = merged[merged.length - 1];
-                    if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
-                    else merged.push({ ...r });
-                }
-                tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
-                await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
             }
             
             if (chunkIsEnd) {
@@ -2048,7 +2055,7 @@ class FyersEngine {
             req.onerror = () => resolve([]);
         });
         
-        return { data: resultBars, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg };
+        return { data: resultBars, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg, verifiedHttp200: !hadError && allHttp200 };
     }
 
     

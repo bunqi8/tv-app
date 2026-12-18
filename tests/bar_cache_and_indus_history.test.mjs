@@ -181,22 +181,28 @@ test('TVBarCache encodes Parquet ZSTD level 7 via DuckDB, enforces 1d seconds / 
     const dailyBars = [
         { time: (nowSec - 15 * 86400) * 1000, open: 2600, high: 2610, low: 2595, close: 2605, volume: 100 }
     ];
-    const dSave = await bc.saveBars('MT5', 'XAUUSD', 'D', dailyBars, { fromSec: nowSec - 20 * 86400, toSec: nowSec - 86400 });
+    const dSave = await bc.saveBars('MT5', 'XAUUSD', 'D', dailyBars, { fromSec: nowSec - 20 * 86400, toSec: nowSec - 86400, verifiedHttp200: true });
     assert.equal(dSave.codec, 'parquet_zstd_7');
+    assert.equal(dSave.confirmedDb, true);
     assert.ok(copySqls.some((s) => s.includes('FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7')));
+
+    // 1b. Non-200 / unverified saves MUST NOT record range coverage as filled
+    const badSave = await bc.saveBars('MT5', 'XAUUSD', '1', [{ time: (nowSec - 7200) * 1000, open: 2600, high: 2605, low: 2595, close: 2601, volume: 10 }], { fromSec: nowSec - 10800, toSec: nowSec - 3600, verifiedHttp200: false });
+    assert.equal(badSave.confirmedDb, true);
+    assert.equal(badSave.ranges.length, 0);
 
     // 2. Verify Seconds keeps max last 1 day
     const secBars = [
         { time: (nowSec - 2 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 5 },
         { time: (nowSec - 600) * 1000, open: 101, high: 102, low: 100, close: 101.5, volume: 8 }
     ];
-    await bc.saveBars('FYERS', 'NSE:NIFTY26DECFUT', '5S', secBars, { fromSec: nowSec - 2 * 86400, toSec: nowSec - 60 });
+    await bc.saveBars('FYERS', 'NSE:NIFTY26DECFUT', '5S', secBars, { fromSec: nowSec - 2 * 86400, toSec: nowSec - 60, verifiedHttp200: true });
     const secRead = await bc.readBars('FYERS', 'NSE:NIFTY26DECFUT', '5S');
     assert.equal(secRead.bars.length, 1);
     assert.equal(secRead.bars[0].close, 101.5);
 
     // 3. Verify Intraday +7d eviction cleans old intraday ONLY, preserving Daily forever
-    await bc.saveBars('MT5', 'EURUSD', '5', [{ time: (nowSec - 7200) * 1000, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 20 }], { fromSec: nowSec - 10000, toSec: nowSec - 3600 });
+    await bc.saveBars('MT5', 'EURUSD', '5', [{ time: (nowSec - 7200) * 1000, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 20 }], { fromSec: nowSec - 10000, toSec: nowSec - 3600, verifiedHttp200: true });
     const pruneFuture = await bc.pruneStaleCaches(Date.now() + 8 * 86400 * 1000);
     assert.ok(pruneFuture.removed >= 1);
     const dailyStillThere = await bc.readBars('MT5', 'XAUUSD', 'D', null, null, { touch: false });
@@ -217,7 +223,7 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     let backupCalls = 0;
     let indusShouldFail = false;
 
-    const webuiJwt = makeJwt({ fy_id: 'TEST1', token_id: 'mock_token_id_for_unit_test', exp: Math.floor(Date.now() / 1000) + 7200 });
+    const webuiJwt = makeJwt({ fy_id: 'TEST1', athash: 'mock_athash_token_id', exp: Math.floor(Date.now() / 1000) + 7200 });
     const sb = {
         window: {},
         indexedDB,
@@ -270,7 +276,7 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     assert.equal(backupCalls, 0);
     assert.equal(indusCalls.length, 1);
     assert.match(indusCalls[0], /indus\/history/);
-    assert.match(indusCalls[0], /token_id=mock_token_id_for_unit_test/);
+    assert.match(indusCalls[0], /token_id=mock_athash_token_id/);
     assert.match(indusCalls[0], /currencyCode=INR/);
     assert.match(indusCalls[0], /resolution=5S/);
 
@@ -296,6 +302,9 @@ test('FyersSymbolSpec avoids CORS spam on third-party origins, loads *_sym_maste
         FyersAPI: { getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: 'tok_abc' }) },
         fetch: async (url) => {
             fetchedUrls.push(String(url));
+            if (String(url).includes('/indus/')) {
+                throw Object.assign(new TypeError('Failed to fetch'), { name: 'TypeError' });
+            }
             if (String(url).includes('NSE_FO_sym_master.json')) {
                 return {
                     ok: true,
@@ -329,8 +338,10 @@ test('FyersSymbolSpec avoids CORS spam on third-party origins, loads *_sym_maste
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
 
     await sb.FyersSymbolSpec.ensureMultiSymbolSpecs(['NSE:NIFTY26DECFUT', 'MCX:EXPIRED_OPT_MISSING']);
-    // Must NEVER call api-t1.fyers.in/indus/data/v1/multiSymbols directly from bunqi8.github.io (CORS blocked)
-    assert.equal(fetchedUrls.some((u) => u.includes('/indus/')), false);
+    // Only 1 silent CORS probe attempts /indus/, then latches blocked cleanly without spamming
+    assert.equal(fetchedUrls.filter((u) => u.includes('/indus/')).length <= 1, true);
+    await sb.FyersSymbolSpec.ensureMultiSymbolSpecs(['NSE:BANKNIFTY26DECFUT']);
+    assert.equal(fetchedUrls.filter((u) => u.includes('/indus/')).length <= 1, true);
     assert.equal(fetchedUrls.some((u) => u.includes('NSE_FO_sym_master.json')), true);
     assert.equal(sb.FyersSymbolSpec.getCachedOnly('NSE:NIFTY26DECFUT').lot_size, 65);
     assert.equal(sb.FyersSymbolSpec.isAttemptedToday('MCX:EXPIRED_OPT_MISSING'), true);

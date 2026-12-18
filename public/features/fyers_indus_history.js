@@ -27,10 +27,7 @@
 
     function canUseIndusDirect() {
         if (global.TV_FYERS_INDUS_PROXY) return true;
-        if (_indusCorsBlocked) return false;
-        const host = global.location && typeof global.location.hostname === 'string' ? global.location.hostname.toLowerCase() : '';
-        if (host && host !== 'trade.fyers.in' && !host.endsWith('.fyers.in')) return false;
-        return true;
+        return !_indusCorsBlocked;
     }
 
     function getMaxChunkWindowSec(resolution) {
@@ -67,7 +64,7 @@
     function extractTokenIdFromJwt(webuiAccessToken) {
         const p = decodeJwtPayload(webuiAccessToken);
         if (!p || typeof p !== 'object') return '';
-        return String(p.token_id || p.tokenId || p.tid || '').trim();
+        return String(p.athash || p.token_id || p.tokenId || p.tid || '').trim();
     }
 
     function hasWebuiHistoryAuth(api = global.FyersAPI) {
@@ -188,7 +185,7 @@
         for (let attempt = 0; attempt < 2; attempt++) {
             const url = buildIndusUrl({ ...opts, tokenId });
             try {
-                const fetchOpts = { method: 'GET', _tvFrSilent: true };
+                const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
                 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
                     fetchOpts.signal = AbortSignal.timeout(15000);
                 }
@@ -198,14 +195,14 @@
                     const refreshed = await resolveWebuiTokenId(api, true);
                     if (refreshed && refreshed !== tokenId) { tokenId = refreshed; continue; }
                 }
-                if (!res || !res.ok) {
-                    return { ok: false, bars: [], status: res ? res.status : 0, error: (json && json.message) || `HTTP ${res ? res.status : 0}` };
+                if (!res || res.status !== 200) {
+                    return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, error: (json && json.message) || `HTTP ${res ? res.status : 0}` };
                 }
                 const parsed = parseIndusHistoryPayload(json);
-                return { ...parsed, status: res.status };
+                return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
             } catch (e) {
                 if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _indusCorsBlocked = true;
-                return { ok: false, bars: [], error: (e && e.message) || 'network_error' };
+                return { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'network_error' };
             }
         }
         return { ok: false, bars: [], error: 'indus_auth_failed' };
@@ -233,9 +230,11 @@
 
             const approxCount = Math.max(300, Math.ceil((Number(to) - Number(from)) / Math.max(1, intervalSec)) + 10);
             const indusRes = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: from, toSec: to, countback: approxCount }, this);
-            if (indusRes.ok && !indusRes.error) {
-                if (bc && indusRes.bars.length > 0) {
-                    await bc.saveBars('FYERS', normSym, resolution, indusRes.bars, { fromSec: from, toSec: to, isEnd: indusRes.isEnd, maxBarsInChunk: 50000 });
+            if (indusRes.ok && indusRes.verifiedHttp200 && !indusRes.error) {
+                if (bc) {
+                    await bc.saveBars('FYERS', normSym, resolution, indusRes.bars, {
+                        fromSec: from, toSec: to, isEnd: indusRes.isEnd, verifiedHttp200: true, maxBarsInChunk: 50000
+                    });
                 }
                 return indusRes.bars.filter((b) => b.time >= from * 1000 && b.time <= to * 1000);
             }
@@ -244,7 +243,7 @@
             if (origGetHistory && this.token) {
                 const backupBars = await origGetHistory(normSym, resolution, from, to);
                 if (bc && Array.isArray(backupBars) && backupBars.length > 0) {
-                    await bc.saveBars('FYERS', normSym, resolution, backupBars, { fromSec: from, toSec: to, isEnd: false, maxBarsInChunk: 50000 });
+                    await bc.saveBars('FYERS', normSym, resolution, backupBars, { fromSec: from, toSec: to, isEnd: false, verifiedHttp200: true, maxBarsInChunk: 50000 });
                 }
                 if (Array.isArray(backupBars) && backupBars.length > 0) return backupBars;
             }
@@ -285,15 +284,21 @@
                         const curFrom = Math.max(gapFrom, curTo - windowSec);
                         let chunkBars = [];
                         let chunkOk = false;
+                        let chunkHttp200 = false;
                         let chunkIsEnd = false;
+                        let verifiedStartSec = curFrom;
 
                         if (canIndus) {
                             const countback = Math.min(50000, Math.max(500, Math.ceil((curTo - curFrom) / Math.max(1, intervalSec)) + 20));
                             const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback }, this);
-                            if (r.ok) {
+                            if (r.ok && r.verifiedHttp200) {
                                 chunkOk = true;
+                                chunkHttp200 = true;
                                 chunkBars = r.bars;
                                 chunkIsEnd = Boolean(r.isEnd);
+                                if (r.noData && r.nextTime && r.nextTime > curFrom && r.nextTime < curTo) {
+                                    verifiedStartSec = r.nextTime;
+                                }
                             } else {
                                 errorMsg = r.error || errorMsg;
                             }
@@ -304,6 +309,7 @@
                             const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
                             chunkBars = Array.isArray(bRes) ? bRes : (bRes.data || []);
                             chunkOk = !bRes?.hadError;
+                            chunkHttp200 = Boolean(bRes?.verifiedHttp200);
                             chunkIsEnd = Boolean(bRes?.isEnd);
                             if (bRes?.errorMsg) errorMsg = bRes.errorMsg;
                             if (bRes?.invalidSymbol) { isEnd = true; hadError = true; break; }
@@ -311,11 +317,12 @@
 
                         if (!chunkOk) { hadError = true; break; }
 
-                        if (bc) {
+                        if (bc && (chunkHttp200 || chunkBars.length > 0)) {
                             await bc.saveBars('FYERS', normSym, resolution, chunkBars, {
-                                fromSec: curFrom,
+                                fromSec: verifiedStartSec,
                                 toSec: curTo,
                                 isEnd: chunkIsEnd,
+                                verifiedHttp200: chunkHttp200,
                                 maxBarsInChunk: 50000
                             });
                         }

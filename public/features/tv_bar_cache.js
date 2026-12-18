@@ -115,6 +115,7 @@
                 }
                 tx.oncomplete = () => resolve(true);
                 tx.onerror = () => resolve(false);
+                tx.onabort = () => resolve(false);
             } catch (_) { resolve(false); }
         });
     }
@@ -207,9 +208,11 @@
         const endSec = Math.min(Number(reqToSec), finalizedCap);
         let startSec = Number(reqFromSec);
         // Guard against silent server countback truncation creating an invisible gap at startSec
-        if (!isEnd && maxBarsInChunk > 0 && bars.length >= maxBarsInChunk && bars[0]) {
+        if (!isEnd && bars[0]) {
             const firstBarSec = Math.floor(Number(bars[0].time) / 1000);
-            if (firstBarSec > startSec) startSec = firstBarSec;
+            const hitCountCap = maxBarsInChunk > 0 && bars.length >= maxBarsInChunk;
+            const suspiciousPrefixGap = bars.length >= 400 && (Number(reqToSec) - startSec) > (10 * 86400) && (firstBarSec - startSec) > Math.max(7 * 86400, (Number(intervalSec) || 60) * 200);
+            if ((hitCountCap || suspiciousPrefixGap) && firstBarSec > startSec) startSec = firstBarSec;
         }
         if (!(endSec > startSec)) {
             return isEnd && reqToSec > reqFromSec ? { start: Number(reqFromSec), end: Math.min(Number(reqToSec), Math.max(Number(reqFromSec) + 1, finalizedCap)), isEnd: true } : null;
@@ -398,7 +401,8 @@
             let mergedBars = Array.from(map.values()).sort((a, b) => a.time - b.time);
 
             let newRange = null;
-            if (coverageInfo && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
+            // Strict HTTP 200 consistency: NEVER record a range as covered unless an API call returned verified HTTP 200
+            if (coverageInfo && coverageInfo.verifiedHttp200 === true && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
                 newRange = computeSafeCoveredRange({
                     reqFromSec: coverageInfo.fromSec,
                     reqToSec: coverageInfo.toSec,
@@ -417,7 +421,7 @@
                 mergedRanges = trimmed.ranges;
             }
 
-            if (mergedBars.length === 0 && mergedRanges.length === 0) return { saved: 0, codec: 'none' };
+            if (mergedBars.length === 0 && mergedRanges.length === 0) return { saved: 0, codec: 'none', confirmedDb: false };
 
             const encoded = await encodeBars(mergedBars, key);
             const meta = {
@@ -435,12 +439,19 @@
                 lastOpenedAt: nowMs,
                 updatedAt: nowMs
             };
-            setMemMeta(meta);
-            await idbPutMany([
+            const wroteOk = await idbPutMany([
                 { store: META_STORE, key, val: meta },
                 { store: BLOB_STORE, key, val: { key, codec: encoded.codec, payload: encoded.payload, updatedAt: nowMs } }
             ]);
-            return { saved: mergedBars.length, codec: encoded.codec, ranges: mergedRanges };
+            // Confirm persistence in store DB before trusting range coverage in memory
+            let confirmedDb = false;
+            if (wroteOk) {
+                const checkMeta = await idbGet(META_STORE, key);
+                const checkBlob = await idbGet(BLOB_STORE, key);
+                confirmedDb = Boolean(checkMeta && checkMeta.updatedAt === nowMs && checkMeta.barCount === mergedBars.length && checkBlob && checkBlob.updatedAt === nowMs);
+            }
+            if (confirmedDb) setMemMeta(meta);
+            return { saved: mergedBars.length, codec: encoded.codec, ranges: confirmedDb ? mergedRanges : (existingMeta ? existingMeta.ranges : []), confirmedDb };
         });
     }
 
@@ -550,6 +561,7 @@
                     fromSec: reqFrom,
                     toSec: reqTo,
                     isEnd: false,
+                    verifiedHttp200: true,
                     maxBarsInChunk: Math.max(4000, Number(count) || 500)
                 }).catch(() => {});
                 return liveBars;
