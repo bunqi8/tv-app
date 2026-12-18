@@ -367,7 +367,7 @@ class FyersEngine {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc1', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih1', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih2', { immediate: true })));
         } catch (_) {}
     }
 
@@ -1933,6 +1933,7 @@ class FyersEngine {
         if (!this.token) return { data: [], isEnd: false };
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };
+        if (this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
         const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
         let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'';
         while (!inv && currentTo > from) {
@@ -1986,6 +1987,11 @@ class FyersEngine {
                             break;
                         }
                         lastErrorMsg = data?.message || `HTTP ${res.status || 0}`;
+                        if (Number(data?.code) === -50 || /seconds resolution is not available/i.test(JSON.stringify(data || ''))) {
+                            this._unsupportedDataResolutions ||= new Set();
+                            this._unsupportedDataResolutions.add(String(resolution || '').toUpperCase());
+                            globalIsEnd = true; chunkIsEnd = true; chunkFetchedOk = true; break;
+                        }
                         if (this._markSymbolInvalid(symbol, data, res.status)) {
                             lastErrorMsg = this._invalidSymbols.get(symbol)?.msg || lastErrorMsg;
                             globalIsEnd = true;

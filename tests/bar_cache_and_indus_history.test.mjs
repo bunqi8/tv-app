@@ -285,3 +285,64 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     assert.equal(backupCalls, 1);
     assert.equal(backupRes.data[0].close, 25540);
 });
+
+test('FyersSymbolSpec avoids CORS spam on third-party origins, loads *_sym_master.json, and bindRowChartNav never loops on uncached symbols', async () => {
+    const indexedDB = makeFakeIndexedDb();
+    const fetchedUrls = [];
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        indexedDB,
+        FyersAPI: { getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: 'tok_abc' }) },
+        fetch: async (url) => {
+            fetchedUrls.push(String(url));
+            if (String(url).includes('NSE_FO_sym_master.json')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        'NSE:NIFTY26DECFUT': {
+                            symTicker: 'NSE:NIFTY26DECFUT',
+                            minLotSize: 65,
+                            tickSize: 0.1,
+                            qtyFreeze: '1755',
+                            lowerPrice: 23135.9,
+                            upperPrice: 28277.1,
+                            symbolDetails: 'NIFTY 29 Dec 26 FUT'
+                        }
+                    })
+                };
+            }
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+        AbortSignal: { timeout: () => undefined },
+        CustomEvent: function (n, d) { return { n, d }; },
+        dispatchEvent: () => {},
+        Intl,
+        URL,
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
+
+    await sb.FyersSymbolSpec.ensureMultiSymbolSpecs(['NSE:NIFTY26DECFUT', 'MCX:EXPIRED_OPT_MISSING']);
+    // Must NEVER call api-t1.fyers.in/indus/data/v1/multiSymbols directly from bunqi8.github.io (CORS blocked)
+    assert.equal(fetchedUrls.some((u) => u.includes('/indus/')), false);
+    assert.equal(fetchedUrls.some((u) => u.includes('NSE_FO_sym_master.json')), true);
+    assert.equal(sb.FyersSymbolSpec.getCachedOnly('NSE:NIFTY26DECFUT').lot_size, 65);
+    assert.equal(sb.FyersSymbolSpec.isAttemptedToday('MCX:EXPIRED_OPT_MISSING'), true);
+
+    // Repeating bindRowChartNav with an uncached missing symbol must NOT re-trigger renderOrPatch loop
+    let renderCalls = 0;
+    const fakeSlot = { querySelectorAll: () => [] };
+    sb.TVFyersHistoryReconcile.bindRowChartNav(fakeSlot, {
+        brokerKey: 'fyers',
+        panel: { renderOrPatch: () => { renderCalls++; } },
+        snap: { positions: [{ symbol: 'MCX:EXPIRED_OPT_MISSING' }] }
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(renderCalls, 0);
+});

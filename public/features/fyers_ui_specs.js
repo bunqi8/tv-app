@@ -283,6 +283,7 @@
         if (!symbol || !global.FyersSymbolSpec || typeof global.FyersSymbolSpec.ensureMultiSymbolSpecs !== 'function') return;
         const u = String(symbol).toUpperCase().trim();
         if (!u || getCachedSpec(u)) return;
+        if (typeof global.FyersSymbolSpec.isAttemptedToday === 'function' && global.FyersSymbolSpec.isAttemptedToday(u)) return;
         _queuedBatchSyms.add(u);
         if (_batchTimer) return;
         _batchTimer = setTimeout(() => {

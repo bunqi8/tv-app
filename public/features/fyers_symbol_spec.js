@@ -34,18 +34,20 @@
     const MULTI_URL = 'https://api-t1.fyers.in/indus/data/v1/multiSymbols';
 
     const SEGMENT_URLS = {
-        MCX_COM: { url: 'https://public.fyers.in/sym_details/MCX_COM_sym_master.json', kind: 'mcx_json' },
-        NSE_FO: { url: 'https://public.fyers.in/sym_details/NSE_FO.csv', kind: 'csv' },
-        BSE_FO: { url: 'https://public.fyers.in/sym_details/BSE_FO.csv', kind: 'csv' },
-        NSE_CM: { url: 'https://public.fyers.in/sym_details/NSE_CM.csv', kind: 'csv' },
-        BSE_CM: { url: 'https://public.fyers.in/sym_details/BSE_CM.csv', kind: 'csv' },
-        NSE_CD: { url: 'https://public.fyers.in/sym_details/NSE_CD.csv', kind: 'csv' }
+        MCX_COM: { url: 'https://public.fyers.in/sym_details/MCX_COM_sym_master.json', kind: 'sym_master_json' },
+        NSE_FO: { url: 'https://public.fyers.in/sym_details/NSE_FO_sym_master.json', kind: 'sym_master_json', fallbackUrl: 'https://public.fyers.in/sym_details/NSE_FO.csv' },
+        BSE_FO: { url: 'https://public.fyers.in/sym_details/BSE_FO_sym_master.json', kind: 'sym_master_json', fallbackUrl: 'https://public.fyers.in/sym_details/BSE_FO.csv' },
+        NSE_CM: { url: 'https://public.fyers.in/sym_details/NSE_CM_sym_master.json', kind: 'sym_master_json', fallbackUrl: 'https://public.fyers.in/sym_details/NSE_CM.csv' },
+        BSE_CM: { url: 'https://public.fyers.in/sym_details/BSE_CM_sym_master.json', kind: 'sym_master_json', fallbackUrl: 'https://public.fyers.in/sym_details/BSE_CM.csv' },
+        NSE_CD: { url: 'https://public.fyers.in/sym_details/NSE_CD_sym_master.json', kind: 'sym_master_json', fallbackUrl: 'https://public.fyers.in/sym_details/NSE_CD.csv' }
     };
 
     const _specCache = new Map();
     const _loadedSegments = new Set();
     const _inFlightSegments = new Map();
     const _inFlightSymbols = new Map();
+    const _attemptedToday = new Set();
+    let _indusCorsBlocked = false;
     let _dbPromise = null;
     let _idbHydrated = false;
     let _idbHydratePromise = null;
@@ -249,6 +251,22 @@
         return mapObj;
     }
 
+    function normalizeQuerySymbol(symbol) {
+        const s = String(symbol || '').toUpperCase().trim();
+        if (!s || s.includes(':')) return s;
+        if (s.includes('SENSEX') || s.includes('BANKEX')) return `BSE:${s}`;
+        if (/(CRUDEOIL|GOLDM|SILVERM|NATURALGAS)/.test(s)) return `MCX:${s}`;
+        return `NSE:${s}`;
+    }
+
+    function canUseIndusDirect() {
+        if (global.TV_FYERS_INDUS_PROXY) return true;
+        if (_indusCorsBlocked) return false;
+        const host = global.location && typeof global.location.hostname === 'string' ? global.location.hostname.toLowerCase() : '';
+        if (host && host !== 'trade.fyers.in' && !host.endsWith('.fyers.in')) return false;
+        return true;
+    }
+
     function parseMcxJsonToMap(jsonObj) {
         const mapObj = {};
         if (!jsonObj || typeof jsonObj !== 'object') return mapObj;
@@ -256,11 +274,21 @@
             if (!v || typeof v !== 'object') continue;
             const sym = String(v.symTicker || k || '').toUpperCase().trim();
             if (!sym) continue;
+            const rawLot = v.minLotSize === 0 || v.exInstType === 10 ? 0 : Math.max(1, Number(v.minLotSize || 1) || 1);
             mapObj[sym] = [
-                Math.max(1, Number(v.minLotSize || 1) || 1),
+                rawLot,
                 Math.max(1, Number(v.qtyMultiplier || 1) || 1),
                 Number(v.tickSize || 0.05) || 0.05,
-                Number(v.qtyFreeze || 0) || 0
+                Number(v.qtyFreeze || 0) || 0,
+                Number(v.lowerPrice || 0) || 0,
+                Number(v.upperPrice || 0) || 0,
+                String(v.symbolDetails || v.symDetails || v.symbolDesc || ''),
+                String(v.tradingSession || ''),
+                Number(v.exInstType || 0) || 0,
+                String(v.expiryDate || ''),
+                Number(v.previousOi || 0) || 0,
+                String(v.asmGsmVal || ''),
+                String(v.cautionary_msg || '')
             ];
         }
         return mapObj;
@@ -284,7 +312,8 @@
     }
 
     async function fetchMultiSymbolsFromApi(symbols = []) {
-        const cleanList = Array.from(new Set((symbols || []).map((s) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+        if (!canUseIndusDirect()) return {};
+        const cleanList = Array.from(new Set((symbols || []).map(normalizeQuerySymbol).filter(Boolean)));
         if (!cleanList.length) return {};
         let tok = await getWebuiToken();
         if (!tok) return {};
@@ -294,12 +323,14 @@
         const doFetch = async (url, tokenStr) => fetch(url, {
             method: 'GET',
             headers: { authorization: tokenStr },
+            _tvFrSilent: true,
             signal: AbortSignal.timeout(8000)
         });
 
         for (let i = 0; i < cleanList.length; i += chunkSize) {
             const batch = cleanList.slice(i, i + chunkSize);
-            const url = `${MULTI_URL}?symbol=${encodeURIComponent(batch.join(','))}`;
+            const baseEndpoint = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/multiSymbols` : MULTI_URL;
+            const url = `${baseEndpoint}?symbol=${encodeURIComponent(batch.join(','))}`;
             try {
                 let res = await doFetch(url, tok);
                 if (res && res.status === 401 && global.FyersAPI && typeof global.FyersAPI.refreshAccountToken === 'function') {
@@ -325,12 +356,27 @@
                     out[sym] = norm;
                     await idbPut(SYM_STORE, norm);
                 }
-            } catch (_) {}
+            } catch (err) {
+                if (err && err.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) {
+                    _indusCorsBlocked = true;
+                    break;
+                }
+            }
         }
         if (Object.keys(out).length > 0 && typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
             global.dispatchEvent(new global.CustomEvent('fyers_symbol_specs_updated', { detail: { symbols: Object.keys(out), source: 'multiSymbols' } }));
         }
         return out;
+    }
+
+    function specFromCompactArr(sym, arr, savedAt, source) {
+        return buildNormalizedSpec(sym, {
+            raw_lot_size: arr[0], min_lot: Math.max(1, arr[0] || 1), qty_multiplier: arr[1], tick_size: arr[2], qty_freeze: arr[3],
+            lower_circuit: arr[4] || 0, upper_circuit: arr[5] || 0, description: arr[6] || '',
+            session: arr[7] || '', instrument_type: arr[8] || 0, expiry_date: arr[9] || '',
+            oi: arr[10] || 0, asm_gsm_val: arr[11] || '', cautionary_msg: arr[12] || '',
+            updatedAt: savedAt, source
+        });
     }
 
     async function loadSegment(segKey, force = false) {
@@ -341,35 +387,38 @@
 
         const job = (async () => {
             try {
+                const todayKey = getIstDateKey(Date.now());
                 if (!force) {
                     const cached = await idbGet(SEG_STORE, segKey);
-                    if (cached && cached.entries && cached.savedAt && (Date.now() - Number(cached.savedAt)) < SEG_TTL_MS) {
+                    if (cached && cached.entries && cached.savedAt && getIstDateKey(cached.savedAt) === todayKey) {
                         for (const [sym, arr] of Object.entries(cached.entries)) {
-                            setMemSpec(sym, buildNormalizedSpec(sym, {
-                                min_lot: arr[0], qty_multiplier: arr[1], tick_size: arr[2], qty_freeze: arr[3],
-                                updatedAt: cached.savedAt, source: 'fyers_idb_sym_master'
-                            }));
+                            setMemSpec(sym, specFromCompactArr(sym, arr, cached.savedAt, 'fyers_idb_sym_master'));
                         }
                         _loadedSegments.add(segKey);
                         return true;
                     }
                 }
-                const res = await fetch(cfg.url, { signal: AbortSignal.timeout(15000) });
-                if (!res.ok) return false;
-                const entries = cfg.kind === 'mcx_json'
+                let res = await fetch(cfg.url, { _tvFrSilent: true, signal: AbortSignal.timeout(20000) }).catch(() => null);
+                let usedCsv = false;
+                if ((!res || !res.ok) && cfg.fallbackUrl) {
+                    res = await fetch(cfg.fallbackUrl, { _tvFrSilent: true, signal: AbortSignal.timeout(15000) }).catch(() => null);
+                    usedCsv = true;
+                }
+                if (!res || !res.ok) return false;
+                const entries = (!usedCsv && (cfg.kind === 'mcx_json' || cfg.kind === 'sym_master_json'))
                     ? parseMcxJsonToMap(await res.json())
                     : parseCompactCsvToMap(await res.text());
                 const count = Object.keys(entries).length;
                 if (count > 0) {
                     const now = Date.now();
                     for (const [sym, arr] of Object.entries(entries)) {
-                        setMemSpec(sym, buildNormalizedSpec(sym, {
-                            min_lot: arr[0], qty_multiplier: arr[1], tick_size: arr[2], qty_freeze: arr[3],
-                            updatedAt: now, source: 'fyers_live_sym_master'
-                        }));
+                        setMemSpec(sym, specFromCompactArr(sym, arr, now, 'fyers_live_sym_master'));
                     }
                     _loadedSegments.add(segKey);
                     await idbPut(SEG_STORE, { segKey, savedAt: now, count, entries });
+                    if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+                        global.dispatchEvent(new global.CustomEvent('fyers_symbol_specs_updated', { detail: { segKey, count, source: 'sym_master' } }));
+                    }
                     return true;
                 }
                 return false;
@@ -403,21 +452,25 @@
         for (const sym of normalized) {
             let cached = getCachedOnly(sym);
             if (!cached) {
-                const row = await idbGet(SYM_STORE, sym);
+                const row = await idbGet(SYM_STORE, sym) || await idbGet(SYM_STORE, normalizeQuerySymbol(sym));
                 if (row && row.symbol) { cached = buildNormalizedSpec(sym, row); setMemSpec(sym, cached); }
             }
-            const isFreshToday = Boolean(cached && cached.source === 'fyers_indus_multiSymbols' && cached.updatedAt && getIstDateKey(cached.updatedAt) === todayIst);
-            if (force || !isFreshToday) needApi.push(sym);
+            const isFreshSource = cached && (cached.source === 'fyers_indus_multiSymbols' || cached.source === 'fyers_live_sym_master' || cached.source === 'fyers_idb_sym_master');
+            const isFreshToday = Boolean(isFreshSource && cached.updatedAt && getIstDateKey(cached.updatedAt) === todayIst);
+            const normSym = normalizeQuerySymbol(sym);
+            const triedToday = _attemptedToday.has(`${normSym}@${todayIst}`);
+            if (force || (!isFreshToday && !triedToday)) needApi.push(sym);
             if (cached) result[sym] = cached;
         }
 
         if (needApi.length > 0) {
+            for (const s of needApi) _attemptedToday.add(`${normalizeQuerySymbol(s)}@${todayIst}`);
             const apiHits = await fetchMultiSymbolsFromApi(needApi);
             for (const [sym, spec] of Object.entries(apiHits)) result[sym] = spec;
-            const stillMissing = needApi.filter((s) => !result[s]);
+            const stillMissing = needApi.filter((s) => !getCachedOnly(s));
             if (stillMissing.length > 0) {
                 const segs = Array.from(new Set(stillMissing.map(classifySegmentForSymbol).filter(Boolean)));
-                await Promise.all(segs.map((seg) => loadSegment(seg)));
+                await Promise.all(segs.map((seg) => loadSegment(seg, force)));
             }
         }
 
@@ -453,6 +506,8 @@
         MULTI_URL,
         SEGMENT_URLS,
         getIstDateKey,
+        canUseIndusDirect,
+        isAttemptedToday: (sym) => _attemptedToday.has(`${normalizeQuerySymbol(sym)}@${getIstDateKey(Date.now())}`),
         classifySegmentForSymbol,
         getCachedOnly,
         getSymbolSpec,

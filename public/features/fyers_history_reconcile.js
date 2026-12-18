@@ -674,7 +674,8 @@
             [snap && snap.positions, snap && snap.orders, snap && snap.trades, snap && snap.holdings].forEach((arr) => {
                 for (const r of (arr || [])) {
                     const isInd = r && r.symbol && (brokerKey === 'fyers' || global.FyersUiSpecs?.isIndianTickerName?.(r.symbol));
-                    if (isInd && !global.FyersSymbolSpec.getCachedOnly(r.symbol) && !syms.includes(r.symbol)) {
+                    const alreadyTried = typeof global.FyersSymbolSpec.isAttemptedToday === 'function' && global.FyersSymbolSpec.isAttemptedToday(r.symbol);
+                    if (isInd && !alreadyTried && !global.FyersSymbolSpec.getCachedOnly(r.symbol) && !syms.includes(r.symbol)) {
                         syms.push(r.symbol);
                     }
                 }
@@ -684,8 +685,9 @@
                 const fn = typeof global.FyersSymbolSpec.ensureMultiSymbolSpecs === 'function'
                     ? () => global.FyersSymbolSpec.ensureMultiSymbolSpecs(list, snap && snap.positions)
                     : () => Promise.all(list.map((s) => global.FyersSymbolSpec.ensureSymbolSpec(s, snap && snap.positions)));
-                Promise.resolve(fn()).then((specs) => {
-                    if (specs && panel && typeof panel.renderOrPatch === 'function') panel.renderOrPatch(brokerKey, true);
+                Promise.resolve(fn()).then(() => {
+                    const gotNewRealSpec = list.some((s) => Boolean(global.FyersSymbolSpec.getCachedOnly(s)));
+                    if (gotNewRealSpec && panel && typeof panel.renderOrPatch === 'function') panel.renderOrPatch(brokerKey, true);
                 }).catch(() => {});
             }
         }

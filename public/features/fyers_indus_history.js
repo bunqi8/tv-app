@@ -23,6 +23,15 @@
 
     let _cachedTokenAccId = '';
     let _cachedTokenId = '';
+    let _indusCorsBlocked = false;
+
+    function canUseIndusDirect() {
+        if (global.TV_FYERS_INDUS_PROXY) return true;
+        if (_indusCorsBlocked) return false;
+        const host = global.location && typeof global.location.hostname === 'string' ? global.location.hostname.toLowerCase() : '';
+        if (host && host !== 'trade.fyers.in' && !host.endsWith('.fyers.in')) return false;
+        return true;
+    }
 
     function getMaxChunkWindowSec(resolution) {
         const s = String(resolution || '1').toUpperCase().trim();
@@ -167,17 +176,19 @@
             countback: String(Math.max(300, Number(countback) || 500)),
             currencyCode: 'INR'
         });
-        return `${INDUS_HISTORY_URL}?${params.toString()}`;
+        const base = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/history` : INDUS_HISTORY_URL;
+        return `${base}?${params.toString()}`;
     }
 
     async function fetchIndusChunk(opts = {}, api = global.FyersAPI) {
+        if (!canUseIndusDirect()) return { ok: false, bars: [], error: 'indus_cors_origin_restricted', corsBlocked: true };
         let tokenId = await resolveWebuiTokenId(api, false);
         if (!tokenId) return { ok: false, bars: [], error: 'no_webui_token_id', noAuth: true };
 
         for (let attempt = 0; attempt < 2; attempt++) {
             const url = buildIndusUrl({ ...opts, tokenId });
             try {
-                const fetchOpts = { method: 'GET' };
+                const fetchOpts = { method: 'GET', _tvFrSilent: true };
                 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
                     fetchOpts.signal = AbortSignal.timeout(15000);
                 }
@@ -193,6 +204,7 @@
                 const parsed = parseIndusHistoryPayload(json);
                 return { ...parsed, status: res.status };
             } catch (e) {
+                if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _indusCorsBlocked = true;
                 return { ok: false, bars: [], error: (e && e.message) || 'network_error' };
             }
         }
