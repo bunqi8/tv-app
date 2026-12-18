@@ -28,5 +28,35 @@
         "xmlhttprequest"
       ]
     }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Origin", "operation": "set", "value": "https://trade.fyers.in" },
+        { "header": "Referer", "operation": "set", "value": "https://trade.fyers.in/" }
+      ],
+      "responseHeaders": [
+        { "header": "Access-Control-Allow-Origin", "operation": "set", "value": "*" },
+        { "header": "Access-Control-Allow-Methods", "operation": "set", "value": "GET, POST, OPTIONS" },
+        { "header": "Access-Control-Allow-Headers", "operation": "set", "value": "Authorization, Content-Type, Accept" },
+        { "header": "Access-Control-Allow-Credentials", "operation": "remove" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||api-t1.fyers.in/gk/",
+      "initiatorDomains": [
+        "bunqi8.github.io",
+        "bunqi8-tv-app.hf.space",
+        "huggingface.co",
+        "localhost",
+        "127.0.0.1"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ]
+    }
   }
 ]

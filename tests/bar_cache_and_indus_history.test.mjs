@@ -390,3 +390,61 @@ test('Expired WebUI token refreshes to get athash for Indus, Spot Index defaults
     assert.match(fss, /isSpot\s*=\s*sym\.endsWith\('-INDEX'\)/);
     assert.match(tui, /isLiveSpot \? 0 :/);
 });
+
+test('at_hash JWT claim, /gk/verify_token assurance, and expired-symbol zero-spam guard work cleanly', async () => {
+    const jwtWithAtHash = makeJwt({ account_status: 'ACTIVE', appType: '', at_hash: 'gAAA_TEST_AT_HASH', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const calls = [];
+    const invalidMap = new Map();
+    const sb = {
+        window: {},
+        indexedDB: makeFakeIndexedDb(),
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            calls.push(String(url));
+            if (String(url).includes('/gk/verify_token')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', code: 200, fy_id: 'ID1', app_id: '2' }) };
+            }
+            return { ok: false, status: 422, json: async () => ({ s: 'error', code: -300, message: 'Please provide a valid symbol' }) };
+        },
+        FyersAPI: {
+            token: 'APP:TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }],
+            getActiveAccount: () => ({ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }),
+            isWebuiExpired: () => false,
+            isRefreshExpired: () => true,
+            isSymbolHistoryInvalid: (s) => invalidMap.get(s) || null,
+            _markSymbolInvalid: (s, d, st) => {
+                if (Number(d?.code) === -300 || st === 422) { invalidMap.set(s, { invalid: true, msg: d?.message }); return true; }
+                return false;
+            },
+            getHistory: async () => [],
+            getDeepHistory: async () => ({ data: [], hadError: true })
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    const vRes = await sb.FyersIndusHistory.verifyWebuiToken(jwtWithAtHash);
+    assert.equal(vRes.ok, true);
+    assert.equal(sb.FyersIndusHistory.extractTokenIdFromJwt(jwtWithAtHash), 'gAAA_TEST_AT_HASH');
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Call 1: expired contract hits Indus once -> marked invalid (-300), skips /data/history backup!
+    const r1 = await sb.FyersAPI.getDeepHistory('MCX:EXPIRED26NOVFUT', '1', nowSec - 86400, nowSec - 60);
+    assert.equal(r1.invalidSymbol, true);
+    assert.equal(r1.isEnd, true);
+    assert.equal(r1.hadError, false);
+    const callsAfterFirst = calls.length;
+    // Call 2: zero network calls for same expired contract
+    const r2 = await sb.FyersAPI.getDeepHistory('MCX:EXPIRED26NOVFUT', '5', nowSec - 86400, nowSec - 60);
+    assert.equal(r2.invalidSymbol, true);
+    assert.equal(calls.length, callsAfterFirst);
+});

@@ -16,6 +16,7 @@
     'use strict';
 
     const INDUS_HISTORY_URL = 'https://api-t1.fyers.in/indus/history';
+    const VERIFY_TOKEN_URL = 'https://api-t1.fyers.in/gk/verify_token';
     const SEC_PER_DAY = 86400;
     const WINDOW_DAILY_SEC = 20 * 365 * SEC_PER_DAY;
     const WINDOW_INTRADAY_SEC = 365 * SEC_PER_DAY;
@@ -25,6 +26,8 @@
     let _cachedTokenId = '';
     let _indusCorsBlocked = false;
     let _corsNoticeShown = false;
+    let _verifiedTokenSig = '';
+    let _verifiedTokenOkAt = 0;
 
     function notifyIndusCorsOnce() {
         if (_corsNoticeShown) return;
@@ -91,6 +94,35 @@
         return false;
     }
 
+    async function verifyWebuiToken(rawWebui) {
+        const tok = String(rawWebui || '').trim().replace(/^\./, '');
+        if (!tok || _indusCorsBlocked) return { ok: false, inconclusive: true };
+        const sig = tok.slice(-24);
+        if (_verifiedTokenSig === sig && (Date.now() - _verifiedTokenOkAt) < 15 * 60 * 1000) {
+            return { ok: true, cached: true };
+        }
+        try {
+            const url = global.TV_FYERS_INDUS_PROXY ? `${String(global.TV_FYERS_INDUS_PROXY).replace(/\/+$/, '')}/verify_token` : VERIFY_TOKEN_URL;
+            const res = await fetch(url, {
+                method: 'GET',
+                credentials: 'omit',
+                headers: { authorization: tok },
+                _tvFrSilent: true,
+                signal: AbortSignal.timeout(6000)
+            });
+            const json = await res.json().catch(() => null);
+            if (res && res.status === 200 && json && (json.s === 'ok' || Number(json.code) === 200)) {
+                _verifiedTokenSig = sig;
+                _verifiedTokenOkAt = Date.now();
+                return { ok: true, fy_id: json.fy_id, app_id: json.app_id };
+            }
+            return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
+        } catch (e) {
+            if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _indusCorsBlocked = true;
+            return { ok: false, inconclusive: true };
+        }
+    }
+
     async function resolveWebuiTokenId(api = global.FyersAPI, forceRefresh = false) {
         if (!api) return '';
         let acc = typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null;
@@ -99,14 +131,36 @@
         }
         if (!acc || !acc.webuiAccessToken) return '';
 
-        const isExpired = typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc);
-        if ((forceRefresh || isExpired) && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
+        const readDecrypted = async (targetAcc) => {
+            let raw = targetAcc.webuiAccessToken || '';
+            if (typeof api.getDecryptedAccount === 'function') {
+                try {
+                    const dec = await api.getDecryptedAccount(targetAcc);
+                    if (dec && dec.webuiAccessToken) raw = dec.webuiAccessToken;
+                } catch (_) {}
+            } else if (typeof api.decryptSensitive === 'function' && String(raw).startsWith('enc:v1:')) {
+                try { raw = await api.decryptSensitive(raw); } catch (_) {}
+            }
+            return String(raw || '').trim().replace(/^\./, '');
+        };
+
+        let rawWebui = await readDecrypted(acc);
+        const jwtExp = Number((decodeJwtPayload(rawWebui) || {}).exp || 0);
+        const jwtAliveByClaim = jwtExp > 0 && jwtExp > Math.floor(Date.now() / 1000);
+        const isExpired = !jwtAliveByClaim && (typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc));
+        let tokenStillValid = !forceRefresh && !isExpired;
+        if (!tokenStillValid && rawWebui && !forceRefresh) {
+            const vRes = await verifyWebuiToken(rawWebui);
+            if (vRes.ok) tokenStillValid = true;
+        }
+        if (!tokenStillValid && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
             try {
                 const rf = await api.refreshAccountToken(acc.id, false);
                 if (rf && rf.success) {
                     acc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
                     _cachedTokenAccId = '';
                     _cachedTokenId = '';
+                    rawWebui = await readDecrypted(acc);
                 }
             } catch (_) {}
         }
@@ -114,34 +168,20 @@
         if (!forceRefresh && _cachedTokenId && _cachedTokenAccId === String(acc.id || '')) {
             return _cachedTokenId;
         }
-        let rawWebui = acc.webuiAccessToken;
-        if (typeof api.getDecryptedAccount === 'function') {
-            try {
-                const dec = await api.getDecryptedAccount(acc);
-                if (dec && dec.webuiAccessToken) rawWebui = dec.webuiAccessToken;
-            } catch (_) {}
-        } else if (typeof api.decryptSensitive === 'function' && String(rawWebui).startsWith('enc:v1:')) {
-            try { rawWebui = await api.decryptSensitive(rawWebui); } catch (_) {}
-        }
-
-        let tid = extractTokenIdFromJwt(String(rawWebui || '').trim().replace(/^\./, ''));
+        let tid = extractTokenIdFromJwt(rawWebui);
         if (!tid && !forceRefresh && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
             try {
                 const rf = await api.refreshAccountToken(acc.id, false);
                 if (rf && rf.success) {
                     const refreshedAcc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
-                    let raw2 = refreshedAcc.webuiAccessToken || '';
-                    if (typeof api.getDecryptedAccount === 'function') {
-                        const dec2 = await api.getDecryptedAccount(refreshedAcc).catch(() => null);
-                        if (dec2 && dec2.webuiAccessToken) raw2 = dec2.webuiAccessToken;
-                    }
-                    tid = extractTokenIdFromJwt(String(raw2).trim().replace(/^\./, ''));
+                    rawWebui = await readDecrypted(refreshedAcc);
+                    tid = extractTokenIdFromJwt(rawWebui);
                 }
             } catch (_) {}
         }
         if (!tid && rawWebui) {
-            const p = decodeJwtPayload(String(rawWebui).trim().replace(/^\./, ''));
-            console.warn('[FyersIndus] Missing athash/token_id in WebUI JWT; keys:', p ? Object.keys(p).join(',') : 'unparseable');
+            const p = decodeJwtPayload(rawWebui);
+            console.warn('[FyersIndus] Missing at_hash/athash/token_id in WebUI JWT; keys:', p ? Object.keys(p).join(',') : 'unparseable');
         }
         if (tid) {
             _cachedTokenAccId = String(acc.id || '');
@@ -226,7 +266,7 @@
                     if (refreshed && refreshed !== tokenId) { tokenId = refreshed; continue; }
                 }
                 if (!res || res.status !== 200) {
-                    return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, error: (json && json.message) || `HTTP ${res ? res.status : 0}` };
+                    return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
                 }
                 const parsed = parseIndusHistoryPayload(json);
                 return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
@@ -255,13 +295,14 @@
         api.getDeepHistory = async function (symbol, resolution, from, to) {
             const normSym = typeof this.normalizeSymbol === 'function' ? this.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
             if (!normSym) return { data: [], isEnd: false };
-            const inv = this._invalidSymbols?.get(normSym);
-            if (inv) return { data: [], isEnd: true, invalidSymbol: true, hadError: true, errorMsg: inv.msg };
-
+            const inv = typeof this.isSymbolHistoryInvalid === 'function' ? this.isSymbolHistoryInvalid(normSym) : this._invalidSymbols?.get(normSym);
             const bc = global.TVBarCache;
             const nowSec = Math.floor(Date.now() / 1000);
             const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
             const existing = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], ranges: [] };
+            if (inv) {
+                return { data: existing.bars || [], isEnd: true, invalidSymbol: true, hadError: false, errorMsg: '' };
+            }
             const gaps = bc
                 ? bc.findUncoveredGaps(existing.ranges, from, to, { nowSec, intervalSec, liveTailSec: intervalSec * 2 })
                 : [{ from, to }];
@@ -310,11 +351,16 @@
                             } else {
                                 if (_indusCorsBlocked) notifyIndusCorsOnce();
                                 errorMsg = r.error || errorMsg;
+                                if (typeof this._markSymbolInvalid === 'function' && this._markSymbolInvalid(normSym, { code: r.code, message: r.error }, r.status)) {
+                                    isEnd = true;
+                                    hadError = false;
+                                    break;
+                                }
                             }
                         }
 
-                        // Backup fallback to official /data/history only when Indus unavailable or failed
-                        if (!chunkOk && origGetDeepHistory && this.token && curTo > gapFrom) {
+                        // Backup fallback to official /data/history only when Indus unavailable or failed (skip if symbol already marked invalid)
+                        if (!chunkOk && !isEnd && origGetDeepHistory && this.token && curTo > gapFrom) {
                             curFrom = backupFrom;
                             verifiedStartSec = curFrom;
                             const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
@@ -323,8 +369,9 @@
                             chunkHttp200 = Boolean(bRes?.verifiedHttp200);
                             chunkIsEnd = Boolean(bRes?.isEnd);
                             if (bRes?.errorMsg) errorMsg = bRes.errorMsg;
-                            if (bRes?.invalidSymbol) { isEnd = true; hadError = true; break; }
+                            if (bRes?.invalidSymbol) { isEnd = true; hadError = false; break; }
                         }
+                        if (isEnd) break;
 
                         if (!chunkOk) {
                             if (curFrom < gapFrom && curTo <= gapFrom) break;
@@ -349,12 +396,13 @@
                 }
             }
 
+            const isInvalidSym = Boolean(typeof this.isSymbolHistoryInvalid === 'function' ? this.isSymbolHistoryInvalid(normSym) : this._invalidSymbols?.has(normSym));
             if (bc) {
                 const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                 if (finalRead.bars.length > 0) {
-                    return { data: finalRead.bars, isEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(normSym)), hadError: false, errorMsg: '' };
+                    return { data: finalRead.bars, isEnd, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '' };
                 }
-                return { data: [], isEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(normSym)), hadError, errorMsg };
+                return { data: [], isEnd, invalidSymbol: isInvalidSym, hadError, errorMsg };
             }
             if (origGetDeepHistory && this.token) return await origGetDeepHistory(normSym, resolution, from, to);
             return { data: [], isEnd, hadError, errorMsg };
@@ -363,8 +411,67 @@
 
     installFyersHistoryHooks();
 
+    function loadInvalidSymbols(existingMap = null) {
+        const map = existingMap instanceof Map ? existingMap : new Map();
+        try {
+            if (typeof localStorage === 'undefined') return map;
+            const raw = JSON.parse(localStorage.getItem('tv_fyers_invalid_syms_v1') || '{}');
+            const now = Date.now();
+            for (const [k, v] of Object.entries(raw || {})) {
+                if (v && Number(v.expiresAt || 0) > now) map.set(k, v);
+            }
+        } catch (_) {}
+        return map;
+    }
+
+    function saveInvalidSymbols(symMap) {
+        try {
+            if (typeof localStorage === 'undefined' || !(symMap instanceof Map)) return;
+            const obj = {};
+            let count = 0;
+            const now = Date.now();
+            for (const [k, v] of symMap.entries()) {
+                if (v && Number(v.expiresAt || 0) > now && count++ < 150) obj[k] = v;
+            }
+            localStorage.setItem('tv_fyers_invalid_syms_v1', JSON.stringify(obj));
+        } catch (_) {}
+    }
+
+    function checkInvalidSymbol(api, s) {
+        const n = api && typeof api.normalizeSymbol === 'function' ? api.normalizeSymbol(s) : String(s || '').toUpperCase().trim();
+        if (!n || !api) return null;
+        if (!api._invalidSymbolsHydrated) {
+            api._invalidSymbolsHydrated = true;
+            api._invalidSymbols = loadInvalidSymbols(api._invalidSymbols);
+        }
+        const hit = api._invalidSymbols?.get(n);
+        if (hit && hit.expiresAt && Date.now() > hit.expiresAt) { api._invalidSymbols.delete(n); return null; }
+        return hit || null;
+    }
+
+    function markInvalidSymbol(api, s, d, st) {
+        const n = api && typeof api.normalizeSymbol === 'function' ? api.normalizeSymbol(s) : String(s || '').toUpperCase().trim();
+        const m = String(d?.message || d?.errmsg || d?.error || `HTTP ${st || 422}`);
+        const c = Number(d?.code);
+        if (!n || !api || c === -50 || !(c === -300 || c === -310 || st === 404 || /invalid symbol|valid symbol|does not exist|not found|expired|no such symbol/i.test(m))) return false;
+        checkInvalidSymbol(api, n);
+        api._invalidSymbols ||= new Map();
+        if (!api._invalidSymbols.has(n)) {
+            api._invalidSymbols.set(n, { invalid: true, code: c || -300, at: Date.now(), expiresAt: Date.now() + 43200000, msg: `${m} (expired/unavailable symbol)` });
+            saveInvalidSymbols(api._invalidSymbols);
+            console.warn(`[FyersEngine] Skipping repeat calls for ${n}: ${m}`);
+        }
+        return true;
+    }
+
     global.FyersIndusHistory = {
         INDUS_HISTORY_URL,
+        VERIFY_TOKEN_URL,
+        verifyWebuiToken,
+        loadInvalidSymbols,
+        saveInvalidSymbols,
+        checkInvalidSymbol,
+        markInvalidSymbol,
         getMaxChunkWindowSec,
         normalizeIndusResolution,
         extractTokenIdFromJwt,

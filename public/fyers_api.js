@@ -367,7 +367,7 @@ class FyersEngine {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih5', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih6', { immediate: true })));
         } catch (_) {}
     }
 
@@ -438,7 +438,8 @@ class FyersEngine {
     isWebuiExpired(account) {
         if (!account) return true;
         if (!account.webuiExpiresAt) return false;
-        return account.webuiExpiresAt <= Math.floor(Date.now() / 1000);
+        const expSec = Number(account.webuiExpiresAt) > 1e12 ? Math.floor(Number(account.webuiExpiresAt) / 1000) : Number(account.webuiExpiresAt);
+        return expSec <= Math.floor(Date.now() / 1000);
     }
 
     getAccounts() {
@@ -1888,8 +1889,15 @@ class FyersEngine {
         return s;
     }
 
-    isSymbolHistoryInvalid(s){const n=this.normalizeSymbol(s);return(n&&this._invalidSymbols?.get(n))||null;}
-    _markSymbolInvalid(s,d,st){const m=String(d?.message||`HTTP ${st||422}`);if(!s||(Number(d?.code)!==-300&&!/invalid symbol/i.test(m)))return false;this._invalidSymbols||=new Map();if(!this._invalidSymbols.has(s)){this._invalidSymbols.set(s,{invalid:true,code:Number(d?.code||-300),at:Date.now(),msg:`${m} (expired contract — historical options API not configured)`});console.warn(`[FyersEngine] Skipping repeat history calls for ${s}: ${m}`);}return true;}
+    isSymbolHistoryInvalid(s) {
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.checkInvalidSymbol) return window.FyersIndusHistory.checkInvalidSymbol(this, s);
+        const n = this.normalizeSymbol(s); return (n && this._invalidSymbols?.get(n)) || null;
+    }
+    _markSymbolInvalid(s, d, st) {
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.markInvalidSymbol) return window.FyersIndusHistory.markInvalidSymbol(this, s, d, st);
+        const m = String(d?.message || `HTTP ${st || 422}`); if (!s || (Number(d?.code) !== -300 && !/invalid symbol|expired/i.test(m))) return false;
+        this._invalidSymbols ||= new Map(); this._invalidSymbols.set(s, { invalid: true, msg: m }); return true;
+    }
     async getHistory(symbol, resolution, from, to) {
         if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getHistory(symbol, resolution, from, to); }
         symbol = this.normalizeSymbol(symbol);
@@ -2462,7 +2470,7 @@ class FyersEngine {
 
     async subscribeWsSymbol(symbol) {
         symbol = this.normalizeSymbol(symbol);
-        if (!symbol) return;
+        if (!symbol || this.isSymbolHistoryInvalid(symbol)) return;
         if (!this.isWsConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
             this.pendingHsmSubQueue.add(symbol);
             if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
@@ -2673,6 +2681,7 @@ class FyersEngine {
             const now = Date.now();
             let symbolsToPoll = [];
             for (let symbol of symbols) {
+                if (this.isSymbolHistoryInvalid(symbol)) continue;
                 const segKey = this.getSegmentKey(symbol);
                 const state = this.segmentState.get(segKey) || "ACTIVE";
                 if (state === "ACTIVE") symbolsToPoll.push(symbol);
@@ -2737,6 +2746,8 @@ class FyersEngine {
                                         chp: Math.round(chp * 100) / 100
                                     };
                                     this._dispatchLiveTick(tick);
+                                } else if (item && item.s === 'error' && item.n) {
+                                    this._markSymbolInvalid(item.n, item.v || item, 422);
                                 }
                             });
                         }
