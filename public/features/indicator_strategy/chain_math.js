@@ -58,8 +58,13 @@
         const sizingMode = ['fixed_lots', 'equity_pct', 'risk_pct'].includes(r.sizingMode) ? r.sizingMode : 'fixed_lots';
         const slMode = ['none', 'points', 'pct'].includes(r.slMode) ? r.slMode : 'none';
         const tpMode = ['none', 'points', 'pct'].includes(r.tpMode) ? r.tpMode : 'none';
+        const rawRunMode = String(r.runMode || '').toLowerCase();
+        const runMode = ['backtest', 'live', 'replay'].includes(rawRunMode)
+            ? rawRunMode
+            : (r.enabled ? 'live' : 'backtest');
         return {
             enabled: Boolean(r.enabled),
+            runMode,
             indicatorName: String(r.indicatorName || '').trim(),
             indicatorSource: ['default', 'local', 'remote', 'builtin'].includes(r.indicatorSource) ? r.indicatorSource : 'local',
             indicatorId: String(r.indicatorId || '').trim(),

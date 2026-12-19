@@ -257,4 +257,9 @@ test('Backtest/Paper Live/Paper Replay are mutually exclusive, Temp Paper config
     assert.ok(bridgeUiSrc.includes('grid-template-columns:repeat(auto-fit,minmax(275px,1fr))') && !bridgeUiSrc.includes('max-width:760px'), 'Strategy settings must fill full width');
     assert.ok(!settingsSrc.includes('tvss-open-paper'), 'must not render duplicate Open in Paper button inside Paper');
     assert.ok(pstSrc.includes('tvss-mode-strip') && pstSrc.includes('TVStrategyBridgeUI?.injectStyles'), 'Strategy tab must show live mode strip and ensure styles');
+
+    const M = require('../public/features/indicator_strategy/chain_math.js');
+    assert.equal(M.normalizeConfig({ enabled: true, runMode: 'replay' }).runMode, 'replay', 'normalizeConfig must preserve runMode=replay');
+    assert.equal(M.normalizeConfig({ enabled: true, runMode: 'live' }).runMode, 'live', 'normalizeConfig must preserve runMode=live');
+    assert.equal(M.normalizeConfig({ enabled: false, runMode: 'backtest' }).runMode, 'backtest', 'normalizeConfig must preserve runMode=backtest');
 });
