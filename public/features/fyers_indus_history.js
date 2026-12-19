@@ -61,8 +61,8 @@
         const mt5 = global.MT5API;
         if (!mt5) return null;
         const ep = (typeof mt5.getActiveEndpoint === 'function' ? mt5.getActiveEndpoint() : null)
-            || (Array.isArray(mt5.endpoints) ? mt5.endpoints.find((e) => e && e.enabled && e.status === 'online' && e.status !== 'unauthorized' && !(mt5._isPlaceholderEndpointUrl && mt5._isPlaceholderEndpointUrl(e.url))) : null);
-        if (!ep || ep.status !== 'online' || !ep.url) return null;
+            || (Array.isArray(mt5.endpoints) ? mt5.endpoints.find((e) => e && e.enabled !== false && e.status !== 'offline' && e.status !== 'unauthorized' && !(mt5._isPlaceholderEndpointUrl && mt5._isPlaceholderEndpointUrl(e.url))) : null);
+        if (!ep || ep.enabled === false || ep.status === 'offline' || ep.status === 'unauthorized' || !ep.url) return null;
         const clean = String(ep.url).trim().replace(/\/+$/, '');
         if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
         if (Date.now() < _bridgeRelayCooldownUntil && clean === _bridgeRelayFailedUrl) return null;
@@ -395,11 +395,9 @@
     }
 
     function buildIndusUrl({ symbol, resolution, fromSec, toSec, tokenId, countback = 500, contFlag = 0, baseOverride = null, omitTokenId = false }) {
+        const tS = Math.ceil(Number(toSec)), fS = Math.max(Math.floor(Number(fromSec)), tS - getMaxChunkWindowSec(resolution));
         const params = new URLSearchParams({
-            symbol: String(symbol),
-            resolution: normalizeIndusResolution(resolution),
-            from: String(Math.floor(Number(fromSec))),
-            to: String(Math.ceil(Number(toSec))),
+            symbol: String(symbol), resolution: normalizeIndusResolution(resolution), from: String(fS), to: String(tS),
             ...(omitTokenId ? {} : { token_id: String(tokenId) }),
             dataReq: String(Math.floor(Date.now() / 1000)),
             contFlag: String(contFlag ? 1 : 0),

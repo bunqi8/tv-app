@@ -355,3 +355,46 @@ test('Seconds resolution (5S) never falls back to /data/history (prevents guaran
     await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5S', nowSec - 86400, nowSec);
     assert.equal(dataApiCalls, 0);
 });
+
+test('Bridge relay activates during boot (status=checking), skips offline, and buildIndusUrl strictly clamps intraday to <= 365d', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const jwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_BOOT_TID', exp: nowSec + 10800 });
+    const hitUrls = [];
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        URL, URLSearchParams,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        MT5API: { getActiveEndpoint: () => ({ url: 'https://br.example.com/gw_1', status: 'checking', enabled: true, apiKey: 'k' }), getReqHeaders: (ep) => ({ 'X-Bridge-Key': ep.apiKey }) },
+        FyersAPI: {
+            token: 'APP:TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }],
+            getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }),
+            isWebuiExpired: () => false, isRefreshExpired: () => false
+        },
+        fetch: async (u) => { hitUrls.push(String(u)); return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ s: 'ok', candles: [] }) }; },
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // 1. Even with 500d passed, buildIndusUrl strictly clamps intraday to 365 * 86400s
+    const clampedUrl = new URL(sb.FyersIndusHistory.buildIndusUrl({ symbol: 'NSE:NIFTY50-INDEX', resolution: '1', fromSec: nowSec - 500 * 86400, toSec: nowSec, tokenId: 'T' }));
+    assert.equal(Number(clampedUrl.searchParams.get('to')) - Number(clampedUrl.searchParams.get('from')), 365 * 86400);
+
+    // 2. status='checking' on boot STILL routes straight to /api/fyers-relay/history
+    await sb.FyersIndusHistory.fetchIndusChunk({ symbol: 'NSE:NIFTY50-INDEX', resolution: '1', fromSec: nowSec - 86400, toSec: nowSec }, sb.FyersAPI);
+    assert.ok(hitUrls.some((u) => u.includes('/api/fyers-relay/history')));
+
+    // 3. status='offline' is skipped
+    sb.MT5API.getActiveEndpoint = () => ({ url: 'https://br.example.com/gw_1', status: 'offline', enabled: true, apiKey: 'k' });
+    const prevHits = hitUrls.length;
+    const offRes = await sb.FyersIndusHistory.fetchIndusChunk({ symbol: 'NSE:NIFTY50-INDEX', resolution: '1', fromSec: nowSec - 86400, toSec: nowSec }, sb.FyersAPI);
+    assert.equal(offRes.corsBlocked, true);
+    assert.equal(hitUrls.length, prevHits);
+});
