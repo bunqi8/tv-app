@@ -133,6 +133,12 @@
         let confirmKind = null; // 'reset' | 'wipe' | 'archive'
         let archiveCounts = null;
         let pinRows = isEdit && root.TVPaperCachePin ? root.TVPaperCachePin.getAccountPinReport(acc.id) : [];
+        let pfResSet = new Set(['5', '1D']);
+        let pfDepthDays = 365;
+        let pfCustomTicker = String((curFeed && (curFeed.symbol || curFeed.rawSymbol)) || '').split(':').pop() || '';
+        let pfRunning = false;
+        let pfAbort = null;
+        let pfStatus = null;
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
@@ -302,15 +308,26 @@
         };
 
         const renderStrategyCacheTab = () => {
+            const php = root.TVPaperHistoryPrefetch;
+            const tfList = php ? php.TF_PRESETS : [{ res: '5S', label: '5S' }, { res: '1', label: '1m' }, { res: '5', label: '5m' }, { res: '15', label: '15m' }, { res: '60', label: '1h' }, { res: '1D', label: '1D' }];
+            const depthList = php ? php.DEPTH_PRESETS : [{ label: '90D', days: 90 }, { label: '6M', days: 183 }, { label: '1Y', days: 365 }, { label: '2Y', days: 730 }, { label: '5Y', days: 1825 }, { label: 'MAX', days: 3650 }];
             const pinHtml = pinRows.length
                 ? `<div class="pm-pin-list">${pinRows.map((p) => `
                     <div class="pm-pin-row">
-                        <strong>${escHtml(p.ticker)}</strong>
-                        <span class="pm-pill" style="${p.exclusive ? 'background:rgba(124,58,237,.14);color:#8b5cf6;' : 'background:rgba(100,116,139,.14);color:var(--pm-mut);'}">
-                            ${p.exclusive ? 'Forever · 7d on purge' : `Shared (+${p.otherCount})`}
+                        <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.ticker)}</strong>
+                        <span style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                            <span class="pm-pill" style="${p.exclusive ? 'background:rgba(124,58,237,.14);color:#8b5cf6;' : 'background:rgba(100,116,139,.14);color:var(--pm-mut);'}">${p.exclusive ? 'Forever · 7d on purge' : `Shared (+${p.otherCount})`}</span>
+                            <button type="button" class="pm-chip" data-pm-pf-one="${escHtml(p.ticker)}" ${pfRunning ? 'disabled' : ''} style="height:22px;padding:0 7px;font-size:10.5px;">Cache Full</button>
                         </span>
                     </div>`).join('')}</div>`
                 : `<div class="pm-note info">No traded tickers pinned yet. As soon as this account executes a trade on any chart, that ticker's OHLCV cache stays pinned forever until this account is fully deleted (purged).</div>`;
+            const pct = pfStatus && pfStatus.totalChunks > 0 ? Math.min(100, Math.round((pfStatus.doneChunks / pfStatus.totalChunks) * 100)) : 0;
+            const progHtml = pfStatus ? `
+                <div style="padding:7px 9px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);font-size:11px;display:flex;flex-direction:column;gap:4px;">
+                    <div style="display:flex;justify-content:space-between;gap:8px;"><span><strong>${escHtml(pfStatus.current || '')}</strong></span><span>${pfStatus.doneChunks}/${pfStatus.totalChunks} (${pct}%)</span></div>
+                    <div style="height:4px;background:var(--pm-bd);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:#2962ff;transition:width .15s;"></div></div>
+                    <div style="color:var(--pm-mut);">${pfStatus.skippedCached} cached · +${Number(pfStatus.fetchedBars || 0).toLocaleString()} bars${pfStatus.errors && pfStatus.errors.length ? ` · <span style="color:#d97706;">${pfStatus.errors.length} note(s): ${escHtml(pfStatus.errors[0])}</span>` : ''}</div>
+                </div>` : '';
             return `
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>⚡ Indicator Strategy Automation</span></div>
@@ -319,13 +336,30 @@
                 </div>
                 <div class="pm-sec">
                     <div class="pm-sec-t">
-                        <span>📌 Pinned Ticker Data Cache (${pinRows.length})</span>
+                        <span>📌 Pinned Cache &amp; On-Demand History (${pinRows.length})</span>
                         <div style="display:flex;gap:5px;">
                             <button type="button" class="pm-chip" data-pm-refresh-pins="1" style="height:22px;padding:0 8px;font-size:10.5px;">Refresh</button>
                             ${root.TVCacheManager && typeof root.TVCacheManager.open === 'function' ? `<button type="button" class="pm-chip" data-pm-open-cm="1" style="height:22px;padding:0 8px;font-size:10.5px;">Cache Manager</button>` : ''}
                         </div>
                     </div>
-                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.35;">Active &amp; archived accounts pin every traded ticker forever (skipping 7d idle cleanup &amp; 30d seconds trim). Purging the account releases unshared tickers back to a fresh <strong>7-day</strong> idle TTL.</div>
+                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.35;">Traded tickers stay pinned forever until this account is purged (then release to <strong>7-day</strong> idle TTL). Use below to cache full historical data on demand (skips already-cached ranges).</div>
+                    <div style="display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:7px;border:1px solid var(--pm-bd);background:var(--pm-bg);">
+                        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                            <span style="font-size:10.5px;color:var(--pm-mut);font-weight:700;min-width:34px;">TFs:</span>
+                            ${tfList.map((t) => `<button type="button" class="pm-chip ${pfResSet.has(t.res) ? 'active' : ''}" data-pm-pf-tf="${t.res}" style="height:22px;padding:0 7px;font-size:10.5px;" title="${t.res === '5S' ? 'Broker max 30 days' : ''}">${t.label}</button>`).join('')}
+                        </div>
+                        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                            <span style="font-size:10.5px;color:var(--pm-mut);font-weight:700;min-width:34px;">Span:</span>
+                            ${depthList.map((d) => `<button type="button" class="pm-chip purple ${pfDepthDays === d.days ? 'active' : ''}" data-pm-pf-depth="${d.days}" style="height:22px;padding:0 7px;font-size:10.5px;">${d.label}</button>`).join('')}
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                            <input id="tv-pm-pf-sym" class="pm-in" type="text" placeholder="Any ticker (e.g. NIFTY50-INDEX, XAUUSD)" value="${escHtml(pfCustomTicker)}" style="flex:1 1 140px;height:28px;font-size:11.5px;">
+                            <button type="button" class="pm-btn pri" data-pm-pf-custom="1" ${pfRunning ? 'disabled' : ''} style="height:28px;padding:0 10px;font-size:11px;">Cache Ticker</button>
+                            ${pinRows.length > 0 ? `<button type="button" class="pm-btn strat" data-pm-pf-all="1" ${pfRunning ? 'disabled' : ''} style="height:28px;padding:0 10px;font-size:11px;">Cache All (${pinRows.length})</button>` : ''}
+                            ${pfRunning ? `<button type="button" class="pm-btn danger" data-pm-pf-stop="1" style="height:28px;padding:0 10px;font-size:11px;">Stop</button>` : ''}
+                        </div>
+                    </div>
+                    ${progHtml}
                     ${pinHtml}
                 </div>
             `;
@@ -571,6 +605,43 @@
                 };
                 const cmBtn = overlay.querySelector('[data-pm-open-cm]');
                 if (cmBtn) cmBtn.onclick = () => { root.TVCacheManager?.open?.(); };
+                const runPrefetch = async (list) => {
+                    const php = root.TVPaperHistoryPrefetch;
+                    if (!php || pfRunning || !list.length) {
+                        if (!php) root.FyersAPI?.showToast?.('History prefetcher loading — try again in a second.', 'info');
+                        return;
+                    }
+                    if (!pfResSet.size) pfResSet.add('5');
+                    pfRunning = true; pfAbort = new AbortController();
+                    pfStatus = { doneChunks: 0, totalChunks: 1, skippedCached: 0, fetchedBars: 0, errors: [], current: 'Planning…' };
+                    render();
+                    try {
+                        const res = await php.prefetchTickers({
+                            tickers: list, resList: Array.from(pfResSet), depthDays: pfDepthDays, account: acc, signal: pfAbort.signal,
+                            onProgress: (st) => { pfStatus = st; if (document.getElementById(MODAL_ID) === overlay && activeTab === 'cache') render(); }
+                        });
+                        pfStatus = { ...res, current: res.aborted ? 'Stopped' : 'Complete' };
+                        root.FyersAPI?.showToast?.(`${res.aborted ? 'Stopped' : 'Cached'} ${list.length} ticker(s): +${Number(res.fetchedBars || 0).toLocaleString()} bars (${res.skippedCached} already cached)`, res.errors.length ? 'warning' : 'success', 5000);
+                    } finally {
+                        pfRunning = false; pfAbort = null;
+                        if (document.getElementById(MODAL_ID) === overlay && activeTab === 'cache') render();
+                    }
+                };
+                overlay.querySelectorAll('[data-pm-pf-tf]').forEach((b) => {
+                    b.onclick = () => { const r = b.getAttribute('data-pm-pf-tf'); if (pfResSet.has(r) && pfResSet.size > 1) pfResSet.delete(r); else pfResSet.add(r); render(); };
+                });
+                overlay.querySelectorAll('[data-pm-pf-depth]').forEach((b) => {
+                    b.onclick = () => { pfDepthDays = Number(b.getAttribute('data-pm-pf-depth') || 365); render(); };
+                });
+                const pfSymIn = overlay.querySelector('#tv-pm-pf-sym');
+                if (pfSymIn) pfSymIn.oninput = () => { pfCustomTicker = pfSymIn.value; };
+                overlay.querySelectorAll('[data-pm-pf-one]').forEach((b) => { b.onclick = () => runPrefetch([b.getAttribute('data-pm-pf-one')]); });
+                const pfCustBtn = overlay.querySelector('[data-pm-pf-custom]');
+                if (pfCustBtn) pfCustBtn.onclick = () => { const v = String(pfSymIn ? pfSymIn.value : pfCustomTicker).trim(); if (v) runPrefetch([v]); };
+                const pfAllBtn = overlay.querySelector('[data-pm-pf-all]');
+                if (pfAllBtn) pfAllBtn.onclick = () => runPrefetch(pinRows.map((p) => p.ticker));
+                const pfStopBtn = overlay.querySelector('[data-pm-pf-stop]');
+                if (pfStopBtn) pfStopBtn.onclick = () => { pfAbort?.abort(); };
             }
 
             if (activeTab === 'actions' && isEdit) {

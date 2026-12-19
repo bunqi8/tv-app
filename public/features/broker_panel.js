@@ -3502,7 +3502,7 @@
             const noRealBrokersVisible = !mt5Visible && !fyersVisible;
             const showPaperFallback = Boolean(!chartBrokerOnline || noRealBrokersVisible);
             const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0 || showPaperFallback);
-            const paperVisible = Boolean(isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 1 || (dock.isOpen && dock.activeTabId === 'paper') || showPaperFallback);
+            const paperVisible = Boolean(window.PaperTrading || isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 0 || (window.PaperTrading?.getArchivedAccounts?.().length > 0) || (dock.isOpen && dock.activeTabId === 'paper') || showPaperFallback);
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
                 dock.setBrokerTabOrderForPaper(isTabPaper, chartBrokerId);
             }
