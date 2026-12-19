@@ -28,26 +28,46 @@
         return parts.length ? parts[parts.length - 1].trim() : '';
     }
 
-    function getChunkWindowSec(broker, res) {
-        const s = String(res || '5').toUpperCase().trim();
-        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
-        if (/^\d*(D|W|M)$/.test(s)) return 365 * DAY_SEC;
-        if (/^\d*(S|T)$/.test(s)) return 25 * DAY_SEC;
-        return (isMt5 ? 60 : 90) * DAY_SEC;
+    function hasFyersIndusAuth() {
+        const ind = root.FyersIndusHistory;
+        if (!ind) return false;
+        try {
+            if (typeof ind.isCorsBlocked === 'function' && ind.isCorsBlocked()) return false;
+            return Boolean(typeof ind.hasWebuiHistoryAuth === 'function' && ind.hasWebuiHistoryAuth());
+        } catch (_) { return false; }
     }
 
-    function getEffectiveDays(res, requestedDays) {
+    function getChunkWindowSec(broker, res, opts) {
+        const s = String(res || '5').toUpperCase().trim();
+        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        const useIndus = (opts && typeof opts.useIndus === 'boolean') ? opts.useIndus : (!isMt5 && hasFyersIndusAuth());
+        if (isMt5) {
+            if (/^\d*(S|T)$/.test(s)) return 6 * 3600; // Matches fleet_worker.py 6h *S clamp
+            if (/^\d*(D|W|M)$/.test(s)) return 20 * 365 * DAY_SEC;
+            const mins = parseInt(s, 10) || 1;
+            if (mins <= 1) return 30 * DAY_SEC;   // ~43k 1m bars (under 50k cap)
+            if (mins <= 5) return 150 * DAY_SEC;  // ~43k 5m bars (under 50k cap)
+            return 365 * DAY_SEC;
+        }
+        // FYERS Indus supports 20Y daily, 365d intraday, 30d seconds; Data API supports 366d daily, 100d intraday, 30d seconds
+        if (/^\d*(D|W|M)$/.test(s)) return (useIndus ? 20 * 365 : 365) * DAY_SEC;
+        if (/^\d*(S|T)$/.test(s)) return (useIndus ? 30 : 25) * DAY_SEC;
+        return (useIndus ? 365 : 90) * DAY_SEC;
+    }
+
+    function getEffectiveDays(res, requestedDays, broker) {
         const req = Math.max(1, Number(requestedDays || 365));
         const s = String(res || '5').toUpperCase().trim();
-        if (/^\d*(S|T)$/.test(s)) return Math.min(req, 30);
-        if (/^\d*(D|W|M)$/.test(s)) return Math.min(req, 3650);
+        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        if (/^\d*(S|T)$/.test(s)) return Math.min(req, isMt5 ? 1 : 30); // MT5 *S capped at 1d (4x6h) to protect worker RAM
+        if (/^\d*(D|W|M)$/.test(s)) return Math.min(req, 7300); // up to 20Y
         return Math.min(req, 1825);
     }
 
     function buildChunks(fromSec, toSec, chunkSec) {
         const lo = Math.floor(Number(fromSec || 0));
         const hi = Math.floor(Number(toSec || 0));
-        const step = Math.max(DAY_SEC, Math.floor(Number(chunkSec || 90 * DAY_SEC)));
+        const step = Math.max(60, Math.floor(Number(chunkSec || 90 * DAY_SEC)));
         if (!(hi > lo)) return [];
         const chunks = [];
         for (let end = hi; end > lo; end -= step) {
@@ -120,7 +140,7 @@
             const broker = o.broker ? String(o.broker).toUpperCase() : inferBrokerForTicker(t, o.account, cacheList);
             const fetchSym = resolveSymbolForFetch(t, broker, cacheList);
             for (const res of resList) {
-                const effDays = getEffectiveDays(res, requestedDays);
+                const effDays = getEffectiveDays(res, requestedDays, broker);
                 const chunkSec = getChunkWindowSec(broker, res);
                 const chunks = buildChunks(nowSec - effDays * DAY_SEC, nowSec, chunkSec);
                 const meta = findCachedMeta(broker, fetchSym, res, cacheList);
@@ -151,7 +171,7 @@
                 try {
                     if (isMt5) {
                         if (!root.MT5API?.fetchBars) throw new Error('MT5 API not connected');
-                        const bars = await root.MT5API.fetchBars(job.fetchSym, job.res, chunk.from, chunk.to, 5000, null, { noCacheFallback: false });
+                        const bars = await root.MT5API.fetchBars(job.fetchSym, job.res, chunk.from, chunk.to, 50000, null, { noCacheFallback: false });
                         const n = Array.isArray(bars) ? bars.length : 0;
                         stats.fetchedBars += n;
                         if (n === 0) emptyStreak++; else emptyStreak = 0;
@@ -198,7 +218,7 @@
     }
 
     const api = {
-        TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, getChunkWindowSec, getEffectiveDays,
+        TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
         buildChunks, inferBrokerForTicker, resolveSymbolForFetch, isHardStopError,
         prefetchTickers, getTickerCoverageSummary
     };

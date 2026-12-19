@@ -18,14 +18,26 @@ test('buildChunks splits ranges newest-to-oldest within window cap', () => {
     assert.deepEqual(chunks[2], { from: 0, to: 20 * day });
 });
 
-test('getChunkWindowSec and getEffectiveDays respect FYERS/MT5 API limits', () => {
-    assert.equal(php.getChunkWindowSec('FYERS', '5S'), 25 * 86400);
-    assert.equal(php.getChunkWindowSec('FYERS', '5'), 90 * 86400);
-    assert.equal(php.getChunkWindowSec('MT5', '5'), 60 * 86400);
-    assert.equal(php.getChunkWindowSec('FYERS', '1D'), 365 * 86400);
-    assert.equal(php.getEffectiveDays('5S', 3650), 30);
-    assert.equal(php.getEffectiveDays('5', 3650), 1825);
-    assert.equal(php.getEffectiveDays('1D', 3650), 3650);
+test('getChunkWindowSec and getEffectiveDays respect FYERS Indus vs Data API and MT5 limits', () => {
+    // FYERS Indus (fast, larger windows)
+    assert.equal(php.getChunkWindowSec('FYERS', '5S', { useIndus: true }), 30 * 86400);
+    assert.equal(php.getChunkWindowSec('FYERS', '5', { useIndus: true }), 365 * 86400);
+    assert.equal(php.getChunkWindowSec('FYERS', '1D', { useIndus: true }), 20 * 365 * 86400);
+    // FYERS Data API fallback (stricter limits)
+    assert.equal(php.getChunkWindowSec('FYERS', '5S', { useIndus: false }), 25 * 86400);
+    assert.equal(php.getChunkWindowSec('FYERS', '5', { useIndus: false }), 90 * 86400);
+    assert.equal(php.getChunkWindowSec('FYERS', '1D', { useIndus: false }), 365 * 86400);
+    // MT5 (aligned with fleet_worker.py 6h *S clamp and 50k bar cap)
+    assert.equal(php.getChunkWindowSec('MT5', '5S'), 6 * 3600);
+    assert.equal(php.getChunkWindowSec('MT5', '1'), 30 * 86400);
+    assert.equal(php.getChunkWindowSec('MT5', '5'), 150 * 86400);
+    assert.equal(php.getChunkWindowSec('MT5', '60'), 365 * 86400);
+    assert.equal(php.getChunkWindowSec('MT5', '1D'), 20 * 365 * 86400);
+    // Effective depth caps
+    assert.equal(php.getEffectiveDays('5S', 3650, 'FYERS'), 30);
+    assert.equal(php.getEffectiveDays('5S', 3650, 'MT5'), 1);
+    assert.equal(php.getEffectiveDays('5', 3650, 'FYERS'), 1825);
+    assert.equal(php.getEffectiveDays('1D', 9999, 'FYERS'), 7300);
 });
 
 test('inferBrokerForTicker and resolveSymbolForFetch detect FYERS vs MT5 accurately', () => {
