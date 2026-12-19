@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219isZD';
+    const VER = '20261219isZE';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -25,6 +25,7 @@
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_settings.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}live_session.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}cache_autosync.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}paper_strategy_tabs.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}bridge_ui.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}launcher.js?v=${VER}`, { immediate: true }),
@@ -44,6 +45,7 @@
             root.TVPaperStrategyTabs?.init?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: false });
             root.TVLiveSession?.restoreSessionsIntoRuntime?.();
+            root.TVBacktestAutoSync?.init?.();
         })().catch((err) => {
             console.warn('[IndicatorStrategy] init warning:', err);
         });

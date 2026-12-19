@@ -315,8 +315,14 @@
             b.onclick = () => {
                 const next = b.getAttribute('data-rm');
                 br.setRunMode?.(stratName, next);
-                if (next === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
-                else root.TVLiveSession?.startSession?.(stratName, next, Date.now());
+                if (next === 'backtest') {
+                    root.TVLiveSession?.clearSession?.(stratName);
+                    const buf = br.getBuffer?.(stratName);
+                    if (buf?.targetSym) root.TVBacktestAutoSync?.register?.(stratName, { accountId: getInspectedAccountId(), symbol: buf.targetSym, res: buf.targetRes || 'D', lastBarCount: buf.cachedInfo?.barsCount || 0, lastSpanEndMs: buf.cachedInfo?.endMs || 0 });
+                } else {
+                    root.TVBacktestAutoSync?.unregister?.(stratName);
+                    root.TVLiveSession?.startSession?.(stratName, next, Date.now());
+                }
                 syncModeBadge(stratName);
                 root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${next.toUpperCase()} (simulated only — no broker orders)`, 'info', 2200);
                 renderPane(stratName);
@@ -355,6 +361,7 @@
         modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
             _activeSub = '';
             root.TVLiveSession?.clearSession?.(stratName);
+            root.TVBacktestAutoSync?.unregister?.(stratName);
             const cur = findChartStudy(stratName);
             if (cur && cur.id) {
                 try { root.tvWidget?.activeChart?.()?.removeEntity?.(cur.id); } catch (_) {}

@@ -511,3 +511,48 @@ test('connection_health never blames MT5/FYERS for Paper rejections and Saved Pa
         globalThis.TVStrategyTesterMath = prevTM;
     }
 });
+
+test('TVBacktestAutoSync re-runs active Temp & Saved Backtests when cache grows and skips unchanged/deleted/Live', async () => {
+    const Sync = require('../public/features/indicator_strategy/cache_autosync.js');
+    const runs = [];
+    const prevBC = globalThis.TVBarCache;
+    const prevBr = globalThis.TVStrategyTesterBridge;
+    const prevPT = globalThis.PaperTrading;
+    const prevLS = globalThis.TVLiveSession;
+    try {
+        globalThis.TVBarCache = { listAllCaches: async () => [] };
+        globalThis.TVStrategyTesterBridge = { runAllCachedForStrategy: async (name, o) => { runs.push({ name, ...o }); } };
+        globalThis.PaperTrading = { getAccounts: () => [{ id: 'paper_temp_bt' }, { id: 'paper_saved_bt' }] };
+        globalThis.TVLiveSession = { getSession: (n) => (n === 'Live One' ? { mode: 'live' } : null) };
+
+        Sync.register('BT Temp', { accountId: 'paper_temp_bt', symbol: 'DERIV:BTCUSD', res: '1D', lastBarCount: 100, lastSpanEndMs: 1000 * 1000 });
+        Sync.register('BT Saved', { accountId: 'paper_saved_bt', symbol: 'DERIV:XAUUSD', res: 'D', lastBarCount: 200, lastSpanEndMs: 2000 * 1000 });
+        Sync.register('BT Deleted', { accountId: 'paper_gone', symbol: 'DERIV:BTCUSD', res: 'D', lastBarCount: 50, lastSpanEndMs: 500 * 1000 });
+        Sync.register('Live One', { accountId: 'paper_temp_bt', symbol: 'DERIV:BTCUSD', res: 'D', lastBarCount: 10, lastSpanEndMs: 100 * 1000 });
+
+        const list1 = [
+            { symbol: 'BTCUSD', res: 'D', barCount: 105, spanEndSec: 1200 },
+            { symbol: 'XAUUSD', res: 'D', barCount: 200, spanEndSec: 2000 },
+        ];
+        const r1 = await Sync.checkNow({ force: true, cacheList: list1 });
+        assert.equal(r1.updated, 1, 'must re-run ONLY BT Temp whose cache grew');
+        assert.equal(runs[0].name, 'BT Temp');
+        assert.equal(Sync.getBinding('BT Deleted'), null, 'must prune deleted account binding');
+
+        // Re-check same cache list — zero redundant re-runs!
+        const r2 = await Sync.checkNow({ force: true, cacheList: list1 });
+        assert.equal(r2.updated, 0);
+
+        // Grow Saved Paper cache (spanEndSec advances)
+        const r3 = await Sync.checkNow({ force: true, cacheList: [{ symbol: 'XAUUSD', res: 'D', barCount: 200, spanEndSec: 2500 }] });
+        assert.equal(r3.updated, 1);
+        assert.equal(runs[1].name, 'BT Saved');
+
+        Sync.unregister('BT Temp'); Sync.unregister('BT Saved'); Sync.unregister('Live One');
+    } finally {
+        globalThis.TVBarCache = prevBC;
+        globalThis.TVStrategyTesterBridge = prevBr;
+        globalThis.PaperTrading = prevPT;
+        globalThis.TVLiveSession = prevLS;
+    }
+});
