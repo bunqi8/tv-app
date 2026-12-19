@@ -638,6 +638,15 @@
                 overlay.querySelectorAll('[data-pm-cov-sym]').forEach((el) => {
                     el.onclick = () => { pfCustomTicker = el.getAttribute('data-pm-cov-sym') || pfCustomTicker; loadCov(pfCustomTicker); };
                 });
+                overlay.querySelectorAll('[data-pm-del-series]').forEach((el) => {
+                    el.onclick = async () => {
+                        const [br, sym, res] = String(el.getAttribute('data-pm-del-series') || '').split('|');
+                        if (!br || !sym || !res || !root.TVBarCache?.deleteSeries) return;
+                        await root.TVBarCache.deleteSeries(br, sym, res);
+                        root.FyersAPI?.showToast?.(`Deleted cached ${res} series for ${sym}`, 'info');
+                        await loadCov(pfCustomTicker || pfCovTicker);
+                    };
+                });
                 const cmBtn = overlay.querySelector('[data-pm-open-cm]');
                 if (cmBtn) cmBtn.onclick = () => { root.TVCacheManager?.open?.(); };
                 const runPrefetch = async (list) => {

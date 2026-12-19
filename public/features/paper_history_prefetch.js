@@ -16,7 +16,7 @@
         { id: '1y', label: '1Y', days: 365 },
         { id: '2y', label: '2Y', days: 730 },
         { id: '5y', label: '5Y', days: 1825 },
-        { id: 'max', label: 'MAX', days: 3650 }
+        { id: 'max', label: 'MAX', days: 13500 }
     ];
 
     function normalizeBareTicker(sym) {
@@ -57,8 +57,8 @@
         const s = String(res || '5').toUpperCase().trim();
         const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
         if (/^\d*(S|T)$/.test(s)) return Math.min(req, isMt5 ? 1 : 30); // MT5 *S capped at 1d (4x6h) to protect worker RAM
-        if (/^\d*(D|W|M)$/.test(s)) return Math.min(req, 7300); // up to 20Y
-        return Math.min(req, 1825);
+        if (/^\d*(D|W|M)$/.test(s)) return Math.min(req, 13500); // ~37Y (back to 1990) — stops early on empty chunks
+        return Math.min(req, 5475); // ~15Y intraday (back to 2011) — stops early on 2 empty chunks
     }
 
     function buildChunks(fromSec, toSec, chunkSec) {
@@ -229,14 +229,20 @@
         return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    function isCanonicalRes(res) {
+        const s = String(res || '').toUpperCase().trim();
+        return s === '1' || s === '1M' || s === 'D' || s === '1D' || s === '5S';
+    }
+
     function formatCoverageRow(m) {
         const gaps = Array.isArray(m.internalGaps) ? m.internalGaps.length : Number(m.gapCount || 0);
         const fromMs = Number(m.earliestMs || (m.spanStartSec ? m.spanStartSec * 1000 : 0));
         const toMs = Number(m.latestMs || (m.spanEndSec ? m.spanEndSec * 1000 : 0));
-        const res = String(m.res || '').toUpperCase();
-        const tf = /^\d+$/.test(res) ? `${res}m` : res;
+        const rawRes = String(m.res || '').toUpperCase();
+        const tf = /^\d+$/.test(rawRes) ? `${rawRes}m` : rawRes;
         return {
-            tf, broker: String(m.broker || '').toUpperCase(),
+            tf, rawRes, symbol: String(m.symbol || ''), broker: String(m.broker || '').toUpperCase(),
+            redundant: !isCanonicalRes(rawRes),
             fromDate: fmtDate(fromMs), toDate: fmtDate(toMs), spanLabel: fmtSpan(fromMs, toMs),
             barCount: Number(m.barCount || 0), sizeLabel: fmtBytes(m.compressedBytes),
             gaps, isEnd: Boolean(m.isEndReached), ttlLabel: (m.ttlInfo && m.ttlInfo.label) || String(m.label || '')
@@ -249,10 +255,12 @@
         }
         const trs = rows.map((raw) => {
             const r = raw.fromDate ? raw : formatCoverageRow(raw);
+            const redBadge = r.redundant ? ` <span style="font-size:9.5px;padding:1px 4px;border-radius:4px;background:rgba(245,158,11,.16);color:#d97706;font-weight:600;" title="Built natively from 1m / 1D — safe to delete">derived</span>` : '';
             const st = r.gaps > 0 ? `<span style="color:#d97706;">${r.gaps} gap${r.gaps > 1 ? 's' : ''}</span>` : (r.isEnd ? `<span style="color:#089981;">Full</span>` : `<span style="color:var(--pm-mut);">OK</span>`);
-            return `<tr style="border-top:1px solid var(--pm-bd);"><td style="padding:4px 6px;font-weight:700;">${esc(r.tf)} <span style="font-weight:400;color:var(--pm-mut);font-size:10px;">${esc(r.broker)}</span></td><td style="padding:4px 6px;font-variant-numeric:tabular-nums;">${esc(r.fromDate)} → ${esc(r.toDate)} <span style="color:var(--pm-mut);">(${esc(r.spanLabel)})</span></td><td style="padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;">${r.barCount.toLocaleString()}</td><td style="padding:4px 6px;text-align:right;color:var(--pm-mut);">${esc(r.sizeLabel)}</td><td style="padding:4px 6px;text-align:right;white-space:nowrap;">${st}${r.ttlLabel ? ` · <span style="color:var(--pm-mut);font-size:10px;">${esc(r.ttlLabel)}</span>` : ''}</td></tr>`;
+            const delBtn = r.symbol ? `<button type="button" class="pm-chip" data-pm-del-series="${esc(r.broker)}|${esc(r.symbol)}|${esc(r.rawRes)}" title="Delete cached ${esc(r.tf)} series" style="height:20px;padding:0 5px;font-size:10px;color:#f23645;border-color:rgba(242,54,69,.35);">✕</button>` : '';
+            return `<tr style="border-top:1px solid var(--pm-bd);"><td style="padding:4px 6px;font-weight:700;white-space:nowrap;">${esc(r.tf)} <span style="font-weight:400;color:var(--pm-mut);font-size:10px;">${esc(r.broker)}</span>${redBadge}</td><td style="padding:4px 6px;font-variant-numeric:tabular-nums;">${esc(r.fromDate)} → ${esc(r.toDate)} <span style="color:var(--pm-mut);">(${esc(r.spanLabel)})</span></td><td style="padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;">${r.barCount.toLocaleString()}</td><td style="padding:4px 6px;text-align:right;color:var(--pm-mut);">${esc(r.sizeLabel)}</td><td style="padding:4px 6px;text-align:right;white-space:nowrap;">${st}${r.ttlLabel ? ` · <span style="color:var(--pm-mut);font-size:10px;">${esc(r.ttlLabel)}</span>` : ''}</td><td style="padding:4px 5px;text-align:right;">${delBtn}</td></tr>`;
         }).join('');
-        return `<div style="border:1px solid var(--pm-bd);border-radius:6px;overflow-x:auto;background:var(--pm-bg);"><div style="padding:4px 8px;font-size:10.5px;font-weight:700;color:var(--pm-mut);border-bottom:1px solid var(--pm-bd);display:flex;justify-content:space-between;"><span>Cached Ranges · ${esc(tickerLabel || '')}</span><span>Intraday &amp; Daily tracked separately</span></div><table style="width:100%;border-collapse:collapse;font-size:10.8px;"><thead><tr style="color:var(--pm-mut);text-align:left;"><th style="padding:3px 6px;">TF</th><th style="padding:3px 6px;">Date Range (Span)</th><th style="padding:3px 6px;text-align:right;">Bars</th><th style="padding:3px 6px;text-align:right;">Size</th><th style="padding:3px 6px;text-align:right;">Health · TTL</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+        return `<div style="border:1px solid var(--pm-bd);border-radius:6px;overflow-x:auto;background:var(--pm-bg);"><div style="padding:4px 8px;font-size:10.5px;font-weight:700;color:var(--pm-mut);border-bottom:1px solid var(--pm-bd);display:flex;justify-content:space-between;"><span>Cached Ranges · ${esc(tickerLabel || '')}</span><span>Intraday &amp; Daily tracked separately</span></div><table style="width:100%;border-collapse:collapse;font-size:10.8px;"><thead><tr style="color:var(--pm-mut);text-align:left;"><th style="padding:3px 6px;">TF</th><th style="padding:3px 6px;">Date Range (Span)</th><th style="padding:3px 6px;text-align:right;">Bars</th><th style="padding:3px 6px;text-align:right;">Size</th><th style="padding:3px 6px;text-align:right;">Health · TTL</th><th style="padding:3px 5px;"></th></tr></thead><tbody>${trs}</tbody></table></div>`;
     }
 
     async function getTickerCoverageSummary(ticker) {

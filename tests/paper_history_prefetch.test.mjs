@@ -33,11 +33,11 @@ test('getChunkWindowSec and getEffectiveDays respect FYERS Indus vs Data API and
     assert.equal(php.getChunkWindowSec('MT5', '5'), 150 * 86400);
     assert.equal(php.getChunkWindowSec('MT5', '60'), 365 * 86400);
     assert.equal(php.getChunkWindowSec('MT5', '1D'), 20 * 365 * 86400);
-    // Effective depth caps
-    assert.equal(php.getEffectiveDays('5S', 3650, 'FYERS'), 30);
-    assert.equal(php.getEffectiveDays('5S', 3650, 'MT5'), 1);
-    assert.equal(php.getEffectiveDays('5', 3650, 'FYERS'), 1825);
-    assert.equal(php.getEffectiveDays('1D', 9999, 'FYERS'), 7300);
+    // Effective depth caps (MAX walks back to broker earliest listing date, stopping early on 2 empty chunks)
+    assert.equal(php.getEffectiveDays('5S', 13500, 'FYERS'), 30);
+    assert.equal(php.getEffectiveDays('5S', 13500, 'MT5'), 1);
+    assert.equal(php.getEffectiveDays('1', 13500, 'FYERS'), 5475);
+    assert.equal(php.getEffectiveDays('1D', 13500, 'FYERS'), 13500);
 });
 
 test('inferBrokerForTicker and resolveSymbolForFetch detect FYERS vs MT5 accurately', () => {
