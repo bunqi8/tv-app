@@ -133,7 +133,7 @@
         let confirmKind = null; // 'reset' | 'wipe' | 'archive'
         let archiveCounts = null;
         let pinRows = isEdit && root.TVPaperCachePin ? root.TVPaperCachePin.getAccountPinReport(acc.id) : [];
-        let pfResSet = new Set(['5', '1D']);
+        let pfResSet = new Set(['1', '1D']);
         let pfDepthDays = 365;
         let pfCustomTicker = String((curFeed && (curFeed.symbol || curFeed.rawSymbol)) || '').split(':').pop() || '';
         let pfRunning = false;
@@ -310,7 +310,7 @@
 
         const renderStrategyCacheTab = () => {
             const php = root.TVPaperHistoryPrefetch;
-            const tfList = php ? php.TF_PRESETS : [{ res: '5S', label: '5S' }, { res: '1', label: '1m' }, { res: '5', label: '5m' }, { res: '15', label: '15m' }, { res: '60', label: '1h' }, { res: '1D', label: '1D' }];
+            const tfList = php ? php.TF_PRESETS : [{ res: '1', label: '1m', hint: 'Base for all intraday' }, { res: '1D', label: '1D', hint: 'Base for D/W/M' }, { res: '5S', label: '5S ≤30d', hint: 'Opt-in · 30d rolling cap' }];
             const depthList = php ? php.DEPTH_PRESETS : [{ label: '90D', days: 90 }, { label: '6M', days: 183 }, { label: '1Y', days: 365 }, { label: '2Y', days: 730 }, { label: '5Y', days: 1825 }, { label: 'MAX', days: 3650 }];
             const pinHtml = pinRows.length
                 ? `<div class="pm-pin-list">${pinRows.map((p) => `
@@ -343,11 +343,12 @@
                             ${root.TVCacheManager && typeof root.TVCacheManager.open === 'function' ? `<button type="button" class="pm-chip" data-pm-open-cm="1" style="height:22px;padding:0 8px;font-size:10.5px;">Cache Manager</button>` : ''}
                         </div>
                     </div>
-                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.35;">Traded tickers stay pinned forever until this account is purged (then release to <strong>7-day</strong> idle TTL). Use below to cache full historical data on demand (skips already-cached ranges).</div>
+                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.35;">Traded tickers pin <strong>1m &amp; 1D forever</strong> until this account is purged (then release to <strong>7d</strong> idle TTL). Seconds (<code>5S</code>) stay capped at the last <strong>30 days</strong> to prevent storage bloat.</div>
                     <div style="display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:7px;border:1px solid var(--pm-bd);background:var(--pm-bg);">
                         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                             <span style="font-size:10.5px;color:var(--pm-mut);font-weight:700;min-width:34px;">TFs:</span>
-                            ${tfList.map((t) => `<button type="button" class="pm-chip ${pfResSet.has(t.res) ? 'active' : ''}" data-pm-pf-tf="${t.res}" style="height:22px;padding:0 7px;font-size:10.5px;" title="${t.res === '5S' ? 'Broker max 30 days' : ''}">${t.label}</button>`).join('')}
+                            ${tfList.map((t) => `<button type="button" class="pm-chip ${pfResSet.has(t.res) ? 'active' : ''}" data-pm-pf-tf="${t.res}" style="height:22px;padding:0 8px;font-size:10.5px;" title="${escHtml(t.hint || '')}">${t.label}</button>`).join('')}
+                            <span style="font-size:10px;color:var(--pm-mut);margin-left:2px;">1m builds 2m–4h · 1D builds W/M</span>
                         </div>
                         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                             <span style="font-size:10.5px;color:var(--pm-mut);font-weight:700;min-width:34px;">Span:</span>
@@ -625,7 +626,7 @@
                         if (!php) root.FyersAPI?.showToast?.('History prefetcher loading — try again in a second.', 'info');
                         return;
                     }
-                    if (!pfResSet.size) pfResSet.add('5');
+                    if (!pfResSet.size) pfResSet.add('1');
                     pfRunning = true; pfAbort = new AbortController();
                     pfStatus = { doneChunks: 0, totalChunks: 1, skippedCached: 0, fetchedBars: 0, errors: [], current: 'Planning…' };
                     render();

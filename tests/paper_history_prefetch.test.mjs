@@ -60,3 +60,10 @@ test('broker_panel keeps Paper tab visible even with 1 empty active account or a
     assert.ok(bp.includes('paperSnap.accounts.length > 0'), 'paperVisible must allow 1 active account');
     assert.ok(bp.includes('getArchivedAccounts'), 'paperVisible must consider archived accounts');
 });
+
+test('TF_PRESETS stores only canonical 1m, 1D, and opt-in 30d-capped 5S', () => {
+    assert.deepEqual(php.TF_PRESETS.map((t) => t.res), ['1', '1D', '5S']);
+    const bc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8');
+    assert.ok(bc.includes('30d rolling cap (Paper pinned)'), 'pinned seconds must show 30d cap');
+    assert.ok(bc.includes('if (!isPinned && lastAccess > 0 && lastAccess < idleCutoff)'), 'pinned intraday must skip 7d idle delete while seconds still trim at 30d');
+});

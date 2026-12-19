@@ -640,8 +640,8 @@
         if (!meta) return null;
         const ranges = mergeCoverageRanges(meta.ranges || []), nowSec = Math.floor(nowMs / 1000), spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0), spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
         const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [], failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
-        const pinInfo = global.TVPaperCachePin?.isSeriesPinned?.(meta);
-        let ttlInfo = pinInfo?.pinned ? { neverExpires: true, pinnedByPaper: true, pinnedAccounts: pinInfo.accountNames, expiresAtMs: 0, remainingMs: Infinity, label: pinInfo.label } : { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
+        const pinInfo = global.TVPaperCachePin?.isSeriesPinned?.(meta), isPinnedSec = Boolean(pinInfo?.pinned && meta.tier === 'seconds');
+        let ttlInfo = pinInfo?.pinned ? { neverExpires: !isPinnedSec, pinnedByPaper: true, pinnedAccounts: pinInfo.accountNames, expiresAtMs: isPinnedSec && meta.earliestMs > 0 ? meta.earliestMs + SECONDS_RETENTION_MS : 0, remainingMs: isPinnedSec && meta.earliestMs > 0 ? Math.max(0, meta.earliestMs + SECONDS_RETENTION_MS - nowMs) : Infinity, label: isPinnedSec ? '30d rolling cap (Paper pinned)' : pinInfo.label } : { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
         if (meta.tier !== 'daily' && !pinInfo?.pinned) {
             const idleExp = Number(meta.lastOpenedAt || meta.updatedAt || nowMs) + INTRADAY_IDLE_TTL_MS;
             const secExp = (meta.tier === 'seconds' && meta.earliestMs > 0) ? (meta.earliestMs + SECONDS_RETENTION_MS) : Infinity;
@@ -727,10 +727,10 @@
         for (const m of allMeta) {
             if (!m || !m.key) continue;
             // Rule: Daily+ data NEVER deleted regardless of inactivity or offline tokens
-            if (m.tier === 'daily' || global.TVPaperCachePin?.isSeriesPinned?.(m)?.pinned) continue;
-
+            const isPinned = Boolean(global.TVPaperCachePin?.isSeriesPinned?.(m)?.pinned);
+            if (m.tier === 'daily') continue;
             const lastAccess = Number(m.lastOpenedAt || m.updatedAt || 0);
-            if (lastAccess > 0 && lastAccess < idleCutoff) {
+            if (!isPinned && lastAccess > 0 && lastAccess < idleCutoff) {
                 _metaCache.delete(m.key); _hotBars.delete(m.key);
                 writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key });
                 removed++; continue;

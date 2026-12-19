@@ -6,12 +6,9 @@
 
     const DAY_SEC = 86400;
     const TF_PRESETS = [
-        { res: '5S', label: '5S', maxDays: 30 },
-        { res: '1', label: '1m', maxDays: 1825 },
-        { res: '5', label: '5m', maxDays: 1825 },
-        { res: '15', label: '15m', maxDays: 1825 },
-        { res: '60', label: '1h', maxDays: 1825 },
-        { res: '1D', label: '1D', maxDays: 3650 }
+        { res: '1', label: '1m', hint: 'Base for all intraday (2m–4h)', maxDays: 1825 },
+        { res: '1D', label: '1D', hint: 'Base for Daily / Weekly / Monthly', maxDays: 7300 },
+        { res: '5S', label: '5S ≤30d', hint: 'Opt-in only — rolling 30-day cap to avoid browser storage bloat', maxDays: 30 }
     ];
     const DEPTH_PRESETS = [
         { id: '90d', label: '90D', days: 90 },
@@ -127,7 +124,7 @@
     async function prefetchTickers(opts) {
         const o = opts && typeof opts === 'object' ? opts : {};
         const tickers = Array.from(new Set((Array.isArray(o.tickers) ? o.tickers : [o.ticker]).map((t) => String(t || '').trim()).filter(Boolean)));
-        const resList = Array.from(new Set((Array.isArray(o.resList) && o.resList.length ? o.resList : ['5', '1D']).map(String)));
+        const resList = Array.from(new Set((Array.isArray(o.resList) && o.resList.length ? o.resList : ['1', '1D']).map(String)));
         const requestedDays = Math.max(1, Number(o.depthDays || 365));
         const signal = o.signal || null;
         const onProgress = typeof o.onProgress === 'function' ? o.onProgress : () => {};
