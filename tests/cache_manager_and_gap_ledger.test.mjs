@@ -398,3 +398,37 @@ test('Bridge relay activates during boot (status=checking), skips offline, and b
     assert.equal(offRes.corsBlocked, true);
     assert.equal(hitUrls.length, prevHits);
 });
+
+test('Parquet cold read pushes WHERE time filter directly into DuckDB SQL and reads typed Arrow columns', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const seenSql = [];
+    const fakeRows = [{ t: (nowSec - 3600) * 1000, o: 10, h: 11, l: 9, c: 10.5, v: 5 }];
+    const sb = {
+        window: {},
+        indexedDB: makeFakeIndexedDb(),
+        db: {
+            registerFileText: async () => {},
+            registerFileBuffer: async () => {},
+            copyFileToBuffer: async () => new Uint8Array([1, 2, 3, 4]),
+            dropFile: async () => {},
+            connect: async () => ({
+                query: async (sql) => {
+                    seenSql.push(sql);
+                    if (sql.includes('SELECT time, open')) {
+                        const cols = { time: [fakeRows[0].t], open: [fakeRows[0].o], high: [fakeRows[0].h], low: [fakeRows[0].l], close: [fakeRows[0].c], volume: [fakeRows[0].v] };
+                        return { numRows: 1, getChild: (name) => ({ get: (i) => cols[name][i] }) };
+                    }
+                    return { numRows: 0, toArray: () => [] };
+                },
+                close: async () => {}
+            })
+        },
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    const dec = await sb.TVBarCache.decodeBars({ codec: 'parquet_zstd_7', payload: new Uint8Array([1, 2, 3]) }, 'FYERS:NSE:NIFTY50-INDEX::1', (nowSec - 7200) * 1000, nowSec * 1000);
+    assert.equal(dec.length, 1);
+    assert.equal(dec[0].close, 10.5);
+    assert.match(seenSql[0], /WHERE time >= \d+ AND time <= \d+/);
+});

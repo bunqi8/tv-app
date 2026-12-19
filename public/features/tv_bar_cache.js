@@ -384,20 +384,24 @@
         }
     }
 
-    async function decodeDuckParquet(u8, keyHash) {
+    async function decodeDuckParquet(u8, keyHash, fromMs = null, toMs = null) {
         let db = global.db;
-        if (!db && typeof global._tvWaitForDuckDB === 'function') {
-            db = await global._tvWaitForDuckDB(6000);
-        }
+        if (!db && typeof global._tvWaitForDuckDB === 'function') db = await global._tvWaitForDuckDB(6000);
         if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') return [];
         const pqName = `tv_rd_${keyHash}.parquet`;
         let conn = null;
         try {
             await db.registerFileBuffer(pqName, u8 instanceof Uint8Array ? u8 : new Uint8Array(u8));
             conn = await db.connect();
-            const res = await conn.query(`SELECT time, open, high, low, close, volume FROM read_parquet('${pqName}') ORDER BY time`);
-            const rows = res.toArray();
-            return rows.map((r) => ({ time: Number(r.time), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) }));
+            const whereSql = (Number.isFinite(fromMs) && Number.isFinite(toMs)) ? ` WHERE time >= ${Math.floor(fromMs)} AND time <= ${Math.ceil(toMs)}` : '';
+            const res = await conn.query(`SELECT time, open, high, low, close, volume FROM read_parquet('${pqName}')${whereSql} ORDER BY time`);
+            const cT = res.getChild?.('time'), cO = res.getChild?.('open'), cH = res.getChild?.('high'), cL = res.getChild?.('low'), cC = res.getChild?.('close'), cV = res.getChild?.('volume');
+            if (cT && cO && cH && cL && cC && cV && res.numRows >= 0) {
+                const n = res.numRows, out = new Array(n);
+                for (let i = 0; i < n; i++) out[i] = { time: Number(cT.get(i)), open: Number(cO.get(i)), high: Number(cH.get(i)), low: Number(cL.get(i)), close: Number(cC.get(i)), volume: Number(cV.get(i)) };
+                return out;
+            }
+            return res.toArray().map((r) => ({ time: Number(r.time), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) }));
         } catch (_) { return []; } finally {
             try { if (conn) await conn.close(); } catch (_) {}
             try { await db.dropFile?.(pqName); } catch (_) {}
@@ -420,10 +424,10 @@
         return { codec: 'tvpq_raw', payload: packed };
     }
 
-    async function decodeBars(blobRec, key) {
+    async function decodeBars(blobRec, key, fromMs = null, toMs = null) {
         if (!blobRec || !blobRec.payload) return [];
         const u8 = blobRec.payload instanceof Uint8Array ? blobRec.payload : new Uint8Array(blobRec.payload);
-        if (blobRec.codec === 'parquet_zstd_7') return sanitizeBars(await decodeDuckParquet(u8, hashKey(key)));
+        if (blobRec.codec === 'parquet_zstd_7') return sanitizeBars(await decodeDuckParquet(u8, hashKey(key), fromMs, toMs));
         if (blobRec.codec === 'tvpq_gzip') {
             const raw = await gzipBytes(u8, 'decompress');
             return raw ? sanitizeBars(unpackColumnar(raw)) : [];
@@ -536,11 +540,17 @@
         const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
         if (!meta) return { bars: [], ranges: [], tier: classifyResolution(res), covered: false };
 
-        let bars = getHotBars(key);
+        let bars = getHotBars(key), partialRead = false;
+        const fMs = fromSec != null ? Number(fromSec) * 1000 : null, tMs = toSec != null ? Number(toSec) * 1000 : null;
         if (!bars) {
             const blob = await idbGet(BLOB_STORE, key);
-            bars = blob ? await decodeBars(blob, key) : [];
-            if (bars.length > 0) setHotBars(key, bars);
+            const canPushdown = Boolean(blob && blob.codec === 'parquet_zstd_7' && fMs != null && tMs != null && Number(meta.schemaVer || 0) >= SCHEMA_VER && meta.tier !== 'seconds' && opts.needAll !== true);
+            if (canPushdown) {
+                bars = await decodeBars(blob, key, fMs, tMs); partialRead = true;
+            } else {
+                bars = blob ? await decodeBars(blob, key) : [];
+                if (bars.length > 0) setHotBars(key, bars);
+            }
         }
         let ranges = meta.ranges || [];
         if (meta.broker === 'FYERS' && Number(meta.schemaVer || 0) < SCHEMA_VER) {
@@ -564,13 +574,9 @@
             idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
         }
 
-        const filtered = (fromSec != null && toSec != null)
-            ? sliceBarsByMs(bars, Number(fromSec) * 1000, Number(toSec) * 1000)
-            : bars;
-        const covered = (fromSec != null && toSec != null)
-            ? isRangeCovered(ranges, fromSec, Number(toSec))
-            : false;
-        return { bars: filtered, allBars: bars, ranges, tier: meta.tier, covered, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
+        const filtered = (!partialRead && fMs != null && tMs != null) ? sliceBarsByMs(bars, fMs, tMs) : bars;
+        const covered = (fromSec != null && toSec != null) ? isRangeCovered(ranges, fromSec, Number(toSec)) : false;
+        return { bars: filtered, allBars: partialRead ? [] : bars, ranges, tier: meta.tier, covered, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
     }
     function readCachedHot(broker, symbol, res, fromSec, toSec, opts = {}) {
         if (!_hydrated) return null;

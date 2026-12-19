@@ -2473,8 +2473,11 @@ const Datafeed = {
                                     return alignFyersDwmTime(Array.isArray(r) ? r : (r.data || []), resolution);
                                 } catch (e) { hadGapErr = true; if (isL) leftGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
                             };
-                            if (rawFrom < ep && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
-                            if (rawTo > lp && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
+                            const sameIstDayEdge = (aSec, bSec) => Math.abs(bSec - aSec) < 39600 && new Date((aSec + 19800) * 1000).toISOString().slice(0, 10) === new Date((bSec + 19800) * 1000).toISOString().slice(0, 10);
+                            const needLeftGap = rawFrom < ep && !sameIstDayEdge(rawFrom, ep) && !window.TVBarCache?.readCachedHot?.('FYERS', fyersSymbol, resolution, rawFrom, ep)?.hit;
+                            const needRightGap = rawTo > lp && !sameIstDayEdge(lp, rawTo);
+                            if (needLeftGap && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
+                            if (needRightGap && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
                         }
                         if (hadGapErr && ((_rByp && (leftGapErr || !finalBars.some(b => b && b.time >= rawFrom * 1000))) || !_rByp) && _rpErr(gapErrMsg, finalBars.length)) return;
                     }
