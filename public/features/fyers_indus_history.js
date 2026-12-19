@@ -481,6 +481,7 @@
             const expMod = await ensureExpiredFnoLoaded();
             const inv = checkInvalidSymbol(api, normSym);
             const bc = global.TVBarCache;
+            const startEpoch = bc?.getClearEpoch ? bc.getClearEpoch() : null;
             const nowSec = Math.floor(Date.now() / 1000);
             const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
             const preRead = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], allBars: [], ranges: [], updatedAt: 0 };
@@ -609,13 +610,14 @@
                             if (indusCorsFail && !chunkOk && !isEnd) notifyIndusCorsOnce(resolution);
                             if (isEnd) break;
                             if (!chunkOk) {
-                                if (bc && bc.recordCallAttempt && !(curFrom < gapFrom && curTo <= gapFrom)) {
+                                if (bc && bc.recordCallAttempt && (startEpoch === null || !bc.getClearEpoch || bc.getClearEpoch() === startEpoch) && !(curFrom < gapFrom && curTo <= gapFrom)) {
                                     await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: false, status: lastCallHttpStatus, fromSec: curFrom, toSec: coverageToSec, tvFromSec: from, tvToSec: to, rawBytes, completeness: indusFailNote.includes('truncat') ? 'json_truncated' : 'failed', outcome: 'failed', reason: callReason, endpoint: usedEndpoint || 'indus', error: errorMsg || 'request_failed' });
                                 }
                                 if (curFrom < gapFrom && curTo <= gapFrom) break;
                                 hadError = true; break;
                             }
 
+                            if (startEpoch !== null && bc?.getClearEpoch && bc.getClearEpoch() !== startEpoch) { isEnd = true; break; }
                             if (bc && (chunkHttp200 || chunkBars.length > 0)) {
                                 if (chunkHttp200 && usedEndpoint !== 'indus_30d_cap' && bc.recordCallAttempt) {
                                     const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
@@ -656,7 +658,7 @@
             _historyLocks.set(lockKey, runTask);
             try { return await runTask; } finally {
                 if (_historyLocks.get(lockKey) === runTask) _historyLocks.delete(lockKey);
-                if (bgPendingRange && !isBgFill && !_bgFillScheduled.has(lockKey)) {
+                if (bgPendingRange && !isBgFill && !_bgFillScheduled.has(lockKey) && (startEpoch === null || !bc?.getClearEpoch || bc.getClearEpoch() === startEpoch)) {
                     _bgFillScheduled.add(lockKey);
                     const bgEp = bc?.getClearEpoch ? bc.getClearEpoch() : null;
                     const p = new Promise((r) => { const t = setTimeout(r, 80); if (t && typeof t.unref === 'function') t.unref(); })
