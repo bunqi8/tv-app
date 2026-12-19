@@ -793,7 +793,7 @@
         mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
         saveBars, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
-        deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol,
+        deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol, getClearEpoch: () => _clearEpoch,
         pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
 })(typeof window !== 'undefined' ? window : globalThis);

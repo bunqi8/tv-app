@@ -658,8 +658,9 @@
                 if (_historyLocks.get(lockKey) === runTask) _historyLocks.delete(lockKey);
                 if (bgPendingRange && !isBgFill && !_bgFillScheduled.has(lockKey)) {
                     _bgFillScheduled.add(lockKey);
+                    const bgEp = bc?.getClearEpoch ? bc.getClearEpoch() : null;
                     const p = new Promise((r) => { const t = setTimeout(r, 80); if (t && typeof t.unref === 'function') t.unref(); })
-                        .then(() => api.getDeepHistory(normSym, resolution, bgPendingRange.from, bgPendingRange.to, { _bgFill: true }))
+                        .then(() => (bgEp !== null && bc?.getClearEpoch && bc.getClearEpoch() !== bgEp) ? null : api.getDeepHistory(normSym, resolution, bgPendingRange.from, bgPendingRange.to, { _bgFill: true }))
                         .catch(() => {})
                         .finally(() => { if (_bgPromises.get(lockKey) === p) _bgPromises.delete(lockKey); });
                     _bgPromises.set(lockKey, p);
