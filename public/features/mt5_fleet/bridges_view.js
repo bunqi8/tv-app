@@ -43,58 +43,68 @@
                     <textarea id="mt5-txt-ocr-buffer" class="tv-fm-input" style="height:72px;font-family:monospace;font-size:10.5px;resize:vertical;">${esc(ctx.accumulatedOcrText || '')}</textarea>
                 </div>
 
-                <div class="tv-fm-grid-3">
-                    <div>
-                        <label style="display:block;font-size:10.5px;font-weight:600;color:${theme.text};margin-bottom:4px;">Server Name *</label>
-                        <input type="text" id="mt5-in-new-name" class="tv-fm-input" placeholder="e.g. Oracle Cloud, Local VM" />
+                <div class="tv-fm-grid-2">
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row"><label class="tv-fm-label">Server Name *</label></div>
+                        <input type="text" id="mt5-in-new-name" class="tv-fm-input" placeholder="e.g. oracle_cloud, Local VM" />
                     </div>
-                    <div>
-                        <label style="display:block;font-size:10.5px;font-weight:600;color:${theme.text};margin-bottom:4px;">Bridge Endpoint URL *</label>
-                        <input type="text" id="mt5-in-new-url" class="tv-fm-input" style="font-family:monospace;" placeholder="https://...trycloudflare.com or https://IP:PORT" />
-                    </div>
-                    <div>
-                        <label style="display:block;font-size:10.5px;font-weight:600;color:${theme.text};margin-bottom:4px;">API Key (Password)</label>
-                        <div style="position:relative;display:flex;align-items:center;">
-                            <input type="password" id="mt5-in-new-key" class="tv-fm-input" style="font-family:monospace;padding-right:30px;" placeholder="Bridge secret key" />
-                            <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row"><label class="tv-fm-label">API Key (Password)</label></div>
+                        <div class="tv-fm-eye-wrap">
+                            <input type="password" id="mt5-in-new-key" class="tv-fm-input" style="font-family:monospace;" placeholder="Bridge secret key" />
+                            <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                         </div>
                     </div>
                 </div>
-                <div id="mt5-verify-status-bridge" style="display:none;padding:5px 8px;border-radius:6px;font-size:10.5px;font-weight:600;"></div>
+
+                <div class="tv-fm-field">
+                    <div class="tv-fm-label-row">
+                        <label class="tv-fm-label">Bridge Endpoint URL *</label>
+                        <span style="font-size:9.5px;color:${theme.textMuted};">Leave blank if using Gist auto-discovery</span>
+                    </div>
+                    <input type="text" id="mt5-in-new-url" class="tv-fm-input" style="font-family:monospace;" placeholder="https://...trycloudflare.com/gw_... or https://IP:PORT" />
+                </div>
+                <div id="mt5-verify-status-bridge" class="tv-fm-status-pill"></div>
 
                 <div class="tv-fm-grid-2">
-                    <div>
-                        <div class="tv-fm-row" style="margin-bottom:4px;">
-                            <label style="font-size:10.5px;font-weight:600;color:${theme.text};">Auto-Discovery Gist ID</label>
-                            <button type="button" id="mt5-btn-fetch-fresh-gist" class="tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" style="height:20px;font-size:9.5px;">${SVG.sync}<span>Fetch from Gist</span></button>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row">
+                            <label class="tv-fm-label">Auto-Discovery Gist ID</label>
+                            <div class="tv-fm-label-actions">
+                                <button type="button" id="mt5-btn-find-gist" class="tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" style="height:20px;font-size:9.5px;padding:0 6px;" title="Auto-find MT5 Bridge Vault Gist using PAT">${SVG.search}<span>Find Gist</span></button>
+                                <button type="button" id="mt5-btn-fetch-fresh-gist" class="tv-fm-btn tv-fm-btn-sm" style="height:20px;font-size:9.5px;padding:0 6px;" title="Fetch latest URL from this Gist">${SVG.sync}<span>Fetch</span></button>
+                            </div>
                         </div>
-                        <input type="text" id="mt5-in-new-gist-id" class="tv-fm-input" style="font-family:monospace;" placeholder="32-char Private Gist ID (optional)" />
+                        <input type="text" id="mt5-in-new-gist-id" class="tv-fm-input" style="font-family:monospace;" placeholder="Auto-filled from PAT or 32-char ID" />
                     </div>
-                    <div>
-                        <div class="tv-fm-row" style="margin-bottom:4px;">
-                            <label style="font-size:10.5px;font-weight:600;color:${theme.text};">GitHub PAT Token</label>
-                            <span style="font-size:9.5px;color:${hasMasterToken ? theme.success : theme.textMuted};font-weight:600;">${hasMasterToken ? 'Master PAT Active (leave blank)' : 'Optional if Master PAT set'}</span>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row">
+                            <label class="tv-fm-label">GitHub PAT Token</label>
+                            <span style="font-size:9.5px;color:${hasMasterToken ? theme.success : theme.textMuted};font-weight:600;white-space:nowrap;">${hasMasterToken ? 'Master PAT Active' : 'Auto-finds Gist on paste'}</span>
                         </div>
-                        <div style="position:relative;display:flex;align-items:center;">
-                            <input type="password" id="mt5-in-new-gist-token" autocomplete="new-password" class="tv-fm-input" style="font-family:monospace;padding-right:30px;" placeholder="${hasMasterToken ? 'Inherited from Master PAT' : 'ghp_... or github_pat_...'}" />
-                            <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                        <div class="tv-fm-eye-wrap">
+                            <input type="password" id="mt5-in-new-gist-token" autocomplete="new-password" class="tv-fm-input" style="font-family:monospace;" placeholder="${hasMasterToken ? 'Using Master PAT (optional)' : 'ghp_... or github_pat_...'}" />
+                            <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                         </div>
                     </div>
                 </div>
-                <div id="mt5-verify-status-gist" style="display:none;padding:5px 8px;border-radius:6px;font-size:10.5px;font-weight:600;"></div>
+                <div id="mt5-verify-status-gist" class="tv-fm-status-pill"></div>
+                <div id="mt5-gist-picker-add" class="tv-fm-picker-row"></div>
 
-                <div>
-                    <div class="tv-fm-row" style="margin-bottom:4px;">
-                        <label style="font-size:10.5px;font-weight:600;color:${theme.primary};display:inline-flex;align-items:center;gap:4px;">${SVG.shield}<span>Origin Zero-Trust Shield Token (Path Cloak)</span></label>
+                <div class="tv-fm-field">
+                    <div class="tv-fm-label-row">
+                        <label class="tv-fm-label" style="color:${theme.primary};">${SVG.shield}<span>Origin Zero-Trust Shield Token (Path Cloak)</span></label>
                         <span style="font-size:9.5px;color:${theme.textMuted};">Auto-detected from URL path if present</span>
                     </div>
-                    <div style="position:relative;display:flex;align-items:center;">
-                        <input type="password" id="mt5-in-new-shield-token" class="tv-fm-input" style="font-family:monospace;padding-right:30px;" placeholder="e.g. gw_... (blank 404 without token)" />
-                        <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                    <div class="tv-fm-eye-wrap">
+                        <input type="password" id="mt5-in-new-shield-token" class="tv-fm-input" style="font-family:monospace;" placeholder="e.g. gw_... (blank 404 without token)" />
+                        <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                     </div>
                 </div>
 
-                <div class="tv-fm-row">
+                <div id="mt5-add-update-hint" style="display:none;padding:6px 9px;border-radius:6px;font-size:10.5px;font-weight:600;background:${theme.primarySoft};color:${theme.primary};border:1px solid ${theme.primaryBorder};"></div>
+
+                <div class="tv-fm-row" style="padding-top:2px;">
                     <div id="mt5-verify-summary-badge" style="display:none;font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:5px;"></div>
                     <div style="display:flex;gap:6px;margin-left:auto;">
                         <button id="mt5-btn-cancel-add-bridge" type="button" class="tv-fm-btn">Cancel</button>
@@ -108,65 +118,66 @@
 
     function renderEditDrawer(ctx, ep, hasMasterToken, bridgeToken, theme, SVG, esc) {
         return `
-            <div class="mt5-ep-edit-container" data-id="${esc(ep.id)}" style="margin-top:4px;padding-top:8px;border-top:1px dashed ${theme.border};display:flex;flex-direction:column;gap:8px;">
+            <div class="mt5-ep-edit-container" data-id="${esc(ep.id)}" style="margin-top:6px;padding-top:10px;border-top:1px dashed ${theme.border};display:flex;flex-direction:column;gap:9px;">
                 <div class="tv-fm-row">
-                    <span style="font-size:11px;font-weight:700;color:${theme.primary};display:inline-flex;align-items:center;gap:5px;">${SVG.edit}<span>Edit Connection & Auto-Discovery</span></span>
-                    <span style="font-size:9.5px;color:${theme.textMuted};">AES-256-GCM encrypted in browser vault</span>
+                    <span style="font-size:11px;font-weight:700;color:${theme.primary};display:inline-flex;align-items:center;gap:5px;">${SVG.edit}<span>Update "${esc(ep.name)}" in Place</span></span>
+                    <span class="tv-fm-chip" style="background:${theme.successSoft};color:${theme.success};border-color:${theme.successBorder};">Keeps all hosted accounts · AES-256-GCM vault</span>
                 </div>
-                <div class="tv-fm-grid-3">
-                    <div>
-                        <label style="display:block;font-size:10.5px;font-weight:600;margin-bottom:4px;">Bridge Name *</label>
-                        <input type="text" class="mt5-in-edit-name tv-fm-input" value="${esc(ep.name || '')}" placeholder="e.g. Oracle VPS" />
+                <div class="tv-fm-grid-2">
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row"><label class="tv-fm-label">Bridge Name *</label></div>
+                        <input type="text" class="mt5-in-edit-name tv-fm-input" value="${esc(ep.name || '')}" placeholder="e.g. oracle_cloud" />
                     </div>
-                    <div>
-                        <div class="tv-fm-row" style="margin-bottom:4px;">
-                            <label style="font-size:10.5px;font-weight:600;">Endpoint URL *</label>
-                            <button type="button" class="mt5-btn-edit-sync-gist" data-id="${esc(ep.id)}" style="background:transparent;border:none;color:${theme.primary};font-size:10px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;">Fetch from Gist</button>
-                        </div>
-                        <input type="text" class="mt5-in-edit-url tv-fm-input" style="font-family:monospace;" value="${esc(ep.url || '')}" placeholder="https://...trycloudflare.com" />
-                    </div>
-                    <div>
-                        <label style="display:block;font-size:10.5px;font-weight:600;margin-bottom:4px;">API Key</label>
-                        <div style="position:relative;display:flex;align-items:center;">
-                            <input type="password" class="mt5-in-edit-key tv-fm-input" style="font-family:monospace;padding-right:30px;" value="${esc(ep.apiKey || '')}" placeholder="Secret Key" />
-                            <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row"><label class="tv-fm-label">API Key (paste new key to rotate)</label></div>
+                        <div class="tv-fm-eye-wrap">
+                            <input type="password" class="mt5-in-edit-key tv-fm-input" style="font-family:monospace;" value="${esc(ep.apiKey || '')}" placeholder="Secret Key" />
+                            <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                         </div>
                     </div>
                 </div>
-                <div class="mt5-edit-verify-status-bridge" data-id="${esc(ep.id)}" style="display:none;padding:5px 8px;border-radius:6px;font-size:10.5px;font-weight:600;"></div>
+                <div class="tv-fm-field">
+                    <div class="tv-fm-label-row">
+                        <label class="tv-fm-label">Endpoint URL *</label>
+                        <button type="button" class="mt5-btn-edit-sync-gist tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(ep.id)}" style="height:20px;font-size:9.5px;padding:0 6px;">${SVG.sync}<span>Fetch from Gist</span></button>
+                    </div>
+                    <input type="text" class="mt5-in-edit-url tv-fm-input" style="font-family:monospace;" value="${esc(ep.url || '')}" placeholder="https://...trycloudflare.com/gw_..." />
+                </div>
+                <div class="mt5-edit-verify-status-bridge tv-fm-status-pill" data-id="${esc(ep.id)}"></div>
 
                 <div class="tv-fm-grid-2">
-                    <div>
-                        <div class="tv-fm-row" style="margin-bottom:4px;">
-                            <label style="font-size:10.5px;font-weight:600;">Auto-Discovery Gist ID</label>
-                            <span style="font-size:9.5px;color:${theme.textMuted};">Morphed preview</span>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row">
+                            <label class="tv-fm-label">Auto-Discovery Gist ID</label>
+                            <button type="button" class="mt5-btn-edit-find-gist tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(ep.id)}" style="height:20px;font-size:9.5px;padding:0 6px;" title="Auto-find Gist ID using PAT">${SVG.search}<span>Find Gist</span></button>
                         </div>
-                        <div style="position:relative;display:flex;align-items:center;">
-                            <input type="text" class="mt5-in-edit-gist-id tv-fm-input" data-raw="${esc(ep.gistId || '')}" value="${esc(ctx.morphGistId(ep.gistId))}" style="font-family:monospace;padding-right:30px;" placeholder="32-char Gist ID" />
-                            <button type="button" class="mt5-btn-toggle-gist-morph" data-id="${esc(ep.id)}" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;" title="Reveal / Hide Gist ID">${SVG.eye}</button>
+                        <div class="tv-fm-eye-wrap">
+                            <input type="text" class="mt5-in-edit-gist-id tv-fm-input" data-raw="${esc(ep.gistId || '')}" value="${esc(ctx.morphGistId(ep.gistId))}" style="font-family:monospace;" placeholder="32-char Gist ID" />
+                            <button type="button" class="mt5-btn-toggle-gist-morph tv-fm-eye-btn" data-id="${esc(ep.id)}" title="Reveal / Hide Gist ID">${SVG.eye}</button>
                         </div>
                     </div>
-                    <div>
-                        <div class="tv-fm-row" style="margin-bottom:4px;">
-                            <label style="font-size:10.5px;font-weight:600;">GitHub PAT Token</label>
-                            <span style="font-size:9.5px;color:${bridgeToken ? theme.primary : (hasMasterToken ? theme.success : theme.textMuted)};font-weight:600;">${bridgeToken ? 'Custom PAT Set' : (hasMasterToken ? 'Inheriting Master PAT' : 'Optional')}</span>
+                    <div class="tv-fm-field">
+                        <div class="tv-fm-label-row">
+                            <label class="tv-fm-label">GitHub PAT Token</label>
+                            <span style="font-size:9.5px;color:${bridgeToken ? theme.primary : (hasMasterToken ? theme.success : theme.textMuted)};font-weight:600;white-space:nowrap;">${bridgeToken ? 'Custom PAT Set' : (hasMasterToken ? 'Using Master PAT' : 'Optional')}</span>
                         </div>
-                        <div style="position:relative;display:flex;align-items:center;">
-                            <input type="password" class="mt5-in-edit-gist-token tv-fm-input" autocomplete="new-password" value="" style="font-family:monospace;padding-right:30px;" placeholder="${bridgeToken ? 'Configured (leave blank to keep)' : (hasMasterToken ? 'Using Master PAT' : 'ghp_...')}" />
-                            <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                        <div class="tv-fm-eye-wrap">
+                            <input type="password" class="mt5-in-edit-gist-token tv-fm-input" autocomplete="new-password" value="" style="font-family:monospace;" placeholder="${bridgeToken ? 'Leave blank to keep PAT' : (hasMasterToken ? 'Using Master PAT' : 'ghp_...')}" />
+                            <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                         </div>
                     </div>
                 </div>
-                <div class="mt5-edit-verify-status-gist" data-id="${esc(ep.id)}" style="display:none;padding:5px 8px;border-radius:6px;font-size:10.5px;font-weight:600;"></div>
+                <div class="mt5-edit-verify-status-gist tv-fm-status-pill" data-id="${esc(ep.id)}"></div>
+                <div class="mt5-gist-picker-edit tv-fm-picker-row" data-id="${esc(ep.id)}"></div>
 
-                <div>
-                    <div class="tv-fm-row" style="margin-bottom:4px;">
-                        <label style="font-size:10.5px;font-weight:600;color:${theme.primary};display:inline-flex;align-items:center;gap:4px;">${SVG.shield}<span>Zero-Trust Shield Token (Path Cloak)</span></label>
+                <div class="tv-fm-field">
+                    <div class="tv-fm-label-row">
+                        <label class="tv-fm-label" style="color:${theme.primary};">${SVG.shield}<span>Zero-Trust Shield Token (Path Cloak)</span></label>
                         <span style="font-size:9.5px;color:${theme.textMuted};">Auto-detected from URL path</span>
                     </div>
-                    <div style="position:relative;display:flex;align-items:center;">
-                        <input type="password" class="mt5-in-edit-shield-token tv-fm-input" style="font-family:monospace;padding-right:30px;" value="${esc(ep.shieldToken || '')}" placeholder="e.g. gw_..." />
-                        <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                    <div class="tv-fm-eye-wrap">
+                        <input type="password" class="mt5-in-edit-shield-token tv-fm-input" style="font-family:monospace;" value="${esc(ep.shieldToken || '')}" placeholder="e.g. gw_..." />
+                        <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                     </div>
                 </div>
 
@@ -314,15 +325,17 @@
                             : `<span class="tv-fm-chip" style="background:${theme.warningSoft};color:${theme.warning};border-color:${theme.warningBorder};">Not Set</span>`
                         }
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;flex:1 1 260px;max-width:360px;">
-                        <div style="position:relative;display:flex;align-items:center;flex:1;min-width:170px;">
-                            <input type="password" id="mt5-in-master-gist-token" autocomplete="new-password" class="tv-fm-input" style="font-family:monospace;padding-right:30px;" placeholder="${hasMasterToken ? 'Active — paste new PAT to rotate' : 'Paste ghp_... / github_pat_...'}" />
-                            <button type="button" class="mt5-btn-toggle-key-eye" style="position:absolute;right:5px;background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;">${SVG.eye}</button>
+                    <div style="display:flex;align-items:center;gap:6px;flex:1 1 280px;max-width:440px;">
+                        <div class="tv-fm-eye-wrap" style="flex:1;min-width:170px;">
+                            <input type="password" id="mt5-in-master-gist-token" autocomplete="new-password" class="tv-fm-input" style="font-family:monospace;" placeholder="${hasMasterToken ? 'Paste new PAT to rotate' : 'Paste ghp_… / github_pat_…'}" />
+                            <button type="button" class="mt5-btn-toggle-key-eye tv-fm-eye-btn" title="Show/Hide">${SVG.eye}</button>
                         </div>
                         <button id="mt5-btn-save-master-token" type="button" class="tv-fm-btn tv-fm-btn-primary">Save PAT</button>
                         ${hasMasterToken ? `<button id="mt5-btn-clear-master-token" type="button" class="tv-fm-btn tv-fm-btn-danger" title="Clear Master PAT">${SVG.close}</button>` : ''}
                     </div>
                 </div>
+                <div id="mt5-master-gist-status" class="tv-fm-status-pill" style="margin-top:2px;"></div>
+                <div id="mt5-master-gist-picker" class="tv-fm-picker-row"></div>
             </div>
 
             ${endpoints.length === 0 ? `

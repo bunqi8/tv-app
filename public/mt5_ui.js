@@ -7431,6 +7431,9 @@
                                 await window.MT5API.syncEndpointFromGist(res.endpoint.id, true);
                             }
                             await window.MT5API.testSingleEndpoint(res.endpoint.id);
+                            if (res.updatedExisting && window.TVNotify?.show) {
+                                window.TVNotify.show({ type: 'success', message: `Updated existing bridge "${res.endpoint.name}" in place (hosted accounts preserved).`, durationMs: 4200 });
+                            }
                             this.renderModal();
                         } else {
                             alert(res.error || 'Failed to add endpoint');

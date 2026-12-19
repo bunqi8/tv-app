@@ -174,11 +174,36 @@
             }
             .tv-fm-search-wrap svg { position: absolute; left: 9px; color: ${theme.textMuted}; pointer-events: none; }
             .tv-fm-input {
-                width: 100%; height: 29px; padding: 4px 10px; border-radius: 7px; font-size: 11.5px;
+                width: 100%; height: 32px; padding: 5px 10px; border-radius: 7px; font-size: 11.5px;
                 background: ${theme.inputBg}; color: ${theme.inputText}; border: 1px solid ${theme.inputBorder};
-                outline: none; transition: border-color 0.12s ease; font-family: inherit;
+                outline: none; transition: border-color 0.12s ease, box-shadow 0.12s ease; font-family: inherit;
+                line-height: 1.3;
             }
-            .tv-fm-input:focus { border-color: ${theme.primary}; }
+            .tv-fm-input:focus { border-color: ${theme.primary}; box-shadow: 0 0 0 2px ${theme.primarySoft}; }
+            .tv-fm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+            .tv-fm-label-row {
+                display: flex; align-items: center; justify-content: space-between; gap: 6px;
+                min-height: 22px; flex-wrap: nowrap;
+            }
+            .tv-fm-label {
+                font-size: 10.5px; font-weight: 600; color: ${theme.text}; white-space: nowrap;
+                display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+            }
+            .tv-fm-label-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+            .tv-fm-eye-wrap { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
+            .tv-fm-eye-wrap .tv-fm-input { padding-right: 34px; }
+            .tv-fm-eye-btn {
+                position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+                width: 24px; height: 24px; border-radius: 5px; background: transparent; border: none;
+                cursor: pointer; color: ${theme.textMuted}; display: inline-flex; align-items: center; justify-content: center;
+                transition: background-color 0.12s ease, color 0.12s ease;
+            }
+            .tv-fm-eye-btn:hover { background: ${tabHover}; color: ${theme.text}; }
+            .tv-fm-picker-row { display: none; align-items: center; gap: 5px; flex-wrap: wrap; padding-top: 2px; }
+            .tv-fm-status-pill {
+                display: none; padding: 5px 9px; border-radius: 6px; font-size: 10.5px; font-weight: 600;
+                line-height: 1.35; word-break: break-word;
+            }
             .tv-fm-card {
                 position: relative; background: ${theme.cardBg}; border: 1px solid ${theme.border};
                 border-radius: 9px; padding: 9px 12px 9px 14px; display: flex; flex-direction: column; gap: 7px;
@@ -200,8 +225,8 @@
                 padding-top: 6px; border-top: 1px solid ${isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9'}; font-size: 11px;
                 font-variant-numeric: tabular-nums;
             }
-            .tv-fm-grid-3 { display: grid; grid-template-columns: 1.1fr 1.9fr 1fr; gap: 8px; align-items: start; }
-            .tv-fm-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; }
+            .tv-fm-grid-3 { display: grid; grid-template-columns: 1.1fr 1.9fr 1fr; gap: 10px; align-items: end; }
+            .tv-fm-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
             .mt5-ghost-btn { background: ${surfSubtle} !important; color: ${theme.textMuted} !important; border: 1px solid ${theme.border} !important; transition: all 0.12s ease !important; }
             .mt5-ghost-btn:hover { background: ${tabHover} !important; color: ${theme.text} !important; border-color: ${borderHover} !important; }
             .mt5-btn-chart-symbol { background: ${primarySoft} !important; color: ${primaryInk} !important; border: 1px solid ${primaryBorder} !important; transition: all 0.12s ease !important; }
@@ -220,6 +245,7 @@
                 .tv-fm-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
                 .tv-fm-kpi-val { font-size: 12px; white-space: normal; word-break: break-word; line-height: 1.25; }
                 .tv-fm-grid-3, .tv-fm-grid-2 { grid-template-columns: 1fr !important; }
+                .tv-fm-label-row { flex-wrap: wrap; gap: 4px; }
                 .tv-fm-search-wrap { max-width: none; flex: 1 1 100%; }
                 .tv-fm-action-bar { width: 100%; flex-wrap: wrap; gap: 5px; }
                 .tv-fm-acc-actions {

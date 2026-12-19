@@ -24,12 +24,13 @@
         });
     };
 
-    const ver = '20261219fm2';
+    const ver = '20261219fm3';
     global.__tvMt5FleetLoadPromise = load(`features/mt5_fleet/styles.js?v=${ver}`)
         .then(() => Promise.all([
             load(`features/mt5_fleet/accounts_view.js?v=${ver}`),
             load(`features/mt5_fleet/bridges_view.js?v=${ver}`),
             load(`features/mt5_fleet/parquet_view.js?v=${ver}`),
+            load(`features/mt5_fleet/gist_auto.js?v=${ver}`),
         ]))
         .then(() => load(`features/mt5_fleet/index.js?v=${ver}`))
         .then(() => {

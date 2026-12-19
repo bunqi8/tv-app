@@ -222,6 +222,11 @@
                 }
             };
         }
+
+        // Bind GitHub PAT -> Auto-Discover Private Gist ID + update-in-place hints
+        if (global.TVMt5FleetGistAuto && typeof global.TVMt5FleetGistAuto.bindAutoGistControls === 'function') {
+            global.TVMt5FleetGistAuto.bindAutoGistControls(modal, ctx, theme);
+        }
     }
 
     global.TVMt5FleetUI = {
