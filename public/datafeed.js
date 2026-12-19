@@ -1055,29 +1055,9 @@ function createAdaptiveRealtimeDispatcher(onRealtimeCallback, getFloorTime = nul
     };
 }
 
-/** Synchronously updates global latest price caches so downstream indicators/UI always see live ticks immediately. */
-function syncGlobalLivePrice(symbolInfo, cleanSym, price) {
-    if (!price || isNaN(price) || price <= 0) return;
-    if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
-    const p = Number(price);
-    window._tvCurrentLastPrice = p;
-    window._tvCurrentLastPriceSym = (symbolInfo && symbolInfo.name) || cleanSym || '';
-    if (cleanSym) window._tvLatestMarketPrice[cleanSym] = p;
-    if (symbolInfo) {
-        if (symbolInfo.name) {
-            const up = symbolInfo.name.toUpperCase();
-            window._tvLatestMarketPrice[up] = p;
-            window._tvLatestMarketPrice[up.replace(/^[A-Z0-9_-]+:/, '')] = p;
-        }
-        if (symbolInfo.ticker) {
-            window._tvLatestMarketPrice[symbolInfo.ticker.toUpperCase()] = p;
-        }
-    }
-}
+function syncGlobalLivePrice(s,c,p,b,a){if(!p||isNaN(p)||p<=0)return;if(!window._tvLatestMarketPrice)window._tvLatestMarketPrice={};const n=Number(p);window._tvCurrentLastPrice=n;window._tvCurrentLastPriceSym=(s&&s.name)||c||'';if(c)window._tvLatestMarketPrice[c]=n;if(s){if(s.name){const u=s.name.toUpperCase();window._tvLatestMarketPrice[u]=n;window._tvLatestMarketPrice[u.replace(/^[A-Z0-9_-]+:/,'')]=n;}if(s.ticker)window._tvLatestMarketPrice[s.ticker.toUpperCase()]=n;}window.TVBidAskQuotes?.emit?.(s,c,n,b,a);}
 
-// -----------------------------------------------------------------------
-// THE DATAFEED
-// -----------------------------------------------------------------------
+// Datafeed
 const Datafeed = {
     onReady: (callback) => {
         if (typeof window.getExchangesConfig === 'function') {
@@ -2723,7 +2703,7 @@ const Datafeed = {
                 const price = Number(tick.last && tick.last > 0 ? tick.last : tick.bid);
                 if (!price || isNaN(price)) return;
 
-                syncGlobalLivePrice(symbolInfo, cleanSym, price);
+                syncGlobalLivePrice(symbolInfo, cleanSym, price, tick.bid, tick.ask);
 
                 // Safely update TradeUI and Watchlist without disrupting chart streaming
                 try {
@@ -3074,7 +3054,7 @@ const Datafeed = {
             }
             if (_isCut(symbolInfo)) return;
             const fPx = px || lastBar.close;
-            syncGlobalLivePrice(symbolInfo, fyersSymbol, fPx);
+            syncGlobalLivePrice(symbolInfo, fyersSymbol, fPx, tick.bid, tick.ask);
             window.TradeUIInstance?.onLivePriceUpdate?.(fPx, fyersSymbol, tick.bid, tick.ask, { dailyOpen: tick.daily_open, dailyChange: tick.change });
             window.WatchlistUI?.onLivePrice?.(fyersSymbol, fPx, tick.daily_open || null, tick.change !== undefined ? tick.change : null);
             fyersDispatcher.dispatch(lastBar, isNewBar);
@@ -3115,22 +3095,12 @@ const Datafeed = {
             if (window.FyersAPI && sub) window.FyersAPI.unsubscribe(sub.symbol, sub.cb);
             window._tvSubscribers.delete(subscriberUID);
         }
-    }
+    },
+    getQuotes:(s,c)=>window.TVBidAskQuotes?TVBidAskQuotes.getQuotes(s,c):(window._tvBaQ=window._tvBaQ||[]).push(['g',s,c]),
+    subscribeQuotes:(s,f,c,g)=>window.TVBidAskQuotes?TVBidAskQuotes.subscribeQuotes(s,f,c,g):(window._tvBaQ=window._tvBaQ||[]).push(['s',s,f,c,g]),
+    unsubscribeQuotes:(g)=>window.TVBidAskQuotes?TVBidAskQuotes.unsubscribeQuotes(g):(window._tvBaQ=window._tvBaQ||[]).push(['u',g])
 };
 window.Datafeed = Datafeed;
 
-// Listen for Parquet database updates from Hugging Face
-let tvReloadTimer = null;
-window.addEventListener('hf_expiry_updated', () => {
-    if (tvReloadTimer) clearTimeout(tvReloadTimer);
-    tvReloadTimer = setTimeout(() => {
-        console.log("[Datafeed] New Parquet file downloaded! Forcing TradingView to reload chart history...");
-        if (window.FyersAPI && window.FyersAPI.subscribers) {
-            window.FyersAPI.subscribers.forEach((subs, symbol) => {
-                subs.forEach(sub => {
-                    if (sub.resetCb) sub.resetCb();
-                });
-            });
-        }
-    }, 2000);
-});
+let tvReloadTimer=null;
+window.addEventListener('hf_expiry_updated',()=>{if(tvReloadTimer)clearTimeout(tvReloadTimer);tvReloadTimer=setTimeout(()=>{if(window.FyersAPI?.subscribers)window.FyersAPI.subscribers.forEach(ss=>ss.forEach(x=>x.resetCb?.()));},2000);});
