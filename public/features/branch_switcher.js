@@ -93,6 +93,13 @@
             } catch (_) {}
         }
 
+        pollPreviewsIfDue(statusObj, now = Date.now()) {
+            if (!statusObj || !statusObj.isPopoverOpen || (now - (statusObj._lastPreviewsAutoAt || 0)) < 15000) return false;
+            statusObj._lastPreviewsAutoAt = now;
+            this.fetchPreviews(true).then(() => { if (statusObj.isPopoverOpen && typeof statusObj.render === 'function') statusObj.render(); }).catch(() => {});
+            return true;
+        }
+
         async fetchPreviews(force = false) {
             const now = Date.now();
             if (!force && this.previews.length > 0 && (now - this._lastFetchMs) < 15000) return this.previews;

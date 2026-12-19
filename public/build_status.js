@@ -396,7 +396,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                     // Always poll free static build_info.json (0 GitHub API quota) on visible tabs so new deploys auto-reload
                     this.refresh({ checkRemote: false, force: false });
                 }
-                if (this.isPopoverOpen && !document.hidden) this._updateLiveClock();
+                if (this.isPopoverOpen && !document.hidden) { this._updateLiveClock(); window.TVBranchSwitcher?.pollPreviewsIfDue?.(this, now); }
             }, 1000);
             setInterval(() => {
                 if (this._mounted && !document.hidden && !this.isPopoverOpen) this.render();
@@ -523,14 +523,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 requestAnimationFrame(() => this.syncPosition());
                 const cdn = getActiveCdn();
                 const hasPat = this._hasAnyGitHubToken();
-                if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function') {
-                    window.TVBranchSwitcher.fetchPreviews(true).then(() => {
-                        if (this.isPopoverOpen) {
-                            this.render();
-                            this.syncPosition();
-                        }
-                    }).catch(() => {});
-                }
+                if (window.TVBranchSwitcher?.fetchPreviews) { this._lastPreviewsAutoAt = Date.now(); window.TVBranchSwitcher.fetchPreviews(true).then(() => { if (this.isPopoverOpen) { this.render(); this.syncPosition(); } }).catch(() => {}); }
                 this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
                 if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshHfSpacesVisibility === 'function') {
                     window.TVBranchSwitcher.refreshHfSpacesVisibility(false).then(() => {

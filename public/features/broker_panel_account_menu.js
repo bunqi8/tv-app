@@ -1,0 +1,372 @@
+/**
+ * Rich, Minimal & Scalable Broker Account Picker (`window.TVBrokerAccountMenu`)
+ * -----------------------------------------------------------------------------
+ * Replaces the raw native `<select class="tv-bp-select">` in `broker_panel.js`
+ * with a clean hairline trigger button + searchable popover showing:
+ *   - Live status dot, Account Name, Equity/Balance (tabular-nums)
+ *   - Running Position (`3P`) & Pending Order (`2O`) badges + live P&L
+ *   - Filter pills: All / Running / Ready / Locked (scales to 100+ accounts)
+ *   - Smart order: Active -> Running (pos/ord) -> Ready -> Locked
+ *   - Keyboard nav (↑/↓, Enter, Esc) + Strategy badge if attached
+ * Keeps the original hidden `<select>` in sync so all existing handlers work.
+ */
+(function (root) {
+    'use strict';
+
+    const POP_ID = 'tv-bp-acc-menu-pop';
+    const STYLE_ID = 'tv-bp-acc-menu-style';
+    let _activePop = null;
+    let _activeTrigger = null;
+    let _activeFilter = 'all'; // 'all' | 'running' | 'ready' | 'locked'
+    let _activeQuery = '';
+
+    function esc(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function fmtMoney(v, sym = '$') {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '';
+        const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+        return `${n < 0 ? '-' : ''}${sym}${abs}`;
+    }
+
+    function isDarkTheme() {
+        try {
+            if (root.TradeUIInstance && typeof root.TradeUIInstance.getTheme === 'function') {
+                return Boolean(root.TradeUIInstance.getTheme().isDark);
+            }
+            return String(root.tvWidget?.getTheme?.() || '').toLowerCase() === 'dark'
+                || (typeof document !== 'undefined' && document.documentElement.classList.contains('theme-dark'));
+        } catch (_) { return false; }
+    }
+
+    function ensureStyle() {
+        if (typeof document === 'undefined' || !document.head) return;
+        const dark = isDarkTheme();
+        const bg = dark ? '#181b22' : '#ffffff';
+        const sub = dark ? '#1f242e' : '#f6f8fc';
+        const hover = dark ? 'rgba(255,255,255,0.06)' : '#f0f4ff';
+        const bd = dark ? 'rgba(255,255,255,0.11)' : '#e2e8f0';
+        const fg = dark ? '#e5e7eb' : '#0f172a';
+        const mut = dark ? '#94a3b8' : '#64748b';
+        const pri = '#2962ff';
+        const css = `
+            .tv-bam-trig {
+                display: inline-flex; align-items: center; gap: 6px;
+                height: 26px; padding: 0 6px 0 2px; border: none; background: transparent;
+                color: ${fg}; font-size: 12px; font-weight: 600; cursor: pointer;
+                max-width: min(320px, 52vw); min-width: 0; border-radius: 5px;
+                transition: background-color 80ms ease;
+            }
+            .tv-bam-trig:hover { background: ${hover}; }
+            .tv-bam-trig:focus-visible { outline: 2px solid ${pri}; outline-offset: 1px; }
+            .tv-bam-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .tv-bam-eq { font-variant-numeric: tabular-nums; color: ${mut}; font-size: 11px; font-weight: 600; flex-shrink: 0; }
+            .tv-bam-pill {
+                display: inline-flex; align-items: center; height: 16px; padding: 0 5px;
+                border-radius: 999px; font-size: 9.5px; font-weight: 700; flex-shrink: 0;
+                font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap;
+            }
+            .tv-bam-pill-pos { background: rgba(41,98,255,0.14); color: #2962ff; }
+            .tv-bam-pill-ord { background: rgba(245,158,11,0.16); color: #d97706; }
+            .tv-bam-pill-act { background: #2962ff; color: #fff; }
+            .tv-bam-pill-lock { background: rgba(100,116,139,0.14); color: ${mut}; }
+            .tv-bam-pill-strat { background: rgba(124,58,237,0.14); color: #7c3aed; }
+            .tv-bam-chev { font-size: 9px; color: ${mut}; flex-shrink: 0; }
+            #${POP_ID} {
+                position: fixed; z-index: 100030; width: min(390px, 94vw);
+                max-height: min(460px, 72vh); display: flex; flex-direction: column;
+                background: ${bg}; color: ${fg}; border: 1px solid ${bd};
+                border-radius: 11px; overflow: hidden;
+                box-shadow: 0 18px 46px rgba(15,23,42,${dark ? '0.55' : '0.18'}), 0 2px 8px rgba(15,23,42,0.08);
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            }
+            .tv-bam-hd { padding: 8px 9px 7px; border-bottom: 1px solid ${bd}; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+            .tv-bam-search {
+                width: 100%; box-sizing: border-box; height: 28px; padding: 0 9px;
+                border-radius: 7px; border: 1px solid ${bd}; background: ${sub}; color: ${fg};
+                font-size: 11.5px; outline: none;
+            }
+            .tv-bam-search:focus { border-color: ${pri}; background: ${bg}; box-shadow: 0 0 0 3px rgba(41,98,255,0.14); }
+            .tv-bam-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+            .tv-bam-tab {
+                height: 21px; padding: 0 8px; border-radius: 999px; border: 1px solid ${bd};
+                background: transparent; color: ${mut}; font-size: 10px; font-weight: 700;
+                cursor: pointer; transition: all 80ms ease; white-space: nowrap;
+            }
+            .tv-bam-tab:hover { background: ${hover}; color: ${fg}; }
+            .tv-bam-tab.is-on { background: ${pri}; border-color: ${pri}; color: #fff; }
+            .tv-bam-list { overflow-y: auto; overflow-x: hidden; padding: 5px; flex: 1 1 auto; scrollbar-width: thin; }
+            .tv-bam-row {
+                display: flex; flex-direction: column; gap: 2px; padding: 7px 8px;
+                margin-bottom: 3px; border-radius: 7px; border: 1px solid transparent;
+                cursor: pointer; transition: background-color 80ms ease, border-color 80ms ease, transform 70ms ease;
+            }
+            .tv-bam-row:hover, .tv-bam-row.is-kbd { background: ${hover}; border-color: rgba(41,98,255,0.28); }
+            .tv-bam-row:active { transform: scale(0.992); }
+            .tv-bam-row.is-sel { background: ${dark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)'}; border-color: rgba(41,98,255,0.45); box-shadow: inset 3px 0 0 ${pri}; }
+            .tv-bam-row.is-lock { opacity: 0.68; }
+            .tv-bam-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+            .tv-bam-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+            .tv-bam-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+            .tv-bam-rn { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .tv-bam-req { font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+            .tv-bam-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: ${mut}; padding-left: 13px; }
+            .tv-bam-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+            .tv-bam-empty { padding: 18px 8px; text-align: center; font-size: 11px; color: ${mut}; }
+        `;
+        let st = document.getElementById(STYLE_ID);
+        if (!st) {
+            st = document.createElement('style');
+            st.id = STYLE_ID;
+            document.head.appendChild(st);
+        }
+        if (st.textContent !== css) st.textContent = css;
+    }
+
+    function buildItems(brokerKey, snap) {
+        const accounts = (snap && Array.isArray(snap.accounts)) ? snap.accounts : [];
+        const targetId = snap && snap.targetAccount ? String(snap.targetAccount.id || snap.targetAccount.fy_id || '') : '';
+        const sym = (snap && snap.currencySym) || '$';
+        const items = accounts.map((a) => {
+            const id = String(a.id || a.fyId || a.fy_id || '');
+            const isActive = id === String(snap.activeAccountId || '');
+            const isSelected = id === targetId;
+            const rawName = brokerKey === 'fyers'
+                ? (a.displayName || a.name || a.fyId || a.fy_id || 'Fyers')
+                : (a.nickname || a.name || a.broker || a.fy_id || `MT5 #${a.login || id}`);
+            const subParts = [];
+            if (brokerKey === 'paper') {
+                if (a.currency) subParts.push(String(a.currency).toUpperCase());
+                if (a.boundServer) subParts.push(String(a.boundServer));
+                if (a.replayPermission === 'replay_only') subParts.push('Replay Only');
+                else if (a.replayPermission === 'both_isolated') subParts.push('FWD+RPL');
+            } else if (brokerKey === 'mt5') {
+                if (a.server) subParts.push(a.server);
+                if (a.login) subParts.push(`#${a.login}`);
+            } else if (a.fyId || a.fy_id) {
+                subParts.push(String(a.fyId || a.fy_id));
+            }
+            const posCnt = brokerKey === 'paper' && a.totalAllPos != null
+                ? Number(a.totalAllPos)
+                : (Array.isArray(a.positions) ? a.positions.length : (brokerKey === 'fyers' && isActive ? (snap.positions || []).length : 0));
+            const ordCnt = brokerKey === 'paper' && a.totalAllOrd != null
+                ? Number(a.totalAllOrd)
+                : (Array.isArray(a.orders) ? a.orders.length : (brokerKey === 'fyers' && isActive ? (snap.orders || []).length : 0));
+            let eq = NaN;
+            if (brokerKey === 'mt5' && root.TVBrokerPanel && typeof root.TVBrokerPanel.getMt5AccountMetrics === 'function') {
+                eq = root.TVBrokerPanel.getMt5AccountMetrics(a).equity;
+            } else if (brokerKey === 'fyers') {
+                eq = (isActive && snap.funds) ? Number(snap.equity) : NaN;
+            } else {
+                eq = Number(a.equity != null ? a.equity : a.balance);
+            }
+            const paperElig = (brokerKey === 'paper' && root.PaperTrading && typeof root.PaperTrading.isAccountEligibleForChart === 'function')
+                ? root.PaperTrading.isAccountEligibleForChart(id)
+                : { ok: true, reason: '' };
+            const locked = !paperElig.ok;
+            const online = brokerKey === 'mt5' ? (a.connected !== false && a.is_connected !== false) : (brokerKey === 'fyers' ? Boolean(snap.connected || isActive) : true);
+            const stratCfg = (brokerKey === 'paper' && root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.getConfigSync === 'function')
+                ? root.TVIndicatorStrategy.getConfigSync(id)
+                : null;
+            const hasStrategy = Boolean(stratCfg && stratCfg.enabled && stratCfg.indicatorName);
+            const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
+            const searchBlob = `${rawName} ${subParts.join(' ')} ${id}`.toLowerCase();
+            return {
+                id, name: rawName, sub: subParts.join(' · ') || brokerKey.toUpperCase(),
+                eq, eqText: fmtMoney(eq, sym), posCnt, ordCnt,
+                isActive, isSelected, locked, lockReason: paperElig.reason || '',
+                online, hasStrategy, stratName: hasStrategy ? stratCfg.indicatorName : '',
+                dotColor, searchBlob,
+            };
+        });
+        items.sort((a, b) => {
+            if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+            if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+            const aRun = (a.posCnt > 0 || a.ordCnt > 0) ? 1 : 0;
+            const bRun = (b.posCnt > 0 || b.ordCnt > 0) ? 1 : 0;
+            if (aRun !== bRun) return bRun - aRun;
+            if (a.posCnt !== b.posCnt) return b.posCnt - a.posCnt;
+            if (a.ordCnt !== b.ordCnt) return b.ordCnt - a.ordCnt;
+            if (a.locked !== b.locked) return a.locked ? 1 : -1;
+            return a.name.localeCompare(b.name);
+        });
+        return items;
+    }
+
+    function filterItems(items, filter, query) {
+        const q = String(query || '').trim().toLowerCase();
+        return items.filter((it) => {
+            if (filter === 'running' && !(it.posCnt > 0 || it.ordCnt > 0)) return false;
+            if (filter === 'ready' && it.locked) return false;
+            if (filter === 'locked' && !it.locked) return false;
+            if (q && !it.searchBlob.includes(q)) return false;
+            return true;
+        });
+    }
+
+    function closePopover() {
+        if (_activePop && _activePop.parentNode) _activePop.remove();
+        _activePop = null;
+        _activeTrigger = null;
+    }
+
+    function positionPopover(pop, trig) {
+        if (!pop || !trig || typeof window === 'undefined') return;
+        const r = trig.getBoundingClientRect();
+        const vh = window.innerHeight || 800;
+        const vw = window.innerWidth || 1200;
+        const left = Math.max(8, Math.min(r.left, vw - Math.min(390, vw - 16) - 8));
+        pop.style.left = `${left}px`;
+        if (r.top > vh * 0.42) {
+            pop.style.bottom = `${Math.max(8, vh - r.top + 6)}px`;
+            pop.style.top = 'auto';
+        } else {
+            pop.style.top = `${Math.min(vh - 120, r.bottom + 6)}px`;
+            pop.style.bottom = 'auto';
+        }
+    }
+
+    function openPopover(brokerKey, snap, sel, trig) {
+        ensureStyle();
+        if (_activePop && _activeTrigger === trig) { closePopover(); return; }
+        closePopover();
+        const items = buildItems(brokerKey, snap);
+        const cntAll = items.length;
+        const cntRun = items.filter((x) => x.posCnt > 0 || x.ordCnt > 0).length;
+        const cntReady = items.filter((x) => !x.locked).length;
+        const cntLock = items.filter((x) => x.locked).length;
+
+        const pop = document.createElement('div');
+        pop.id = POP_ID;
+        pop.setAttribute('role', 'listbox');
+        const showTabs = brokerKey === 'paper' || cntLock > 0 || cntRun > 0;
+        pop.innerHTML = `
+            <div class="tv-bam-hd">
+                <input class="tv-bam-search" type="text" placeholder="Search ${cntAll} ${brokerKey.toUpperCase()} account${cntAll === 1 ? '' : 's'}…" value="${esc(_activeQuery)}">
+                ${showTabs ? `<div class="tv-bam-tabs">
+                    <button type="button" class="tv-bam-tab${_activeFilter === 'all' ? ' is-on' : ''}" data-f="all">All (${cntAll})</button>
+                    <button type="button" class="tv-bam-tab${_activeFilter === 'running' ? ' is-on' : ''}" data-f="running">Running (${cntRun})</button>
+                    ${cntLock > 0 ? `<button type="button" class="tv-bam-tab${_activeFilter === 'ready' ? ' is-on' : ''}" data-f="ready">Ready (${cntReady})</button>
+                    <button type="button" class="tv-bam-tab${_activeFilter === 'locked' ? ' is-on' : ''}" data-f="locked">Locked (${cntLock})</button>` : ''}
+                </div>` : ''}
+            </div>
+            <div class="tv-bam-list"></div>
+        `;
+        document.body.appendChild(pop);
+        _activePop = pop;
+        _activeTrigger = trig;
+        positionPopover(pop, trig);
+
+        const listEl = pop.querySelector('.tv-bam-list');
+        const searchEl = pop.querySelector('.tv-bam-search');
+        let kbdIdx = 0;
+
+        const renderRows = () => {
+            const vis = filterItems(items, _activeFilter, _activeQuery);
+            if (!vis.length) {
+                listEl.innerHTML = `<div class="tv-bam-empty">No matching accounts</div>`;
+                return;
+            }
+            if (kbdIdx >= vis.length) kbdIdx = 0;
+            listEl.innerHTML = vis.map((it, i) => `
+                <div class="tv-bam-row${it.isSelected ? ' is-sel' : ''}${it.locked ? ' is-lock' : ''}${i === kbdIdx ? ' is-kbd' : ''}" data-id="${esc(it.id)}" role="option" aria-selected="${it.isSelected ? 'true' : 'false'}" title="${esc(it.locked ? it.lockReason : it.name)}">
+                    <div class="tv-bam-top">
+                        <div class="tv-bam-left">
+                            <span class="tv-bam-dot" style="background:${it.dotColor};"></span>
+                            <span class="tv-bam-rn">${esc(it.name)}</span>
+                            ${it.isActive ? '<span class="tv-bam-pill tv-bam-pill-act">ACTIVE</span>' : ''}
+                            ${it.hasStrategy ? `<span class="tv-bam-pill tv-bam-pill-strat" title="Indicator Strategy: ${esc(it.stratName)}">⚡</span>` : ''}
+                            ${it.locked ? '<span class="tv-bam-pill tv-bam-pill-lock">🔒 Locked</span>' : ''}
+                        </div>
+                        ${it.eqText ? `<span class="tv-bam-eq" style="color:${it.isSelected ? '#2962ff' : ''};">${esc(it.eqText)}</span>` : ''}
+                    </div>
+                    <div class="tv-bam-sub">
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.sub)}</span>
+                        <span class="tv-bam-badges">
+                            ${it.posCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-pos">${it.posCnt} pos</span>` : ''}
+                            ${it.ordCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-ord">${it.ordCnt} ord</span>` : ''}
+                        </span>
+                    </div>
+                </div>
+            `).join('');
+            listEl.querySelectorAll('.tv-bam-row').forEach((row) => {
+                row.onclick = () => {
+                    const nextId = row.getAttribute('data-id');
+                    closePopover();
+                    if (sel && nextId && sel.value !== nextId) {
+                        sel.value = nextId;
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                };
+            });
+        };
+
+        renderRows();
+        pop.querySelectorAll('.tv-bam-tab').forEach((tb) => {
+            tb.onclick = () => {
+                _activeFilter = tb.getAttribute('data-f') || 'all';
+                pop.querySelectorAll('.tv-bam-tab').forEach((x) => x.classList.toggle('is-on', x === tb));
+                kbdIdx = 0;
+                renderRows();
+            };
+        });
+        if (searchEl) {
+            searchEl.oninput = () => { _activeQuery = searchEl.value || ''; kbdIdx = 0; renderRows(); };
+            searchEl.onkeydown = (e) => {
+                const vis = filterItems(items, _activeFilter, _activeQuery);
+                if (e.key === 'ArrowDown') { e.preventDefault(); kbdIdx = Math.min(vis.length - 1, kbdIdx + 1); renderRows(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); kbdIdx = Math.max(0, kbdIdx - 1); renderRows(); }
+                else if (e.key === 'Enter' && vis[kbdIdx]) {
+                    e.preventDefault();
+                    const nextId = vis[kbdIdx].id;
+                    closePopover();
+                    if (sel && sel.value !== nextId) { sel.value = nextId; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+                } else if (e.key === 'Escape') { e.preventDefault(); closePopover(); }
+            };
+            setTimeout(() => { try { searchEl.focus(); } catch (_) {} }, 10);
+        }
+
+        const onOutside = (e) => {
+            if (!_activePop) { document.removeEventListener('pointerdown', onOutside, true); return; }
+            if (!_activePop.contains(e.target) && (!_activeTrigger || !_activeTrigger.contains(e.target))) {
+                closePopover();
+                document.removeEventListener('pointerdown', onOutside, true);
+            }
+        };
+        document.addEventListener('pointerdown', onOutside, true);
+    }
+
+    function enhance(brokerKey, slot, snap, sel) {
+        if (!sel || !sel.parentElement || typeof document === 'undefined') return;
+        ensureStyle();
+        const wrap = sel.parentElement;
+        const items = buildItems(brokerKey, snap);
+        const cur = items.find((x) => x.isSelected) || items[0];
+        if (!cur) return;
+        sel.style.display = 'none';
+        let trig = wrap.querySelector('.tv-bam-trig');
+        if (!trig) {
+            trig = document.createElement('button');
+            trig.type = 'button';
+            trig.className = 'tv-bam-trig';
+            wrap.appendChild(trig);
+        }
+        trig.innerHTML = `
+            <span class="tv-bam-name">${esc(cur.name)}</span>
+            ${cur.eqText ? `<span class="tv-bam-eq">${esc(cur.eqText)}</span>` : ''}
+            ${cur.posCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-pos">${cur.posCnt}P</span>` : ''}
+            ${cur.ordCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-ord">${cur.ordCnt}O</span>` : ''}
+            ${cur.hasStrategy ? `<span class="tv-bam-pill tv-bam-pill-strat" title="Indicator Strategy: ${esc(cur.stratName)}">⚡</span>` : ''}
+            ${cur.locked ? '<span class="tv-bam-pill tv-bam-pill-lock">🔒</span>' : ''}
+            <span class="tv-bam-chev">▾</span>
+        `;
+        trig.onclick = (e) => { e.stopPropagation(); openPopover(brokerKey, snap, sel, trig); };
+    }
+
+    const api = { enhance, buildItems, filterItems, openPopover, closePopover };
+    if (root) root.TVBrokerAccountMenu = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -8465,6 +8465,7 @@
                         this.renderOrPatch('fyers', true);
                     }
                 };
+                window.TVBrokerAccountMenu?.enhance?.(brokerKey, slot, snap, sel);
             }
 
             const backBtn = slot.querySelector('.tv-bp-back-active');

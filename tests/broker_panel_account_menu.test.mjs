@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const Menu = require(path.join(ROOT, 'public/features/broker_panel_account_menu.js'));
+
+test('TVBrokerAccountMenu sorts Active -> Running -> Ready -> Locked and filters 100+ Paper accounts cleanly', () => {
+    const accounts = [];
+    for (let i = 1; i <= 100; i++) {
+        accounts.push({
+            id: `p_${i}`,
+            name: `Paper Account ${i}`,
+            currency: 'INR',
+            equity: 100000 + i,
+            totalAllPos: i === 42 ? 3 : (i === 7 ? 1 : 0),
+            totalAllOrd: i === 42 ? 2 : (i === 15 ? 1 : 0),
+            replayPermission: i % 3 === 0 ? 'replay_only' : 'both_isolated',
+        });
+    }
+    globalThis.PaperTrading = {
+        isAccountEligibleForChart: (id) => ({ ok: id !== 'p_7' && id !== 'p_99', reason: 'Locked on chart' }),
+    };
+    globalThis.TVIndicatorStrategy = {
+        getConfigSync: (id) => id === 'p_42' ? { enabled: true, indicatorName: 'SuperTrend Custom' } : null,
+    };
+
+    const items = Menu.buildItems('paper', {
+        accounts,
+        activeAccountId: 'p_50',
+        targetAccount: { id: 'p_50' },
+        currencySym: '₹',
+    });
+
+    assert.equal(items.length, 100);
+    // Selected/Active pinned first
+    assert.equal(items[0].id, 'p_50');
+    assert.equal(items[0].isActive, true);
+    // Highest running positions/orders next (p_42 has 3 pos + 2 ord + Strategy)
+    assert.equal(items[1].id, 'p_42');
+    assert.equal(items[1].posCnt, 3);
+    assert.equal(items[1].ordCnt, 2);
+    assert.equal(items[1].hasStrategy, true);
+    // Next running (p_7 has 1 pos, p_15 has 1 ord)
+    assert.equal(items[2].id, 'p_7');
+    assert.equal(items[3].id, 'p_15');
+    // Locked without positions sinks to bottom
+    assert.equal(items[items.length - 1].id, 'p_99');
+    assert.equal(items[items.length - 1].locked, true);
+
+    assert.equal(Menu.filterItems(items, 'running', '').length, 3);
+    assert.equal(Menu.filterItems(items, 'locked', '').length, 2);
+    assert.equal(Menu.filterItems(items, 'ready', '').length, 98);
+    assert.equal(Menu.filterItems(items, 'all', 'account 42').length, 1);
+    assert.equal(Menu.filterItems(items, 'all', 'account 42')[0].id, 'p_42');
+});
