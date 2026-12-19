@@ -124,11 +124,14 @@ test('bridge_ui formats DD/MM/YY table dates with auto-year, hides duplicate doc
     assert.ok(setSrc.includes('parseScriptInputs') && setSrc.includes('tvss-cap') && setSrc.includes('tvss-lots'));
 });
 
-test('paper_strategy_tabs unifies Chains/Analytics/Strategy inside Paper with Backtest/Live/Replay modes', () => {
+test('paper_strategy_tabs merges Analytics into P&L and keeps Chains/Strategy with Paper Backtest/Live/Replay modes', () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const pst = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
-    assert.ok(pst.includes("id: 'chains'") && pst.includes("id: 'analytics'") && pst.includes("id: 'strategy'"));
+    assert.ok(pst.includes("id: 'chains'") && pst.includes("id: 'strategy'") && !pst.includes("id: 'analytics'"), 'separate Analytics sub-tab must be retired and merged into P&L');
+    assert.ok(pst.includes('tv-pst-pnl-diag') && pst.includes('injectPnlDiagnostics'), 'strategy diagnostics must inject into native P&L tab');
+    const settingsSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
+    assert.ok(settingsSrc.includes('sum.winRate') && settingsSrc.includes('sum.profitFactor'), 'Card 1 KPIs must read sim.summary');
     assert.ok(pst.includes('data-rm="backtest"') && pst.includes('data-rm="live"') && pst.includes('data-rm="replay"'));
     const dock = fs.readFileSync(path.resolve('public/features/bottom_dock.js'), 'utf8');
     assert.ok(dock.includes('TVPaperStrategyTabs.isUnifiedMode()'), 'bottom_dock must hide separate Strategy tab in unified mode');

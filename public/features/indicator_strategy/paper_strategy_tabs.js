@@ -5,16 +5,19 @@
  * cleanly inside **Paper Trading** whenever a strategy-backed Paper account
  * (`paper_temp_*` or a Saved Paper account with an attached strategy) is selected.
  *
- * Adds ONLY the 3 Strategy-unique sub-tabs next to native Paper tabs:
+ * Adds ONLY the 2 Strategy-unique sub-tabs next to native Paper tabs:
  *   - `Chains`    : grouped multi-leg trade chains (100-row pagination)
- *   - `Analytics` : Equity SVG, Avg Hold, L/S WR, Max DD Dur, Exp, Cache Depth, Parity
- *   - `Strategy`  : Backtest / Live / Replay mode switcher + Seq/Over + Sizing + Params + Range
+ *   - `Strategy`  : Paper Backtest / Paper Live / Paper Replay + Seq/Over + Sizing + Params
+ * Strategy-unique analytics (`Sharpe / Sortino`, `Streaks`, `Avg Hold`, `L/S WR`,
+ * `Max DD Dur`, `Expectancy`, `Cache Depth`, `Parity Audit`) are merged cleanly
+ * into the native **P&L** tab via `#tv-pst-pnl-diag` (zero duplicate Equity/WR/PF).
  */
 (function (root) {
     'use strict';
 
     const PANE_ID = 'tv-pst-pane';
-    const SUB_IDS = ['chains', 'analytics', 'strategy'];
+    const PNL_DIAG_ID = 'tv-pst-pnl-diag';
+    const SUB_IDS = ['chains', 'strategy'];
     let _activeSub = '';
     let _chainsPage = 0;
     let _stylesDone = false;
@@ -75,6 +78,10 @@
             .tv-pst-open { background:rgba(16,185,129,0.14); color:#047857; }
             .tv-pst-closed { background:#f1f5f9; color:#475569; }
             .tv-pst-eq { width:100%; height:130px; border:1px solid #e2e8f0; border-radius:7px; background:#f8fafc; display:block; margin-bottom:8px; }
+            .tv-pst-pnl-diag { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:6px 10px; margin:0 0 8px; border:1px solid rgba(37,99,235,0.22); border-radius:8px; background:rgba(37,99,235,0.035); font-size:11px; color:#0f172a; }
+            .tv-pst-pnl-diag .di { display:inline-flex; align-items:baseline; gap:4px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+            .tv-pst-pnl-diag .di span { color:#64748b; font-size:10px; font-weight:600; }
+            .tv-pst-pnl-diag .di b { font-size:11px; color:#0f172a; }
             @media (max-width:680px) { .tv-pst-cards { grid-template-columns:repeat(2,1fr); } }
         `;
         document.head.appendChild(st);
@@ -106,24 +113,49 @@
         return '';
     }
 
-    function renderEquitySvg(series) {
-        if (!Array.isArray(series) || series.length < 2) return '';
-        const W = 720, H = 120, P = 10;
-        let min = Infinity, max = -Infinity;
-        for (const p of series) { const v = Number(p.equity || 0); if (v < min) min = v; if (v > max) max = v; }
-        const span = Math.max(1e-6, max - min);
-        const step = Math.max(1, Math.floor(series.length / 260));
-        const pts = [];
-        for (let i = 0; i < series.length; i += step) {
-            const x = P + (i / (series.length - 1)) * (W - P * 2);
-            const y = P + (1 - (Number(series[i].equity || 0) - min) / span) * (H - P * 2);
-            pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    function injectPnlDiagnostics() {
+        if (typeof document === 'undefined') return;
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        const bpBody = slot.querySelector('.tv-bp-body');
+        if (!bpBody) return;
+        const isPnl = root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !_activeSub;
+        const stratName = isPnl ? resolveStrategyForAccount(getInspectedAccountId()) : '';
+        const existing = bpBody.querySelector(`#${PNL_DIAG_ID}`);
+        if (!isPnl || !stratName) {
+            if (existing) existing.remove();
+            return;
         }
-        const last = series[series.length - 1];
-        pts.push(`${(W - P).toFixed(1)},${(P + (1 - (Number(last.equity || 0) - min) / span) * (H - P * 2)).toFixed(1)}`);
-        const up = Number(last.equity || 0) >= Number(series[0].equity || 0);
-        const col = up ? '#059669' : '#dc2626';
-        return `<svg class="tv-pst-eq" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.join(' ')}" /></svg>`;
+        const br = root.TVStrategyTesterBridge;
+        const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
+        if (!br || !sim) return;
+        const pa = root.TVParityAudit;
+        const buf = br.getBuffer?.(stratName);
+        const ins = (pa && sim) ? pa.computeStrategyInsights(sim, buf && buf.cachedInfo) : null;
+        const sum = (sim && sim.summary) || {};
+        const key = `${stratName}|${sum.totalTrades || 0}|${ins?.barsEvaluated || 0}|${Number(sum.sharpeRatio || 0).toFixed(2)}`;
+        if (existing && existing.getAttribute('data-pst-key') === key) return;
+        injectStyles();
+        const el = existing || document.createElement('div');
+        el.id = PNL_DIAG_ID;
+        el.className = 'tv-pst-pnl-diag';
+        el.setAttribute('data-pst-key', key);
+        el.innerHTML = `
+            <span style="font-size:10px;font-weight:800;color:#1d4ed8;text-transform:uppercase;letter-spacing:.03em;">Strategy</span>
+            <span class="di"><span>Sharpe/Sortino</span><b>${Number(sum.sharpeRatio || 0).toFixed(2)} / ${Number(sum.sortinoRatio || 0).toFixed(2)}</b></span>
+            <span class="di"><span>Streaks</span><b>${sum.maxWinStreak || 0}W/${sum.maxLossStreak || 0}L</b></span>
+            ${ins ? `
+            <span class="di"><span>Hold</span><b>${pa.fmtDuration(ins.avgHoldMs)}</b> <span>(${pa.fmtDuration(ins.minHoldMs)}–${pa.fmtDuration(ins.maxHoldMs)})</span></span>
+            <span class="di"><span>L/S WR</span><b>${ins.longWinRate}% / ${ins.shortWinRate}%</b> <span>(${ins.longCount}L/${ins.shortCount}S)</span></span>
+            <span class="di"><span>DD Dur</span><b>${pa.fmtDuration(ins.maxDdDurationMs)}</b></span>
+            <span class="di"><span>Exp</span><b>${ins.expectancy}</b> <span>(${ins.signalsPerDay}/d)</span></span>
+            <span class="di"><span>Cache</span><b>${ins.barsEvaluated.toLocaleString()}b</b> <span>${fmtIso(ins.firstBarMs)}→${fmtIso(ins.lastBarMs)}</span></span>
+            <span class="di"><span>Span</span><b>${ins.totalChains}</b> <span>${fmtIso(ins.firstSignalMs)}→${fmtIso(ins.lastSignalMs)}</span></span>
+            ` : ''}
+            <button type="button" class="tv-pst-btn" data-pst-act="parity" style="margin-left:auto;height:22px;padding:0 8px;">Parity Audit</button>
+        `;
+        el.querySelector('[data-pst-act="parity"]').onclick = (e) => { e.stopPropagation(); br.openParityAudit?.(stratName); };
+        if (!existing) bpBody.insertBefore(el, bpBody.firstChild);
     }
 
     function renderChains(pane, stratName, sim, br) {
@@ -177,31 +209,6 @@
         pane.querySelector('[data-pst-act="run"]').onclick = () => br.runAllCachedForStrategy?.(stratName, { force: true });
         pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
         pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
-    }
-
-    function renderAnalytics(pane, stratName, sim, br) {
-        const pa = root.TVParityAudit;
-        const buf = br.getBuffer?.(stratName);
-        const ins = (pa && sim) ? pa.computeStrategyInsights(sim, buf && buf.cachedInfo) : null;
-        const sum = (sim && sim.summary) || {};
-        const cur = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
-        pane.innerHTML = `
-            ${renderEquitySvg(sim && sim.equitySeries)}
-            <div class="tv-pst-cards">
-                <div class="tv-pst-card"><div class="l">Profit Factor</div><div class="v">${Number(sum.profitFactor || 0).toFixed(2)}</div><div class="s">Win Rate: ${Number(sum.winRate || 0).toFixed(1)}%</div></div>
-                <div class="tv-pst-card"><div class="l">Max Drawdown</div><div class="v">${Number(sum.maxDrawdownPct || 0).toFixed(2)}%</div><div class="s">${cur}${Number(sum.maxDrawdownAbs || 0).toFixed(2)}</div></div>
-                <div class="tv-pst-card"><div class="l">Sharpe / Sortino</div><div class="v">${Number(sum.sharpeRatio || 0).toFixed(2)} / ${Number(sum.sortinoRatio || 0).toFixed(2)}</div><div class="s">Streaks: ${sum.maxWinStreak || 0}W / ${sum.maxLossStreak || 0}L</div></div>
-                ${ins ? `
-                <div class="tv-pst-card"><div class="l">Avg Hold (Min–Max)</div><div class="v">${pa.fmtDuration(ins.avgHoldMs)}</div><div class="s">${pa.fmtDuration(ins.minHoldMs)} – ${pa.fmtDuration(ins.maxHoldMs)}</div></div>
-                <div class="tv-pst-card"><div class="l">Long vs Short WR</div><div class="v">${ins.longWinRate}% / ${ins.shortWinRate}%</div><div class="s">${ins.longCount}L / ${ins.shortCount}S chains</div></div>
-                <div class="tv-pst-card"><div class="l">Max DD Duration</div><div class="v">${pa.fmtDuration(ins.maxDdDurationMs)}</div><div class="s">${ins.signalsPerDay} sig/d · exp ${ins.expectancy}</div></div>
-                <div class="tv-pst-card"><div class="l">Cache Depth</div><div class="v">${ins.barsEvaluated.toLocaleString()}b</div><div class="s">${fmtIso(ins.firstBarMs)} → ${fmtIso(ins.lastBarMs)}</div></div>
-                <div class="tv-pst-card"><div class="l">Trade Span</div><div class="v">${ins.totalChains} closed</div><div class="s">${fmtIso(ins.firstSignalMs)} → ${fmtIso(ins.lastSignalMs)}</div></div>
-                ` : ''}
-            </div>
-            <div class="tv-pst-bar"><button type="button" class="tv-pst-btn" data-pst-act="parity">Open Parity Audit</button></div>
-        `;
-        pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
     }
 
     function findChartStudy(stratName) {
@@ -327,6 +334,8 @@
                 b.classList.toggle('active', b.getAttribute('data-subtab') === curNat);
             });
         }
+        if (curNat === 'pnl') setTimeout(injectPnlDiagnostics, 0);
+        else bpBody?.querySelector(`#${PNL_DIAG_ID}`)?.remove();
     }
 
     let _rendering = false;
@@ -356,7 +365,6 @@
             // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)
             const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
             if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
-            else if (_activeSub === 'analytics') renderAnalytics(pane, stratName, sim, br);
             else if (_activeSub === 'strategy') renderStrategyControls(pane, stratName, br);
         } finally {
             _rendering = false;
@@ -439,7 +447,6 @@
         if (existing.length === 0) {
             const defs = [
                 { id: 'chains', label: 'Chains' },
-                { id: 'analytics', label: 'Analytics' },
                 { id: 'strategy', label: 'Strategy' },
             ];
             defs.forEach((d) => {
@@ -452,6 +459,7 @@
             });
         }
         syncModeBadge(stratName);
+        injectPnlDiagnostics();
         if (_activeSub && _lastStratName !== stratName) {
             _lastStratName = stratName;
             renderPane(stratName);
@@ -467,6 +475,7 @@
         if (!slot) return;
         _observer = new MutationObserver(() => {
             if (!slot.querySelector('.tv-pst-subtab')) injectSubTabs();
+            else if (root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !slot.querySelector(`#${PNL_DIAG_ID}`)) injectPnlDiagnostics();
         });
         _observer.observe(slot, { childList: true, subtree: true });
     }
@@ -481,6 +490,7 @@
         root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('strategy_performance_updated', () => {
             if (_activeSub) renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+            else injectPnlDiagnostics();
         });
         setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);
     }
@@ -488,11 +498,20 @@
     const api = {
         isUnifiedMode: () => true,
         openSubTab: (sub) => {
+            if (sub === 'analytics') {
+                _activeSub = '';
+                root.TVBottomDock?.openTab?.('paper');
+                if (root.TVBrokerPanel) { root.TVBrokerPanel.subTabs.paper = 'pnl'; root.TVBrokerPanel.renderOrPatch?.('paper', true); }
+                hidePane();
+                setTimeout(injectPnlDiagnostics, 80);
+                return;
+            }
             if (!SUB_IDS.includes(sub)) return;
             _activeSub = sub;
             root.TVBottomDock?.openTab?.('paper');
             setTimeout(() => { injectSubTabs(); renderPane(resolveStrategyForAccount(getInspectedAccountId())); }, 60);
         },
+        injectPnlDiagnostics,
         resolveStrategyForAccount,
         injectSubTabs,
         hidePane,

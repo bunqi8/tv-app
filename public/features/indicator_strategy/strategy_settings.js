@@ -40,16 +40,22 @@
         const curMode = opts.allowConcurrentChains ? 'concurrent' : 'sequential';
 
         const sim = root.StrategyEngine?.resultsByStrategy?.get?.(name) || null;
-        const win = sim?.dateWindow || null;
-        const spanTxt = win?.startMs > 0 ? `${new Date(win.startMs).toISOString().slice(0, 10)} → ${new Date(win.endMs).toISOString().slice(0, 10)}${win.barsCount ? ` · ${win.barsCount.toLocaleString()}b` : ''}` : 'No bars yet';
+        const dr = sim?.dateRange || null;
+        const barCnt = Number(buf?.cachedInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
+        const spanTxt = (dr && dr.firstBarDateStr)
+            ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
+            : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet');
         const curRange = String(opts.rangePreset || 'default');
         const rangeBtns = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
             return `<button type="button" class="tvss-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
         }).join('');
         const totTrades = sim ? ((sim.closedChains?.length || 0) + (sim.openChains?.length || 0)) : 0;
-        const wr = sim?.metrics?.winRatePct != null ? `${Number(sim.metrics.winRatePct).toFixed(1)}%` : '—';
-        const pf = sim?.metrics?.profitFactor != null ? Number(sim.metrics.profitFactor).toFixed(2) : '—';
+        const sum = sim?.summary || {};
+        const wrVal = sum.winRate ?? sim?.metrics?.winRatePct;
+        const pfVal = sum.profitFactor ?? sim?.metrics?.profitFactor;
+        const wr = wrVal != null ? `${Number(wrVal).toFixed(1)}%` : '—';
+        const pf = pfVal != null ? Number(pfVal).toFixed(2) : '—';
 
         const inputsHtml = scriptInputs.length ? `
             <div class="tvss-grid">
