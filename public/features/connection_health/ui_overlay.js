@@ -130,15 +130,78 @@
         return el;
     }
 
+    function findAvatarBtn(btnId) {
+        if (typeof document === 'undefined' || !btnId) return null;
+        const direct = document.getElementById(btnId);
+        if (direct) return direct;
+        const iframes = document.querySelectorAll ? document.querySelectorAll('iframe') : [];
+        for (const f of iframes) {
+            try {
+                const el = f.contentDocument && f.contentDocument.getElementById(btnId);
+                if (el) return el;
+            } catch (_) {}
+        }
+        return null;
+    }
+
+    function applyAvatarVisual(btn, dotColor, bgGradient, titleText) {
+        if (!btn) return;
+        const dot = btn.querySelector && btn.querySelector('.tv-broker-status-dot');
+        if (dot && dot.style && dot.style.background !== dotColor) {
+            dot.style.background = dotColor;
+            dot.style.boxShadow = `0 0 0 1.5px #fff, 0 0 6px ${dotColor}`;
+        }
+        const av = btn.querySelector && btn.querySelector('.tv-broker-avatar');
+        if (av && av.style && bgGradient && av.style.background !== bgGradient) {
+            av.style.background = bgGradient;
+        }
+        if (titleText && btn.getAttribute && btn.getAttribute('title') !== titleText) {
+            btn.setAttribute('title', titleText);
+        }
+    }
+
+    function syncHeaderAvatars() {
+        const ch = global.TVConnectionHealth;
+        if (!ch || typeof document === 'undefined') return;
+        // 1. MT5 Fleet avatar (MQ / 5% / etc.): turns AMBER if ANY MT5 account is degraded, RED if ANY is offline!
+        const mt5BtnId = (global.MT5UI && global.MT5UI.btnId) || 'tv-mt5-header-btn';
+        const mt5Btn = findAvatarBtn(mt5BtnId);
+        if (mt5Btn && global.MT5API) {
+            const sum = ch.getFleetSummary(global.MT5API);
+            if (sum.total > 0) {
+                const dotCol = sum.offline > 0 ? '#f23645' : (sum.degraded > 0 ? '#d97706' : '#089981');
+                const bg = sum.offline > 0
+                    ? 'linear-gradient(135deg, #c62828, #f23645)'
+                    : (sum.degraded > 0 ? 'linear-gradient(135deg, #b45309, #f59e0b)' : 'linear-gradient(135deg, #089981, #00796b)');
+                const tip = `MT5 Fleet: ${sum.online}/${sum.total} Live` + (sum.issues && sum.issues.length ? ` · ${sum.issues.join(' | ')}` : ' · All healthy');
+                applyAvatarVisual(mt5Btn, dotCol, bg, tip);
+            }
+        }
+        // 2. FYERS avatar (AU / etc.): 100% independent of MT5!
+        const fyersBtnId = (global.FyersUI && global.FyersUI.btnId) || 'tv-fyers-header-btn';
+        const fyersBtn = findAvatarBtn(fyersBtnId);
+        if (fyersBtn && global.FyersAPI) {
+            const snap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
+            const fh = ch.evaluateFyersHealth(global.FyersAPI, snap);
+            const dotCol = fh.color;
+            const bg = fh.state === 'offline'
+                ? 'linear-gradient(135deg, #b91c1c, #f23645)'
+                : (fh.state === 'degraded' ? 'linear-gradient(135deg, #c2410c, #f59e0b)' : 'linear-gradient(135deg, #2962FF, #1546d4)');
+            applyAvatarVisual(fyersBtn, dotCol, bg, `FYERS: ${fh.label} · ${fh.tooltip}`);
+        }
+    }
+
     function syncChartOverlay() {
         const ch = global.TVConnectionHealth;
         if (!ch || typeof ch.getActiveChartHealth !== 'function' || typeof document === 'undefined') return null;
         if (document.hidden) return null;
+        syncHeaderAvatars();
         const h = ch.getActiveChartHealth();
         if (!h) return null;
-        // Skip tint/pill for Paper sandbox or healthy online live charts
-        const showAlert = (h.broker !== 'paper') && (h.state === 'offline' || h.state === 'degraded');
-        const sig = `${h.state}|${h.label}|${h.broker}|${showAlert}`;
+        // Never tint FYERS/MT5 chart during historical Replay or when that specific chart's broker+account is healthy
+        const isReplay = Boolean(global.TVBarReplay && typeof global.TVBarReplay.isActive === 'function' && global.TVBarReplay.isActive());
+        const showAlert = !isReplay && (h.broker !== 'paper') && (h.state === 'offline' || h.state === 'degraded');
+        const sig = `${h.state}|${h.label}|${h.broker}|${h.accountId || ''}|${showAlert}`;
         if (sig === _lastSig) return h;
         _lastSig = sig;
 
@@ -193,7 +256,7 @@
     global.TVHealCoord = {
         TAB_ID, CHANNEL_NAME,
         isRemoteHealActive, broadcastHealStart, broadcastHealDone, broadcastEndpointUpdated,
-        orderEndpointsChartFirst, syncChartOverlay, startWatcher
+        orderEndpointsChartFirst, syncChartOverlay, syncHeaderAvatars, startWatcher
     };
 
     if (typeof global.TVOnChartReady === 'function') {

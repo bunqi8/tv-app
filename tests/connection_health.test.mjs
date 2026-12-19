@@ -25,7 +25,7 @@ test('MT5 health flips from online green to degraded amber on stalled ticks, RES
         getActiveAccount: () => acc,
         getEndpointForAccount: () => ep,
         wsSockets: new Map([['ep1', ws]]),
-        tickListeners: new Map([[() => {}, { symbol: 'BTCUSD' }]]),
+        tickListeners: new Map([[() => {}, { symbol: 'BTCUSD', accountId: 'a1' }]]),
         _lastTickReceivedTime: now - 1500
     };
 
@@ -171,4 +171,47 @@ test('TVHealCoord coordinates tabs via BroadcastChannel, prioritizes open chart 
     tabA.ctx.TVHealCoord.syncChartOverlay();
     assert.equal(tabA.doc.getElementById('tv-chart-health-overlay').style.display, 'none');
     assert.equal(tabA.doc.getElementById('tv_chart_container').style.filter, '');
+});
+
+test('Open chart broker/account stays strictly isolated (FYERS unaffected by MT5, Replay clean, MQ/AU avatars independent)', () => {
+    const ctx = {
+        console, Date, Math, Map, Set, Array, Object, Number, String, Boolean, RegExp,
+        TVBrokerPanel: { activeBroker: 'mt5', getBrokerSnapshot: () => ({ connected: true, hasApiToken: true, orderWsConnected: true }) },
+        tvWidget: { activeChart: () => ({ symbol: () => 'MCX:GOLDM26DEC121000PE' }) },
+        MT5API: {
+            accounts: [
+                { id: 'acc_ok', login: 26845513, server: 'FivePercentOnline-Real', nickname: '5ers', is_connected: true },
+                { id: 'acc_off', login: 202905108, server: 'Deriv-Demo', nickname: 'Deriv', is_connected: false }
+            ],
+            getActiveAccount: function () { return this.accounts[1]; },
+            getEndpointForAccount: (id) => ({ id: 'ep1', enabled: true, status: id === 'acc_ok' ? 'online' : 'offline' }),
+            getCleanBrokerExchange: (a) => (a.server.includes('Deriv') ? 'DERIV' : '5ERS'),
+            wsSockets: new Map([['ep1', { readyState: 1 }]]),
+            tickListeners: new Map([[() => {}, { symbol: 'BTCUSD', accountId: 'acc_off' }]]),
+            _lastTickReceivedTime: Date.now() - 25000
+        },
+        FyersAPI: { token: 'ok' }
+    };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(new URL('../public/features/connection_health.js', import.meta.url), 'utf8'), ctx, { filename: 'connection_health.js' });
+
+    // 1. FYERS MCX chart MUST evaluate FYERS (online), even though bottom dock tab is 'mt5' and MT5 is offline/stalled!
+    const fyChart = ctx.TVConnectionHealth.getActiveChartHealth();
+    assert.equal(fyChart.broker, 'fyers');
+    assert.equal(fyChart.state, 'online');
+
+    // 2. MT5 5ers chart stays GREEN/online even while Deriv is offline with stalled ticks!
+    ctx.tvWidget = { activeChart: () => ({ symbol: () => '5ERS:XAUUSD' }) };
+    const mt5Chart = ctx.TVConnectionHealth.getActiveChartHealth();
+    assert.equal(mt5Chart.broker, 'mt5');
+    assert.equal(mt5Chart.accountId, 'acc_ok');
+    assert.equal(mt5Chart.state, 'online');
+
+    // 3. Fleet summary for MQ avatar flags Deriv offline (1/2 Live · 1 Offline)
+    const sum = ctx.TVConnectionHealth.getFleetSummary(ctx.MT5API);
+    assert.equal(sum.online, 1);
+    assert.equal(sum.offline, 1);
+    assert.ok(sum.issues.some((s) => s.includes('Deriv')));
 });

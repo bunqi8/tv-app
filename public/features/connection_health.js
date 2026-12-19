@@ -64,10 +64,16 @@
         const accountConnected = Boolean(targetAcc && targetAcc.is_connected);
         const sock = ep && mt5Api.wsSockets && typeof mt5Api.wsSockets.get === 'function' ? mt5Api.wsSockets.get(ep.id) : null;
         const wsOpen = Boolean(sock && sock.readyState === 1);
-        const hasTickListeners = Boolean(mt5Api.tickListeners && mt5Api.tickListeners.size > 0);
+        const hasTickListenersForAcc = (() => {
+            if (!mt5Api.tickListeners || mt5Api.tickListeners.size === 0) return false;
+            for (const info of mt5Api.tickListeners.values()) {
+                if (info && info.accountId && targetAcc && String(info.accountId) === String(targetAcc.id)) return true;
+            }
+            return false;
+        })();
         const lastTickMs = Number(mt5Api._lastTickReceivedTime || 0);
         const tickAgeMs = lastTickMs > 0 ? (nowMs - lastTickMs) : 0;
-        const ticksStalled = Boolean(bridgeOnline && accountConnected && hasTickListeners && opts.marketOpen !== false && lastTickMs > 0 && tickAgeMs >= TICK_STALL_MS);
+        const ticksStalled = Boolean(bridgeOnline && accountConnected && hasTickListenersForAcc && opts.marketOpen !== false && lastTickMs > 0 && tickAgeMs >= TICK_STALL_MS);
         const orderIssue = getOrderIssue('mt5', targetAcc ? targetAcc.id : null, nowMs);
 
         const parts = [
@@ -113,8 +119,41 @@
         return { state: 'online', color: COLORS.online, label: 'Live · WS', shortBadge: 'WS', tooltip: 'FYERS API v3 + Order WebSocket Live (Read-Only)', wsOpen: true, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
     }
 
+    function detectOpenChartBroker(explicitKey = '') {
+        if (explicitKey) return String(explicitKey).toLowerCase();
+        // Always derive broker from the OPENED chart symbol first — NEVER from the bottom dock tab!
+        try {
+            const sym = String(global.tvWidget?.activeChart?.()?.symbol?.() || global.activeChartSymbol || '').toUpperCase().trim();
+            if (sym) {
+                if (sym.startsWith('MT5:')) return 'mt5';
+                if (/^(NSE|BSE|MCX|NFO|BFO|CDS):/.test(sym)) return 'fyers';
+                if (global.TradingEngine?.getMarketType?.(sym) === 'indian') return 'fyers';
+                if (global.FyersAPI?.isFyersSymbol?.(sym)) return 'fyers';
+                if (sym.includes(':')) return 'mt5';
+            }
+        } catch (_) {}
+        return String((global.TVBrokerPanel && global.TVBrokerPanel.activeBroker) || 'mt5').toLowerCase();
+    }
+
+    function resolveOpenChartMt5Account(mt5Api) {
+        if (!mt5Api) return null;
+        try {
+            const sym = String(global.tvWidget?.activeChart?.()?.symbol?.() || '').toUpperCase().trim();
+            const exch = sym.includes(':') ? sym.split(':')[0] : '';
+            if (exch && Array.isArray(mt5Api.accounts)) {
+                const match = mt5Api.accounts.find((a) => {
+                    if (!a) return false;
+                    const ce = typeof mt5Api.getCleanBrokerExchange === 'function' ? String(mt5Api.getCleanBrokerExchange(a) || '').toUpperCase() : '';
+                    return (ce && ce === exch) || String(a.server || '').toUpperCase().includes(exch) || String(a.nickname || '').toUpperCase().includes(exch);
+                });
+                if (match) return match;
+            }
+        } catch (_) {}
+        return typeof mt5Api.getActiveAccount === 'function' ? mt5Api.getActiveAccount() : null;
+    }
+
     function getActiveChartHealth(brokerKey = '', opts = {}) {
-        const key = String(brokerKey || (global.TVBrokerPanel && global.TVBrokerPanel.activeBroker) || 'mt5').toLowerCase();
+        const key = detectOpenChartBroker(brokerKey);
         if (key === 'paper') {
             return { state: 'online', color: '#2962ff', label: 'Paper Sandbox', shortBadge: 'SIM', tooltip: 'Local Paper Trading Sandbox (always online)', broker: 'paper' };
         }
@@ -122,19 +161,21 @@
             const snap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
             return { ...evaluateFyersHealth(global.FyersAPI, snap, opts), broker: 'fyers' };
         }
-        return { ...evaluateMt5Health(global.MT5API, null, opts), broker: 'mt5' };
+        const chartAcc = resolveOpenChartMt5Account(global.MT5API);
+        return { ...evaluateMt5Health(global.MT5API, chartAcc, opts), broker: 'mt5', accountId: chartAcc ? chartAcc.id : null };
     }
 
     function getFleetSummary(mt5Api, opts = {}) {
         const accs = (mt5Api && Array.isArray(mt5Api.accounts)) ? mt5Api.accounts : [];
         let online = 0, degraded = 0, offline = 0;
+        const issues = [];
         for (const a of accs) {
             const h = evaluateMt5Health(mt5Api, a, opts);
             if (h.state === 'online') online++;
-            else if (h.state === 'degraded') degraded++;
-            else if (h.state === 'offline') offline++;
+            else if (h.state === 'degraded') { degraded++; issues.push(`${a.nickname || a.login}: ${h.label}`); }
+            else if (h.state === 'offline') { offline++; issues.push(`${a.nickname || a.login}: ${h.label}`); }
         }
-        return { total: accs.length, online, degraded, offline };
+        return { total: accs.length, online, degraded, offline, issues };
     }
 
     function installNoticeHook() {
