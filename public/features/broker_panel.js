@@ -4635,9 +4635,9 @@
                 const lockPillHtml = !targetElig.ok
                     ? `<button type="button" class="tv-bp-btn tv-bp-paper-edit" title="${escHtml(targetElig.reason)} — click to change account Rules" style="background:rgba(245,158,11,0.12);color:#d97706;border:1px solid rgba(245,158,11,0.4);"><span>🔒 Scope Locked</span></button>`
                     : '';
-                const tabLockBtnHtml = snap.isInspectingOther
+                const tabLockBtnHtml = (snap.isInspectingOther || !isTabPaper)
                     ? ''
-                    : `<button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" ${tabLockDisabled ? 'disabled' : ''} title="${escHtml(tabLockTitle)}"${tabLockDisabled ? ' style="opacity:0.5;cursor:not-allowed;"' : ''}>${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Paper ON' : (tabLockDisabled ? 'Locked Here' : 'Use on Tab')}</span></button>`;
+                    : `<button type="button" class="tv-bp-btn tv-bp-btn-primary is-on tv-bp-paper-tablock" ${tabLockDisabled ? 'disabled' : ''} title="${escHtml(tabLockTitle)}"${tabLockDisabled ? ' style="opacity:0.5;cursor:not-allowed;"' : ''}>${BP_SVG.check}<span>Paper ON</span></button>`;
                 controlsRight = `
                     ${lockPillHtml}
                     ${otherActiveBadgeHtml}
@@ -4734,11 +4734,11 @@
                                     ? `<select class="tv-bp-select" aria-label="Broker Account" style="color:${theme.text};">${accOptions}</select>`
                                     : `<span style="font-size:11.5px;color:${theme.muted};">No ${escHtml(brokerKey.toUpperCase())} account connected</span>`}
                             </div>
-                            ${snap.isInspectingOther ? `
+                            ${(brokerKey === 'paper' && !window.PaperTrading?.isTabPaperMode?.()) ? `<button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;" title="Activate Paper Mode on this tab with this account">Set Active</button>` : (snap.isInspectingOther ? `
                                 <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Inspecting</span>
                                 <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${theme.text};border-color:${theme.border};">Back</button>
                                 <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">Set Active</button>
-                            ` : (tAcc ? (brokerKey === 'paper' && !window.PaperTrading?.isTabPaperMode?.() ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(100,116,139,0.14);color:${theme.muted};font-weight:600;">Selected</span>` : `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>`) : '')}
+                            ` : (tAcc ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : ''))}
                         </div>
 
                         ${kpisStripHtml}

@@ -116,13 +116,15 @@
             .tv-bam-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: ${mut}; padding-left: 13px; }
             .tv-bam-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
             .tv-bam-empty { padding: 18px 8px; text-align: center; font-size: 11px; color: ${mut}; }
-            .tv-bp-head-row { flex-wrap: wrap !important; row-gap: 4px !important; }
-            .tv-bp-toolbar { flex-wrap: wrap !important; row-gap: 4px !important; overflow: visible !important; }
-            .tv-bp-kpis { flex-wrap: wrap !important; gap: 6px 10px !important; }
+            .tv-bp-head-row { flex-wrap: nowrap !important; gap: 8px !important; align-items: center !important; }
+            .tv-bp-toolbar { flex-wrap: nowrap !important; gap: 4px !important; overflow: visible !important; flex-shrink: 0 !important; }
+            .tv-bp-kpis { flex-wrap: nowrap !important; gap: 10px !important; overflow: hidden !important; }
+            .tv-bp-kpi { flex-shrink: 0 !important; }
+            .tv-bp-kpi:nth-child(n+6) { display: none !important; }
             .tv-bp-subtabs-row { flex-wrap: wrap !important; row-gap: 4px !important; }
             .tv-bp-paper-other-banner { flex-wrap: wrap !important; row-gap: 4px !important; }
-            .tv-bp-btn { height: 26px !important; padding: 0 7px !important; font-size: 11px !important; }
-            .tv-bp-fund-grp .tv-bp-paper-dep-in { width: 58px !important; height: 24px !important; }
+            .tv-bp-btn { height: 26px !important; padding: 0 7px !important; font-size: 11px !important; white-space: nowrap !important; }
+            .tv-bp-fund-grp .tv-bp-paper-dep-in { width: 54px !important; height: 24px !important; }
         `;
         let st = document.getElementById(STYLE_ID);
         if (!st) {
@@ -403,7 +405,8 @@
             const elig = typeof pt.isAccountEligibleForChart === 'function' ? pt.isAccountEligibleForChart(id) : { ok: true };
             if (!elig.ok) { toast(`Cannot activate "${label}": ${elig.reason || 'Restricted for this chart / server / mode. Open matching chart or edit Rules.'}`, 'warning', 6000); return; }
             if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, true);
-            if (root.TradingEngine?.setBrokerMode && pt.isTabPaperMode?.()) root.TradingEngine.setBrokerMode('paper', id);
+            if (typeof pt.setTabPaperMode === 'function') pt.setTabPaperMode(true, id);
+            if (root.TradingEngine?.setBrokerMode) root.TradingEngine.setBrokerMode('paper', id);
             panel.inspectedPaperAccountId = null;
             panel.paperHistoryPage = 0; panel.paperLedgerPage = 0; panel.paperPagedHistory = null; panel.paperPagedLedger = null;
             root.PaperTrading?._syncSandboxBorder?.();
