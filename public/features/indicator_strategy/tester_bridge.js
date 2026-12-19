@@ -170,14 +170,56 @@
         if (!name) return;
         _lastActiveStrat = name;
         try {
-            if (root.StrategyEngine && !root.StrategyEngine.activeStrategyName) {
-                root.StrategyEngine.activeStrategyName = name;
+            if (root.StrategyEngine && !root.StrategyEngine.activeStrategyName) root.StrategyEngine.activeStrategyName = name;
+            // Unified mode: strategies live inside the Paper tab (no separate top-level Strategy dock tab)
+            if (root.TVPaperStrategyTabs && typeof root.TVPaperStrategyTabs.isUnifiedMode === 'function' && root.TVPaperStrategyTabs.isUnifiedMode()) {
+                root.TVBottomDock?.syncStrategyTab?.({ visible: false });
+                root.TVPaperStrategyTabs?.injectSubTabs?.();
+                return;
             }
             if (root.TVBottomDock) {
                 root.TVBottomDock.syncStrategyTab?.({ visible: true, name, activate: false });
                 root.TVBottomDock.renderTabs?.(true);
             }
         } catch (_) {}
+    }
+
+    function getStrategyNameForAccount(accountId) {
+        const id = String(accountId || '');
+        if (!id) return '';
+        for (const [k, accId] of _accountModeByStrat.entries()) {
+            if (String(accId) === id) {
+                const buf = _signalBuffers.get(k);
+                if (buf && buf.name) return buf.name;
+            }
+        }
+        const tp = getTempPaper();
+        if (tp && typeof tp.getTempAccountId === 'function') {
+            for (const buf of _signalBuffers.values()) {
+                if (buf && buf.name && tp.getTempAccountId(buf.name) === id) return buf.name;
+            }
+        }
+        return '';
+    }
+
+    function getRunMode(strategyName) {
+        const opts = getViewOpts(strategyName || getActiveStrategyName());
+        return String(opts.runMode || 'backtest').toLowerCase();
+    }
+
+    async function setRunMode(strategyName, mode) {
+        const name = strategyName || getActiveStrategyName();
+        const rm = ['backtest', 'live', 'replay'].includes(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'backtest';
+        const opts = getViewOpts(name);
+        opts.runMode = rm;
+        const selId = getSelectedAccountId(name);
+        const store = getStore();
+        if (selId !== SANDBOX_ID && store && typeof store.saveConfig === 'function') {
+            const curCfg = (typeof store.getConfigSync === 'function' ? store.getConfigSync(selId) : null) || {};
+            await store.saveConfig(selId, { ...curCfg, enabled: rm !== 'backtest', runMode: rm });
+        }
+        syncControlsUI(name);
+        return rm;
     }
 
     function scanAttachedChartStrategies() {
@@ -460,8 +502,16 @@
         if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID) {
             tp.ensureTempAccount(buf.name, { currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
         }
-        root.StrategyTesterUI?.show?.();
-        root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
+        if (root.TVPaperStrategyTabs?.isUnifiedMode?.()) {
+            const pt = getPaper();
+            const tid = getSelectedAccountId(buf.name) === SANDBOX_ID ? tp?.getTempAccountId?.(buf.name) : getSelectedAccountId(buf.name);
+            if (tid && pt?.selectTabAccount) pt.selectTabAccount(tid, false);
+            if (root.TVBrokerPanel && tid) root.TVBrokerPanel.inspectedPaperAccountId = tid;
+            root.TVPaperStrategyTabs.openSubTab('chains');
+        } else {
+            root.StrategyTesterUI?.show?.();
+            root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
+        }
         return runAllCachedForStrategy(buf.name, { symbol: buf.targetSym, resolution: buf.targetRes, force: true });
     }
 
@@ -597,53 +647,25 @@
     }
 
     function openInPaper(strategyName) {
-        const name = strategyName || getActiveStrategyName();
-        const selId = getSelectedAccountId(name);
+        const name = strategyName || getActiveStrategyName(), selId = getSelectedAccountId(name);
         if (selId === SANDBOX_ID) getTempPaper()?.openInPaperTab?.(name);
-        else {
-            const pt = getPaper();
-            if (pt?.selectTabAccount) pt.selectTabAccount(selId, false);
-            root.TVBrokerPanel?.openTab?.('paper');
-            root.TVBrokerPanel?.renderOrPatch?.('paper', true);
-        }
+        else { getPaper()?.selectTabAccount?.(selId, false); root.TVBrokerPanel?.openTab?.('paper'); root.TVBrokerPanel?.renderOrPatch?.('paper', true); }
     }
-
     function openParityAudit(strategyName) {
-        const name = strategyName || getActiveStrategyName();
-        const buf = _signalBuffers.get(normKey(name));
-        const pa = root.TVParityAudit;
+        const name = strategyName || getActiveStrategyName(), buf = _signalBuffers.get(normKey(name)), pa = root.TVParityAudit;
         if (!pa || !buf) return;
-        const { resolution } = resolveChartTarget();
-        const res = (buf.cachedInfo && buf.cachedInfo.resolution) || resolution;
-        pa.openParityModal(
-            buf.name,
-            buf.lastParity || pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: res }),
-            buf.lastInsights || pa.computeStrategyInsights(root.StrategyEngine?.resultsByStrategy?.get(buf.name), buf.cachedInfo)
-        );
+        const res = (buf.cachedInfo && buf.cachedInfo.resolution) || resolveChartTarget().resolution;
+        pa.openParityModal(buf.name, buf.lastParity || pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: res }), buf.lastInsights || pa.computeStrategyInsights(root.StrategyEngine?.resultsByStrategy?.get(buf.name), buf.cachedInfo));
     }
-
     function syncControlsUI(strategyName) {
         if (typeof document === 'undefined') return;
-        patchStrategyTesterCurrency();
-        patchStrategyTesterPagination();
-        patchStrategyTesterPresence();
-        const ui = getUI();
-        if (ui) {
-            ui.patchStrategyTabs?.(api);
-            ui.syncUI?.(api, strategyName);
-        }
+        patchStrategyTesterCurrency(); patchStrategyTesterPagination(); patchStrategyTesterPresence();
+        const ui = getUI(); if (ui) { ui.patchStrategyTabs?.(api); ui.syncUI?.(api, strategyName); }
     }
-
     function injectHeaderControls() {
         if (typeof document === 'undefined') return false;
-        patchStrategyTesterCurrency();
-        patchStrategyTesterPagination();
-        patchStrategyTesterPresence();
-        const ui = getUI();
-        if (ui) {
-            ui.patchStrategyTabs?.(api);
-            return Boolean(ui.injectControls?.(api));
-        }
+        patchStrategyTesterCurrency(); patchStrategyTesterPagination(); patchStrategyTesterPresence();
+        const ui = getUI(); if (ui) { ui.patchStrategyTabs?.(api); return Boolean(ui.injectControls?.(api)); }
         return false;
     }
 
@@ -742,6 +764,7 @@
         hasActiveBuffer: () => _signalBuffers.size > 0,
         getActiveStrategyName, getBuffer: (name) => _signalBuffers.get(normKey(name || getActiveStrategyName())) || null,
         getViewOpts, openInPaper, openParityAudit, openStandaloneTest, closeStrategy, switchStrategy, toggleTargetLock,
+        getStrategyNameForAccount, getRunMode, setRunMode,
         resolveDisplayCurrency, patchStrategyTesterCurrency, patchStrategyTesterPagination,
         scanAttachedChartStrategies, recordStudySignal, runAllCachedForStrategy, purgeRemovedStrategies,
         getSelectedAccountId, setAccountMode, saveSandboxAsPaperAccount, computeResults, recalculate,

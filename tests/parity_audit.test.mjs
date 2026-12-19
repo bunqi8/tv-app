@@ -124,6 +124,18 @@ test('bridge_ui formats DD/MM/YY table dates with auto-year, hides duplicate doc
     assert.ok(setSrc.includes('parseScriptInputs') && setSrc.includes('tvss-cap') && setSrc.includes('tvss-lots'));
 });
 
+test('paper_strategy_tabs unifies Chains/Analytics/Strategy inside Paper with Backtest/Live/Replay modes', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const pst = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pst.includes("id: 'chains'") && pst.includes("id: 'analytics'") && pst.includes("id: 'strategy'"));
+    assert.ok(pst.includes('data-rm="backtest"') && pst.includes('data-rm="live"') && pst.includes('data-rm="replay"'));
+    const dock = fs.readFileSync(path.resolve('public/features/bottom_dock.js'), 'utf8');
+    assert.ok(dock.includes('TVPaperStrategyTabs.isUnifiedMode()'), 'bottom_dock must hide separate Strategy tab in unified mode');
+    const runner = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
+    assert.ok(runner.includes("if (rm === 'backtest') continue;") && runner.includes("if (rm === 'replay' && !inReplay) continue;"));
+});
+
 test('compareSignals matches daily bars by UTC trading date (00:00Z cache vs 23:05Z TV stamp)', () => {
     const chart = [
         { time: Date.parse('2026-09-08T23:05:00.000Z'), action: 'SELL', price: 4349.91 },

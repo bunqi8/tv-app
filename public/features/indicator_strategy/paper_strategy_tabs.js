@@ -1,0 +1,367 @@
+/**
+ * Unified Paper Trading <-> Strategy Sub-Tabs (Zero `<head>` Bytes)
+ * ----------------------------------------------------------------
+ * Retires the separate top-level Strategy dock tab so every strategy lives
+ * cleanly inside **Paper Trading** whenever a strategy-backed Paper account
+ * (`paper_temp_*` or a Saved Paper account with an attached strategy) is selected.
+ *
+ * Adds ONLY the 3 Strategy-unique sub-tabs next to native Paper tabs:
+ *   - `Chains`    : grouped multi-leg trade chains (100-row pagination)
+ *   - `Analytics` : Equity SVG, Avg Hold, L/S WR, Max DD Dur, Exp, Cache Depth, Parity
+ *   - `Strategy`  : Backtest / Live / Replay mode switcher + Seq/Over + Sizing + Params + Range
+ */
+(function (root) {
+    'use strict';
+
+    const PANE_ID = 'tv-pst-pane';
+    const SUB_IDS = ['chains', 'analytics', 'strategy'];
+    let _activeSub = '';
+    let _chainsPage = 0;
+    let _stylesDone = false;
+    let _observer = null;
+    let _wired = false;
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const fmtIso = (ms) => (Number(ms) > 0 ? new Date(Number(ms)).toISOString().slice(0, 10) : '—');
+    function fmtTime(ms) {
+        if (!(Number(ms) > 0)) return '—';
+        const d = new Date(Number(ms));
+        const showYr = d.getFullYear() !== new Date().getFullYear();
+        return new Intl.DateTimeFormat('en-US', {
+            ...(showYr ? { year: 'numeric' } : {}),
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
+        }).format(d);
+    }
+
+    function injectStyles() {
+        if (_stylesDone || typeof document === 'undefined') return;
+        _stylesDone = true;
+        const st = document.createElement('style');
+        st.id = 'tv-pst-css';
+        st.textContent = `
+            .tv-pst-subtab { border-color:rgba(37,99,235,0.28) !important; }
+            .tv-pst-subtab.is-pst-on { background:rgba(37,99,235,0.12) !important; color:#1d4ed8 !important; font-weight:700 !important; }
+            #${PANE_ID} { flex:1; min-height:0; overflow-y:auto; padding:8px 12px; background:#fff; color:#0f172a; font-size:11.5px; }
+            .tv-pst-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+            .tv-pst-grp { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; }
+            .tv-pst-mode-seg { display:inline-flex; padding:2px; border-radius:7px; background:#f1f5f9; border:1px solid #cbd5e1; gap:2px; }
+            .tv-pst-mode-btn { height:24px; padding:0 10px; border:0; border-radius:5px; background:transparent; color:#475569; font-size:11px; font-weight:600; cursor:pointer; transition:all .12s; }
+            .tv-pst-mode-btn:hover { color:#0f172a; background:rgba(255,255,255,0.7); }
+            .tv-pst-mode-btn.active { background:#2563eb; color:#fff; box-shadow:0 1px 2px rgba(0,0,0,.15); }
+            .tv-pst-mode-btn.live.active { background:#059669; }
+            .tv-pst-mode-btn.replay.active { background:#d97706; }
+            .tv-pst-btn { height:24px; padding:0 8px; border-radius:5px; border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:10.5px; font-weight:600; cursor:pointer; transition:all .12s; white-space:nowrap; }
+            .tv-pst-btn:hover { background:#f1f5f9; border-color:#94a3b8; }
+            .tv-pst-btn:active { transform:scale(.97); }
+            .tv-pst-btn.primary { background:#2563eb; border-color:#2563eb; color:#fff; }
+            .tv-pst-btn.active { background:#0f172a; border-color:#0f172a; color:#fff; }
+            .tv-pst-pill { display:inline-flex; align-items:center; gap:3px; height:22px; padding:0 7px; border-radius:5px; background:#f8fafc; border:1px solid #e2e8f0; font-size:10px; font-weight:600; color:#475569; font-variant-numeric:tabular-nums; }
+            .tv-pst-tbl { width:100%; border-collapse:collapse; font-size:11px; font-variant-numeric:tabular-nums; }
+            .tv-pst-tbl th { text-align:left; padding:5px 7px; font-size:10px; text-transform:uppercase; color:#64748b; border-bottom:1px solid #cbd5e1; background:#f8fafc; position:sticky; top:0; }
+            .tv-pst-tbl td { padding:5px 7px; border-bottom:1px solid #f1f5f9; white-space:nowrap; }
+            .tv-pst-tbl tbody tr:hover td { background:#f8fafc; }
+            .tv-pst-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; margin-bottom:8px; }
+            .tv-pst-card { padding:7px 9px; border:1px solid #e2e8f0; border-radius:7px; background:#f8fafc; }
+            .tv-pst-card .l { font-size:10px; color:#64748b; font-weight:600; }
+            .tv-pst-card .v { font-size:13px; color:#0f172a; font-weight:700; margin-top:2px; }
+            .tv-pst-card .s { font-size:10px; color:#64748b; }
+            .tv-pst-badge { padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; }
+            .tv-pst-long { background:rgba(8,153,129,0.12); color:#047857; }
+            .tv-pst-short { background:rgba(242,54,69,0.12); color:#b91c1c; }
+            .tv-pst-open { background:rgba(16,185,129,0.14); color:#047857; }
+            .tv-pst-closed { background:#f1f5f9; color:#475569; }
+            .tv-pst-eq { width:100%; height:130px; border:1px solid #e2e8f0; border-radius:7px; background:#f8fafc; display:block; margin-bottom:8px; }
+            @media (max-width:680px) { .tv-pst-cards { grid-template-columns:repeat(2,1fr); } }
+        `;
+        document.head.appendChild(st);
+    }
+
+    function getInspectedAccountId() {
+        const bp = root.TVBrokerPanel;
+        const pt = root.PaperTrading;
+        return String((bp && bp.inspectedPaperAccountId) || (pt && pt.getTabAccountId && pt.getTabAccountId()) || '');
+    }
+
+    function resolveStrategyForAccount(accountId) {
+        const id = String(accountId || getInspectedAccountId());
+        if (!id) return '';
+        const br = root.TVStrategyTesterBridge;
+        if (br && typeof br.getStrategyNameForAccount === 'function') {
+            const nm = br.getStrategyNameForAccount(id);
+            if (nm) return nm;
+        }
+        if (id.startsWith('paper_temp_')) {
+            const pt = root.PaperTrading;
+            const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(id) : null;
+            if (acc && acc.strategyName) return String(acc.strategyName);
+            return (br && br.getActiveStrategyName && br.getActiveStrategyName()) || '';
+        }
+        const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(id);
+        if (cfg && cfg.indicatorName) return String(cfg.indicatorName);
+        return '';
+    }
+
+    function renderEquitySvg(series) {
+        if (!Array.isArray(series) || series.length < 2) return '';
+        const W = 720, H = 120, P = 10;
+        let min = Infinity, max = -Infinity;
+        for (const p of series) { const v = Number(p.equity || 0); if (v < min) min = v; if (v > max) max = v; }
+        const span = Math.max(1e-6, max - min);
+        const step = Math.max(1, Math.floor(series.length / 260));
+        const pts = [];
+        for (let i = 0; i < series.length; i += step) {
+            const x = P + (i / (series.length - 1)) * (W - P * 2);
+            const y = P + (1 - (Number(series[i].equity || 0) - min) / span) * (H - P * 2);
+            pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+        }
+        const last = series[series.length - 1];
+        pts.push(`${(W - P).toFixed(1)},${(P + (1 - (Number(last.equity || 0) - min) / span) * (H - P * 2)).toFixed(1)}`);
+        const up = Number(last.equity || 0) >= Number(series[0].equity || 0);
+        const col = up ? '#059669' : '#dc2626';
+        return `<svg class="tv-pst-eq" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.join(' ')}" /></svg>`;
+    }
+
+    function renderChains(pane, stratName, sim, br) {
+        const open = (sim && Array.isArray(sim.openChains)) ? sim.openChains : [];
+        const closed = (sim && Array.isArray(sim.closedChains)) ? sim.closedChains : [];
+        const all = [...open, ...closed];
+        const PAGE = 100;
+        const totalPages = Math.max(1, Math.ceil(all.length / PAGE));
+        _chainsPage = Math.max(0, Math.min(totalPages - 1, _chainsPage));
+        const slice = all.slice(_chainsPage * PAGE, (_chainsPage + 1) * PAGE);
+        const curSym = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
+        const fmtPnl = (n) => `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(Number(n || 0)).toFixed(2)}`;
+        const info = br.getBuffer?.(stratName)?.cachedInfo;
+        const dr = sim && sim.dateRange;
+        const spanTxt = (dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—';
+
+        pane.innerHTML = `
+            <div class="tv-pst-bar">
+                <div class="tv-pst-grp">
+                    <span class="tv-pst-pill">${esc(spanTxt)}</span>
+                    <span class="tv-pst-pill" style="color:#047857;background:rgba(8,153,129,0.08);border-color:rgba(8,153,129,0.28);">${closed.length}${open.length ? `+${open.length} open` : ''} chains</span>
+                </div>
+                <div class="tv-pst-grp">
+                    <button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>
+                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Parity</button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="tv-pst-tbl">
+                    <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th></tr></thead>
+                    <tbody>
+                        ${slice.length ? slice.map((c) => {
+                            const isOpen = c.status === 'OPEN';
+                            const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+                            return `<tr>
+                                <td><b>#${c.chainNumber}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
+                                <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
+                                <td>${esc(fmtTime(c.startTime))}</td>
+                                <td>${isOpen ? '<b style="color:#047857;">Open (Live)</b>' : esc(fmtTime(c.endTime))}</td>
+                                <td>${(c.entries || []).length} / ${(c.exits || []).length}</td>
+                                <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
+                                <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
+                                <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
+                            </tr>`;
+                        }).join('') : '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">No trade chains yet — click <b>⟳ Run All</b>.</td></tr>'}
+                    </tbody>
+                </table>
+            </div>
+            ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
+        `;
+        pane.querySelector('[data-pst-act="run"]').onclick = () => br.runAllCachedForStrategy?.(stratName, { force: true });
+        pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
+        pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
+    }
+
+    function renderAnalytics(pane, stratName, sim, br) {
+        const pa = root.TVParityAudit;
+        const buf = br.getBuffer?.(stratName);
+        const ins = (pa && sim) ? pa.computeStrategyInsights(sim, buf && buf.cachedInfo) : null;
+        const sum = (sim && sim.summary) || {};
+        const cur = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
+        pane.innerHTML = `
+            ${renderEquitySvg(sim && sim.equitySeries)}
+            <div class="tv-pst-cards">
+                <div class="tv-pst-card"><div class="l">Profit Factor</div><div class="v">${Number(sum.profitFactor || 0).toFixed(2)}</div><div class="s">Win Rate: ${Number(sum.winRate || 0).toFixed(1)}%</div></div>
+                <div class="tv-pst-card"><div class="l">Max Drawdown</div><div class="v">${Number(sum.maxDrawdownPct || 0).toFixed(2)}%</div><div class="s">${cur}${Number(sum.maxDrawdownAbs || 0).toFixed(2)}</div></div>
+                <div class="tv-pst-card"><div class="l">Sharpe / Sortino</div><div class="v">${Number(sum.sharpeRatio || 0).toFixed(2)} / ${Number(sum.sortinoRatio || 0).toFixed(2)}</div><div class="s">Streaks: ${sum.maxWinStreak || 0}W / ${sum.maxLossStreak || 0}L</div></div>
+                ${ins ? `
+                <div class="tv-pst-card"><div class="l">Avg Hold (Min–Max)</div><div class="v">${pa.fmtDuration(ins.avgHoldMs)}</div><div class="s">${pa.fmtDuration(ins.minHoldMs)} – ${pa.fmtDuration(ins.maxHoldMs)}</div></div>
+                <div class="tv-pst-card"><div class="l">Long vs Short WR</div><div class="v">${ins.longWinRate}% / ${ins.shortWinRate}%</div><div class="s">${ins.longCount}L / ${ins.shortCount}S chains</div></div>
+                <div class="tv-pst-card"><div class="l">Max DD Duration</div><div class="v">${pa.fmtDuration(ins.maxDdDurationMs)}</div><div class="s">${ins.signalsPerDay} sig/d · exp ${ins.expectancy}</div></div>
+                <div class="tv-pst-card"><div class="l">Cache Depth</div><div class="v">${ins.barsEvaluated.toLocaleString()}b</div><div class="s">${fmtIso(ins.firstBarMs)} → ${fmtIso(ins.lastBarMs)}</div></div>
+                <div class="tv-pst-card"><div class="l">Trade Span</div><div class="v">${ins.totalChains} closed</div><div class="s">${fmtIso(ins.firstSignalMs)} → ${fmtIso(ins.lastSignalMs)}</div></div>
+                ` : ''}
+            </div>
+            <div class="tv-pst-bar"><button type="button" class="tv-pst-btn" data-pst-act="parity">Open Parity Audit</button></div>
+        `;
+        pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
+    }
+
+    function renderStrategyControls(pane, stratName, br) {
+        const mode = (br.getRunMode && br.getRunMode(stratName)) || 'backtest';
+        const isReplayActive = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
+        const accId = getInspectedAccountId();
+        const isTemp = accId.startsWith('paper_temp_');
+        const modeBar = document.createElement('div');
+        modeBar.className = 'tv-pst-bar';
+        modeBar.innerHTML = `
+            <div class="tv-pst-grp">
+                <span style="font-size:11px;font-weight:700;color:#334155;">Run Mode:</span>
+                <div class="tv-pst-mode-seg">
+                    <button type="button" class="tv-pst-mode-btn ${mode === 'backtest' ? 'active' : ''}" data-rm="backtest">Backtest</button>
+                    <button type="button" class="tv-pst-mode-btn live ${mode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
+                    <button type="button" class="tv-pst-mode-btn replay ${mode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
+                </div>
+                ${mode === 'replay' && !isReplayActive ? '<button type="button" class="tv-pst-btn" id="tv-pst-start-replay">Open Bar Replay</button>' : ''}
+                ${isTemp && mode !== 'backtest' ? '<button type="button" class="tv-pst-btn primary" id="tv-pst-save-live">+ Save to Paper</button>' : ''}
+            </div>
+            <div class="tv-pst-grp">
+                <button type="button" class="tv-pst-btn" id="tv-pst-close-test" style="color:#dc2626;border-color:rgba(239,68,68,0.4);">✕ Close Test</button>
+            </div>
+        `;
+        const bodyWrap = document.createElement('div');
+        pane.innerHTML = '';
+        pane.appendChild(modeBar);
+        pane.appendChild(bodyWrap);
+        if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br);
+
+        modeBar.querySelectorAll('[data-rm]').forEach((b) => {
+            b.onclick = () => {
+                const next = b.getAttribute('data-rm');
+                br.setRunMode?.(stratName, next);
+                root.FyersAPI?.showToast?.(`Strategy mode: ${next.toUpperCase()}`, 'info', 2000);
+                renderPane(stratName);
+            };
+        });
+        modeBar.querySelector('#tv-pst-start-replay')?.addEventListener('click', () => {
+            root.TVBarReplay?.toggleReplay?.();
+        });
+        modeBar.querySelector('#tv-pst-save-live')?.addEventListener('click', () => {
+            br.saveSandboxAsPaperAccount?.(stratName);
+        });
+        modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
+            _activeSub = '';
+            br.closeStrategy?.(stratName);
+            hidePane();
+        });
+    }
+
+    function hidePane() {
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        const pane = slot.querySelector(`#${PANE_ID}`);
+        if (pane) pane.style.display = 'none';
+        const bpBody = slot.querySelector('.tv-bp-body');
+        if (bpBody) bpBody.style.display = '';
+        slot.querySelectorAll('.tv-pst-subtab').forEach((b) => b.classList.remove('is-pst-on'));
+    }
+
+    function renderPane(stratName) {
+        const slot = document.getElementById('tv-dock-slot-paper');
+        const br = root.TVStrategyTesterBridge;
+        if (!slot || !br || !_activeSub || !stratName) { hidePane(); return; }
+        injectStyles();
+        let pane = slot.querySelector(`#${PANE_ID}`);
+        const bpBody = slot.querySelector('.tv-bp-body');
+        if (!pane && bpBody && bpBody.parentElement) {
+            pane = document.createElement('div');
+            pane.id = PANE_ID;
+            bpBody.parentElement.insertBefore(pane, bpBody);
+        }
+        if (!pane) return;
+        if (bpBody) bpBody.style.display = 'none';
+        pane.style.display = 'block';
+        slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
+            const isPst = b.classList.contains('tv-pst-subtab');
+            if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
+            else b.classList.remove('active');
+        });
+        const sim = br.computeResults?.(stratName) || root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || null;
+        if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
+        else if (_activeSub === 'analytics') renderAnalytics(pane, stratName, sim, br);
+        else if (_activeSub === 'strategy') renderStrategyControls(pane, stratName, br);
+    }
+
+    function injectSubTabs() {
+        if (typeof document === 'undefined') return false;
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return false;
+        const tabsBar = slot.querySelector('.tv-bp-subtabs');
+        if (!tabsBar) return false;
+        const stratName = resolveStrategyForAccount(getInspectedAccountId());
+        const existing = tabsBar.querySelectorAll('.tv-pst-subtab');
+        if (!stratName) {
+            existing.forEach((e) => e.remove());
+            if (_activeSub) { _activeSub = ''; hidePane(); }
+            return false;
+        }
+        injectStyles();
+        if (existing.length === 0) {
+            const defs = [
+                { id: 'chains', label: 'Chains' },
+                { id: 'analytics', label: 'Analytics' },
+                { id: 'strategy', label: 'Strategy' },
+            ];
+            defs.forEach((d) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'tv-bp-subtab tv-pst-subtab';
+                btn.setAttribute('data-pst', d.id);
+                btn.textContent = d.label;
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    _activeSub = d.id;
+                    renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+                };
+                tabsBar.appendChild(btn);
+            });
+            tabsBar.querySelectorAll('.tv-bp-subtab:not(.tv-pst-subtab)').forEach((nat) => {
+                nat.addEventListener('click', () => { _activeSub = ''; hidePane(); });
+            });
+        }
+        if (_activeSub) renderPane(stratName);
+        return true;
+    }
+
+    function watchSlot() {
+        if (_observer || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        _observer = new MutationObserver(() => {
+            if (!slot.querySelector('.tv-pst-subtab')) injectSubTabs();
+        });
+        _observer.observe(slot, { childList: true, subtree: true });
+    }
+
+    function init() {
+        if (_wired || typeof document === 'undefined') return;
+        _wired = true;
+        injectStyles();
+        injectSubTabs();
+        watchSlot();
+        root.addEventListener('tv_paper_state_updated', () => { watchSlot(); injectSubTabs(); });
+        root.addEventListener('tv_bottom_dock_tab_changed', () => { watchSlot(); injectSubTabs(); });
+        root.addEventListener('strategy_performance_updated', () => {
+            if (_activeSub) renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+        });
+        setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);
+    }
+
+    const api = {
+        isUnifiedMode: () => true,
+        openSubTab: (sub) => {
+            if (!SUB_IDS.includes(sub)) return;
+            _activeSub = sub;
+            root.TVBottomDock?.openTab?.('paper');
+            setTimeout(() => { injectSubTabs(); renderPane(resolveStrategyForAccount(getInspectedAccountId())); }, 60);
+        },
+        resolveStrategyForAccount,
+        injectSubTabs,
+        hidePane,
+        init,
+    };
+    if (root) root.TVPaperStrategyTabs = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

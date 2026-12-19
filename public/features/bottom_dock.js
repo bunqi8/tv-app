@@ -1185,6 +1185,9 @@
         }
 
         hasActiveStrategy() {
+            if (window.TVPaperStrategyTabs && typeof window.TVPaperStrategyTabs.isUnifiedMode === 'function' && window.TVPaperStrategyTabs.isUnifiedMode()) {
+                return false;
+            }
             const st = window.StrategyTesterUI;
             if (!st) return false;
             if (st.currentData) return true;

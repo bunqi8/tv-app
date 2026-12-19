@@ -199,6 +199,9 @@
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'hook') continue;
             if (String(cfg.indicatorName || '').trim().toLowerCase() !== normName) continue;
+            const rm = String(cfg.runMode || 'live').toLowerCase();
+            if (rm === 'backtest') continue;
+            if (rm === 'replay' && !inReplay) continue;
             if (cfg.execTiming === 'bar_close' && !isClosed) continue;
             const rt = syncRuntimeFromPaper(cfg.accountId, symbol);
             if (isClosed) {
@@ -228,8 +231,12 @@
         const pt = getPaper();
         const activePaperId = pt && typeof pt.getActiveAccountId === 'function' ? pt.getActiveAccountId() : null;
 
+        const inReplay = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'plot_rule') continue;
+            const rm = String(cfg.runMode || 'live').toLowerCase();
+            if (rm === 'backtest') continue;
+            if (rm === 'replay' && !inReplay) continue;
             if (activePaperId && String(cfg.accountId) !== String(activePaperId)) continue;
             if (cfg.execTiming === 'bar_close' && !closed) continue;
             const rt = syncRuntimeFromPaper(cfg.accountId, symbol);
