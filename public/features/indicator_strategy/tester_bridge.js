@@ -565,7 +565,9 @@
             barWindow,
         });
         const tp = getTempPaper();
-        if (tp && res) {
+        const curRm = String(opts.runMode || 'backtest').toLowerCase();
+        // NEVER overwrite Temp Paper's live/replay ledger with historical chart-backtest trades!
+        if (tp && res && curRm === 'backtest') {
             const { symbol } = resolveChartTarget();
             tp.syncSimResult(buf.name, res, {
                 symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD',

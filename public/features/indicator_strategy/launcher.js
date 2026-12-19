@@ -294,36 +294,36 @@
             const pt = root.PaperTrading;
             const tp = root.TVTempPaper;
 
-            if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
-
             let paperAccId = '';
             if (accPick && accPick !== '__temp__' && accPick.startsWith('paper_')) {
                 paperAccId = accPick;
             } else if (tp?.ensureTempAccount) {
+                if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName);
                 const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
                 paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
             }
+            // Set runMode BEFORE plotting so initial historical pass never triggers backtest syncSimResult()
+            if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
+            if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
 
             if (chosenMode === 'backtest') {
                 if (br?.openStandaloneTest) {
                     await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot });
                 }
-                await br?.setRunMode?.(stratName, 'backtest', paperAccId || undefined);
                 if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
                 if (paperAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
                 root.FyersAPI?.showToast?.(`Backtest complete — Paper only (no broker orders)`, 'info', 2600);
                 return;
             }
 
-            // Live / Replay: activate chosen Paper account on this tab, bind runtime config, open Positions
+            // Live / Replay: activate chosen Paper account on this tab & open Positions
             if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
             if (paperAccId && root.TVBrokerPanel) {
                 root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
                 root.TVBrokerPanel.subTabs.paper = 'positions';
                 root.TVBrokerPanel.renderOrPatch?.('paper', true);
             }
-            if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
             root.TVBottomDock?.openTab?.('paper');
             root.TVPaperStrategyTabs?.injectSubTabs?.();
 
