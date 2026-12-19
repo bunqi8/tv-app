@@ -105,3 +105,30 @@ test('TVBrokerAccountMenu.renderHeaderStatusHtml distinguishes active chart brok
     assert.match(Menu.renderHeaderStatusHtml('paper', { targetAccount: { id: 'p1' }, isInspectingOther: false }, theme), />Active</);
     assert.match(Menu.renderHeaderStatusHtml('paper', { targetAccount: { id: 'p2' }, isInspectingOther: true }, theme), />Inspecting<.*>Set Active</);
 });
+
+test('TVBrokerAccountMenu.getHeaderState stays strictly consistent across all tab transitions (FYERS <-> MT5 <-> Paper)', () => {
+    const snapSame = { targetAccount: { id: 'a1' }, isInspectingOther: false };
+    const snapOther = { targetAccount: { id: 'a2' }, isInspectingOther: true };
+
+    // On FYERS chart (Paper OFF)
+    globalThis.TradingEngine = { getActiveBrokerKey: () => 'fyers' };
+    assert.deepEqual(Menu.getHeaderState('fyers', snapSame), { mode: 'broker_active', label: 'Active', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('fyers', snapOther), { mode: 'broker_inspect', label: 'Inspecting', showExitPaper: false, showBack: true, actionLabel: 'Set Active' });
+    assert.deepEqual(Menu.getHeaderState('mt5', snapSame), { mode: 'other_default', label: 'MT5 Default', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('mt5', snapOther), { mode: 'other_inspect', label: 'MT5 Only', showExitPaper: false, showBack: true, actionLabel: 'Set Default' });
+    assert.deepEqual(Menu.getHeaderState('paper', snapSame), { mode: 'paper_off', label: 'Set Active', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('paper', snapOther), { mode: 'paper_off', label: 'Set Active', showExitPaper: false, showBack: false });
+
+    // Activate Paper on FYERS chart -> both FYERS and MT5 flip to Default, Paper shows Active + Exit Paper
+    globalThis.TradingEngine = { getActiveBrokerKey: () => 'paper' };
+    assert.deepEqual(Menu.getHeaderState('paper', snapSame), { mode: 'paper_active', label: 'Active', showExitPaper: true, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('paper', snapOther), { mode: 'paper_inspect', label: 'Inspecting', showExitPaper: false, showBack: true });
+    assert.deepEqual(Menu.getHeaderState('fyers', snapSame), { mode: 'other_default', label: 'FYERS Default', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('mt5', snapSame), { mode: 'other_default', label: 'MT5 Default', showExitPaper: false, showBack: false });
+
+    // Exit Paper on MT5 chart -> MT5 becomes Active, FYERS is Default, Paper is Set Active
+    globalThis.TradingEngine = { getActiveBrokerKey: () => 'mt5' };
+    assert.deepEqual(Menu.getHeaderState('mt5', snapSame), { mode: 'broker_active', label: 'Active', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('fyers', snapSame), { mode: 'other_default', label: 'FYERS Default', showExitPaper: false, showBack: false });
+    assert.deepEqual(Menu.getHeaderState('paper', snapSame), { mode: 'paper_off', label: 'Set Active', showExitPaper: false, showBack: false });
+});

@@ -256,6 +256,8 @@
         if (_activePop && _activeTrigger === trig) { closePopover(); return; }
         closePopover();
         const items = buildItems(brokerKey, snap);
+        const cbNow = getChartBrokerKey();
+        const isChartMatch = !cbNow || cbNow === brokerKey;
         const cntAll = items.length;
         const cntRun = items.filter((x) => x.posCnt > 0 || x.ordCnt > 0).length;
         const cntReady = items.filter((x) => !x.locked).length;
@@ -299,7 +301,7 @@
                         <div class="tv-bam-left">
                             <span class="tv-bam-dot" style="background:${it.dotColor};"></span>
                             <span class="tv-bam-rn">${esc(it.name)}</span>
-                            ${it.isActive ? '<span class="tv-bam-pill tv-bam-pill-act">ACTIVE</span>' : ''}
+                            ${it.isActive ? (isChartMatch ? '<span class="tv-bam-pill tv-bam-pill-act">ACTIVE</span>' : '<span class="tv-bam-pill tv-bam-pill-lock">DEFAULT</span>') : ''}
                             ${it.hasStrategy ? `<span class="tv-bam-pill tv-bam-pill-strat" title="Indicator Strategy: ${esc(it.stratName)}">⚡</span>` : ''}
                             ${it.locked ? '<span class="tv-bam-pill tv-bam-pill-lock">🔒 Locked</span>' : ''}
                         </div>
@@ -497,7 +499,27 @@
         }
     }
 
-    const api = { enhance, buildItems, filterItems, openPopover, closePopover, renderHeaderStatusHtml, handleBackToActive, handleSetActive };
+    function getHeaderState(brokerKey, snap) {
+        const tAcc = snap && snap.targetAccount;
+        const chartBroker = getChartBrokerKey();
+        const isChartMatch = !chartBroker || chartBroker === brokerKey;
+        const isInsp = Boolean(snap && snap.isInspectingOther);
+        if (brokerKey === 'paper') {
+            if (chartBroker && chartBroker !== 'paper') return { mode: 'paper_off', label: 'Set Active', showExitPaper: false, showBack: false };
+            if (isInsp) return { mode: 'paper_inspect', label: 'Inspecting', showExitPaper: false, showBack: true };
+            return { mode: 'paper_active', label: 'Active', showExitPaper: Boolean(tAcc), showBack: false };
+        }
+        if (!isChartMatch) {
+            return isInsp
+                ? { mode: 'other_inspect', label: `${String(brokerKey).toUpperCase()} Only`, showExitPaper: false, showBack: true, actionLabel: 'Set Default' }
+                : { mode: 'other_default', label: `${String(brokerKey).toUpperCase()} Default`, showExitPaper: false, showBack: false };
+        }
+        return isInsp
+            ? { mode: 'broker_inspect', label: 'Inspecting', showExitPaper: false, showBack: true, actionLabel: 'Set Active' }
+            : { mode: 'broker_active', label: 'Active', showExitPaper: false, showBack: false };
+    }
+
+    const api = { enhance, buildItems, filterItems, openPopover, closePopover, renderHeaderStatusHtml, getHeaderState, handleBackToActive, handleSetActive };
     if (root) root.TVBrokerAccountMenu = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
