@@ -42,3 +42,77 @@ test('datafeed.js wires official getQuotes/subscribeQuotes/unsubscribeQuotes and
     assert.ok(baSrc.includes("shape: 'horizontal_line'") && baSrc.includes('disableSave: true') && baSrc.includes('disableUndo: true') && baSrc.includes('disableSelection: true'), 'must render 2 locked non-saved official horizontal_line shapes with zero clutter');
     assert.ok(mainSrc.includes('features/bid_ask_quotes.js'), 'main.js must load bid_ask_quotes post-chart');
 });
+
+test('MT5 hides native Last Price line/pill when Bid+Ask spread is active; Fyers keeps all three', async () => {
+    const overridesLog = [];
+    const shapes = [];
+    let currentSym = 'DERIV:BTCUSD';
+    let nextId = 1;
+    let inReplay = false;
+    const mockWindow = {
+        localStorage: { getItem: () => null, setItem: () => {} },
+        TVBarReplay: { isActive: () => inReplay },
+        tvWidget: {
+            applyOverrides: (o) => overridesLog.push(o),
+            activeChart: () => ({
+                symbol: () => currentSym,
+                createShape: async (pt, opts) => {
+                    const id = `shape_${nextId++}`;
+                    shapes.push({ id, pt, opts });
+                    return id;
+                },
+                getShapeById: () => ({ setPoints: () => {} }),
+                removeEntity: () => {},
+                onSymbolChanged: () => ({ subscribe: () => {} }),
+            }),
+        },
+        requestAnimationFrame: (fn) => { fn(); return 1; },
+        addEventListener: () => {},
+    };
+    const origWindow = globalThis.window;
+    globalThis.window = mockWindow;
+    const modPath = require.resolve('../public/features/bid_ask_quotes.js');
+    delete require.cache[modPath];
+    try {
+        const mod = require(modPath);
+        assert.equal(mod.isFyersSymbol('DERIV:BTCUSD'), false);
+        assert.equal(mod.isFyersSymbol('NSE:NIFTY50-INDEX'), true);
+        assert.equal(mod.isFyersSymbol('MCX:CRUDEOIL'), true);
+        assert.equal(mod.isFyersSymbol('BSE:SENSEX'), true);
+        assert.equal(mod.isFyersSymbol('RELIANCE', { exchange: 'NSE' }), true);
+        assert.equal(mod.isFyersSymbol('BTCUSD', { exchange: 'DERIV' }), false);
+
+        // MT5 with active spread -> hide Last line & pill
+        mod.emit({ name: 'DERIV:BTCUSD', exchange: 'DERIV' }, 'BTCUSD', 47039.45, 47031.45, 47050.21);
+        await mod.syncLinesNow();
+        assert.equal(mod._lastPriceVisible(), false);
+        const lastOvMt5 = overridesLog[overridesLog.length - 1];
+        assert.equal(lastOvMt5['mainSeriesProperties.showPriceLine'], false);
+        assert.equal(lastOvMt5['scalesProperties.showSeriesLastValue'], false);
+
+        // Fyers with active spread -> keep all 3 lines (Last + Bid + Ask)
+        currentSym = 'NSE:RELIANCE-EQ';
+        mod.emit({ name: 'NSE:RELIANCE-EQ', exchange: 'NSE' }, 'RELIANCE-EQ', 2500.1, 2500.0, 2500.5);
+        await mod.syncLinesNow();
+        assert.equal(mod._lastPriceVisible(), true);
+        const lastOvFy = overridesLog[overridesLog.length - 1];
+        assert.equal(lastOvFy['mainSeriesProperties.showPriceLine'], true);
+        assert.equal(lastOvFy['scalesProperties.showSeriesLastValue'], true);
+
+        // MT5 during Bar Replay -> restore Last line & pill
+        currentSym = 'DERIV:BTCUSD';
+        inReplay = true;
+        await mod.syncLinesNow();
+        assert.equal(mod._lastPriceVisible(), true);
+
+        // MT5 with zero spread -> keep Last line & pill so chart is never bare
+        inReplay = false;
+        mod.emit({ name: 'DERIV:BTCUSD', exchange: 'DERIV' }, 'BTCUSD', 47000, 47000, 47000);
+        await mod.syncLinesNow();
+        assert.equal(mod._lastPriceVisible(), true);
+    } finally {
+        delete require.cache[modPath];
+        if (origWindow === undefined) delete globalThis.window;
+        else globalThis.window = origWindow;
+    }
+});

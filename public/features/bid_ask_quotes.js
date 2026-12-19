@@ -10,6 +10,12 @@
  *   - Bid: `#2962FF` (1px dotted, official right-axis price pill, no extras)
  *   - Ask: `#F7525F` (1px dotted, official right-axis price pill, no extras)
  *
+ * Broker Last-Price line policy:
+ *   - MT5 / non-Fyers feeds (with active Bid/Ask spread): hides TV's native
+ *     Last Price line & right-axis pill so only Ask and Bid stay visible.
+ *   - Fyers feeds (`NSE`, `BSE`, `MCX`, `NFO`, `BFO`, `CDS`) and Bar Replay
+ *     (or when Bid/Ask is disabled / zero-spread): keeps all 3 visible.
+ *
  * Strict hygiene: `lock: true`, `disableSelection: true`, `disableSave: true`,
  * `disableUndo: true`, rAF-coalesced updates with equality dedupe, O(1) bounded
  * quote cache (`<= 150` symbols), zero `localStorage` writes per tick, and
@@ -21,6 +27,7 @@
     const MAX_CACHE = 150;
     const BID_COLOR = '#2962FF';
     const ASK_COLOR = '#F7525F';
+    const FYERS_EXCH_RE = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/;
     const _subs = new Map();
     const _cache = new Map();
 
@@ -31,11 +38,39 @@
     let _lastAsk = 0;
     let _lastDrawnBid = 0;
     let _lastDrawnAsk = 0;
+    let _lastPriceVisible = null;
     let _rafId = 0;
     let _creating = false;
     let _bound = false;
 
     const bareSym = (s) => String(s || '').split(':').pop().toUpperCase().trim();
+
+    function isFyersSymbol(sym, symbolInfo) {
+        const raw = String(symbolInfo?.full_name || symbolInfo?.name || sym || '').trim().toUpperCase();
+        const exch = String(symbolInfo?.exchange || symbolInfo?.listed_exchange || (raw.includes(':') ? raw.split(':')[0] : '')).trim().toUpperCase();
+        if (FYERS_EXCH_RE.test(exch)) return true;
+        if (symbolInfo?.broker === 'fyers' || symbolInfo?.source === 'fyers') return true;
+        if (raw && typeof root.__tvIsIndianSymbol === 'function') {
+            try { if (root.__tvIsIndianSymbol(raw)) return true; } catch (_) {}
+        }
+        return false;
+    }
+
+    function chartSymExt(ch) {
+        try { return ch && typeof ch.symbolExt === 'function' ? ch.symbolExt() : null; } catch (_) { return null; }
+    }
+
+    function applyLastPriceVisibility(show) {
+        const next = Boolean(show);
+        if (_lastPriceVisible === next) return;
+        _lastPriceVisible = next;
+        try {
+            root.tvWidget?.applyOverrides?.({
+                'mainSeriesProperties.showPriceLine': next,
+                'scalesProperties.showSeriesLastValue': next,
+            });
+        } catch (_) {}
+    }
 
     function buildQuote(origSym, bid, ask, lp) {
         const v = {};
@@ -119,9 +154,11 @@
         const inReplay = Boolean(root.TVBarReplay?.isActive?.() || root.TVBarReplayBridge?.isCuttingHistory?.());
         if (inReplay || !isBidAskEnabled()) {
             if (_bidLineId || _askLineId) removeLines(ch);
+            applyLastPriceVisibility(true);
             return;
         }
-        const curSym = bareSym(typeof ch.symbol === 'function' ? ch.symbol() : '');
+        const rawChartSym = typeof ch.symbol === 'function' ? String(ch.symbol() || '') : '';
+        const curSym = bareSym(rawChartSym);
         if (!curSym) return;
         if (_lastSym && _lastSym !== curSym) {
             removeLines(ch);
@@ -131,16 +168,24 @@
         _lastSym = curSym;
 
         const c = _cache.get(curSym);
+        const onFyers = (c && typeof c.isFyers === 'boolean') ? c.isFyers : isFyersSymbol(rawChartSym, chartSymExt(ch));
         const ui = root.TradeUIInstance;
         const uiOk = ui && bareSym(ui.currentSymbol) === curSym;
         const bid = Number(c?.bid || (uiOk ? ui.currentBid : 0) || _lastBid || 0);
         const ask = Number(c?.ask || (uiOk ? ui.currentAsk : 0) || _lastAsk || 0);
-        if (!(bid > 0) && !(ask > 0)) return;
+        if (!(bid > 0) && !(ask > 0)) {
+            applyLastPriceVisibility(true);
+            return;
+        }
         // Hide duplicate overlapping lines when feed has zero spread (e.g. cash index)
         if (bid > 0 && ask > 0 && Math.abs(ask - bid) < 1e-9) {
             if (_bidLineId || _askLineId) removeLines(ch);
+            applyLastPriceVisibility(true);
             return;
         }
+        // MT5/non-Fyers: hide Last Price line & pill so only Ask & Bid stay.
+        // Fyers: keep all three (Last + Bid + Ask).
+        applyLastPriceVisibility(onFyers);
 
         const timeSec = Math.floor(Date.now() / 1000);
         const needCreate = (bid > 0 && !_bidLineId) || (ask > 0 && !_askLineId);
@@ -186,8 +231,9 @@
         if (!(b > 0 || a > 0)) return;
         const k = bareSym(cleanSym || symbolInfo?.name || symbolInfo?.ticker);
         if (!k) return;
+        const isFyers = isFyersSymbol(cleanSym || symbolInfo?.name || symbolInfo?.ticker, symbolInfo);
         if (_cache.size >= MAX_CACHE && !_cache.has(k)) _cache.delete(_cache.keys().next().value);
-        _cache.set(k, { bid: b, ask: a, lp: p });
+        _cache.set(k, { bid: b, ask: a, lp: p, isFyers });
         _subs.forEach((sub) => {
             const hit = sub.syms.filter((s) => bareSym(s) === k);
             if (hit.length) {
@@ -221,8 +267,12 @@
 
     function setEnabled(flag) {
         try { root.localStorage?.setItem('tv_bidask_lines_enabled', flag ? '1' : '0'); } catch (_) {}
-        if (!flag) removeLines();
-        else scheduleSync();
+        if (!flag) {
+            removeLines();
+            applyLastPriceVisibility(true);
+        } else {
+            scheduleSync();
+        }
     }
 
     function bindChartEvents() {
@@ -233,9 +283,11 @@
         try {
             ch.onSymbolChanged?.().subscribe(null, () => {
                 removeLines(ch);
-                _lastSym = bareSym(ch.symbol?.() || '');
+                const nextRaw = String(ch.symbol?.() || '');
+                _lastSym = bareSym(nextRaw);
                 _lastBid = 0;
                 _lastAsk = 0;
+                applyLastPriceVisibility(isFyersSymbol(nextRaw, chartSymExt(ch)));
                 setTimeout(scheduleSync, 250);
             });
         } catch (_) {}
@@ -266,6 +318,7 @@
 
     const api = {
         bareSym,
+        isFyersSymbol,
         buildQuote,
         emit,
         getQuotes,
@@ -275,6 +328,7 @@
         removeLines,
         setEnabled,
         isEnabled: isBidAskEnabled,
+        _lastPriceVisible: () => _lastPriceVisible,
         _lineIds: () => ({ bid: _bidLineId, ask: _askLineId }),
         _cacheSize: () => _cache.size,
         _subCount: () => _subs.size,
