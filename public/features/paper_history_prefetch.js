@@ -328,7 +328,7 @@
             // Non-destructive zero-decode save: merges in DuckDB if existing cache is wider (never overwrites!)
             if (typeof bc.saveRawParquet === 'function' && barCount > 0) {
                 if (!root.TVParquetMerge && typeof root.TVLazyLoadFeature === 'function') {
-                    await root.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg2', { immediate: true }).catch(() => {});
+                    await root.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg3', { immediate: true }).catch(() => {});
                 }
                 emitTurbo(calcTurboStagePct('merging'), `${job.ticker} · ${job.res} · Merging ${(fileSize / 1048576).toFixed(1)} MB Parquet into IndexedDB…`);
                 const saved = await bc.saveRawParquet(target.brokerNs, job.fetchSym, job.res, u8, {

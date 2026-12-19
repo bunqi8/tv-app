@@ -375,19 +375,17 @@
         }
     }
 
-    let _pqReg = new Map(), _lastPqErr = '';
+    let _pqReg = new Map(), _lastPqErr = '', _lastEmptyVerified = true;
     if (global.addEventListener) try { global.addEventListener('DuckDBTerminated', () => _pqReg.clear()); } catch (_) {}
-    async function decodeDuckParquet(u8, keyHash, fromMs = null, toMs = null, cacheKey = '', updatedAt = 0) {
-        _lastPqErr = ''; let db = global.db;
+    async function decodeDuckParquet(u8, keyHash, fromMs = null, toMs = null, cacheKey = '', updatedAt = 0, barCount = 0) {
+        _lastPqErr = ''; _lastEmptyVerified = true; let db = global.db;
         if (!db && typeof global._tvWaitForDuckDB === 'function') db = await global._tvWaitForDuckDB(8000);
-        if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') { _lastPqErr = 'duckdb_unavailable'; return []; }
+        if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') { _lastPqErr = 'duckdb_unavailable'; _lastEmptyVerified = false; return []; }
+        if (global.TVParquetRead?.queryParquetBars) { const qr = await global.TVParquetRead.queryParquetBars(db, { u8, keyHash, fromMs, toMs, cacheKey, updatedAt, barCount, makeVfsName: () => `tv_rd_${keyHash}_${++_pqSeq}.parquet`, loadBlob: () => (cacheKey ? idbGet(BLOB_STORE, cacheKey) : null) }); _lastPqErr = qr.readFailed ? (qr.readError || 'parquet_read_error') : ''; _lastEmptyVerified = qr.emptyVerified !== false; return Array.isArray(qr.bars) ? qr.bars : []; }
         const reg = cacheKey ? _pqReg.get(cacheKey) : null, reuse = Boolean(reg && reg.updatedAt === updatedAt && updatedAt > 0), pqName = reuse ? reg.vfsName : `tv_rd_${keyHash}_${++_pqSeq}.parquet`;
         let conn = null;
         try {
-            if (!reuse) {
-                const src = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8); await db.registerFileBuffer(pqName, src.slice());
-                if (cacheKey && updatedAt > 0 && src.byteLength >= 2097152) { if (reg) try { await db.dropFile?.(reg.vfsName); } catch (_) {} while (_pqReg.size >= 2) { const ok = _pqReg.keys().next().value, ov = _pqReg.get(ok); _pqReg.delete(ok); try { await db.dropFile?.(ov.vfsName); } catch (_) {} } _pqReg.set(cacheKey, { vfsName: pqName, updatedAt }); }
-            }
+            if (!reuse) { const src = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8); await db.registerFileBuffer(pqName, src.slice()); if (cacheKey && updatedAt > 0 && src.byteLength >= 2097152) { if (reg) try { await db.dropFile?.(reg.vfsName); } catch (_) {} while (_pqReg.size >= 2) { const ok = _pqReg.keys().next().value, ov = _pqReg.get(ok); _pqReg.delete(ok); try { await db.dropFile?.(ov.vfsName); } catch (_) {} } _pqReg.set(cacheKey, { vfsName: pqName, updatedAt }); } }
             conn = await db.connect(); const whereSql = (Number.isFinite(fromMs) && Number.isFinite(toMs)) ? ` WHERE time >= ${Math.floor(fromMs)} AND time <= ${Math.ceil(toMs)}` : '';
             const res = await conn.query(`SELECT time, open, high, low, close, volume FROM read_parquet('${pqName}')${whereSql} ORDER BY time`);
             const cT = res.getChild?.('time'), cO = res.getChild?.('open'), cH = res.getChild?.('high'), cL = res.getChild?.('low'), cC = res.getChild?.('close'), cV = res.getChild?.('volume');
@@ -412,11 +410,11 @@
         return { codec: 'tvpq_raw', payload: packed };
     }
 
-    async function decodeBars(blobRec, key, fromMs = null, toMs = null, updatedAt = 0) {
+    async function decodeBars(blobRec, key, fromMs = null, toMs = null, updatedAt = 0, barCount = 0) {
         if (!blobRec || !blobRec.payload) return [];
         const u8 = blobRec.payload instanceof Uint8Array ? blobRec.payload : new Uint8Array(blobRec.payload);
         const isParquet = String(blobRec.codec || '').toLowerCase().startsWith('parquet') || (u8.byteLength >= 4 && u8[0] === 80 && u8[1] === 65 && u8[2] === 82 && u8[3] === 49);
-        if (isParquet) return sanitizeBars(await decodeDuckParquet(u8, hashKey(key), fromMs, toMs, key, Number(updatedAt || blobRec.updatedAt || 0)));
+        if (isParquet) return sanitizeBars(await decodeDuckParquet(u8, hashKey(key), fromMs, toMs, key, Number(updatedAt || blobRec.updatedAt || 0), barCount));
         if (blobRec.codec === 'tvpq_gzip') {
             const raw = await gzipBytes(u8, 'decompress');
             return raw ? sanitizeBars(unpackColumnar(raw)) : [];
@@ -456,7 +454,7 @@
             let existingBars = getHotBars(key);
             if (!existingBars) {
                 const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
-                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg2', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
+                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg3', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
                 existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
             }
 
@@ -515,15 +513,15 @@
         let bars = getHotBars(key), partialRead = false, readFailed = false, readError = '';
         const fMs = fromSec != null ? Number(fromSec) * 1000 : null, tMs = toSec != null ? Number(toSec) * 1000 : null;
         if (!bars) {
-            const reg = _pqReg.get(key), reuseVfs = Boolean(reg && reg.updatedAt === Number(meta.updatedAt || 0) && fMs != null && tMs != null && meta.tier !== 'seconds' && opts.needAll !== true);
-            const blob = reuseVfs ? { codec: meta.codec || 'parquet_zstd', payload: new Uint8Array([80, 65, 82, 49]), updatedAt: meta.updatedAt } : await idbGet(BLOB_STORE, key);
+            const reg = _pqReg.get(key), uAt = Number(meta.updatedAt || 0), hasPr = Boolean(global.TVParquetRead?.hasRegistered?.(key, uAt)), reuseVfs = Boolean((hasPr || (reg && reg.updatedAt === uAt)) && fMs != null && tMs != null && meta.tier !== 'seconds' && opts.needAll !== true);
+            const blob = reuseVfs ? { codec: meta.codec || 'parquet_zstd', payload: new Uint8Array([80, 65, 82, 49]), updatedAt: uAt } : await idbGet(BLOB_STORE, key);
             const canPushdown = Boolean(blob && String(blob.codec || '').startsWith('parquet') && fMs != null && tMs != null && Number(meta.schemaVer || 0) >= SCHEMA_VER && meta.tier !== 'seconds' && opts.needAll !== true);
             if (canPushdown) {
-                bars = await decodeBars(blob, key, fMs, tMs, meta.updatedAt); partialRead = bars.length > 0;
+                bars = await decodeBars(blob, key, fMs, tMs, uAt, Number(meta.barCount || 0)); partialRead = bars.length > 0;
                 if (!bars.length && _lastPqErr) { readFailed = true; readError = _lastPqErr; }
-                else if (!bars.length && Number(meta.barCount || 0) > 0) { if (Number(meta.compressedBytes || 0) < 16777216) { bars = await decodeBars(blob, key, null, null, meta.updatedAt); if (bars.length > 0) setHotBars(key, bars); } }
+                else if (!bars.length && Number(meta.barCount || 0) > 0) { if (Number(meta.compressedBytes || 0) < 16777216) { bars = await decodeBars(blob, key, null, null, uAt, Number(meta.barCount || 0)); if (bars.length > 0) setHotBars(key, bars); } }
             } else {
-                bars = blob ? await decodeBars(blob, key, null, null, meta.updatedAt) : [];
+                bars = blob ? await decodeBars(blob, key, null, null, uAt, Number(meta.barCount || 0)) : [];
                 if (!bars.length && _lastPqErr) { readFailed = true; readError = _lastPqErr; }
                 if (bars.length > 0) setHotBars(key, bars);
             }
@@ -548,7 +546,8 @@
 
         const filtered = (!partialRead && fMs != null && tMs != null) ? sliceBarsByMs(bars, fMs, tMs) : bars;
         const covered = (fromSec != null && toSec != null) ? isRangeCovered(ranges, fromSec, Number(toSec)) : false;
-        return { bars: filtered, allBars: partialRead ? [] : bars, ranges, tier: meta.tier, covered: readFailed ? false : covered, readFailed, readError, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
+        const isLargeParquet = Boolean(meta.tier !== 'seconds' && String(meta.codec || '').startsWith('parquet') && (Number(meta.compressedBytes || 0) >= 2097152 || Number(meta.barCount || 0) >= 100000));
+        return { bars: filtered, allBars: partialRead ? [] : bars, ranges, tier: meta.tier, covered: readFailed ? false : covered, readFailed, readError, emptyVerified: _lastEmptyVerified, isLargeParquet, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
     }
     function touchSymbolAllTimeframes(broker, symbol, nowMs = Date.now()) {
         const br = String(broker || '').toUpperCase().trim(), rawSym = String(symbol || '').toUpperCase().trim(), bare = rawSym.includes(':') ? rawSym.split(':').pop() : rawSym;
@@ -662,11 +661,11 @@
         });
     }
     async function deleteSeries(broker, symbol, res) {
-        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); await clearLegacyFyersDb(broker, symbol, res);
+        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); await clearLegacyFyersDb(broker, symbol, res);
         return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
     }
     async function clearAllCaches() {
-        _clearEpoch++; _metaCache.clear(); _hotBars.clear(); _pqReg.clear();
+        _clearEpoch++; _metaCache.clear(); _hotBars.clear(); _pqReg.clear(); global.TVParquetRead?.clear?.();
         if (global._barsCache && typeof global._barsCache === 'object') for (const k of Object.keys(global._barsCache)) delete global._barsCache[k];
         if (global.BarLimitManager?.resetCounts) try { global.BarLimitManager.resetCounts(); } catch (_) {}
         const db = await openDb();
@@ -783,7 +782,7 @@
             }
             const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0)), finCap = Math.floor(nowMs / 1000) - getResolutionIntervalSec(res), mergedRanges = mergeCoverageRanges(existingMeta?.ranges || [], tSec > fSec && finCap > fSec ? { start: fSec, end: Math.min(tSec, finCap), isEnd: Boolean(info.isEnd) } : null);
             const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: f.barCount, codec: f.codec, compressedBytes: f.payload.byteLength, earliestMs: f.earliestMs, latestMs: f.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
-            _hotBars.delete(key); _pqReg.delete(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }], opEpoch);
+            _hotBars.delete(key); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }], opEpoch);
             const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) { setMemMeta(meta); global.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); } return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
         });
     }
@@ -794,6 +793,6 @@
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
         saveBars, saveRawParquet, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
         deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol, getClearEpoch: () => _clearEpoch,
-        evictHot: (k) => { _hotBars.delete(k); _metaCache.delete(k); _pqReg.delete(k); }, pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
+        evictHot: (k) => { _hotBars.delete(k); _metaCache.delete(k); _pqReg.delete(k); global.TVParquetRead?.invalidate?.(k); }, pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
 })(typeof window !== 'undefined' ? window : globalThis);

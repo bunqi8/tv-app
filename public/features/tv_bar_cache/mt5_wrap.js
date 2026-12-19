@@ -274,10 +274,23 @@
         return bc.readCachedHot(brokerNs, cleanSymToken(symbol), res, fromSec, toSec, opts);
     }
 
+    const _cacheErrAt = new Map();
+    function shouldLogCacheReadErr(key) {
+        const now = Date.now(), prev = _cacheErrAt.get(key) || 0;
+        if (now - prev < 15000) return false;
+        if (_cacheErrAt.size >= MAX_META_ENTRIES) { const ok = _cacheErrAt.keys().next().value; if (ok) _cacheErrAt.delete(ok); }
+        _cacheErrAt.set(key, now);
+        return true;
+    }
+
     function wrapMt5Api(mt5Api = global.MT5API) {
         const bc = global.TVBarCache;
         if (!mt5Api || !bc || typeof mt5Api.fetchBars !== 'function') return false;
         if (mt5Api._tvBarCacheWrapped && mt5Api._tvMt5ServerScoped) return true;
+        if (!global.TVParquetRead && typeof global.TVLazyLoadFeature === 'function' && !global._tvPqReadLoading) {
+            global._tvPqReadLoading = true;
+            global.TVLazyLoadFeature('features/tv_bar_cache/parquet_read.js?v=20261219pr1', { immediate: true }).catch(() => {});
+        }
         if (global.TVBarCacheTabSync && typeof global.TVBarCacheTabSync.onSeriesUpdated === 'function' && !bc._tvTabSyncBound) {
             bc._tvTabSyncBound = true;
             global.TVBarCacheTabSync.onSeriesUpdated((msg) => { if (msg && msg.key && typeof bc.evictHot === 'function') bc.evictHot(msg.key); });
@@ -313,6 +326,13 @@
 
             if (isRanged && typeof bc.readBars === 'function') {
                 cached = await bc.readBars(brokerNs, cleanSym, resolution, Number(from), Number(to));
+                if (cached && cached.readFailed && typeof bc.recordCallAttempt === 'function' && shouldLogCacheReadErr(`${brokerNs}:${cleanSym}::${resolution}`)) {
+                    bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        ok: false, outcome: 'cache_read_failed', status: 0,
+                        fromSec: Number(from), toSec: Number(to), barsCount: 0,
+                        endpoint: 'idb_parquet', error: cached.readError || 'Parquet read failed', completeness: 'failed'
+                    }).catch(() => {});
+                }
                 if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) return cached.bars;
 
                 // Partial gap-fetching: include liveTailSec (2 bars) so recently-closed boundary bar always heals gaplessly
@@ -322,7 +342,7 @@
                 const gaps = (!cached?.readFailed && cached && Array.isArray(cached.ranges) && cached.ranges.length > 0 && typeof bc.findUncoveredGaps === 'function')
                     ? bc.findUncoveredGaps(cached.ranges, Number(from), Number(to), { nowSec: nowSecGap, liveTailSec: liveTail })
                     : [];
-                if (gaps.length === 0 && cached && cached.covered && !cached.readFailed) {
+                if (gaps.length === 0 && cached && cached.covered && !cached.readFailed && cached.emptyVerified !== false) {
                     // Verified empty range (e.g. weekend / closed market)
                     return [];
                 }
@@ -376,11 +396,12 @@
             const reqFrom = isRanged ? Number(from) : (liveBars && liveBars.length ? Math.floor(liveBars[0].time / 1000) : Math.floor(Date.now() / 1000));
             const reqTo = isRanged ? Number(to) : (liveBars && liveBars.length ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqFrom);
 
-            // Chart-first boot rule: on fastBoot NEVER block initial chart render on DuckDB Parquet ZSTD-7 encoding / IDB write!
-            if (opts && opts.fastBoot) {
+            // Never block chart render/scroll-back on fastBoot OR on rewriting a large (>=2 MB / >=100k bar) Parquet blob
+            const deferPersist = Boolean((opts && opts.fastBoot) || (cached && cached.isLargeParquet));
+            if (deferPersist) {
                 if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
                 const bg = () => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); };
-                if (typeof setTimeout === 'function') setTimeout(bg, 150);
+                if (typeof setTimeout === 'function') setTimeout(bg, cached && cached.isLargeParquet ? 400 : 150);
                 else Promise.resolve().then(bg);
             } else {
                 await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);

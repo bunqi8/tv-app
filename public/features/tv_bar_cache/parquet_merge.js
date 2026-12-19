@@ -171,16 +171,35 @@
         }
     }
 
+    const _mergeInFlight = new Set();
+    const _lastLargeMergeAt = new Map();
+    const LARGE_MERGE_COOLDOWN_MS = 25000;
+
     async function saveBarsIntoLargeParquet(deps, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) {
-        const m = await mergeBarsIntoParquetBlob(existingBlob, existingMeta, cleanIncoming);
-        if (m.refused) return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true, reason: m.reason };
-        const mr = deps.mergeCoverageRanges(existingMeta.ranges || [], newRange);
-        const fs = (newRange && coverageInfo?.verifiedHttp200 === true) ? deps.subtractCoveredFromSpans(existingMeta.failedSpans || [], newRange.start, newRange.end) : (existingMeta.failedSpans || []);
-        const meta = { ...existingMeta, schemaVer: deps.schemaVer, ranges: mr, failedSpans: fs.slice(-30), barCount: m.barCount, codec: m.codec, compressedBytes: m.payload.byteLength, earliestMs: m.earliestMs, latestMs: m.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
-        if (opEpoch !== deps.getClearEpoch()) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
-        const okP = await deps.idbPutMany([{ store: deps.metaStore, key, val: meta }, { store: deps.blobStore, key, val: { key, codec: m.codec, payload: m.payload, updatedAt: nowMs } }], opEpoch);
-        if (okP && opEpoch === deps.getClearEpoch()) { deps.setMemMeta(meta); root.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); }
-        return { saved: m.barCount, codec: m.codec, ranges: okP ? mr : (existingMeta.ranges || []), confirmedDb: Boolean(okP), merged: true };
+        const isSmallTail = cleanIncoming.length < 200 && !coverageInfo?.isEnd;
+        const prevAt = _lastLargeMergeAt.get(key) || 0;
+        if (_mergeInFlight.has(key) || (isSmallTail && root.TVParquetRead?.getActiveReadCount?.() > 0) || (isSmallTail && prevAt > 0 && (nowMs - prevAt) < LARGE_MERGE_COOLDOWN_MS)) {
+            return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, deferredByRead: true };
+        }
+        _mergeInFlight.add(key);
+        try {
+            const m = await mergeBarsIntoParquetBlob(existingBlob, existingMeta, cleanIncoming);
+            if (m.refused) return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true, reason: m.reason };
+            const mr = deps.mergeCoverageRanges(existingMeta.ranges || [], newRange);
+            const fs = (newRange && coverageInfo?.verifiedHttp200 === true) ? deps.subtractCoveredFromSpans(existingMeta.failedSpans || [], newRange.start, newRange.end) : (existingMeta.failedSpans || []);
+            const meta = { ...existingMeta, schemaVer: deps.schemaVer, ranges: mr, failedSpans: fs.slice(-30), barCount: m.barCount, codec: m.codec, compressedBytes: m.payload.byteLength, earliestMs: m.earliestMs, latestMs: m.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
+            if (opEpoch !== deps.getClearEpoch()) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
+            const okP = await deps.idbPutMany([{ store: deps.metaStore, key, val: meta }, { store: deps.blobStore, key, val: { key, codec: m.codec, payload: m.payload, updatedAt: nowMs } }], opEpoch);
+            if (okP && opEpoch === deps.getClearEpoch()) {
+                _lastLargeMergeAt.set(key, nowMs);
+                root.TVParquetRead?.invalidate?.(key);
+                deps.setMemMeta(meta);
+                root.TVBarCacheTabSync?.notifySeriesUpdated?.(meta);
+            }
+            return { saved: m.barCount, codec: m.codec, ranges: okP ? mr : (existingMeta.ranges || []), confirmedDb: Boolean(okP), merged: true };
+        } finally {
+            _mergeInFlight.delete(key);
+        }
     }
 
     const api = { LARGE_PARQUET_BYTES, LARGE_PARQUET_BARS, isIncomingSuperset, isParquetCodec, isLargeParquet, mergeParquetBlobs, mergeBarsIntoParquetBlob, saveBarsIntoLargeParquet };
