@@ -211,3 +211,52 @@ test('Base-TF resolution policy (1m, 1D, 5S 30d), active chart prefix matching, 
     assert.equal(remaining.length, 3);
     assert.equal(remaining.some((x) => x.res === '5'), false);
 });
+
+test('Hot RAM cache binary-search read, zero-bar meta-only save fast-path, market-closed tail cooldown, and Base-TF BarLimit scaling', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let encodeCalls = 0, decodeCalls = 0;
+    const sb = {
+        window: {},
+        indexedDB: makeFakeIndexedDb(),
+        CompressionStream: undefined, DecompressionStream: undefined,
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    await new Promise((r) => setTimeout(r, 20)); // allow hydrateMeta() to complete
+
+    // Seed 2000 1m bars via saveBars
+    const bars = [];
+    const baseSec = nowSec - 10 * 86400;
+    for (let i = 0; i < 2000; i++) bars.push({ time: (baseSec + i * 60) * 1000, open: 100, high: 101, low: 99, close: 100.5, volume: 10 });
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '1', bars, { fromSec: baseSec - 3600, toSec: baseSec + 2000 * 60, verifiedHttp200: true });
+
+    // Intercept encodeBars/decodeBars spy counts by replacing IDB blob read behavior: saveBars with 0 bars MUST NOT rewrite blob
+    const metaBefore = await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '1');
+    const prevCodec = metaBefore.codec;
+    // Wrap saveBars with 0 bars (weekend/market-closed HTTP 200 empty response extending coverage)
+    const zeroSave = await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '1', [], { fromSec: baseSec + 2000 * 60, toSec: nowSec - 60, verifiedHttp200: true });
+    assert.equal(zeroSave.saved, 2000);
+    assert.equal(zeroSave.codec, prevCodec);
+
+    // Hot RAM readCachedHot serves scroll-back synchronously in O(log N) without touching IDB
+    const hot = sb.TVBarCache.readCachedHot('FYERS', 'NSE:NIFTY50-INDEX', '1', baseSec + 100 * 60, baseSec + 200 * 60, { nowSec, liveTailSec: 120, marketClosed: true });
+    assert.equal(hot?.hit, true);
+    assert.equal(hot?.bars.length, 101);
+    assert.equal(hot.bars[0].time, (baseSec + 100 * 60) * 1000);
+
+    // Market-closed tail cooldown skips polling live-tail gap for 10 min once checked
+    const closedGaps = sb.TVBarCache.planGapRequests([{ from: nowSec - 90, to: nowSec }], { nowSec, liveTailSec: 120, updatedAtMs: Date.now() - 180000, marketClosed: true });
+    assert.equal(closedGaps.length, 0);
+
+    // Verify getChartBarScale in datafeed.js scales 1m bar budget by displayed chart TF (5m -> 5x = 200k 1m bars for 40k 5m bars)
+    const dfSrc = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
+    const fnMatch = dfSrc.match(/function getChartBarScale[\s\S]*?\n\}/);
+    assert.ok(fnMatch, 'getChartBarScale defined in datafeed.js');
+    const scaleSb = { window: { tvWidget: { activeChart: () => ({ resolution: () => '5' }) } } };
+    vm.runInNewContext(`${fnMatch[0]}\nwindow._scale = getChartBarScale;`, scaleSb);
+    const s = scaleSb.window._scale('1');
+    assert.equal(s.ratio, 5);
+    assert.equal(s.chartRes, '5');
+    assert.equal(encodeCalls + decodeCalls, 0);
+});

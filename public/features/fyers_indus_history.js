@@ -506,9 +506,10 @@
             if (inv) return { data: preRead.bars || [], isEnd: true, invalidSymbol: true, hadError: false, errorMsg: '' };
             const windowSec = getMaxChunkWindowSec(resolution);
             const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
+            const marketClosed = Boolean(global.getMarketStatus && global.getMarketStatus(normSym)?.isOpen === false);
             if (bc && !(opts && opts._bgFill)) {
                 const preGaps = bc.findUncoveredGaps(preRead.ranges, from, to, { nowSec, intervalSec, liveTailSec: intervalSec * 2 });
-                const plannedPre = bc.planGapRequests ? bc.planGapRequests(preGaps, { nowSec, liveTailSec: intervalSec * 2, updatedAtMs: preRead.updatedAt, windowSec }) : preGaps;
+                const plannedPre = bc.planGapRequests ? bc.planGapRequests(preGaps, { nowSec, liveTailSec: intervalSec * 2, updatedAtMs: preRead.updatedAt, windowSec, marketClosed }) : preGaps;
                 if (plannedPre.length === 0) {
                     return { data: preRead.bars || [], isEnd: Boolean((preRead.ranges || []).some((r) => r.isEnd && r.start <= from)), nextBarTimeSec: bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(preRead.allBars, from) : 0, invalidSymbol: false, hadError: false, errorMsg: '' };
                 }
@@ -526,7 +527,7 @@
                 let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym, tNow));
                 const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : 95 * SEC_PER_DAY;
                 const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
-                const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin }) : rawGaps;
+                const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin, marketClosed }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
                 let hadError = false, errorMsg = '', expiredRecoveredBars = [];
 

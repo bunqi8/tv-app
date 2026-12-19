@@ -683,6 +683,13 @@ function getBarLimitCacheKey(symbolInfo, resolution) {
 
     return `${clean}_${resolution}`;
 }
+function getChartBarScale(feedRes) {
+    let chartRes = '';
+    try { chartRes = window.tvWidget?.activeChart?.()?.resolution?.() || ''; } catch (_) {}
+    const secOf = (r) => { const s = String(r || '1').toUpperCase().trim(); return s.includes('D') ? 86400 : s.includes('W') ? 604800 : s.includes('M') ? 2592000 : s.endsWith('S') ? Math.max(1, parseInt(s, 10) || 5) : s.endsWith('T') ? 1 : Math.max(60, (parseInt(s, 10) || 1) * 60); };
+    const ratio = chartRes ? Math.max(1, Math.min(240, Math.round(secOf(chartRes) / secOf(feedRes)))) : 1;
+    return { ratio, chartRes: chartRes || feedRes };
+}
 
 function isMcxSymbolInfo(symbolInfo) {
     if (!symbolInfo) return false;
@@ -780,46 +787,23 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         let hitLimit = false;
 
         if (!_inReplayCut && window.BarLimitManager && symbolInfo) {
-            const maxBarsLimit = window.BarLimitManager.getLimit();
-            const genKey = getBarLimitCacheKey(symbolInfo, resolution);
-            const currentLoaded = window.BarLimitManager.getBarCount(genKey);
-            const remaining = maxBarsLimit - currentLoaded;
+            const maxBarsLimit = window.BarLimitManager.getLimit(), genKey = getBarLimitCacheKey(symbolInfo, resolution);
+            const { ratio, chartRes } = getChartBarScale(resolution), limitKey = getBarLimitCacheKey(symbolInfo, chartRes);
+            const currentLoaded = window.BarLimitManager.getBarCount(limitKey), remaining = Math.max(0, maxBarsLimit - currentLoaded) * ratio;
+            if (remaining <= 0) { window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null); cb([], { noData: true }); return; }
+            if (returnBars.length >= remaining) { returnBars = returnBars.slice(returnBars.length - remaining); window.BarLimitManager.setBarCount(limitKey, maxBarsLimit); hitLimit = true; }
+            else { window.BarLimitManager.incrementBarCount(limitKey, Math.max(1, Math.round(returnBars.length / ratio))); }
 
-            if (remaining <= 0) {
-                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
-                cb([], { noData: true });
-                return;
-            }
-
-            if (returnBars.length >= remaining) {
-                returnBars = returnBars.slice(returnBars.length - remaining);
-                window.BarLimitManager.setBarCount(genKey, maxBarsLimit);
-                hitLimit = true;
-            } else {
-                window.BarLimitManager.incrementBarCount(genKey, returnBars.length);
-            }
-
-            // Sync with global _barsCache
             if (!window._barsCache) window._barsCache = {};
-            const curCache = window._barsCache[genKey] || [];
             const bMap = new Map();
-            for (const b of curCache) bMap.set(b.time, b);
+            for (const b of (window._barsCache[genKey] || [])) bMap.set(b.time, b);
             for (const b of returnBars) bMap.set(b.time, b);
             window._barsCache[genKey] = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
             pruneBarsCache(genKey);
 
-            if (returnBars.length > 0) {
-                const oldestSec = Math.floor(returnBars[0].time / 1000);
-                window.BarLimitManager.setOldestBar(genKey, oldestSec);
-            }
-
-            if (hitLimit) {
-                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
-                cb(returnBars, { noData: true });
-                return;
-            }
+            const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+            if (oldestSec) window.BarLimitManager.setOldestBar(limitKey, oldestSec);
+            if (hitLimit) { window.BarLimitManager.onLimitBoundaryReached(limitKey, oldestSec); cb(returnBars, { noData: true }); return; }
         }
 
         cb(returnBars, { noData: false });
@@ -1838,8 +1822,10 @@ const Datafeed = {
             let cachedBars = window._barsCache[generalCacheKey];
             const maxAllowedTime = Date.now() + 300000;
             cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
-            if (cachedBars.length > maxBarsLimit) {
-                cachedBars = cachedBars.slice(cachedBars.length - maxBarsLimit);
+            const { ratio: fRatio, chartRes: fChartRes } = getChartBarScale(resolution);
+            const fCap = maxBarsLimit * fRatio;
+            if (cachedBars.length > fCap) {
+                cachedBars = cachedBars.slice(cachedBars.length - fCap);
             }
             window._barsCache[generalCacheKey] = cachedBars;
 
@@ -1876,9 +1862,10 @@ const Datafeed = {
                 staleCachedBars = cachedBars;
                 if (isFresh) {
                 if (window.BarLimitManager) {
-                    window.BarLimitManager.setBarCount(generalCacheKey, cachedBars.length);
+                    const fLimitKey = getBarLimitCacheKey(symbolInfo, fChartRes);
+                    window.BarLimitManager.setBarCount(fLimitKey, Math.max(1, Math.round(cachedBars.length / fRatio)));
                     if (cachedBars.length > 0) {
-                        window.BarLimitManager.setOldestBar(generalCacheKey, Math.floor(cachedBars[0].time / 1000));
+                        window.BarLimitManager.setOldestBar(fLimitKey, Math.floor(cachedBars[0].time / 1000));
                     }
                 }
 
@@ -1914,12 +1901,13 @@ const Datafeed = {
             }
         }
 
-        // If not firstDataRequest, check if current symbol/resolution has already reached maxBarsLimit
+        // If not firstDataRequest, check if chart symbol/resolution has reached maxBarsLimit
         if (!firstDataRequest && !_rByp && window.BarLimitManager) {
-            const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
+            const limitKey = getBarLimitCacheKey(symbolInfo, getChartBarScale(resolution).chartRes);
+            const currentLoaded = window.BarLimitManager.getBarCount(limitKey);
             if (currentLoaded >= maxBarsLimit) {
-                console.warn(`[datafeed] Hardcore bar limit reached for ${generalCacheKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
-                window.BarLimitManager.onLimitBoundaryReached(generalCacheKey);
+                console.warn(`[datafeed] Hardcore bar limit reached for ${limitKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
+                window.BarLimitManager.onLimitBoundaryReached(limitKey);
                 onHistoryCallback([], { noData: true });
                 return;
             }
@@ -2240,67 +2228,39 @@ const Datafeed = {
                         let hitLimit = false;
 
                         if (!_isReplaying && window.BarLimitManager) {
+                            const { ratio, chartRes } = getChartBarScale(resolution), limitKey = getBarLimitCacheKey(symbolInfo, chartRes);
                             if (firstDataRequest) {
-                                if (returnBars.length > maxBarsLimit) {
-                                    returnBars = returnBars.slice(returnBars.length - maxBarsLimit);
-                                    hitLimit = true;
-                                }
+                                const cap = maxBarsLimit * ratio;
+                                if (returnBars.length > cap) { returnBars = returnBars.slice(returnBars.length - cap); hitLimit = true; }
                             } else {
-                                const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
-                                const remaining = maxBarsLimit - currentLoaded;
-                                if (remaining <= 0) {
-                                    const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                                    window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
-                                    onHistoryCallback([], { noData: true });
-                                    return;
-                                }
-                                if (returnBars.length >= remaining) {
-                                    returnBars = returnBars.slice(returnBars.length - remaining);
-                                    hitLimit = true;
-                                }
+                                const remaining = Math.max(0, maxBarsLimit - window.BarLimitManager.getBarCount(limitKey)) * ratio;
+                                if (remaining <= 0) { window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null); onHistoryCallback([], { noData: true }); return; }
+                                if (returnBars.length >= remaining) { returnBars = returnBars.slice(returnBars.length - remaining); hitLimit = true; }
                             }
-
-                            // Accumulate into window._barsCache[generalCacheKey]
-                            const curCache = window._barsCache[generalCacheKey] || [];
+                            if (!window._barsCache) window._barsCache = {};
                             const bMap = new Map();
-                            for (const b of curCache) bMap.set(b.time, b);
+                            for (const b of (window._barsCache[generalCacheKey] || [])) bMap.set(b.time, b);
                             for (const b of returnBars) bMap.set(b.time, b);
                             const merged = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
                             window._barsCache[generalCacheKey] = merged;
                             pruneBarsCache(generalCacheKey);
-
-                            window.BarLimitManager.setBarCount(generalCacheKey, merged.length);
-                            if (merged.length > 0) {
-                                const oldestSec = Math.floor(merged[0].time / 1000);
-                                window.BarLimitManager.setOldestBar(generalCacheKey, oldestSec);
-                            }
+                            window.BarLimitManager.setBarCount(limitKey, Math.max(1, Math.round(merged.length / ratio)));
+                            if (merged.length > 0) window.BarLimitManager.setOldestBar(limitKey, Math.floor(merged[0].time / 1000));
                         }
 
-                        // Only update _tvLastBar if this is the initial load or a newer bar.
-                        // NEVER overwrite active forming candle with older historical chunks when scrolling back!
                         if (!window._tvLastBar) window._tvLastBar = {};
-                        const last = returnBars[returnBars.length - 1];
-                        const currLast = window._tvLastBar[cacheKey];
+                        const last = returnBars[returnBars.length - 1], currLast = window._tvLastBar[cacheKey];
                         if (firstDataRequest || !currLast || last.time >= currLast.time) {
-                            const lastBarObj = {
-                                time: last.time,
-                                open: Number(last.open),
-                                high: Number(last.high),
-                                low: Number(last.low),
-                                close: Number(last.close),
-                                volume: Number(last.volume)
-                            };
-                            window._tvLastBar[cacheKey] = lastBarObj;
-                            const unifiedKey = `${cleanSym}_${resolution}`;
-                            window._tvLastBar[unifiedKey] = lastBarObj;
+                            const lastBarObj = { time: last.time, open: Number(last.open), high: Number(last.high), low: Number(last.low), close: Number(last.close), volume: Number(last.volume) };
+                            window._tvLastBar[cacheKey] = lastBarObj; window._tvLastBar[`${cleanSym}_${resolution}`] = lastBarObj;
                             if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                             window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
-                            window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
+                            window._tvMaxChartTime[`${cleanSym}_${resolution}`] = Math.max(Number(window._tvMaxChartTime[`${cleanSym}_${resolution}`] || 0), last.time);
                         }
 
                         if (hitLimit && window.BarLimitManager) {
-                            const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                            window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
+                            const limitKey = getBarLimitCacheKey(symbolInfo, getChartBarScale(resolution).chartRes);
+                            window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null);
                             onHistoryCallback(returnBars, { noData: true });
                             return;
                         }
@@ -2407,8 +2367,16 @@ const Datafeed = {
                 }
             }
 
+            // Instant hot RAM cache check BEFORE Parquet tree lookups or network fetches
+            const isIndianHot = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
+            const fastHot = (isIndianHot && window.TVBarCache?.readCachedHot && !symbolInfo.name.startsWith('MT5:'))
+                ? window.TVBarCache.readCachedHot('FYERS', fyersSymbol, resolution, rawFrom, rawTo, { nowSec: Math.floor(Date.now() / 1000), liveTailSec: 120, marketClosed: Boolean(window.getMarketStatus?.(symbolInfo.name)?.isOpen === false) })
+                : null;
+            if (fastHot?.hit && fastHot.bars.length > 0) {
+                const hotFiltered = alignFyersDwmTime(fastHot.bars, resolution).filter(b => _isReplaying ? (b.time <= rawTo * 1000) : (b.time < rawTo * 1000));
+                if (hotFiltered.length > 0) return safeHistoryCallback(hotFiltered, onHistoryCallback, resolution, symbolInfo);
+            }
             // 3. Query DuckDB Parquet Data: resolve local files FIRST (does not need window.db);
-            // avoid stalling 10s on DuckDB when zero Parquet files exist or Fyers live token is ready.
             if (Datafeed.resolveParquetFiles) {
                 let fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
                 if (fileUrls.length === 0 && !(window.FyersAPI && window.FyersAPI.token) && window.SyncManager) {
@@ -2586,7 +2554,7 @@ const Datafeed = {
             
             // Calculate absolute earliest time from Parquet metadata
             const absoluteEarliest = await Datafeed.getEarliestParquetTime(symbolInfo);
-            const fyersOffline = !window.FyersAPI || !window.FyersAPI.token;
+            const fyersOffline = !window.FyersAPI || (!window.FyersAPI.token && !window.FyersAPI.hasWebuiHistoryAuth?.());
             
             if (fyersOffline && absoluteEarliest !== Infinity && rawFrom < absoluteEarliest) {
                 DFLog.info('getBars', `Broker offline & past Parquet inception (${new Date(absoluteEarliest * 1000).toISOString()}). Halting.`);

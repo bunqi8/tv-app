@@ -20,10 +20,35 @@
     const SECONDS_RETENTION_MS = 30 * ONE_DAY_MS;
     const INTRADAY_IDLE_TTL_MS = 7 * ONE_DAY_MS;
     const MAX_MEM_META = 400;
+    const MAX_HOT_SERIES = 4;
 
     let _dbPromise = null;
     const _metaCache = new Map();
+    const _hotBars = new Map();
     const _writeLocks = new Map();
+    function getHotBars(key) {
+        const b = _hotBars.get(key);
+        if (!b) return null;
+        _hotBars.delete(key);
+        _hotBars.set(key, b);
+        return b;
+    }
+    function setHotBars(key, bars) {
+        if (!Array.isArray(bars) || !bars.length) { _hotBars.delete(key); return; }
+        _hotBars.delete(key);
+        if (_hotBars.size >= MAX_HOT_SERIES) { const oldest = _hotBars.keys().next().value; if (oldest) _hotBars.delete(oldest); }
+        _hotBars.set(key, bars);
+    }
+    function sliceBarsByMs(bars, fromMs, toMs) {
+        const n = bars ? bars.length : 0;
+        if (!n) return [];
+        let lo = 0, hi = n;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (bars[mid].time < fromMs) lo = mid + 1; else hi = mid; }
+        const startIdx = lo;
+        lo = startIdx; hi = n;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (bars[mid].time <= toMs) lo = mid + 1; else hi = mid; }
+        return startIdx < lo ? bars.slice(startIdx, lo) : [];
+    }
     let _hydrated = false;
     let _hydratePromise = null;
     let _pruneScheduled = false;
@@ -53,59 +78,31 @@
         _dbPromise = new Promise((resolve) => {
             try {
                 const req = indexedDB.open(DB_NAME, DB_VERSION);
-                req.onupgradeneeded = (e) => {
-                    const db = e.target.result;
-                    if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' });
-                    if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE, { keyPath: 'key' });
-                };
+                req.onupgradeneeded = (e) => { const db = e.target.result; if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' }); if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE, { keyPath: 'key' }); };
                 req.onsuccess = (e) => resolve(e.target.result);
                 req.onerror = () => resolve(null);
             } catch (_) { resolve(null); }
         });
         return _dbPromise;
     }
-
     async function idbGet(storeName, key) {
         const db = await openDb();
         if (!db) return null;
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction(storeName, 'readonly');
-                const req = tx.objectStore(storeName).get(key);
-                req.onsuccess = () => resolve(req.result || null);
-                req.onerror = () => resolve(null);
-            } catch (_) { resolve(null); }
-        });
+        return new Promise((resolve) => { try { const req = db.transaction(storeName, 'readonly').objectStore(storeName).get(key); req.onsuccess = () => resolve(req.result || null); req.onerror = () => resolve(null); } catch (_) { resolve(null); } });
     }
-
     async function idbGetAll(storeName) {
         const db = await openDb();
         if (!db) return [];
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction(storeName, 'readonly');
-                const req = tx.objectStore(storeName).getAll();
-                req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-                req.onerror = () => resolve([]);
-            } catch (_) { resolve([]); }
-        });
+        return new Promise((resolve) => { try { const req = db.transaction(storeName, 'readonly').objectStore(storeName).getAll(); req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []); req.onerror = () => resolve([]); } catch (_) { resolve([]); } });
     }
-
     async function idbPutMany(writes) {
         const db = await openDb();
         if (!db || !writes.length) return false;
         return new Promise((resolve) => {
             try {
-                const names = Array.from(new Set(writes.map((w) => w.store)));
-                const tx = db.transaction(names, 'readwrite');
-                for (const w of writes) {
-                    const st = tx.objectStore(w.store);
-                    if (w.op === 'delete') st.delete(w.key);
-                    else st.put(w.val);
-                }
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => resolve(false);
-                tx.onabort = () => resolve(false);
+                const tx = db.transaction(Array.from(new Set(writes.map((w) => w.store))), 'readwrite');
+                for (const w of writes) { const st = tx.objectStore(w.store); if (w.op === 'delete') st.delete(w.key); else st.put(w.val); }
+                tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); tx.onabort = () => resolve(false);
             } catch (_) { resolve(false); }
         });
     }
@@ -249,7 +246,7 @@
         const liveTailSec = Math.max(0, Number(opts.liveTailSec || 0));
         const updatedAtMs = Number(opts.updatedAtMs || 0);
         const windowSec = Math.max(3600, Number(opts.windowSec || 86400));
-        const freshTailCooldownMs = Math.max(10000, Math.min(45000, liveTailSec * 1000));
+        const freshTailCooldownMs = opts.marketClosed ? 600000 : Math.max(10000, Math.min(45000, liveTailSec * 1000));
         if (gaps.length === 1 && liveTailSec > 0 && gaps[0].from >= nowSec - liveTailSec * 2 && updatedAtMs > 0 && (Date.now() - updatedAtMs) < freshTailCooldownMs) {
             return [];
         }
@@ -450,28 +447,30 @@
         const nowMs = Date.now();
         return withKeyLock(key, async () => {
             const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
-            const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
-            const existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
-
             const cleanIncoming = sanitizeBars(newBars);
+            let newRange = null;
+            if (coverageInfo && coverageInfo.verifiedHttp200 === true && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
+                newRange = computeSafeCoveredRange({ reqFromSec: coverageInfo.fromSec, reqToSec: coverageInfo.toSec, bars: cleanIncoming, isEnd: Boolean(coverageInfo.isEnd), intervalSec: getResolutionIntervalSec(res), maxBarsInChunk: Number(coverageInfo.maxBarsInChunk || 4500), nowSec: Math.floor(nowMs / 1000) });
+            }
+            if (!cleanIncoming.length && existingMeta && existingMeta.barCount > 0 && Number(existingMeta.schemaVer || 0) >= SCHEMA_VER) {
+                const mRanges = mergeCoverageRanges(existingMeta.ranges || [], newRange);
+                const fSpans = newRange ? subtractCoveredFromSpans(existingMeta.failedSpans || [], newRange.start, newRange.end) : (existingMeta.failedSpans || []);
+                const mOnly = { ...existingMeta, ranges: mRanges, failedSpans: fSpans.slice(-30), lastOpenedAt: nowMs, updatedAt: nowMs };
+                const okM = await idbPutMany([{ store: META_STORE, key, val: mOnly }]);
+                if (okM) setMemMeta(mOnly);
+                return { saved: existingMeta.barCount, codec: existingMeta.codec || 'none', ranges: okM ? mRanges : (existingMeta.ranges || []), confirmedDb: Boolean(okM) };
+            }
+            let existingBars = getHotBars(key);
+            if (!existingBars) {
+                const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
+                existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
+            }
+
             const map = new Map();
             for (const b of existingBars) map.set(b.time, b);
             for (const b of cleanIncoming) map.set(b.time, b);
             let mergedBars = Array.from(map.values()).sort((a, b) => a.time - b.time);
 
-            let newRange = null;
-            // Strict HTTP 200 consistency: NEVER record a range as covered unless an API call returned verified HTTP 200
-            if (coverageInfo && coverageInfo.verifiedHttp200 === true && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
-                newRange = computeSafeCoveredRange({
-                    reqFromSec: coverageInfo.fromSec,
-                    reqToSec: coverageInfo.toSec,
-                    bars: cleanIncoming,
-                    isEnd: Boolean(coverageInfo.isEnd),
-                    intervalSec: getResolutionIntervalSec(res),
-                    maxBarsInChunk: Number(coverageInfo.maxBarsInChunk || 4500),
-                    nowSec: Math.floor(nowMs / 1000)
-                });
-            }
             let prevRanges = existingMeta ? (existingMeta.ranges || []) : [];
             if (existingMeta && existingMeta.broker === 'FYERS' && Number(existingMeta.schemaVer || 0) < SCHEMA_VER) {
                 prevRanges = existingBars.length > 0
@@ -489,6 +488,7 @@
             if (mergedBars.length === 0 && mergedRanges.length === 0) return { saved: 0, codec: 'none', confirmedDb: false };
 
             const encoded = await encodeBars(mergedBars, key);
+            setHotBars(key, mergedBars);
             let failedSpans = Array.isArray(existingMeta?.failedSpans) ? existingMeta.failedSpans.slice() : [];
             if (newRange && coverageInfo && coverageInfo.verifiedHttp200 === true) {
                 failedSpans = subtractCoveredFromSpans(failedSpans, newRange.start, newRange.end);
@@ -536,8 +536,12 @@
         const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
         if (!meta) return { bars: [], ranges: [], tier: classifyResolution(res), covered: false };
 
-        const blob = await idbGet(BLOB_STORE, key);
-        let bars = blob ? await decodeBars(blob, key) : [];
+        let bars = getHotBars(key);
+        if (!bars) {
+            const blob = await idbGet(BLOB_STORE, key);
+            bars = blob ? await decodeBars(blob, key) : [];
+            if (bars.length > 0) setHotBars(key, bars);
+        }
         let ranges = meta.ranges || [];
         if (meta.broker === 'FYERS' && Number(meta.schemaVer || 0) < SCHEMA_VER) {
             ranges = bars.length > 0
@@ -553,20 +557,30 @@
             bars = trimmed.bars;
             ranges = trimmed.ranges;
         }
-        // Touch lastOpenedAt so actively visited tickers are never evicted by the 7-day sweep
-        if (opts.touch !== false) {
+        // Touch lastOpenedAt at most once/min so scrolling never spams IDB writes
+        if (opts.touch !== false && (nowMs - Number(meta.lastOpenedAt || 0)) > 60000) {
             meta.lastOpenedAt = nowMs;
             setMemMeta(meta);
             idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
         }
 
         const filtered = (fromSec != null && toSec != null)
-            ? bars.filter((b) => b.time >= Number(fromSec) * 1000 && b.time <= Number(toSec) * 1000)
+            ? sliceBarsByMs(bars, Number(fromSec) * 1000, Number(toSec) * 1000)
             : bars;
         const covered = (fromSec != null && toSec != null)
             ? isRangeCovered(ranges, fromSec, Number(toSec))
             : false;
         return { bars: filtered, allBars: bars, ranges, tier: meta.tier, covered, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
+    }
+    function readCachedHot(broker, symbol, res, fromSec, toSec, opts = {}) {
+        if (!_hydrated) return null;
+        const key = makeSeriesKey(broker, symbol, res), meta = _metaCache.get(key), bars = getHotBars(key);
+        if (!meta || !bars || !bars.length) return null;
+        const ranges = meta.ranges || [];
+        const gaps = findUncoveredGaps(ranges, fromSec, toSec, { nowSec: Number(opts.nowSec || Math.floor(Date.now() / 1000)), liveTailSec: Number(opts.liveTailSec || 0) });
+        const planned = planGapRequests(gaps, { nowSec: Number(opts.nowSec || Math.floor(Date.now() / 1000)), liveTailSec: Number(opts.liveTailSec || 0), updatedAtMs: Number(meta.updatedAt || 0), marketClosed: Boolean(opts.marketClosed) });
+        if (planned.length > 0) return null;
+        return { hit: true, bars: sliceBarsByMs(bars, Number(fromSec) * 1000, Number(toSec) * 1000), nextBarTimeSec: findNextEarlierBarSec(bars, fromSec), isEnd: ranges.some((r) => r.isEnd && r.start <= fromSec) };
     }
 
     async function getMeta(broker, symbol, res) {
@@ -653,10 +667,11 @@
 
     async function deleteSeries(broker, symbol, res) {
         const key = makeSeriesKey(broker, symbol, res);
-        return withKeyLock(key, async () => { _metaCache.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
+        return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
     }
     async function clearAllCaches() {
         const rows = await idbGetAll(META_STORE), writes = [];
+        _hotBars.clear();
         for (const m of rows) { if (m && m.key) { _metaCache.delete(m.key); writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key }); } }
         return writes.length ? await idbPutMany(writes) : true;
     }
@@ -667,7 +682,7 @@
             const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
             if (!meta) return false;
             if (opts && opts.purgeBars) {
-                _metaCache.delete(key);
+                _metaCache.delete(key); _hotBars.delete(key);
                 return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]);
             }
             let nextRanges = [];
@@ -700,28 +715,23 @@
 
             const lastAccess = Number(m.lastOpenedAt || m.updatedAt || 0);
             if (lastAccess > 0 && lastAccess < idleCutoff) {
-                _metaCache.delete(m.key);
-                writes.push({ store: META_STORE, op: 'delete', key: m.key });
-                writes.push({ store: BLOB_STORE, op: 'delete', key: m.key });
-                removed++;
-                continue;
+                _metaCache.delete(m.key); _hotBars.delete(m.key);
+                writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key });
+                removed++; continue;
             }
             if (m.tier === 'seconds' && m.earliestMs > 0 && m.earliestMs < nowMs - SECONDS_RETENTION_MS) {
                 const blob = await idbGet(BLOB_STORE, m.key);
                 if (blob) {
-                    const bars = await decodeBars(blob, m.key);
-                    const trimmed = applySecondsRetention(bars, m.ranges, nowMs);
-                    if (trimmed.bars.length === 0) {
-                        _metaCache.delete(m.key);
-                        writes.push({ store: META_STORE, op: 'delete', key: m.key });
-                        writes.push({ store: BLOB_STORE, op: 'delete', key: m.key });
+                    const bars = await decodeBars(blob, m.key), trimmed = applySecondsRetention(bars, m.ranges, nowMs);
+                    if (!trimmed.bars.length) {
+                        _metaCache.delete(m.key); _hotBars.delete(m.key);
+                        writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key });
                         removed++;
                     } else if (trimmed.bars.length < bars.length) {
-                        const enc = await encodeBars(trimmed.bars, m.key);
+                        const enc = await encodeBars(trimmed.bars, m.key); setHotBars(m.key, trimmed.bars);
                         const nextMeta = { ...m, ranges: trimmed.ranges, barCount: trimmed.bars.length, codec: enc.codec, compressedBytes: enc.payload.byteLength, earliestMs: trimmed.bars[0].time, latestMs: trimmed.bars[trimmed.bars.length - 1].time, updatedAt: nowMs };
                         setMemMeta(nextMeta);
-                        writes.push({ store: META_STORE, key: m.key, val: nextMeta });
-                        writes.push({ store: BLOB_STORE, key: m.key, val: { key: m.key, codec: enc.codec, payload: enc.payload, updatedAt: nowMs } });
+                        writes.push({ store: META_STORE, key: m.key, val: nextMeta }, { store: BLOB_STORE, key: m.key, val: { key: m.key, codec: enc.codec, payload: enc.payload, updatedAt: nowMs } });
                         trimmedSeconds++;
                     }
                 }
@@ -768,7 +778,7 @@
         canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,
         mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
-        saveBars, readBars, recordCallAttempt, getSeriesReport, listAllCaches,
+        saveBars, readBars, readCachedHot, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
         deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol,
         pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
