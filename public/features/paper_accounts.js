@@ -585,68 +585,55 @@
     };
 
     engine.setTabPaperMode = function (enabled, accountId = null) {
+        const on = Boolean(enabled);
+        let rid = this.getTabAccountId();
         try {
-            if (enabled) {
+            if (on) {
                 sessionStorage.setItem(TAB_MODE_KEY, '1');
-                if (accountId && this._meta.accounts.some(a => a.id === accountId)) {
-                    sessionStorage.setItem(TAB_ACC_KEY, accountId);
-                } else if (!sessionStorage.getItem(TAB_ACC_KEY)) {
-                    sessionStorage.setItem(TAB_ACC_KEY, this.getTabAccountId());
-                }
+                rid = (accountId && this._meta.accounts.some(a => a.id === accountId)) ? accountId : rid;
+                sessionStorage.setItem(TAB_ACC_KEY, rid);
             } else {
                 sessionStorage.removeItem(TAB_MODE_KEY);
+                if (localStorage.getItem('tv_trading_broker_mode') === 'paper') localStorage.setItem('tv_trading_broker_mode', 'auto');
             }
         } catch (_) {}
+        if (on) this.hydrateScope(rid, this.getActiveScope(rid));
         if (window.TradingEngine) {
-            window.TradingEngine.activeBrokerMode = enabled ? 'paper' : (localStorage.getItem('tv_trading_broker_mode') || 'auto');
-            if (window.TradingEngine.activeBrokerMode === 'paper' && !enabled) window.TradingEngine.activeBrokerMode = 'auto';
+            const lm = (() => { try { return localStorage.getItem('tv_trading_broker_mode') || 'auto'; } catch (_) { return 'auto'; } })();
+            window.TradingEngine.activeBrokerMode = on ? 'paper' : (lm === 'paper' ? 'auto' : lm);
         }
-            this._syncEngineActiveState();
-            this.publishTabPresence?.();
-            this.notifySameChartConflictIfAny?.();
+        this._syncEngineActiveState();
+        this.publishTabPresence?.();
+        this.notifySameChartConflictIfAny?.(null, rid);
         this.notifyListeners();
-        if (window.TradingEngine) {
-            window.TradingEngine.notifyPositionListeners();
-        }
-        if (window.TradeUIInstance) {
-            window.TradeUIInstance.detectSymbolChange?.();
-            window.TradeUIInstance.clearAllNativeChartLines?.();
-            window.TradeUIInstance.syncNativeChartLines?.();
-            window.TradeUIInstance.renderOnChartWidget?.();
-            window.TradeUIInstance.renderHeader?.();
-            if (window.TradeUIInstance.isOrderTicketOpen) window.TradeUIInstance.renderSideOrderTicket?.();
-        }
+        window.TradingEngine?.notifyPositionListeners?.();
         if (window.TVBrokerPanel) {
-            window.TVBrokerPanel.syncBadgesToDock?.();
+            window.TVBrokerPanel.inspectedPaperAccountId = null;
             window.TVBrokerPanel.renderOrPatch?.('paper', true);
+            if (window.TVBottomDock?.activeTabId && window.TVBottomDock.activeTabId !== 'paper') window.TVBrokerPanel.renderOrPatch?.(window.TVBottomDock.activeTabId, true);
+            window.TVBrokerPanel.syncBadgesToDock?.();
         }
+        window.TVBottomDock?.syncTradingControls?.();
+        const ui = window.TradeUIInstance;
+        if (ui) {
+            ui.detectSymbolChange?.(); ui.clearAllNativeChartLines?.(); ui.syncNativeChartLines?.();
+            ui.renderOnChartWidget?.(); ui.renderHeader?.(); ui._syncLiveAccountBalanceElements?.();
+            if (ui.isOrderTicketOpen) ui.renderSideOrderTicket?.();
+        }
+        window.TVConnectionHealth?.refresh?.();
+        try { window.dispatchEvent(new CustomEvent('tv_paper_mode_changed', { detail: { enabled: on, accountId: rid } })); } catch (_) {}
     };
 
     engine.selectTabAccount = function (accountId, enablePaperMode = false) {
         if (!accountId || !this._meta.accounts.some(a => a.id === accountId)) return false;
-        try {
-            sessionStorage.setItem(TAB_ACC_KEY, accountId);
-            if (enablePaperMode) sessionStorage.setItem(TAB_MODE_KEY, '1');
-        } catch (_) {}
+        if (enablePaperMode) { this.setTabPaperMode(true, accountId); return true; }
+        try { sessionStorage.setItem(TAB_ACC_KEY, accountId); } catch (_) {}
         this.hydrateScope(accountId, this.getActiveScope(accountId));
-        this._syncEngineActiveState();
-        this.publishTabPresence?.();
-        this.notifySameChartConflictIfAny?.(null, accountId);
-        if (enablePaperMode && window.TradingEngine) {
-            window.TradingEngine.activeBrokerMode = 'paper';
-            window.TradingEngine.notifyPositionListeners();
-        }
+        this._syncEngineActiveState(); this.publishTabPresence?.(); this.notifySameChartConflictIfAny?.(null, accountId);
         this.notifyListeners();
-        if (window.TradeUIInstance) {
-            window.TradeUIInstance.clearAllNativeChartLines?.();
-            window.TradeUIInstance.syncNativeChartLines?.();
-            window.TradeUIInstance.renderOnChartWidget?.();
-            window.TradeUIInstance.renderHeader?.();
-        }
-        if (window.TVBrokerPanel) {
-            window.TVBrokerPanel.syncBadgesToDock?.();
-            window.TVBrokerPanel.renderOrPatch?.('paper', true);
-        }
+        const ui = window.TradeUIInstance;
+        if (ui) { ui.detectSymbolChange?.(); ui.clearAllNativeChartLines?.(); ui.syncNativeChartLines?.(); ui.renderOnChartWidget?.(); ui.renderHeader?.(); ui._syncLiveAccountBalanceElements?.(); if (ui.isOrderTicketOpen) ui.renderSideOrderTicket?.(); }
+        if (window.TVBrokerPanel) { window.TVBrokerPanel.inspectedPaperAccountId = null; window.TVBrokerPanel.syncBadgesToDock?.(); window.TVBrokerPanel.renderOrPatch?.('paper', true); }
         return true;
     };
 
@@ -8959,8 +8946,8 @@
                     if (btn.getAttribute('data-disabled') === '1') return;
                     pop.style.display = 'none';
                     if (!api || !targetId) return;
-                    if (window.TradingEngine && window.TradingEngine.activeBrokerMode === 'paper') {
-                        window.TradingEngine.setBrokerMode('auto');
+                    if (window.PaperTrading?.isTabPaperMode?.() || window.TradingEngine?.activeBrokerMode === 'paper') {
+                        window.TradingEngine?.setBrokerMode?.('auto');
                     }
                     const chosen = items.find(x => String(x.account.id) === String(targetId));
                     if (!chosen) return;

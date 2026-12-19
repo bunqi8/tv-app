@@ -269,19 +269,20 @@
         }
 
         setBrokerMode(mode, accountId = null) {
-            if (mode === 'paper') {
+            const next = mode === 'paper' ? 'paper' : (mode || 'auto');
+            if (next === 'paper') {
                 this.activeBrokerMode = 'paper';
                 if (window.PaperTrading && typeof window.PaperTrading.setTabPaperMode === 'function') {
                     window.PaperTrading.setTabPaperMode(true, accountId);
+                    return;
                 }
             } else {
-                this.activeBrokerMode = mode;
+                this.activeBrokerMode = next;
+                try { localStorage.setItem('tv_trading_broker_mode', next); } catch (_) {}
                 if (window.PaperTrading && typeof window.PaperTrading.setTabPaperMode === 'function') {
                     window.PaperTrading.setTabPaperMode(false);
+                    return;
                 }
-                try {
-                    localStorage.setItem('tv_trading_broker_mode', mode);
-                } catch (_) {}
             }
             this.notifyPositionListeners();
             if (window.TradeUI) {

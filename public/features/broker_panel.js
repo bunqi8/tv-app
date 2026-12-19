@@ -9106,8 +9106,10 @@
                 tabLockBtn.onclick = () => {
                     const isSameActive = Boolean(window.PaperTrading?.isTabPaperMode?.() && window.PaperTrading.getTabAccountId() === targetPaperId);
                     if (isSameActive) {
+                        this.inspectedPaperAccountId = null;
                         window.TradingEngine.setBrokerMode('auto');
-                        window.FyersAPI?.showToast?.('Returned this tab to Live Broker execution', 'success');
+                        const inRep = Boolean(window.TVBarReplay?.isActive?.());
+                        window.FyersAPI?.showToast?.(inRep ? 'Paper Mode OFF — exit Bar Replay to place live orders.' : 'Paper Mode OFF — returned to Live execution', inRep ? 'warning' : 'success');
                     } else {
                         const elig = (window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
                             ? window.PaperTrading.isAccountEligibleForChart(targetPaperId)
@@ -9116,9 +9118,9 @@
                             window.FyersAPI?.showToast?.(elig.reason || 'Account is restricted for this chart / server / mode', 'warning');
                             return;
                         }
-                        if (window.PaperTrading?.selectTabAccount) window.PaperTrading.selectTabAccount(targetPaperId, true);
+                        this.inspectedPaperAccountId = null;
                         window.TradingEngine.setBrokerMode('paper', targetPaperId);
-                        window.FyersAPI?.showToast?.(`Tab locked to Paper (${snap.targetAccount?.name || targetPaperId})`, 'info');
+                        window.FyersAPI?.showToast?.(`Active Paper account: ${snap.targetAccount?.name || targetPaperId}`, 'success');
                     }
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
@@ -9274,11 +9276,10 @@
                         window.FyersAPI?.showToast?.(elig.reason || 'Account is restricted for this chart / server / mode', 'warning');
                         return;
                     }
-                    if (typeof window.PaperTrading.selectTabAccount === 'function') {
-                        window.PaperTrading.selectTabAccount(aid, true);
-                    }
-                    if (window.TradingEngine && typeof window.TradingEngine.setBrokerMode === 'function' && window.PaperTrading.isTabPaperMode?.()) {
+                    if (window.TradingEngine && typeof window.TradingEngine.setBrokerMode === 'function') {
                         window.TradingEngine.setBrokerMode('paper', aid);
+                    } else if (typeof window.PaperTrading.selectTabAccount === 'function') {
+                        window.PaperTrading.selectTabAccount(aid, true);
                     }
                     this.inspectedPaperAccountId = aid;
                     this.renderOrPatch('paper', true);

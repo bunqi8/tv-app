@@ -1110,9 +1110,9 @@ const _tvAppBootOnLoad = function() {
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261219pool8', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261219pool9', { immediate: true }),
             window.TVLazyLoadFeature('features/account_switcher_ui.js?v=20261219asw1', { immediate: true }),
-            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261219bam5', { immediate: true }),
+            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261219bam6', { immediate: true }),
             window.TVLazyLoadFeature('features/indicator_strategy/index.js?v=20261219is1'),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
@@ -1140,7 +1140,7 @@ const _tvAppBootOnLoad = function() {
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
                     window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers25', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool10')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool11')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {

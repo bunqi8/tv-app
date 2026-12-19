@@ -407,14 +407,11 @@
             if (!pt) { toast('Paper Trading engine is still loading.', 'warning'); return; }
             const elig = typeof pt.isAccountEligibleForChart === 'function' ? pt.isAccountEligibleForChart(id) : { ok: true };
             if (!elig.ok) { toast(`Cannot activate "${label}": ${elig.reason || 'Restricted for this chart / server / mode. Open matching chart or edit Rules.'}`, 'warning', 6000); return; }
-            if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, true);
-            if (typeof pt.setTabPaperMode === 'function') pt.setTabPaperMode(true, id);
-            if (root.TradingEngine?.setBrokerMode) root.TradingEngine.setBrokerMode('paper', id);
+            if (root.TradingEngine && typeof root.TradingEngine.setBrokerMode === 'function') root.TradingEngine.setBrokerMode('paper', id);
+            else if (typeof pt.setTabPaperMode === 'function') pt.setTabPaperMode(true, id);
+            else if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, true);
             panel.inspectedPaperAccountId = null;
             panel.paperHistoryPage = 0; panel.paperLedgerPage = 0; panel.paperPagedHistory = null; panel.paperPagedLedger = null;
-            root.PaperTrading?._syncSandboxBorder?.();
-            root.TradeUIInstance?._syncLiveAccountBalanceElements?.();
-            root.TradeUIInstance?.syncNativeChartLines?.();
             panel.renderOrPatch('paper', true);
             panel.syncBadgesToDock();
             toast(`Active Paper account: ${label}`, 'success');
