@@ -1,0 +1,116 @@
+/* Zero-JS-Object Non-Destructive Parquet Merge Helper (DuckDB WASM).
+ * Merges an incoming ZSTD Parquet blob into an existing IndexedDB Parquet blob:
+ * - Never overwrites or drops older/newer bars outside the incoming range.
+ * - Deduplicates by exact millisecond `time` (incoming row wins on collision).
+ * - Sorts strictly ascending (`ORDER BY time`) inside DuckDB columnar memory.
+ * - Fast-paths when there is no existing blob or incoming strictly covers existing.
+ * - Refuses destructive overwrite if existing data lies outside incoming and DuckDB is unavailable. */
+(function (root) {
+    'use strict';
+
+    let _seq = 0;
+
+    function isIncomingSuperset(existingMeta, incomingInfo) {
+        if (!existingMeta || !(Number(existingMeta.barCount) > 0)) return true;
+        const oldE = Number(existingMeta.earliestMs || 0);
+        const oldL = Number(existingMeta.latestMs || 0);
+        const newE = Number(incomingInfo && incomingInfo.earliestMs || 0);
+        const newL = Number(incomingInfo && incomingInfo.latestMs || 0);
+        if (!(oldE > 0) || !(oldL > 0)) return true;
+        if (!(newE > 0) || !(newL > 0)) return false;
+        return newE <= oldE && newL >= oldL;
+    }
+
+    function isParquetCodec(codec) {
+        const c = String(codec || '').toLowerCase();
+        return c === 'parquet_zstd_7' || c === 'parquet_zstd' || c === 'parquet_snappy' || c.startsWith('parquet');
+    }
+
+    async function mergeParquetBlobs(existingBlob, existingMeta, incomingU8, incomingInfo) {
+        const incU8 = incomingU8 instanceof Uint8Array ? incomingU8 : new Uint8Array(incomingU8);
+        const incMeta = {
+            payload: incU8,
+            codec: String((incomingInfo && incomingInfo.codec) || 'parquet_zstd_7'),
+            barCount: Number((incomingInfo && incomingInfo.barCount) || 0),
+            earliestMs: Number((incomingInfo && incomingInfo.earliestMs) || 0),
+            latestMs: Number((incomingInfo && incomingInfo.latestMs) || 0),
+            merged: false,
+            refused: false
+        };
+
+        // Fast path: no existing series or incoming strictly covers the entire existing span
+        if (!existingBlob || !existingBlob.payload || isIncomingSuperset(existingMeta, incomingInfo)) {
+            return incMeta;
+        }
+
+        // Only DuckDB-merge when both sides are Parquet blobs
+        if (!isParquetCodec(existingBlob.codec) || !isParquetCodec(incMeta.codec)) {
+            return { ...incMeta, refused: true, reason: 'Existing cache uses non-Parquet codec; refusing destructive overwrite' };
+        }
+
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') {
+            try { db = await root._tvWaitForDuckDB(8000); } catch (_) { db = null; }
+        }
+        if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') {
+            return { ...incMeta, refused: true, reason: 'DuckDB unavailable to safely merge with existing wider cache' };
+        }
+
+        const seq = ++_seq;
+        const oldName = `tv_mrg_old_${seq}.parquet`;
+        const newName = `tv_mrg_new_${seq}.parquet`;
+        const outName = `tv_mrg_out_${seq}.parquet`;
+        let conn = null;
+        try {
+            const oldU8 = existingBlob.payload instanceof Uint8Array ? existingBlob.payload : new Uint8Array(existingBlob.payload);
+            await db.registerFileBuffer(oldName, oldU8.slice());
+            await db.registerFileBuffer(newName, incU8.slice());
+            conn = await db.connect();
+            const unionSql = `
+                SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high,
+                       CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume
+                FROM (
+                    SELECT time, open, high, low, close, volume, 1 AS _pri FROM read_parquet('${oldName}')
+                    UNION ALL
+                    SELECT time, open, high, low, close, volume, 2 AS _pri FROM read_parquet('${newName}')
+                )
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY time ORDER BY _pri DESC) = 1
+                ORDER BY time
+            `;
+            let codec = 'parquet_zstd_7';
+            try {
+                await conn.query(`COPY (${unionSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
+            } catch (_) {
+                await conn.query(`COPY (${unionSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+                codec = 'parquet_zstd';
+            }
+            const statRes = await conn.query(`SELECT COUNT(*) AS cnt, MIN(time) AS min_t, MAX(time) AS max_t FROM read_parquet('${outName}')`);
+            const row = statRes && typeof statRes.toArray === 'function' ? statRes.toArray()[0] : null;
+            const outBuf = await db.copyFileToBuffer(outName);
+            const outU8 = outBuf && outBuf.byteLength > 0 ? new Uint8Array(outBuf) : null;
+            if (!outU8 || !row || !(Number(row.cnt) > 0)) {
+                return { ...incMeta, refused: true, reason: 'DuckDB merge produced empty output' };
+            }
+            return {
+                payload: outU8,
+                codec,
+                barCount: Number(row.cnt),
+                earliestMs: Number(row.min_t || 0),
+                latestMs: Number(row.max_t || 0),
+                merged: true,
+                refused: false
+            };
+        } catch (err) {
+            return { ...incMeta, refused: true, reason: (err && err.message) || 'DuckDB merge failed' };
+        } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(oldName); } catch (_) {}
+            try { await db.dropFile?.(newName); } catch (_) {}
+            try { await db.dropFile?.(outName); } catch (_) {}
+        }
+    }
+
+    const api = { isIncomingSuperset, isParquetCodec, mergeParquetBlobs };
+    if (root) root.TVParquetMerge = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

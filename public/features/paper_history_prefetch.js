@@ -296,9 +296,12 @@
             const verifiedComplete = dlResp.headers.get('X-Verified-Complete') === '1' || Boolean(jobMeta.verified_complete);
             const fileSize = u8.byteLength;
 
-            // Zero-decode fast path: store verified ZSTD-7 Parquet straight into IndexedDB (prevents multi-GB V8 OOM!)
+            // Non-destructive zero-decode save: merges in DuckDB if existing cache is wider (never overwrites!)
             if (typeof bc.saveRawParquet === 'function' && barCount > 0) {
-                onProgress({ ...stats, subPct: 98, current: `${job.ticker} · ${job.res} · Saving ${(fileSize / 1048576).toFixed(1)} MB Parquet to IndexedDB…` });
+                if (!root.TVParquetMerge && typeof root.TVLazyLoadFeature === 'function') {
+                    await root.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg1', { immediate: true }).catch(() => {});
+                }
+                onProgress({ ...stats, subPct: 98, current: `${job.ticker} · ${job.res} · Merging ${(fileSize / 1048576).toFixed(1)} MB Parquet into IndexedDB…` });
                 const saved = await bc.saveRawParquet(target.brokerNs, job.fetchSym, job.res, u8, {
                     barCount, codec, fromSec, toSec, isEnd: verifiedComplete,
                     earliestMs: Number(jobMeta.earliest_ms || 0),
@@ -306,8 +309,9 @@
                 });
                 u8 = null;
                 cleanupRemote();
+                if (saved && saved.refusedOverwrite) return { handled: false, fallbackReason: saved.reason || 'Merge required' };
                 if (!saved || !saved.confirmedDb) return { handled: false, fallbackReason: 'IndexedDB save failed' };
-                return { handled: true, barsCount: barCount, method: jobMeta.method || 'turbo_hcc', codec, fileSize };
+                return { handled: true, barsCount: Number(saved.saved || barCount), merged: Boolean(saved.merged), method: jobMeta.method || 'turbo_hcc', codec: saved.codec || codec, fileSize };
             }
             if (fileSize > 16 * 1024 * 1024) {
                 u8 = null; cleanupRemote();

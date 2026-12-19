@@ -773,16 +773,17 @@
         const key = makeSeriesKey(broker, symbol, res), tier = classifyResolution(res), nowMs = Date.now(), opEpoch = _clearEpoch;
         return withKeyLock(key, async () => {
             if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
-            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
-            const eMs = Number(info.earliestMs || 0), lMs = Number(info.latestMs || 0), codec = String(info.codec || 'parquet_zstd_7');
-            const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0));
-            const rng = (tSec > fSec) ? [{ start: fSec, end: Math.min(tSec, Math.floor(nowMs / 1000)), isEnd: Boolean(info.isEnd) }] : [];
-            const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergeCoverageRanges(rng), failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: Number(info.barCount), codec, compressedBytes: u8.byteLength, earliestMs: eMs, latestMs: lMs, lastOpenedAt: nowMs, updatedAt: nowMs };
-            _hotBars.delete(key); // Reads push WHERE time directly into DuckDB Parquet (O(1) RAM)
-            const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec, payload: u8, updatedAt: nowMs } }], opEpoch);
-            const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch);
-            if (confirmedDb) setMemMeta(meta);
-            return { saved: meta.barCount, codec, ranges: confirmedDb ? meta.ranges : [], confirmedDb };
+            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key), existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
+            const eMs = Number(info.earliestMs || 0), lMs = Number(info.latestMs || 0), merger = global.TVParquetMerge;
+            let f = { payload: u8, codec: String(info.codec || 'parquet_zstd_7'), barCount: Number(info.barCount), earliestMs: eMs, latestMs: lMs, refused: false };
+            if (existingBlob && existingMeta && !merger?.isIncomingSuperset?.(existingMeta, info)) {
+                f = merger ? await merger.mergeParquetBlobs(existingBlob, existingMeta, u8, info) : { ...f, refused: true, reason: 'Parquet merge unavailable' };
+                if (f.refused) return { saved: 0, codec: 'none', confirmedDb: false, refusedOverwrite: true, reason: f.reason || 'Would overwrite wider cache' };
+            }
+            const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0)), mergedRanges = mergeCoverageRanges(existingMeta?.ranges || [], tSec > fSec ? { start: fSec, end: Math.min(tSec, Math.floor(nowMs / 1000)), isEnd: Boolean(info.isEnd) } : null);
+            const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: f.barCount, codec: f.codec, compressedBytes: f.payload.byteLength, earliestMs: f.earliestMs, latestMs: f.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
+            _hotBars.delete(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }], opEpoch);
+            const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) setMemMeta(meta); return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
         });
     }
     hydrateMeta().catch(() => {});
