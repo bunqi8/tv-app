@@ -452,8 +452,8 @@
                 const mRanges = mergeCoverageRanges(existingMeta.ranges || [], newRange);
                 const fSpans = newRange ? subtractCoveredFromSpans(existingMeta.failedSpans || [], newRange.start, newRange.end) : (existingMeta.failedSpans || []);
                 const mOnly = { ...existingMeta, ranges: mRanges, failedSpans: fSpans.slice(-30), lastOpenedAt: nowMs, updatedAt: nowMs };
-                const okM = await idbPutMany([{ store: META_STORE, key, val: mOnly }]);
-                if (okM) setMemMeta(mOnly);
+                const okM = await idbPutMany([{ store: META_STORE, key, val: mOnly }], opEpoch);
+                if (okM && opEpoch === _clearEpoch) setMemMeta(mOnly);
                 return { saved: existingMeta.barCount, codec: existingMeta.codec || 'none', ranges: okM ? mRanges : (existingMeta.ranges || []), confirmedDb: Boolean(okM) };
             }
             let existingBars = getHotBars(key);
