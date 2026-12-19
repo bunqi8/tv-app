@@ -4736,7 +4736,7 @@
                                 <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Inspecting</span>
                                 <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${theme.text};border-color:${theme.border};">Back<span class="tv-bp-mob-hide"> to Active</span></button>
                                 <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">Set<span class="tv-bp-mob-hide"> Active</span></button>
-                            ` : (tAcc && (brokerKey === 'mt5' || brokerKey === 'fyers') ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
+                            ` : (tAcc ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
                         </div>
 
                         ${kpisStripHtml}

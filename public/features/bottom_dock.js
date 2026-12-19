@@ -445,8 +445,13 @@
                     pointer-events: none;
                 }
                 @media (min-width: 721px) {
+                    .tv-dock-tab-group { order: 1; }
                     .tv-dock-tab-group[data-dock-group="paper"] {
+                        order: 90;
                         margin-left: auto;
+                    }
+                    .tv-dock-tab-group[data-dock-group="strategy"] {
+                        order: 95;
                     }
                     .tv-dock-tab-group[data-dock-group="paper"]:not(.has-next-visible-tab) {
                         margin-right: 4px;
@@ -936,7 +941,7 @@
             const mt5Tab = this.tabs.get('mt5');
             const fyersTab = this.tabs.get('fyers');
             const paperTab = this.tabs.get('paper');
-            const wantPaper = isTabPaper ? 5 : 30;
+            const wantPaper = 30;
             const wantFyers = prefChartBroker === 'fyers' ? 10 : 20;
             const wantMt5 = prefChartBroker === 'mt5' ? 10 : 20;
             let changed = false;
@@ -1626,8 +1631,8 @@
             }
             const visIds = visible.map((t) => t.id);
             const lastVisId = visIds[visIds.length - 1] || null;
-            const paperIdx = visIds.indexOf('paper');
-            const lastLeftId = paperIdx > 0 ? visIds[paperIdx - 1] : null;
+            const leftVisIds = visIds.filter((id) => id !== 'paper' && id !== 'strategy');
+            const lastLeftId = (visIds.includes('paper') && leftVisIds.length) ? leftVisIds[leftVisIds.length - 1] : null;
             for (const id of this.tabOrder) {
                 this._patchTabButton(id);
                 const refs = this.tabEls.get(id);

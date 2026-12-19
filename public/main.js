@@ -997,7 +997,7 @@ const _tvAppBootOnLoad = function() {
         bootWidget();
         setTimeout(() => {
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp2', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp3', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
             window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true })
                 .then(() => Promise.all([
@@ -1104,7 +1104,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp2', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp3', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
@@ -1140,7 +1140,7 @@ const _tvAppBootOnLoad = function() {
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
                     window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers25', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool6')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool7')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
