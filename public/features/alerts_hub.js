@@ -153,6 +153,9 @@
         }
 
         bindListeners() {
+            if (typeof window.TVLazyLoadFeature === 'function' && !window.TVNotifyGuard) {
+                window.TVLazyLoadFeature('features/notify_guard.js?v=20261219ng1', { immediate: true }).catch(() => {});
+            }
             window.addEventListener('mt5_alert_event', (e) => {
                 const ev = e && e.detail;
                 if (!ev || !window.TVNotify || typeof window.TVNotify.show !== 'function') return;
@@ -162,13 +165,16 @@
                 const sev = String(ev.severity || 'NORMAL').toUpperCase();
                 const cfg = SEV_TO_NOTIFY[sev] || SEV_TO_NOTIFY.NORMAL;
                 const txt = ev.title ? `${ev.title}: ${ev.message || ''}` : (ev.message || '');
+                const isConnEv = /reconnected|disconnected|back online/i.test(txt);
                 window.TVNotify.show({
+                    id: isConnEv ? 'mt5-chart-conn' : undefined,
+                    replaceMessage: isConnEv ? true : undefined,
                     type: cfg.type,
                     priority: cfg.priority,
                     icon: cfg.icon,
                     message: txt,
                     execKind: ev.title === 'Exit All Completed' ? 'closed' : undefined,
-                    groupKey: ev.category ? `hub_${ev.category}` : undefined
+                    groupKey: (!isConnEv && ev.category) ? `hub_${ev.category}` : undefined
                 });
             });
 

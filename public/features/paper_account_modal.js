@@ -665,6 +665,7 @@
                         await loadCov(pfCustomTicker || pfCovTicker);
                     };
                 });
+                overlay.querySelectorAll('[data-pm-pin-ticker]').forEach((el) => { el.onclick = async () => { const sym = el.getAttribute('data-pm-pin-ticker'); if (sym && acc && root.TVPaperCachePin?.recordTradeSymbol) { root.TVPaperCachePin.recordTradeSymbol(acc.id, sym); root.FyersAPI?.showToast?.(`Pinned ${sym} forever on "${acc.name}"`, 'success'); render(); await loadCov(sym); } }; });
                 const cmBtn = overlay.querySelector('[data-pm-open-cm]');
                 if (cmBtn) cmBtn.onclick = () => { root.TVCacheManager?.open?.(); };
                 const runPrefetch = async (list) => {

@@ -84,3 +84,55 @@ test('mergeParquetBlobs executes zero-JS DuckDB UNION deduplication and returns 
         globalThis.db = origDb;
     }
 });
+
+test('isLargeParquet identifies large Parquet caches and skips seconds tier', () => {
+    assert.equal(pm.isLargeParquet({ codec: 'parquet_zstd_7', payload: new Uint8Array([1]) }, { tier: 'intraday', compressedBytes: 77 * 1024 * 1024, barCount: 4720476 }), true);
+    assert.equal(pm.isLargeParquet({ codec: 'parquet_zstd_7', payload: new Uint8Array([1]) }, { tier: 'intraday', compressedBytes: 400 * 1024, barCount: 150000 }), true);
+    assert.equal(pm.isLargeParquet({ codec: 'parquet_zstd_7', payload: new Uint8Array([1]) }, { tier: 'seconds', compressedBytes: 5 * 1024 * 1024, barCount: 200000 }), false);
+    assert.equal(pm.isLargeParquet({ codec: 'parquet_zstd_7', payload: new Uint8Array([1]) }, { tier: 'daily', compressedBytes: 170 * 1024, barCount: 5676 }), false);
+});
+
+test('mergeBarsIntoParquetBlob encodes only incoming delta and refuses overwrite when DuckDB unavailable', async () => {
+    const origDb = globalThis.db;
+    const origWait = globalThis._tvWaitForDuckDB;
+    const textFiles = [];
+    try {
+        globalThis.db = null;
+        globalThis._tvWaitForDuckDB = async () => null;
+        const refused = await pm.mergeBarsIntoParquetBlob(
+            { codec: 'parquet_zstd_7', payload: new Uint8Array([1, 2]) },
+            { barCount: 4720476, earliestMs: 1324648238000, latestMs: 1797689000000 },
+            [{ time: 1797689100000, open: 1, high: 2, low: 1, close: 2, volume: 5 }]
+        );
+        assert.equal(refused.refused, true);
+
+        // With DuckDB: unsorted incoming delta is sorted and merged without decoding existing blob
+        globalThis.db = {
+            registerFileText: async (name, body) => { textFiles.push({ name, body }); },
+            registerFileBuffer: async () => {},
+            copyFileToBuffer: async () => new Uint8Array([80, 65, 82, 49, 1, 2, 3]),
+            dropFile: async () => {},
+            connect: async () => ({
+                query: async (sql) => sql.includes('COUNT(*)') ? { toArray: () => [{ cnt: 4720478, min_t: 1324648238000, max_t: 1797689200000 }] } : {},
+                close: async () => {}
+            })
+        };
+        const out = await pm.mergeBarsIntoParquetBlob(
+            { codec: 'parquet_zstd_7', payload: new Uint8Array([1, 2]) },
+            { barCount: 4720476, earliestMs: 1324648238000, latestMs: 1797689000000 },
+            [
+                { time: 1797689200000, open: 2, high: 3, low: 2, close: 3, volume: 7 },
+                { time: 1797689100000, open: 1, high: 2, low: 1, close: 2, volume: 5 }
+            ]
+        );
+        assert.equal(out.refused, false);
+        assert.equal(out.merged, true);
+        assert.equal(out.barCount, 4720478);
+        assert.equal(textFiles.length, 1);
+        assert.equal(textFiles[0].body.split('\n').length, 3, 'CSV must contain ONLY header + 2 delta bars, never 4.7M existing bars');
+        assert.ok(textFiles[0].body.indexOf('1797689100000') < textFiles[0].body.indexOf('1797689200000'), 'delta must be sorted ascending');
+    } finally {
+        globalThis.db = origDb;
+        globalThis._tvWaitForDuckDB = origWait;
+    }
+});

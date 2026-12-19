@@ -999,7 +999,7 @@ const _tvAppBootOnLoad = function() {
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp4', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
-            window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true })
+            window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc20', { immediate: true })
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc7', { immediate: true }),
                     window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })
@@ -1118,10 +1118,10 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261219devsync7', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
-            window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
+            window.TVLazyLoadFeature('features/alerts_hub.js?v=20261219al5'),
             window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg6', { immediate: true }),
             window.TVLazyLoadFeature('features/connection_health.js?v=20261219ch3', { immediate: true }).then(() => window.TVLazyLoadFeature('features/connection_health/ui_overlay.js?v=20261219cho2')),
-            window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc18', { immediate: true }).then(() => Promise.all([window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc7', { immediate: true }), window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })])).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih27', { immediate: true })),
+            window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc20', { immediate: true }).then(() => Promise.all([window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc7', { immediate: true }), window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })])).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih27', { immediate: true })),
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm9'),

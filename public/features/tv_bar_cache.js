@@ -459,6 +459,7 @@
             let existingBars = getHotBars(key);
             if (!existingBars) {
                 const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
+                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg2', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
                 existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
             }
 
@@ -786,8 +787,7 @@
             const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) setMemMeta(meta); return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
         });
     }
-    hydrateMeta().catch(() => {});
-    wrapMt5Api();
+    hydrateMeta().catch(() => {}); wrapMt5Api();
 
     global.TVBarCache = {
         canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,

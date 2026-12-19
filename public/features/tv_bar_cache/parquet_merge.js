@@ -110,7 +110,80 @@
         }
     }
 
-    const api = { isIncomingSuperset, isParquetCodec, mergeParquetBlobs };
+    const LARGE_PARQUET_BYTES = 2 * 1024 * 1024;
+    const LARGE_PARQUET_BARS = 100000;
+
+    function isLargeParquet(existingBlob, existingMeta) {
+        if (!existingBlob || !existingBlob.payload || !existingMeta) return false;
+        if (existingMeta.tier === 'seconds' || !isParquetCodec(existingBlob.codec)) return false;
+        return Number(existingMeta.compressedBytes || 0) >= LARGE_PARQUET_BYTES || Number(existingMeta.barCount || 0) >= LARGE_PARQUET_BARS;
+    }
+
+    async function mergeBarsIntoParquetBlob(existingBlob, existingMeta, incomingBars) {
+        const clean = Array.isArray(incomingBars) ? incomingBars.filter((b) => b && Number.isFinite(Number(b.time)) && Number.isFinite(Number(b.close))).sort((a, b) => Number(a.time) - Number(b.time)) : [];
+        if (!clean.length) return { refused: true, reason: 'No incoming bars to merge' };
+        if (!existingBlob || !existingBlob.payload || !isParquetCodec(existingBlob.codec)) {
+            return { refused: true, reason: 'Existing cache is not a Parquet blob' };
+        }
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') {
+            try { db = await root._tvWaitForDuckDB(8000); } catch (_) { db = null; }
+        }
+        if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function' || typeof db.registerFileText !== 'function') {
+            return { refused: true, reason: 'DuckDB unavailable for safe incremental Parquet merge' };
+        }
+        const seq = ++_seq;
+        const csvName = `tv_inc_d_${seq}.csv`;
+        const deltaName = `tv_inc_d_${seq}.parquet`;
+        let conn = null;
+        try {
+            const lines = ['time,open,high,low,close,volume'];
+            for (let i = 0; i < clean.length; i++) {
+                const b = clean[i];
+                lines.push(`${Math.round(b.time)},${b.open},${b.high},${b.low},${b.close},${b.volume ?? 0}`);
+            }
+            await db.registerFileText(csvName, lines.join('\n'));
+            conn = await db.connect();
+            const dSql = `SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high, CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume FROM read_csv_auto('${csvName}', header=true) ORDER BY time`;
+            let codec = 'parquet_zstd_7';
+            try {
+                await conn.query(`COPY (${dSql}) TO '${deltaName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
+            } catch (_) {
+                await conn.query(`COPY (${dSql}) TO '${deltaName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+                codec = 'parquet_zstd';
+            }
+            const deltaBuf = await db.copyFileToBuffer(deltaName);
+            if (!deltaBuf || !deltaBuf.byteLength) return { refused: true, reason: 'DuckDB delta Parquet empty' };
+            const deltaU8 = new Uint8Array(deltaBuf);
+            const merged = await mergeParquetBlobs(existingBlob, existingMeta, deltaU8, {
+                codec,
+                barCount: clean.length,
+                earliestMs: Math.round(clean[0].time),
+                latestMs: Math.round(clean[clean.length - 1].time)
+            });
+            return merged;
+        } catch (err) {
+            return { refused: true, reason: (err && err.message) || 'Incremental DuckDB merge failed' };
+        } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(csvName); } catch (_) {}
+            try { await db.dropFile?.(deltaName); } catch (_) {}
+        }
+    }
+
+    async function saveBarsIntoLargeParquet(deps, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) {
+        const m = await mergeBarsIntoParquetBlob(existingBlob, existingMeta, cleanIncoming);
+        if (m.refused) return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true, reason: m.reason };
+        const mr = deps.mergeCoverageRanges(existingMeta.ranges || [], newRange);
+        const fs = (newRange && coverageInfo?.verifiedHttp200 === true) ? deps.subtractCoveredFromSpans(existingMeta.failedSpans || [], newRange.start, newRange.end) : (existingMeta.failedSpans || []);
+        const meta = { ...existingMeta, schemaVer: deps.schemaVer, ranges: mr, failedSpans: fs.slice(-30), barCount: m.barCount, codec: m.codec, compressedBytes: m.payload.byteLength, earliestMs: m.earliestMs, latestMs: m.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
+        if (opEpoch !== deps.getClearEpoch()) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
+        const okP = await deps.idbPutMany([{ store: deps.metaStore, key, val: meta }, { store: deps.blobStore, key, val: { key, codec: m.codec, payload: m.payload, updatedAt: nowMs } }], opEpoch);
+        if (okP && opEpoch === deps.getClearEpoch()) deps.setMemMeta(meta);
+        return { saved: m.barCount, codec: m.codec, ranges: okP ? mr : (existingMeta.ranges || []), confirmedDb: Boolean(okP), merged: true };
+    }
+
+    const api = { LARGE_PARQUET_BYTES, LARGE_PARQUET_BARS, isIncomingSuperset, isParquetCodec, isLargeParquet, mergeParquetBlobs, mergeBarsIntoParquetBlob, saveBarsIntoLargeParquet };
     if (root) root.TVParquetMerge = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

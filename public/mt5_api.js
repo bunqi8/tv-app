@@ -2651,11 +2651,9 @@
                             matchingAcc.auth_label = 'Bridge Secured (DPAPI)';
                         }
 
-                        if (window.MT5UI && typeof window.MT5UI.showFloatingSwitchToast === 'function') {
-                            const toastTitle = isStagedOffline ? 'Offline Password Verified' : 'Auto-Healed Account';
+                        if (isStagedOffline && window.MT5UI?.showFloatingSwitchToast) {
                             const accLbl = this.formatAccountLabel(matchingAcc || vaultEntry, targetLogin);
-                            const toastMsg = `${accLbl} broker verified & secured in Bridge DPAPI`;
-                            window.MT5UI.showFloatingSwitchToast(toastTitle, toastMsg, 100, true);
+                            window.MT5UI.showFloatingSwitchToast('Offline Password Verified', `${accLbl} broker verified & secured in Bridge DPAPI`, 100, true);
                         }
                         this.notifyAccountListeners();
                     } else if (res && res.verified === false) {

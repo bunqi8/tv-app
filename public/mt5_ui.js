@@ -8265,13 +8265,10 @@
             const server = target ? (target.server || target.broker_name || 'MT5 Broker') : 'MT5 Broker';
             const nick = target ? (target.nickname || `Account #${login}`) : 'Account';
             if (window.TVNotify) {
-                window.TVNotify.show({
-                    id: 'mt5-chart-conn',
-                    type: 'success',
-                    icon: '✓',
-                    durationMs: 2500,
-                    message: `${nick} connected (#${login} · ${server}) — live candles ready`
-                });
+                const k = `${login}|${server}`, now = Date.now(), lp = this._lcB;
+                if (lp && lp.k === k && now - lp.t < 25000) return;
+                this._lcB = { k, t: now };
+                window.TVNotify.show({ id: 'mt5-chart-conn', type: 'success', icon: '✓', durationMs: 2500, replaceMessage: true, message: `${nick} connected (#${login} · ${server}) — live candles ready` });
                 return;
             }
             this.ensureBannerStyles();
