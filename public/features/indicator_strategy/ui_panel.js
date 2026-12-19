@@ -189,6 +189,26 @@
                         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input id="tvis-plot" type="checkbox" ${cfg.autoPlot ? 'checked' : ''}> Auto-plot indicator on chart</label>
                     </div>
 
+                    <div style="display:grid;grid-template-columns:1.2fr 0.7fr 0.7fr;gap:8px;align-items:end;padding:8px 10px;border-radius:8px;border:1px solid ${bd};background:${sub};">
+                        <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:${mut};">Backtest Symbol
+                            <input id="tvis-bt-sym" type="text" value="${esc((() => { try { return String(root.tvWidget?.activeChart?.()?.symbol?.() || root.TradeUIInstance?.currentSymbol || ''); } catch (_) { return String(root.TradeUIInstance?.currentSymbol || ''); } })())}" placeholder="e.g. BTCUSD" style="height:28px;border:1px solid ${bd};border-radius:6px;background:${bg};color:${fg};padding:0 7px;font-size:11.5px;">
+                        </label>
+                        <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:${mut};">Timeframe
+                            <select id="tvis-bt-res" style="height:28px;border:1px solid ${bd};border-radius:6px;background:${bg};color:${fg};padding:0 5px;font-size:11.5px;">
+                                ${['1', '5', '15', '60', '240', '1D'].map((r) => `<option value="${r}" ${r === (() => { try { return String(root.tvWidget?.activeChart?.()?.resolution?.() || '5'); } catch (_) { return '5'; } })() ? 'selected' : ''}>${r === '1D' ? '1D' : (Number(r) >= 60 ? `${Number(r) / 60}h` : `${r}m`)}</option>`).join('')}
+                            </select>
+                        </label>
+                        <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:${mut};">Depth
+                            <select id="tvis-bt-days" style="height:28px;border:1px solid ${bd};border-radius:6px;background:${bg};color:${fg};padding:0 5px;font-size:11.5px;">
+                                <option value="30">30D</option>
+                                <option value="90">90D</option>
+                                <option value="180" selected>180D</option>
+                                <option value="365">1Y</option>
+                                <option value="1825">5Y</option>
+                            </select>
+                        </label>
+                    </div>
+
                     <div id="tvis-bt-out" style="padding:10px;border-radius:8px;border:1px solid ${bd};background:${sub};font-size:11.5px;color:${mut};">
                         Click <b>Run Instant Backtest</b> to evaluate cached bars in memory (no chart paging).
                     </div>
@@ -285,8 +305,10 @@
         overlay.querySelector('#tvis-bt').onclick = async () => {
             const outEl = overlay.querySelector('#tvis-bt-out');
             outEl.innerHTML = 'Running backtest over cached bars…';
-            const activeRes = (() => { try { return String(root.tvWidget?.activeChart?.()?.resolution?.() || '5'); } catch (_) { return '5'; } })();
-            const res = await runner.runInstantBacktest(targetId, readForm(), { resolution: activeRes });
+            const btSym = String(overlay.querySelector('#tvis-bt-sym')?.value || '').trim();
+            const btRes = String(overlay.querySelector('#tvis-bt-res')?.value || '5').trim();
+            const btDays = Number(overlay.querySelector('#tvis-bt-days')?.value || 180);
+            const res = await runner.runInstantBacktest(targetId, readForm(), { symbol: btSym, resolution: btRes, lookbackDays: btDays });
             if (!res || res.error) {
                 outEl.innerHTML = `<span style="color:#d97706;">${esc((res && res.error) || 'Backtest unavailable')}</span>`;
                 return;

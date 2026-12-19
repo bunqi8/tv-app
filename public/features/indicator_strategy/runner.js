@@ -263,42 +263,73 @@
         return (byName && typeof byName.createEvaluator === 'function') ? byName : null;
     }
 
+    function detectActiveSymbol() {
+        try {
+            const chSym = root.tvWidget?.activeChart?.()?.symbol?.();
+            if (chSym) return String(chSym).trim();
+        } catch (_) {}
+        const tu = root.TradeUIInstance && root.TradeUIInstance.currentSymbol;
+        if (tu) return String(tu).trim();
+        const mt = root.MT5API && root.MT5API.activeSymbol;
+        if (mt) return String(mt).trim();
+        return '';
+    }
+
     async function loadCachedBarsForBacktest(sym, res, opts = {}) {
         const bc = root.TVBarCache;
-        if (!bc || typeof bc.readBars !== 'function' || !sym) return { bars: [], broker: '', sourceRes: res };
-        const cleanBare = String(sym).split(':').pop().toUpperCase().trim();
+        if (!bc || typeof bc.readBars !== 'function') return { bars: [], broker: '', sourceRes: res, diag: 'TVBarCache unavailable' };
+        const cleanBare = String(sym || '').split(':').pop().toUpperCase().trim();
         const isFyers = /^(NSE|BSE|MCX):/i.test(sym) || /-(INDEX|EQ|FUT)$/i.test(cleanBare);
         const nowSec = Math.floor(Date.now() / 1000);
-        const lookbackSec = Math.max(7, Number(opts.lookbackDays || 180)) * 86400;
+        const lookbackDays = Math.max(7, Number(opts.lookbackDays || 180));
+        const lookbackSec = lookbackDays * 86400;
+        const all = (typeof bc.listAllCaches === 'function') ? await bc.listAllCaches().catch(() => []) : [];
         const candidates = [];
-        if (typeof bc.listAllCaches === 'function') {
-            const all = await bc.listAllCaches().catch(() => []);
+        for (const m of (all || [])) {
+            if (!m || !(m.barCount > 0)) continue;
+            const mBare = String(m.symbol || '').split(':').pop().toUpperCase().trim();
+            if (cleanBare && mBare !== cleanBare && !mBare.startsWith(cleanBare) && !cleanBare.startsWith(mBare)) continue;
+            if (cleanBare) {
+                const mFyers = String(m.broker || '').toUpperCase().startsWith('FYERS');
+                if (isFyers !== mFyers) continue;
+            }
+            candidates.push(m);
+        }
+        // Fallback: if strict symbol prefix didn't match, retry matching bare symbol across ALL brokers
+        if (!candidates.length && cleanBare) {
             for (const m of (all || [])) {
                 if (!m || !(m.barCount > 0)) continue;
                 const mBare = String(m.symbol || '').split(':').pop().toUpperCase().trim();
-                if (mBare !== cleanBare) continue;
-                const mFyers = String(m.broker || '').toUpperCase().startsWith('FYERS');
-                if (isFyers !== mFyers) continue;
-                candidates.push(m);
+                if (mBare === cleanBare) candidates.push(m);
             }
         }
         const exact = candidates.find((m) => String(m.res).toUpperCase() === String(res).toUpperCase());
         const base1m = candidates.find((m) => String(m.res) === '1');
         const pick = exact || (/^\d+$/.test(String(res)) ? base1m : null) || candidates[0];
-        const broker = pick ? String(pick.broker) : (isFyers ? 'FYERS' : 'MT5');
-        const readSym = pick ? String(pick.symbol) : sym;
-        const readRes = pick ? String(pick.res) : res;
+        if (!pick && !(all || []).length) {
+            return { bars: [], broker: '', sourceRes: res, diag: `No cached series in IndexedDB yet (sym="${sym || '(empty)'}")` };
+        }
+        if (!pick) {
+            const avail = (all || []).slice(0, 4).map((m) => `${m.broker}:${m.symbol}(${m.res})`).join(', ');
+            return { bars: [], broker: '', sourceRes: res, diag: `No cache match for "${sym || '(empty)'}" ${res}. Available: ${avail}` };
+        }
+        const broker = String(pick.broker);
+        const readSym = String(pick.symbol);
+        const readRes = String(pick.res);
+        const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
+        const startSec = Math.max(0, endSec - lookbackSec);
         try {
-            const rd = await bc.readBars(broker, readSym, readRes, nowSec - lookbackSec, nowSec, { touch: false });
+            const rd = await bc.readBars(broker, readSym, readRes, startSec, endSec, { touch: false });
             let bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
             const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
             if (bars.length && String(readRes) === '1' && wantMin > 1) {
                 const stratAgg = root.TVIndicatorStrategies?.ema_3_30_200_test?.aggregateBars;
                 if (typeof stratAgg === 'function') bars = stratAgg(bars, wantMin);
             }
-            return { bars, broker, sourceRes: readRes, aggTo: String(readRes) === '1' && wantMin > 1 ? String(wantMin) : '' };
-        } catch (_) {
-            return { bars: [], broker, sourceRes: readRes };
+            const diag = bars.length ? '' : `Cache ${broker}:${readSym}(${readRes}) has ${Number(pick.barCount || 0).toLocaleString()} bars (${pick.codec || 'unknown'}), but readBars(${new Date(startSec * 1000).toISOString().slice(0, 10)}..${new Date(endSec * 1000).toISOString().slice(0, 10)}) returned 0 — DuckDB ready=${Boolean(root.db)}`;
+            return { bars, broker, sourceRes: readRes, aggTo: String(readRes) === '1' && wantMin > 1 ? String(wantMin) : '', diag };
+        } catch (err) {
+            return { bars: [], broker, sourceRes: readRes, diag: `Read error on ${broker}:${readSym}(${readRes}): ${(err && err.message) || err}` };
         }
     }
 
@@ -307,7 +338,7 @@
         const pt = getPaper();
         if (!M) return null;
         const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(accountId) : null;
-        const sym = String(opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '').trim();
+        const sym = String(opts.symbol || detectActiveSymbol()).trim();
         const res = String(opts.resolution || '5').trim();
         let bars = Array.isArray(opts.bars) ? opts.bars : [];
         let brokerUsed = '';
@@ -318,9 +349,9 @@
             bars = loaded.bars;
             brokerUsed = loaded.broker;
             sourceNote = loaded.aggTo ? `${loaded.aggTo}m from 1m` : `${loaded.sourceRes}`;
-        }
-        if (!bars.length) {
-            return { error: 'No cached bars found for this symbol/timeframe. Open the chart or run Cache Ticker first.' };
+            if (!bars.length) {
+                return { error: loaded.diag || 'No cached bars found for this symbol/timeframe. Open the chart or run Cache Ticker first.' };
+            }
         }
 
         const regStrat = resolveRegisteredStrategy(cfg);
