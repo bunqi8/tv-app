@@ -70,6 +70,7 @@
         if (Date.now() < _bridgeRelayCooldownUntil && clean === _bridgeRelayFailedUrl) return null;
         const epApiKey = (typeof mt5._getCleanSecret === 'function' ? mt5._getCleanSecret(ep.apiKey || '') : String(ep.apiKey || '').trim());
         const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
+        if (!hdrs['X-Bridge-Key'] && /^Bearer\s+/i.test(hdrs.Authorization || '')) hdrs['X-Bridge-Key'] = hdrs.Authorization.replace(/^Bearer\s+/i, '').trim();
         delete hdrs.Authorization;
         delete hdrs['Content-Type'];
         return { kind: 'bridge', cleanUrl: clean, base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };

@@ -91,4 +91,10 @@ test('mt5_api.js removes duplicate X-Bridge-Key header and signs HTTP + WS auth 
     assert.equal(hdrs['X-Bridge-Ts'], '1797647000');
     assert.equal(hdrs['X-Bridge-Nonce'], 'ReqNonce_12345678');
     assert.equal(hdrs['X-Bridge-Sig'], expSig);
+
+    // fyers-relay must promote Authorization Bearer (bvs1.*) into X-Bridge-Key before stripping Authorization
+    for (const rel of ['public/features/fyers_indus_history.js', 'public/features/fyers_symbol_spec.js']) {
+        const s = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        assert.ok(s.includes("hdrs['X-Bridge-Key'] = hdrs.Authorization.replace(/^Bearer\\s+/i, '').trim()"), `${rel} must promote Bearer token to X-Bridge-Key`);
+    }
 });
