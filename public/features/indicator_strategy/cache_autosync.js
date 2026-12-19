@@ -143,8 +143,9 @@
         try {
             const cacheList = Array.isArray(opts.cacheList) ? opts.cacheList : await bc.listAllCaches().catch(() => []);
             for (const entry of Array.from(_bindings.values())) {
-                // Skip if strategy switched into active Live/Replay session
+                // Skip if strategy switched into active Live/Replay session or locked to TV Chart Only
                 if (root.TVLiveSession?.getSession?.(entry.strategyName)) continue;
+                if (br.getSignalSource?.(entry.strategyName) === 'tv_chart') continue;
                 // Auto-prune if Temp or Saved Paper account was deleted
                 if (entry.accountId && !isAccountActive(entry.accountId)) {
                     unregister(entry.strategyName);

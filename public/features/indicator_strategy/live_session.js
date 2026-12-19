@@ -216,8 +216,8 @@
         const pool = Array.isArray(rawSignals)
             ? rawSignals
             : (sess.signalSource === 'headless'
-                ? ((buf?.headlessSignals?.length ? buf.headlessSignals : buf?.chartSignals) || [])
-                : ((buf?.chartSignals?.length ? buf.chartSignals : buf?.headlessSignals) || []));
+                ? (buf?.headlessSignals || [])
+                : (buf?.chartSignals || []));
         const liveSigs = pool
             .filter((s) => s && Number(s.time || 0) >= sess.startedAtMs)
             .slice()
@@ -300,9 +300,10 @@
             if (sess.accountId && runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(sess.accountId);
             waitAndDrawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
             syncLiveCatchUp(sess.strategyName);
-            // Reopened later (e.g. next day): fetch latest cached bars & fill any missed orders/positions seamlessly
-            if (br?.runAllCachedForStrategy && sess.symbol && (sess.signalSource === 'headless' || Date.now() - Number(sess.lastCatchUpAt || 0) > 60000)) {
-                br.runAllCachedForStrategy(sess.strategyName, { symbol: sess.symbol, resolution: sess.res || 'D', force: true, compareOnly: sess.signalSource === 'tv_chart' })
+            // Reopened later: fetch headless cache ONLY when signalSource === 'headless'
+            // (strict 'tv_chart' waits solely for TradingView's plotted study signals!)
+            if (sess.signalSource === 'headless' && br?.runAllCachedForStrategy && sess.symbol) {
+                br.runAllCachedForStrategy(sess.strategyName, { symbol: sess.symbol, resolution: sess.res || 'D', force: true })
                     .then(() => syncLiveCatchUp(sess.strategyName))
                     .catch(() => {});
             }

@@ -556,3 +556,13 @@ test('TVBacktestAutoSync re-runs active Temp & Saved Backtests when cache grows 
         globalThis.TVLiveSession = prevLS;
     }
 });
+
+test('tv_chart mode NEVER falls back to headless in live_session or cache_autosync', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const lsSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/live_session.js'), 'utf8');
+    const caSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/cache_autosync.js'), 'utf8');
+    assert.ok(!lsSrc.includes('buf?.chartSignals?.length ? buf.chartSignals : buf?.headlessSignals'), 'tv_chart must NEVER fall back to headlessSignals');
+    assert.ok(lsSrc.includes("if (sess.signalSource === 'headless' && br?.runAllCachedForStrategy"), 'reopen headless catch-up must run ONLY when signalSource === headless');
+    assert.ok(caSrc.includes("br.getSignalSource?.(entry.strategyName) === 'tv_chart'"), 'cache_autosync must skip tv_chart strategies cleanly');
+});
