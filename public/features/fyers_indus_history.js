@@ -17,6 +17,7 @@
 
     const INDUS_HISTORY_URL = 'https://api-t1.fyers.in/indus/history';
     const VERIFY_TOKEN_URL = 'https://api-t1.fyers.in/gk/verify_token';
+    const VALIDATE_TOKENS_URL = 'https://api-t1.fyers.in/gk/validate_tokens';
     const SEC_PER_DAY = 86400;
     const WINDOW_DAILY_SEC = 20 * 365 * SEC_PER_DAY;
     const WINDOW_INTRADAY_SEC = 365 * SEC_PER_DAY;
@@ -33,6 +34,7 @@
     let _corsNoticeShown = false;
     let _verifiedTokenSig = '';
     let _verifiedTokenOkAt = 0;
+    let _verifiedRefreshOk = true;
     let _lastVerifyForceAt = 0;
     let _lastRefreshAt = 0;
     let _authInFlight = null;
@@ -73,19 +75,19 @@
         return { kind: 'bridge', cleanUrl: clean, base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
     }
 
-    async function buildBridgeFyersAuthHeaders(tr, rawWebui, tokenId = '') {
-        const authStr = String(rawWebui || '').trim();
-        const tidStr = String(tokenId || '').trim();
+    async function buildBridgeFyersAuthHeaders(tr, rawWebui, tokenId = '', refreshToken = '') {
+        const authStr = String(rawWebui || '').trim(), tidStr = String(tokenId || '').trim(), refStr = String(refreshToken || '').trim();
         if (!authStr) return {};
         if (tr && tr.mt5Api && typeof tr.mt5Api.encryptE2EPayload === 'function' && tr.epApiKey) {
             try {
                 const env = { auth: authStr, ts: Date.now() };
                 if (tidStr) env.token_id = tidStr;
+                if (refStr) env.refresh_token = refStr;
                 const enc = await tr.mt5Api.encryptE2EPayload(JSON.stringify(env), tr.epApiKey);
                 if (enc) return { 'X-Fyers-Auth-E2E': enc };
             } catch (_) {}
         }
-        return { 'X-Fyers-Auth': authStr };
+        return { 'X-Fyers-Auth': authStr, ...(refStr ? { 'X-Fyers-Refresh-Token': refStr } : {}) };
     }
 
     function resolveIndusTransports() {
@@ -219,46 +221,32 @@
     }
 
     async function verifyWebuiToken(rawWebui, opts = {}) {
-        const tok = String(rawWebui || '').trim().replace(/^\./, '');
+        const tok = String(rawWebui || '').trim().replace(/^\./, ''), refTok = String(opts?.refreshToken || '').trim().replace(/^\./, '');
         if (!tok) return { ok: false, inconclusive: true };
-        if (!isWebuiAccessJwt(tok)) {
-            return { ok: false, unsupportedTokenType: true, error: 'verify_token_webui_access_only' };
-        }
+        if (!isWebuiAccessJwt(tok)) return { ok: false, unsupportedTokenType: true, error: 'verify_token_webui_access_only' };
         const transports = resolveIndusTransports();
         if (!transports.length) return { ok: false, inconclusive: true };
-        const sig = tok.slice(-24);
-        const now = Date.now();
-        const ttlMs = opts && opts.force ? 10 * 1000 : 15 * 60 * 1000;
-        if (_verifiedTokenSig === sig && (now - _verifiedTokenOkAt) < ttlMs) {
-            return { ok: true, cached: true };
-        }
-        if (opts && opts.force && _verifiedTokenSig === sig && (now - _lastVerifyForceAt) < 10 * 1000) {
-            return { ok: true, cached: true };
-        }
-        if (opts && opts.force) _lastVerifyForceAt = now;
+        const sig = `${tok.slice(-24)}:${refTok.slice(-12)}`, now = Date.now(), ttlMs = opts?.force ? 10000 : 900000;
+        if (_verifiedTokenSig === sig && (now - _verifiedTokenOkAt) < ttlMs) return { ok: true, cached: true, validate_access_token: true, validate_refresh_token: _verifiedRefreshOk };
+        if (opts?.force && _verifiedTokenSig === sig && (now - _lastVerifyForceAt) < 10000) return { ok: true, cached: true };
+        if (opts?.force) _lastVerifyForceAt = now;
+        const useValidate = Boolean(refTok);
         for (const tr of transports) {
             if (tr.kind === 'direct' && Date.now() < _verifyCorsBlockedUntil) continue;
             try {
-                const url = tr.base ? `${tr.base}/verify_token` : VERIFY_TOKEN_URL;
-                const authHdrs = tr.kind === 'bridge' ? await buildBridgeFyersAuthHeaders(tr, tok, '') : { authorization: tok };
-                const hdrs = { ...tr.headers, ...authHdrs };
-                const res = await fetch(url, {
-                    method: 'GET',
-                    credentials: 'omit',
-                    headers: hdrs,
-                    _tvFrSilent: true,
-                    signal: AbortSignal.timeout(6000)
-                });
+                const url = tr.base ? `${tr.base}/${useValidate ? 'validate_tokens' : 'verify_token'}` : (useValidate ? VALIDATE_TOKENS_URL : VERIFY_TOKEN_URL);
+                const authHdrs = tr.kind === 'bridge' ? await buildBridgeFyersAuthHeaders(tr, tok, '', useValidate ? refTok : '') : (useValidate ? { Authorization: `Bearer ${tok}`, Refresh_token: refTok } : { authorization: tok });
+                const res = await fetch(url, { method: 'GET', credentials: 'omit', headers: { ...tr.headers, ...authHdrs }, _tvFrSilent: true, signal: AbortSignal.timeout(6000) });
                 const json = await res.json().catch(() => null);
-                if (res && res.status === 200 && json && (json.s === 'ok' || Number(json.code) === 200)) {
-                    _verifiedTokenSig = sig;
-                    _verifiedTokenOkAt = Date.now();
-                    return { ok: true, fy_id: json.fy_id, app_id: json.app_id };
+                if (res?.status === 200 && json && (json.s === 'ok' || Number(json.code) === 200)) {
+                    if (useValidate && typeof json.validate_access_token === 'boolean') {
+                        const accOk = json.validate_access_token === true, refOk = json.validate_refresh_token !== false;
+                        if (accOk) { _verifiedTokenSig = sig; _verifiedTokenOkAt = Date.now(); _verifiedRefreshOk = refOk; return { ok: true, validate_access_token: true, validate_refresh_token: refOk }; }
+                        return { ok: false, validate_access_token: false, validate_refresh_token: refOk, error: refOk ? 'access_token_invalid' : 'both_tokens_invalid' };
+                    }
+                    _verifiedTokenSig = sig; _verifiedTokenOkAt = Date.now(); return { ok: true, fy_id: json.fy_id, app_id: json.app_id };
                 }
-                if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status >= 500)) {
-                    _bridgeRelayCooldownUntil = Date.now() + 120000;
-                    continue;
-                }
+                if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status >= 500)) { _bridgeRelayCooldownUntil = Date.now() + 120000; continue; }
                 return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
             } catch (e) {
                 if (tr.kind === 'bridge') { _bridgeRelayCooldownUntil = Date.now() + 120000; continue; }
@@ -275,48 +263,38 @@
         }
         if (!acc || !acc.webuiAccessToken) return { tokenId: '', rawWebui: '' };
 
-        const readDecrypted = async (targetAcc) => {
-            let raw = targetAcc.webuiAccessToken || '';
+        const readDecryptedPair = async (targetAcc) => {
+            let raw = targetAcc.webuiAccessToken || '', ref = targetAcc.webuiRefreshToken || '';
             if (typeof api.getDecryptedAccount === 'function') {
-                try {
-                    const dec = await api.getDecryptedAccount(targetAcc);
-                    if (dec && dec.webuiAccessToken) raw = dec.webuiAccessToken;
-                } catch (_) {}
-            } else if (typeof api.decryptSensitive === 'function' && String(raw).startsWith('enc:v1:')) {
-                try { raw = await api.decryptSensitive(raw); } catch (_) {}
+                try { const dec = await api.getDecryptedAccount(targetAcc); if (dec?.webuiAccessToken) raw = dec.webuiAccessToken; if (dec?.webuiRefreshToken) ref = dec.webuiRefreshToken; } catch (_) {}
+            } else if (typeof api.decryptSensitive === 'function') {
+                if (String(raw).startsWith('enc:v1:')) try { raw = await api.decryptSensitive(raw); } catch (_) {}
+                if (String(ref).startsWith('enc:v1:')) try { ref = await api.decryptSensitive(ref); } catch (_) {}
             }
-            return String(raw || '').trim().replace(/^\./, '');
+            return { rawWebui: String(raw || '').trim().replace(/^\./, ''), rawRefresh: String(ref || '').trim().replace(/^\./, '') };
         };
-
-        let rawWebui = await readDecrypted(acc);
+        let { rawWebui, rawRefresh } = await readDecryptedPair(acc);
         let tid = extractTokenIdFromJwt(rawWebui);
-        const jwtExp = Number((decodeJwtPayload(rawWebui) || {}).exp || 0);
-        const nowSec = Math.floor(Date.now() / 1000);
+        const jwtExp = Number((decodeJwtPayload(rawWebui) || {}).exp || 0), nowSec = Math.floor(Date.now() / 1000);
         const jwtAliveByClaim = jwtExp > 0 && jwtExp > nowSec;
         const isExpired = jwtExp > 0 ? !jwtAliveByClaim : Boolean(typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc));
-
-        let shouldRefresh = !rawWebui || !tid || isExpired;
+        let shouldRefresh = !rawWebui || !tid || isExpired, canAttemptRefresh = true;
         if (rawWebui && tid && (verifyFirst || isExpired)) {
-            const vRes = await verifyWebuiToken(rawWebui, { force: Boolean(verifyFirst) });
-            if (vRes && vRes.ok) {
-                shouldRefresh = false;
-            } else if (vRes && !vRes.inconclusive && !vRes.unsupportedTokenType) {
-                shouldRefresh = true;
-            } else if (verifyFirst && jwtAliveByClaim) {
-                shouldRefresh = false; // Do not spam refresh if /gk/verify_token could not conclude & JWT exp is valid
-            }
+            const vRes = await verifyWebuiToken(rawWebui, { force: Boolean(verifyFirst), refreshToken: rawRefresh });
+            if (vRes?.ok) shouldRefresh = false;
+            else if (vRes && !vRes.inconclusive && !vRes.unsupportedTokenType) {
+                shouldRefresh = vRes.validate_refresh_token !== false;
+                if (vRes.validate_refresh_token === false) canAttemptRefresh = false;
+            } else if (verifyFirst && jwtAliveByClaim) shouldRefresh = false;
         }
-
-        if (shouldRefresh && (Date.now() - _lastRefreshAt) >= 45000 && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
+        if (shouldRefresh && canAttemptRefresh && (Date.now() - _lastRefreshAt) >= 45000 && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
             _lastRefreshAt = Date.now();
             try {
                 const rf = await api.refreshAccountToken(acc.id, false);
                 if (rf && rf.success) {
                     acc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
-                    _cachedTokenAccId = '';
-                    _cachedTokenId = '';
-                    _cachedTokenRaw = '';
-                    rawWebui = await readDecrypted(acc);
+                    _cachedTokenAccId = ''; _cachedTokenId = ''; _cachedTokenRaw = '';
+                    ({ rawWebui, rawRefresh } = await readDecryptedPair(acc));
                     tid = extractTokenIdFromJwt(rawWebui);
                 }
             } catch (_) {}
@@ -764,6 +742,7 @@
     global.FyersIndusHistory = {
         INDUS_HISTORY_URL,
         VERIFY_TOKEN_URL,
+        VALIDATE_TOKENS_URL,
         resolveIndusRelayUrl,
         isIndusExtensionEnabled,
         isCorsBlocked,

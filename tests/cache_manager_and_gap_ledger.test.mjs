@@ -540,3 +540,87 @@ test('FyersSymbolSpec aliases BANKNIFTY-INDEX to NIFTYBANK-INDEX and caches -300
     await sb.FyersSymbolSpec.fetchMultiSymbolsFromApi(['NSE:BADTEST-INDEX']);
     assert.equal(queried.length, countAfterFirst); // -300 skipped cleanly for 6h!
 });
+
+test('validate_tokens sends Bearer + Refresh_token (and E2E refresh_token on bridge) and respects both booleans', async () => {
+    const expFuture = Math.floor(Date.now() / 1000) + 10800;
+    const accJwt = makeJwt({ at_hash: 'gAAA_ACC_1', exp: expFuture });
+    const accJwt2 = makeJwt({ at_hash: 'gAAA_ACC_2', exp: expFuture });
+    const accJwt3 = makeJwt({ at_hash: 'gAAA_ACC_3', exp: expFuture });
+    const refJwt = makeJwt({ at_hash: 'gAAA_REF_1', exp: expFuture + 86400 });
+    const seen = [];
+    let nextResp = { s: 'ok', code: 200, validate_access_token: true, validate_refresh_token: true };
+    let refreshCount = 0;
+    let encryptedEnv = null;
+    const makeSandbox = (useBridge) => {
+        const sb = {
+            window: {},
+            location: { hostname: 'bunqi8.github.io' },
+            localStorage: { getItem: (k) => (!useBridge && k === 'tv_fyers_cors_proxy_url' ? 'https://relay.example.com' : null), setItem: () => {} },
+            URLSearchParams, URL,
+            atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+            AbortSignal: { timeout: (ms) => ({ ms }) },
+            MT5API: useBridge ? {
+                getActiveEndpoint: () => ({ url: 'https://br.example.com/gw_1', status: 'online', enabled: true, apiKey: 'testkey' }),
+                getReqHeaders: (ep) => ({ 'X-Bridge-Key': ep.apiKey }),
+                encryptE2EPayload: async (plain) => { encryptedEnv = JSON.parse(plain); return 'ENC_BLOB_1'; }
+            } : undefined,
+            fetch: async (url, init) => {
+                seen.push({ url: String(url), headers: (init && init.headers) || {} });
+                return { ok: true, status: 200, json: async () => nextResp };
+            },
+            FyersAPI: {
+                getActiveAccount: () => sb._acc,
+                getAccounts: () => [sb._acc],
+                isWebuiExpired: () => false,
+                isRefreshExpired: () => false,
+                refreshAccountToken: async () => { refreshCount++; sb._acc = { ...sb._acc, webuiAccessToken: accJwt2 }; return { success: true }; }
+            },
+            _acc: { id: 'FY1', webuiAccessToken: accJwt, webuiRefreshToken: refJwt },
+            setTimeout, clearTimeout, console
+        };
+        sb.window = sb;
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+        return sb;
+    };
+
+    // 1. Worker transport sends Authorization: Bearer <access> and Refresh_token: <refresh>
+    const sbW = makeSandbox(false);
+    nextResp = { s: 'ok', code: 200, validate_access_token: true, validate_refresh_token: false };
+    const rOk = await sbW.FyersIndusHistory.verifyWebuiToken(accJwt, { refreshToken: refJwt });
+    assert.equal(rOk.ok, true);
+    assert.equal(rOk.validate_access_token, true);
+    assert.equal(rOk.validate_refresh_token, false);
+    assert.ok(seen[0].url.endsWith('/validate_tokens'));
+    assert.equal(seen[0].headers.Authorization, `Bearer ${accJwt}`);
+    assert.equal(seen[0].headers.Refresh_token, refJwt);
+    // Cached hit preserves validate_refresh_token === false
+    const rCached = await sbW.FyersIndusHistory.verifyWebuiToken(accJwt, { refreshToken: refJwt });
+    assert.equal(rCached.cached, true);
+    assert.equal(rCached.validate_refresh_token, false);
+
+    // 2. access=false, refresh=true triggers refresh once
+    const sbR = makeSandbox(false);
+    sbR._acc = { id: 'FY1', webuiAccessToken: accJwt3, webuiRefreshToken: refJwt };
+    nextResp = { s: 'ok', code: 200, validate_access_token: false, validate_refresh_token: true };
+    const outRef = await sbR.FyersIndusHistory.resolveWebuiAuth(sbR.FyersAPI, true);
+    assert.equal(refreshCount, 1);
+    assert.equal(outRef.tokenId, 'gAAA_ACC_2');
+
+    // 3. access=false, refresh=false does NOT trigger refresh (both dead)
+    const beforeNoRef = refreshCount;
+    const sbDead = makeSandbox(false);
+    nextResp = { s: 'ok', code: 200, validate_access_token: false, validate_refresh_token: false };
+    await sbDead.FyersIndusHistory.resolveWebuiAuth(sbDead.FyersAPI, true);
+    assert.equal(refreshCount, beforeNoRef);
+
+    // 4. Bridge transport wraps access + refresh_token inside X-Fyers-Auth-E2E
+    seen.length = 0;
+    const sbB = makeSandbox(true);
+    nextResp = { s: 'ok', code: 200, validate_access_token: true, validate_refresh_token: true };
+    const rBr = await sbB.FyersIndusHistory.verifyWebuiToken(accJwt, { refreshToken: refJwt });
+    assert.equal(rBr.ok, true);
+    assert.ok(seen[0].url.includes('/api/fyers-relay/validate_tokens'));
+    assert.equal(seen[0].headers['X-Fyers-Auth-E2E'], 'ENC_BLOB_1');
+    assert.equal(encryptedEnv.auth, accJwt);
+    assert.equal(encryptedEnv.refresh_token, refJwt);
+});

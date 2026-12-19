@@ -68,6 +68,26 @@ ROUTE_TABLE: Dict[str, Dict] = {
         "require_params": (),
         "require_auth": True,
     },
+    "/gk/validate_tokens": {
+        "upstream": "/gk/validate_tokens",
+        "params": set(),
+        "require_params": (),
+        "require_auth": True,
+        "use_bearer": True,
+        "forward_refresh": True,
+        "origin": "https://login.fyers.in",
+        "referer": "https://login.fyers.in/",
+    },
+    "/validate_tokens": {
+        "upstream": "/gk/validate_tokens",
+        "params": set(),
+        "require_params": (),
+        "require_auth": True,
+        "use_bearer": True,
+        "forward_refresh": True,
+        "origin": "https://login.fyers.in",
+        "referer": "https://login.fyers.in/",
+    },
 }
 
 _RATE_BUCKETS: Dict[str, List[float]] = {}
@@ -88,7 +108,7 @@ def build_cors_headers(origin: str) -> Dict[str, str]:
         "Access-Control-Allow-Origin": origin,
         "Vary": "Origin",
         "Access-Control-Allow-Methods": "GET, OPTIONS",
-        "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, X-Relay-Key",
+        "Access-Control-Allow-Headers": "Authorization, Refresh_token, Content-Type, Accept, X-Relay-Key",
         "Access-Control-Expose-Headers": "Content-Type",
         "Access-Control-Max-Age": "86400",
         "Cache-Control": "no-store",
@@ -213,17 +233,23 @@ async def relay_endpoint(full_path: str, request: Request) -> Response:
         return JSONResponse({"s": "error", "message": "invalid_params"}, status_code=400, headers=cors_headers)
 
     upstream_headers: Dict[str, str] = {
-        "Origin": FYERS_ORIGIN,
-        "Referer": FYERS_REFERER,
+        "Origin": spec.get("origin", FYERS_ORIGIN),
+        "Referer": spec.get("referer", FYERS_REFERER),
         "Accept": "application/json, text/plain, */*",
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     }
 
     if spec["require_auth"]:
         auth_val = (request.headers.get("authorization") or "").strip()
-        if not is_likely_jwt(auth_val):
+        raw_jwt = auth_val[7:].strip() if (spec.get("use_bearer") and auth_val.lower().startswith("bearer ")) else auth_val
+        if not is_likely_jwt(raw_jwt):
             return JSONResponse({"s": "error", "message": "invalid_jwt_authorization"}, status_code=401, headers=cors_headers)
-        upstream_headers["Authorization"] = auth_val
+        upstream_headers["Authorization"] = f"Bearer {raw_jwt}" if spec.get("use_bearer") else raw_jwt
+
+    if spec.get("forward_refresh"):
+        ref_tok = (request.headers.get("refresh_token") or "").strip()
+        if is_likely_jwt(ref_tok):
+            upstream_headers["Refresh_token"] = ref_tok
 
     qs_encoded = urlencode(filtered)
     target_url = f"{UPSTREAM_BASE}{spec['upstream']}" + (f"?{qs_encoded}" if qs_encoded else "")
