@@ -167,17 +167,91 @@
             jobId = String(started && started.job_id || '');
             if (!jobId) return { handled: false };
 
-            let jobMeta = started;
-            const deadline = Date.now() + 210000;
-            while (Date.now() < deadline) {
-                if (signal && signal.aborted) { cleanupRemote(); return { handled: true, aborted: true, barsCount: 0 }; }
-                await sleep(1200);
-                const pResp = await fetch(`${target.base}/api/history/export/status/${jobId}`, { method: 'GET', headers: target.headers, signal });
-                if (!pResp || !pResp.ok) { cleanupRemote(); return { handled: false }; }
-                jobMeta = await pResp.json();
-                if (jobMeta.status === 'ready' || jobMeta.status === 'empty' || jobMeta.status === 'error' || jobMeta.status === 'cancelled') break;
-                onProgress({ ...stats, current: `${job.ticker} · ${job.res} · MT5 ${jobMeta.status === 'packing_parquet' ? 'packing ZSTD-7 Parquet' : 'warming .hcc'}…` });
-            }
+            let jobMeta = await new Promise((resolve) => {
+                let latest = started;
+                let lastEventAt = Date.now();
+                let lastPollAt = 0;
+                let finished = false;
+                const hardCapAt = Date.now() + 660000; // 11m absolute ceiling
+                const IDLE_WATCHDOG_MS = 45000;
+                const FALLBACK_POLL_MS = 15000;
+
+                const fmtProgLabel = (m) => {
+                    const st = m.status === 'packing_parquet' ? 'packing ZSTD-7 Parquet' : (m.detail || 'warming .hcc');
+                    const hcc = Number(m.hcc_mb || 0) > 0 ? ` · ${Number(m.hcc_mb).toFixed(1)} MB .hcc` : '';
+                    const el = Number(m.elapsed_sec || 0) > 0 ? ` · ${Math.round(Number(m.elapsed_sec))}s` : '';
+                    return `${job.ticker} · ${job.res} · MT5 ${st}${hcc}${el}`;
+                };
+
+                const isTerminal = (st) => st === 'ready' || st === 'empty' || st === 'error' || st === 'cancelled';
+
+                let boundWs = null;
+                const getActiveWs = () => {
+                    const api = root.MT5API;
+                    const ep = api && typeof api.getActiveEndpoint === 'function' ? api.getActiveEndpoint() : null;
+                    return (api && api.wsSockets && ep && api.wsSockets.get(ep.id)) || (api && api.ws) || null;
+                };
+                const onWsMessage = (ev) => {
+                    try {
+                        const msg = typeof ev?.data === 'string' ? JSON.parse(ev.data) : null;
+                        if (msg && msg.type === 'history_export_progress') applyUpdate(msg);
+                    } catch (_) {}
+                };
+                const syncWsBinding = () => {
+                    const cur = getActiveWs();
+                    if (cur === boundWs) return;
+                    try { boundWs?.removeEventListener?.('message', onWsMessage); } catch (_) {}
+                    boundWs = cur;
+                    try { boundWs?.addEventListener?.('message', onWsMessage); } catch (_) {}
+                };
+                const finish = (meta) => {
+                    if (finished) return;
+                    finished = true;
+                    clearInterval(timer);
+                    try { boundWs?.removeEventListener?.('message', onWsMessage); } catch (_) {}
+                    try { root.removeEventListener?.('tv_mt5_history_export_progress', onWsProgress); } catch (_) {}
+                    try { signal?.removeEventListener?.('abort', onAbort); } catch (_) {}
+                    resolve(meta);
+                };
+
+                const applyUpdate = (m) => {
+                    if (!m || String(m.job_id || '') !== jobId) return;
+                    latest = m;
+                    lastEventAt = Date.now(); // Reset idle watchdog on every live WS/poll update
+                    if (isTerminal(m.status)) { finish(m); return; }
+                    onProgress({ ...stats, current: fmtProgLabel(m) });
+                };
+
+                const onWsProgress = (ev) => applyUpdate(ev && ev.detail);
+                const onAbort = () => finish({ ...latest, status: 'aborted' });
+
+                syncWsBinding();
+                try { root.addEventListener?.('tv_mt5_history_export_progress', onWsProgress); } catch (_) {}
+                try { signal?.addEventListener?.('abort', onAbort, { once: true }); } catch (_) {}
+                if (signal && signal.aborted) { onAbort(); return; }
+
+                const timer = setInterval(async () => {
+                    const now = Date.now();
+                    if (signal && signal.aborted) { onAbort(); return; }
+                    if (now > hardCapAt) { finish({ ...latest, status: 'error', error: 'Export exceeded 11m ceiling' }); return; }
+                    syncWsBinding(); // Auto-rebind if MT5 WebSocket reconnected mid-download
+                    // Only poll HTTP status if no WebSocket progress arrived for >=15s (reconnect fallback)
+                    if ((now - lastEventAt) >= FALLBACK_POLL_MS && (now - lastPollAt) >= FALLBACK_POLL_MS) {
+                        lastPollAt = now;
+                        try {
+                            const pResp = await fetch(`${target.base}/api/history/export/status/${jobId}`, { method: 'GET', headers: target.headers, signal });
+                            if (pResp && pResp.ok) {
+                                applyUpdate(await pResp.json());
+                                return;
+                            }
+                        } catch (_) {}
+                    }
+                    if ((now - lastEventAt) >= IDLE_WATCHDOG_MS) {
+                        finish({ ...latest, status: 'error', error: 'Export stalled (no progress for 45s)' });
+                    }
+                }, 1500);
+            });
+            if (jobMeta.status === 'aborted') { cleanupRemote(); return { handled: true, aborted: true, barsCount: 0 }; }
             if (jobMeta.status === 'empty') { cleanupRemote(); return { handled: true, barsCount: 0, verifiedComplete: Boolean(jobMeta.verified_complete) }; }
             if (jobMeta.status !== 'ready') { cleanupRemote(); return { handled: false, fallbackReason: jobMeta.error || jobMeta.status }; }
 

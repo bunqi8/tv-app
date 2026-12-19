@@ -202,3 +202,53 @@ test('tryMt5TurboParquetJob skips short spans and safely falls back on older bri
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('tryMt5TurboParquetJob consumes WebSocket progress events with zero HTTP status polling', async () => {
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    const wsListeners = new Map();
+    const fakeWs = {
+        addEventListener: (k, fn) => wsListeners.set(k, fn),
+        removeEventListener: (k) => wsListeners.delete(k)
+    };
+    const calls = [];
+    const progressMsgs = [];
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'Deriv-Demo' }),
+            wsSockets: new Map([['ep1', fakeWs]])
+        };
+        globalThis.TVBarCache = {
+            decodeBars: async () => [{ time: 1700000000000, open: 1, high: 2, low: 1, close: 2, volume: 10 }],
+            saveBars: async () => ({ confirmedDb: true })
+        };
+        globalThis.fetch = async (url) => {
+            calls.push(String(url));
+            if (String(url).includes('/start')) return { ok: true, json: async () => ({ job_id: 'a'.repeat(32), status: 'warming_hcc' }) };
+            if (String(url).includes('/download/')) return { ok: true, headers: { get: () => '' }, arrayBuffer: async () => new Uint8Array([80, 65, 82, 49]).buffer };
+            return { ok: true, json: async () => ({}) };
+        };
+        const p = php.tryMt5TurboParquetJob(
+            { ticker: 'XAUUSD', fetchSym: 'XAUUSD', broker: 'MT5', res: '1' },
+            1700000000, 1731536000, 365, null, null,
+            (st) => progressMsgs.push(st.current), {}
+        );
+        await new Promise((r) => setTimeout(r, 20));
+        const fn = wsListeners.get('message');
+        assert.equal(typeof fn, 'function');
+        fn({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'a'.repeat(32), status: 'warming_hcc', detail: 'Syncing .hcc', hcc_mb: 14.2, elapsed_sec: 5 }) });
+        fn({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'a'.repeat(32), status: 'ready', file_size: 4096, codec: 'parquet_zstd_7' }) });
+        const out = await p;
+        assert.equal(out.handled, true);
+        assert.equal(out.barsCount, 1);
+        assert.ok(progressMsgs.some((m) => m.includes('14.2 MB .hcc')));
+        assert.equal(calls.some((u) => u.includes('/status/')), false, 'must NOT poll HTTP /status/ when WS delivers events');
+        assert.equal(wsListeners.has('message'), false, 'must detach WS message listener on finish');
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});
