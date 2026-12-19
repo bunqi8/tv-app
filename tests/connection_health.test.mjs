@@ -96,3 +96,79 @@ test('installNoticeHook captures critical ReadTimeout close notifications automa
     const issue = ctx.TVConnectionHealth.getOrderIssue('mt5', 'acc9');
     assert.ok(issue && issue.message.includes('ReadTimeout'));
 });
+
+test('TVHealCoord coordinates tabs via BroadcastChannel, prioritizes open chart endpoint, and tints chart offline/degraded', () => {
+    const bus = [];
+    class FakeBC {
+        constructor(name) { this.name = name; this.onmessage = null; bus.push(this); }
+        postMessage(data) { for (const peer of bus) if (peer !== this && peer.name === this.name && peer.onmessage) peer.onmessage({ data }); }
+    }
+    const overlaySrc = fs.readFileSync(new URL('../public/features/connection_health/ui_overlay.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(overlaySrc), false, 'Must never call localStorage.setItem (Tag 14 protection)');
+
+    const mkDom = () => {
+        const els = new Map();
+        const mkEl = (id) => ({ id, style: {}, dataset: {}, textContent: '', title: '', children: [], appendChild(c) { this.children.push(c); if (c.id) els.set(c.id, c); }, querySelector(sel) { return els.get(sel.replace(/^#/, '')) || null; } });
+        els.set('tv_chart_container', mkEl('tv_chart_container'));
+        return { hidden: false, body: mkEl('body'), getElementById: (id) => els.get(id) || null, querySelector: () => els.get('tv_chart_container'), createElement: () => mkEl(''), addEventListener: () => {} };
+    };
+
+    const mkTab = (healthState, epUrl = 'https://old.example.com') => {
+        const doc = mkDom();
+        const ep = { id: 'ep_chart', url: epUrl, status: 'offline' };
+        const ctx = {
+            console, Date, Math, Map, Set, Array, Object, Number, String, Boolean, RegExp,
+            BroadcastChannel: FakeBC,
+            document: doc,
+            setTimeout: () => 0,
+            setInterval: () => 0,
+            MT5API: {
+                endpoints: [{ id: 'ep_other', url: 'https://other.example.com' }, ep],
+                getActiveAccount: () => ({ id: 'a1' }),
+                getEndpointForAccount: (id) => (id === 'a1' ? ep : null),
+                _resetEndpointBackoff: () => {},
+                ensureWebSocket: () => {}
+            },
+            TVConnectionHealth: { getActiveChartHealth: () => healthState.current }
+        };
+        ctx.window = ctx;
+        ctx.globalThis = ctx;
+        vm.createContext(ctx);
+        vm.runInContext(overlaySrc, ctx, { filename: 'ui_overlay.js' });
+        return { ctx, doc, ep };
+    };
+
+    const hs = { current: { state: 'online', label: 'Live · WS', broker: 'mt5', tooltip: 'ok' } };
+    const tabA = mkTab(hs);
+    const tabB = mkTab(hs);
+
+    // 1. Cross-tab lock prevents Tab B from spamming heal while Tab A is healing
+    tabA.ctx.TVHealCoord.broadcastHealStart('fleet_recover', 10000);
+    assert.equal(tabB.ctx.TVHealCoord.isRemoteHealActive('fleet_recover'), true);
+    tabA.ctx.TVHealCoord.broadcastHealDone('fleet_recover', { recovered: 1 });
+    assert.equal(tabB.ctx.TVHealCoord.isRemoteHealActive('fleet_recover'), false);
+
+    // 2. Rotated URL broadcast updates Tab B instantly with zero extra Gist fetch
+    tabA.ctx.TVHealCoord.broadcastEndpointUpdated('ep_chart', 'https://new.example.com', 'online');
+    assert.equal(tabB.ep.url, 'https://new.example.com');
+    assert.equal(tabB.ep.status, 'online');
+
+    // 3. Chart-first ordering puts active chart's endpoint at index 0
+    const ordered = tabA.ctx.TVHealCoord.orderEndpointsChartFirst(tabA.ctx.MT5API.endpoints, tabA.ctx.MT5API);
+    assert.equal(ordered[0].id, 'ep_chart');
+
+    // 4. Visual overlay: online hidden -> degraded amber -> offline red + desaturated -> online clean again
+    tabA.ctx.TVHealCoord.syncChartOverlay();
+    assert.equal(tabA.doc.getElementById('tv-chart-health-overlay'), null);
+    hs.current = { state: 'degraded', label: 'Ticks Stalled', broker: 'mt5', tooltip: 'stalled' };
+    tabA.ctx.TVHealCoord.syncChartOverlay();
+    assert.equal(tabA.doc.getElementById('tv-chart-health-overlay').style.display, 'block');
+    assert.equal(tabA.doc.getElementById('tv_chart_container').style.filter, '');
+    hs.current = { state: 'offline', label: 'Bridge Offline', broker: 'mt5', tooltip: 'off' };
+    tabA.ctx.TVHealCoord.syncChartOverlay();
+    assert.match(tabA.doc.getElementById('tv_chart_container').style.filter, /saturate/);
+    hs.current = { state: 'online', label: 'Live · WS', broker: 'mt5', tooltip: 'ok' };
+    tabA.ctx.TVHealCoord.syncChartOverlay();
+    assert.equal(tabA.doc.getElementById('tv-chart-health-overlay').style.display, 'none');
+    assert.equal(tabA.doc.getElementById('tv_chart_container').style.filter, '');
+});

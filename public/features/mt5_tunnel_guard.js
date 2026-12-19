@@ -212,18 +212,30 @@
         const run = async () => {
             const now = Date.now();
             const eps = (api.endpoints || []).filter(e => e && e.enabled && e.status !== 'unauthorized');
-            const targetEps = manual ? eps : eps.filter(e => e.status !== 'online');
-            if (targetEps.length === 0) return { recovered: 0, nxdomainCount: 0 };
+            const targetEpsRaw = manual ? eps : eps.filter(e => e.status !== 'online');
+            if (targetEpsRaw.length === 0) return { recovered: 0, nxdomainCount: 0 };
 
+            // Cross-tab dedupe via BroadcastChannel: if a sibling tab is already healing, skip duplicate Gist/bridge spam!
+            const coord = typeof window !== 'undefined' ? window.TVHealCoord : null;
+            if (!manual && coord && coord.isRemoteHealActive?.('fleet_recover')) {
+                return { recovered: 0, nxdomainCount: 0, deferredToSiblingTab: true };
+            }
+            coord?.broadcastHealStart?.('fleet_recover', 10000);
+
+            // Prioritize the currently opened chart's routed endpoint FIRST, then heal all others in parallel
+            const targetEps = coord?.orderEndpointsChartFirst ? coord.orderEndpointsChartFirst(targetEpsRaw, api) : targetEpsRaw;
             let anyReadyToProbe = false;
             let nxdomainCount = 0;
-            for (const ep of targetEps) {
+            const probeOne = async (ep) => {
                 if (manual) api._resetEndpointBackoff?.(ep);
                 const gistCool = manual ? 0 : ((typeof document !== 'undefined' && document.hidden) ? 10000 : 4000);
                 if (ep.gistId && (manual || !ep._lastFastGistPollAt || (now - ep._lastFastGistPollAt >= gistCool))) {
                     ep._lastFastGistPollAt = now;
                     const gRes = await api.syncEndpointFromGist?.(ep.id, false).catch(() => null);
-                    if (gRes && gRes.changed) invalidateDnsCache(ep.url);
+                    if (gRes && gRes.changed) {
+                        invalidateDnsCache(ep.url);
+                        coord?.broadcastEndpointUpdated?.(ep.id, ep.url, ep.status || '');
+                    }
                 }
                 if (isQuickTunnelHost(extractQuickTunnelHost(ep.url))) {
                     const dns = await checkQuickTunnelDns(ep.url, { force: true });
@@ -231,15 +243,22 @@
                         nxdomainCount++;
                         ep._offlineReason = 'tunnel_dns_nxdomain';
                         api._noteEndpointFailure?.(ep, 'Quick Tunnel DNS offline / propagating (NXDOMAIN)');
-                        continue;
+                        return false;
                     }
                     ep._offlineReason = null;
                     api._resetEndpointBackoff?.(ep);
-                    anyReadyToProbe = true;
+                    return true;
                 } else if (!api._isPlaceholderEndpointUrl?.(ep.url)) {
                     ep._offlineReason = null;
-                    if (manual || api._canProbeEndpoint?.(ep, false)) anyReadyToProbe = true;
+                    return Boolean(manual || api._canProbeEndpoint?.(ep, false));
                 }
+                return false;
+            };
+            // Heal opened chart's endpoint FIRST so visible chart recovers fastest; remaining endpoints heal in parallel!
+            if (targetEps.length > 0 && await probeOne(targetEps[0])) anyReadyToProbe = true;
+            if (targetEps.length > 1) {
+                const restRes = await Promise.allSettled(targetEps.slice(1).map((ep) => probeOne(ep)));
+                if (restRes.some((r) => r.status === 'fulfilled' && r.value)) anyReadyToProbe = true;
             }
 
             if (anyReadyToProbe) {
@@ -249,6 +268,8 @@
                 api.notifyAccountListeners?.();
             }
             const onlineNow = (api.endpoints || []).filter(e => e && e.enabled && e.status === 'online').length;
+            coord?.broadcastHealDone?.('fleet_recover', { recovered: onlineNow });
+            coord?.syncChartOverlay?.();
             return { recovered: onlineNow, nxdomainCount };
         };
         _fastRecoverPromise = run().finally(() => { _fastRecoverPromise = null; });

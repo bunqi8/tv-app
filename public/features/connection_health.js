@@ -27,10 +27,12 @@
             message: String(msg || 'Order/close request failed').slice(0, 120),
             atMs: nowMs
         });
+        global.TVHealCoord?.syncChartOverlay?.();
     }
 
     function recordOrderOk(broker, accId) {
         _orderIssues.delete(keyFor(broker, accId));
+        global.TVHealCoord?.syncChartOverlay?.();
     }
 
     function getOrderIssue(broker, accId, nowMs = Date.now()) {
