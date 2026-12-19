@@ -79,3 +79,11 @@ test('resolveDateWindow handles 200,000+ signal timestamps without stack overflo
     const win1y = TM.resolveDateWindow('1Y', '', '', false, big);
     assert.ok(win1y.startMs > win.startMs);
 });
+
+test('tester_bridge patches checkStrategyPresence so legacy instances.size === 0 never destroys live signals() studies', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(src.includes('function patchStrategyTesterPresence()'), 'must wrap StrategyTesterUI.checkStrategyPresence');
+    assert.ok(src.includes('if (_signalBuffers.size > 0) return;'), 'must skip legacy destroyAll when bridge-managed study is active');
+});

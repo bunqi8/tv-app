@@ -21,8 +21,18 @@
     let _uiWired = false;
     let _currencyPatched = false;
     let _paginationPatched = false;
+    let _presencePatched = false;
     let _lastActiveStrat = '';
     let _lastSymbol = '';
+
+    function patchStrategyTesterPresence() {
+        const ui = root.StrategyTesterUI;
+        if (_presencePatched || !ui || typeof ui.checkStrategyPresence !== 'function') return false;
+        _presencePatched = true;
+        const origCheck = ui.checkStrategyPresence.bind(ui);
+        ui.checkStrategyPresence = function () { purgeRemovedStrategies(); if (_signalBuffers.size > 0) return; return origCheck(); };
+        return true;
+    }
 
     function patchStrategyTesterPagination() {
         const ui = root.StrategyTesterUI;
@@ -561,6 +571,7 @@
         if (!selEl) return;
         patchStrategyTesterCurrency();
         patchStrategyTesterPagination();
+        patchStrategyTesterPresence();
 
         const name = strategyName || getActiveStrategyName();
         const curSel = getSelectedAccountId(name);
@@ -728,7 +739,7 @@
             }
         }, true);
 
-        root.addEventListener('strategy_list_updated', () => { purgeRemovedStrategies(); injectHeaderControls(); syncControlsUI(); });
+        root.addEventListener('strategy_list_updated', () => { purgeRemovedStrategies(); if (_signalBuffers.size > 0) { const nm = getActiveStrategyName(); if (nm) ensureStrategyTabVisible(nm); } injectHeaderControls(); syncControlsUI(); });
         root.addEventListener('tv_paper_state_updated', () => {
             const name = getActiveStrategyName();
             syncControlsUI(name);
@@ -739,6 +750,7 @@
     function init() {
         patchStrategyTesterCurrency();
         patchStrategyTesterPagination();
+        patchStrategyTesterPresence();
         bindHeaderOverrides();
         injectHeaderControls();
         const tryScan = (idx) => {
@@ -748,7 +760,7 @@
         };
         tryScan(0);
         if (typeof document !== 'undefined' && !document.getElementById('st-paper-bridge-bar')) {
-            setTimeout(() => { patchStrategyTesterCurrency(); patchStrategyTesterPagination(); injectHeaderControls(); }, 1200);
+            setTimeout(() => { patchStrategyTesterCurrency(); patchStrategyTesterPagination(); patchStrategyTesterPresence(); injectHeaderControls(); }, 1200);
         }
     }
 
