@@ -75,4 +75,11 @@ test('paper_accounts.js setTabPaperMode syncs all UI surfaces, clears inspectedP
     assert.match(src, /window\.PaperTrading\?\.isTabPaperMode\?\.\(\) \|\| window\.TradingEngine\?\.activeBrokerMode === 'paper'/);
     // Verify selectTabAccount(id, true) delegates cleanly to setTabPaperMode(true, id)
     assert.match(src, /if \(enablePaperMode\) \{ this\.setTabPaperMode\(true, accountId\); return true; \}/);
+
+    // Verify broker_panel includes Paper-mode state in computeStructureSignature, listens to tv_paper_mode_changed,
+    // and drives both Exit Paper and Active/Set Active from TradingEngine.getActiveBrokerKey() === 'paper'
+    const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
+    assert.match(bpSrc, /const pmSig = \(brokerKey === 'paper'\) \? .*'PM1' : 'PM0'/);
+    assert.match(bpSrc, /tv_paper_mode_changed.*structSigByBroker\.delete\('paper'\)/);
+    assert.match(bpSrc, /const isPaperExecOnTab = Boolean\(window\.TradingEngine\?\.getActiveBrokerKey/);
 });

@@ -3858,8 +3858,9 @@
             const ovSig = snap.activeOverview
                 ? `${snap.activeOverview.totalPositions}:${snap.activeOverview.totalOrders}:${snap.activeOverview.otherActiveCount}:${activeSub === 'all_accounts' ? (snap.activeOverview.items || []).map(i => `${i.kind}:${i.accountId}:${i.scope}:${i.ticket}`).join(',') : ''}`
                 : '';
+            const pmSig = (brokerKey === 'paper') ? (((window.TradingEngine?.getActiveBrokerKey ? window.TradingEngine.getActiveBrokerKey() === 'paper' : window.PaperTrading?.isTabPaperMode?.()) ? 'PM1' : 'PM0')) : '';
             const fyersSig = (brokerKey === 'fyers' || brokerKey === 'paper')
-                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${execSig}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.paperScope || 'main'}:${ovSig}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${pmSig}:${execSig}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.paperScope || 'main'}:${ovSig}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : `MT5:${execSig}`;
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -4606,7 +4607,8 @@
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'paper') {
-                const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode() && targetId === snap.activeAccountId);
+                const isPaperExecOnTab = Boolean(window.TradingEngine?.getActiveBrokerKey ? window.TradingEngine.getActiveBrokerKey() === 'paper' : window.PaperTrading?.isTabPaperMode?.());
+                const isTabPaper = Boolean(isPaperExecOnTab && targetId === snap.activeAccountId);
                 const targetElig = (window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
                     ? window.PaperTrading.isAccountEligibleForChart(targetId)
                     : { ok: true, reason: '' };
@@ -4734,7 +4736,7 @@
                                     ? `<select class="tv-bp-select" aria-label="Broker Account" style="color:${theme.text};">${accOptions}</select>`
                                     : `<span style="font-size:11.5px;color:${theme.muted};">No ${escHtml(brokerKey.toUpperCase())} account connected</span>`}
                             </div>
-                            ${(brokerKey === 'paper' && !window.PaperTrading?.isTabPaperMode?.()) ? `<button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;" title="Activate Paper Mode on this tab with this account">Set Active</button>` : (snap.isInspectingOther ? `
+                            ${(brokerKey === 'paper' && !(window.TradingEngine?.getActiveBrokerKey ? window.TradingEngine.getActiveBrokerKey() === 'paper' : window.PaperTrading?.isTabPaperMode?.())) ? `<button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;" title="Activate Paper Mode on this tab with this account">Set Active</button>` : (snap.isInspectingOther ? `
                                 <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Inspecting</span>
                                 <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${theme.text};border-color:${theme.border};">Back</button>
                                 <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">Set Active</button>
@@ -12234,6 +12236,7 @@
                     this.syncBadgesToDock();
                 });
             }
+            window.addEventListener('tv_paper_mode_changed', () => { this.structSigByBroker.delete('paper'); this.renderOrPatch('paper', true); this.syncBadgesToDock(); });
             window.addEventListener('resize', () => {
                 if ((window.innerWidth || 1200) <= 720) {
                     const visKey = this._resolveVisibleBrokerKey();
