@@ -513,7 +513,7 @@
             const wroteOk = await idbPutMany([
                 { store: META_STORE, key, val: meta },
                 { store: BLOB_STORE, key, val: { key, codec: encoded.codec, payload: encoded.payload, updatedAt: nowMs } }
-            ]);
+            ], opEpoch);
             // Confirm persistence in store DB before trusting range coverage in memory
             let confirmedDb = false;
             if (wroteOk) {
@@ -600,8 +600,9 @@
     async function recordCallAttempt(broker, symbol, res, entry = {}) {
         await hydrateMeta();
         const key = makeSeriesKey(broker, symbol, res);
-        const nowMs = Date.now();
+        const nowMs = Date.now(), opEpoch = _clearEpoch;
         return withKeyLock(key, async () => {
+            if (opEpoch !== _clearEpoch) return null;
             let meta = _metaCache.get(key) || await idbGet(META_STORE, key);
             if (!meta) {
                 meta = { key, broker: String(broker || 'FYERS').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier: classifyResolution(res), schemaVer: SCHEMA_VER, ranges: [], failedSpans: [], callHistory: [], barCount: 0, codec: 'none', compressedBytes: 0, earliestMs: 0, latestMs: 0, lastOpenedAt: nowMs, updatedAt: nowMs };
@@ -627,8 +628,9 @@
                 if (prevIdx >= 0) failedSpans[prevIdx] = rec; else failedSpans.push(rec);
             }
             const nextMeta = { ...meta, callHistory, lastCallStatus: logItem, wasteStats: ws, failedSpans: failedSpans.slice(-30) };
+            if (opEpoch !== _clearEpoch) return null;
             setMemMeta(nextMeta);
-            await idbPutMany([{ store: META_STORE, key, val: nextMeta }]);
+            await idbPutMany([{ store: META_STORE, key, val: nextMeta }], opEpoch);
             return nextMeta;
         });
     }
