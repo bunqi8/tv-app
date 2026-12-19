@@ -314,8 +314,9 @@
         const cleanBare = String(sym || '').split(':').pop().toUpperCase().trim();
         const isFyers = /^(NSE|BSE|MCX):/i.test(sym) || /-(INDEX|EQ|FUT)$/i.test(cleanBare);
         const nowSec = Math.floor(Date.now() / 1000);
-        const lookbackDays = Math.max(7, Number(opts.lookbackDays || 180));
-        const lookbackSec = lookbackDays * 86400;
+        const rawDays = opts.lookbackDays;
+        const isAllCached = rawDays === undefined || rawDays === null || rawDays === '' || rawDays === 0 || String(rawDays).toLowerCase() === 'all' || String(rawDays).toLowerCase() === 'max';
+        const lookbackDays = isAllCached ? 0 : Math.max(1, Number(rawDays));
         const all = (typeof bc.listAllCaches === 'function') ? await bc.listAllCaches().catch(() => []) : [];
         const candidates = [];
         for (const m of (all || [])) {
@@ -349,17 +350,35 @@
         const broker = String(pick.broker);
         const readSym = String(pick.symbol);
         const readRes = String(pick.res);
+        const earliestSec = pick.earliestMs > 0 ? Math.floor(pick.earliestMs / 1000) : (pick.spanStartSec || 0);
         const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
-        const startSec = Math.max(0, endSec - lookbackSec);
+        const startSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
+        const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
+        const willAggregate = String(readRes) === '1' && wantMin > 1;
+        const YEAR_SEC = 365 * 86400;
         try {
-            const rd = await bc.readBars(broker, readSym, readRes, startSec, endSec, { touch: false });
-            let bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
-            const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
-            if (bars.length && String(readRes) === '1' && wantMin > 1) {
-                bars = aggregateBars(bars, wantMin);
+            let bars = [];
+            if (willAggregate && (endSec - startSec) > YEAR_SEC) {
+                // Stream 1-year chunks so multi-year 1m caches (e.g. 4.7M BTCUSD bars) never spike V8 JS heap
+                const bucketMap = new Map();
+                for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                    const cTo = Math.min(endSec, cFrom + YEAR_SEC);
+                    const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
+                    const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
+                    if (!chunk.length) continue;
+                    const agg = aggregateBars(chunk, wantMin);
+                    for (let i = 0; i < agg.length; i++) bucketMap.set(agg[i].time, agg[i]);
+                }
+                bars = Array.from(bucketMap.values()).sort((a, b) => a.time - b.time);
+            } else {
+                const rd = await bc.readBars(broker, readSym, readRes, startSec, endSec, { touch: false });
+                bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
+                if (bars.length && willAggregate) bars = aggregateBars(bars, wantMin);
             }
+            const rangeStartMs = bars.length ? Number(bars[0].time) : 0;
+            const rangeEndMs = bars.length ? Number(bars[bars.length - 1].time) : 0;
             const diag = bars.length ? '' : `Cache ${broker}:${readSym}(${readRes}) has ${Number(pick.barCount || 0).toLocaleString()} bars (${pick.codec || 'unknown'}), but readBars(${new Date(startSec * 1000).toISOString().slice(0, 10)}..${new Date(endSec * 1000).toISOString().slice(0, 10)}) returned 0 — DuckDB ready=${Boolean(root.db)}`;
-            return { bars, broker, sourceRes: readRes, aggTo: String(readRes) === '1' && wantMin > 1 ? String(wantMin) : '', diag };
+            return { bars, broker, sourceRes: readRes, aggTo: willAggregate ? String(wantMin) : '', isAllCached, rangeStartMs, rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag };
         } catch (err) {
             return { bars: [], broker, sourceRes: readRes, diag: `Read error on ${broker}:${readSym}(${readRes}): ${(err && err.message) || err}` };
         }
@@ -375,9 +394,11 @@
         let bars = Array.isArray(opts.bars) ? opts.bars : [];
         let brokerUsed = '';
         let sourceNote = '';
+        let loadedMeta = null;
 
         if (!bars.length) {
             const loaded = await loadCachedBarsForBacktest(sym, res, opts);
+            loadedMeta = loaded;
             bars = loaded.bars;
             brokerUsed = loaded.broker;
             sourceNote = loaded.aggTo ? `${loaded.aggTo}m from 1m` : `${loaded.sourceRes}`;
@@ -416,6 +437,10 @@
         result.sourceNote = sourceNote;
         result.strategyName = usedRealStrategy ? regStrat.name : '';
         result.barsCount = bars.length;
+        result.isAllCached = Boolean(loadedMeta && loadedMeta.isAllCached);
+        result.rangeStartMs = (loadedMeta && loadedMeta.rangeStartMs) || (bars.length ? Number(bars[0].time) : 0);
+        result.rangeEndMs = (loadedMeta && loadedMeta.rangeEndMs) || (bars.length ? Number(bars[bars.length - 1].time) : 0);
+        result.totalCachedBars = (loadedMeta && loadedMeta.totalCachedBars) || bars.length;
         result.usedFallbackEma = Boolean(cfg.ruleMode === 'hook' && !opts.plotSeriesFn && !usedRealStrategy);
         getRuntime(accountId).lastBacktest = result;
         return result;

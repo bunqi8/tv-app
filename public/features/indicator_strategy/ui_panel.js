@@ -200,9 +200,10 @@
                         </label>
                         <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:${mut};">Depth
                             <select id="tvis-bt-days" style="height:28px;border:1px solid ${bd};border-radius:6px;background:${bg};color:${fg};padding:0 5px;font-size:11.5px;">
+                                <option value="all" selected>All Cached</option>
                                 <option value="30">30D</option>
                                 <option value="90">90D</option>
-                                <option value="180" selected>180D</option>
+                                <option value="180">180D</option>
                                 <option value="365">1Y</option>
                                 <option value="1825">5Y</option>
                             </select>
@@ -307,20 +308,21 @@
             outEl.innerHTML = 'Running backtest over cached bars…';
             const btSym = String(overlay.querySelector('#tvis-bt-sym')?.value || '').trim();
             const btRes = String(overlay.querySelector('#tvis-bt-res')?.value || '5').trim();
-            const btDays = Number(overlay.querySelector('#tvis-bt-days')?.value || 180);
-            const res = await runner.runInstantBacktest(targetId, readForm(), { symbol: btSym, resolution: btRes, lookbackDays: btDays });
+            const btDaysRaw = String(overlay.querySelector('#tvis-bt-days')?.value || 'all').trim();
+            const res = await runner.runInstantBacktest(targetId, readForm(), { symbol: btSym, resolution: btRes, lookbackDays: btDaysRaw === 'all' ? 'all' : Number(btDaysRaw || 0) });
             if (!res || res.error) {
                 outEl.innerHTML = `<span style="color:#d97706;">${esc((res && res.error) || 'Backtest unavailable')}</span>`;
                 return;
             }
             const pnlCol = res.netPnL >= 0 ? '#089981' : '#f23645';
+            const spanTxt = (res.rangeStartMs > 0 && res.rangeEndMs > 0) ? `${new Date(res.rangeStartMs).toISOString().slice(0, 10)} → ${new Date(res.rangeEndMs).toISOString().slice(0, 10)}` : '';
             outEl.innerHTML = `<div style="display:flex;gap:14px;flex-wrap:wrap;color:${fg};">
                 <span>Net: <b style="color:${pnlCol};">${fmtMoney(res.netPnL)}</b></span>
                 <span>Trades: <b>${res.totalTrades}</b> (${res.winCount}W / ${res.lossCount}L)</span>
                 <span>Win Rate: <b>${res.winRatePct}%</b></span>
                 <span>PF: <b>${res.profitFactor}</b></span>
                 <span>Max DD: <b>${res.maxDrawdownPct}%</b></span>
-                <span style="color:${mut};">${res.broker ? `${esc(res.broker)} · ` : ''}${res.sourceNote ? `${esc(res.sourceNote)} · ` : ''}${res.barsCount.toLocaleString()} bars${res.usedFallbackEma ? ' · EMA(9/21) preview' : (res.strategyName ? ` · ${esc(res.strategyName)}` : '')}</span>
+                <span style="color:${mut};">${res.broker ? `${esc(res.broker)} · ` : ''}${res.sourceNote ? `${esc(res.sourceNote)} · ` : ''}${res.barsCount.toLocaleString()} bars${res.isAllCached ? ' (All Cached)' : ''}${spanTxt ? ` · ${spanTxt}` : ''}${res.usedFallbackEma ? ' · EMA(9/21) preview' : (res.strategyName ? ` · ${esc(res.strategyName)}` : '')}</span>
             </div>`;
         };
         overlay.querySelector('#tvis-save').onclick = async () => {

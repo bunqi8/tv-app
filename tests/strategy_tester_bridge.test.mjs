@@ -135,3 +135,59 @@ test('strategy_tester_ui.js stays untouched and index.js loads tester_math + tes
     const runnerSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/runner.js'), 'utf8');
     assert.ok(runnerSrc.includes('TVStrategyTesterBridge.recordStudySignal'));
 });
+
+test('loadCachedBarsForBacktest defaults to All Cached history and streams 1-year chunks for 1m->5m aggregation', async () => {
+    const origBc = globalThis.TVBarCache;
+    const earliestMs = Date.UTC(2024, 0, 1, 0, 0, 0);
+    const latestMs = Date.UTC(2026, 6, 1, 0, 0, 0);
+    const calls = [];
+    globalThis.TVBarCache = {
+        listAllCaches: async () => [{
+            broker: 'MT5@DERIV-DEMO', symbol: 'BTCUSD', res: '1', barCount: 500000,
+            codec: 'parquet_zstd', earliestMs, latestMs
+        }],
+        readBars: async (broker, sym, res, fromSec, toSec) => {
+            calls.push({ broker, sym, res, fromSec, toSec });
+            return {
+                bars: [
+                    { time: fromSec * 1000, open: 100, high: 105, low: 99, close: 102, volume: 1 },
+                    { time: fromSec * 1000 + 60000, open: 102, high: 108, low: 101, close: 106, volume: 2 },
+                ]
+            };
+        }
+    };
+    try {
+        const res = await runner.loadCachedBarsForBacktest('BTCUSD', '5', {});
+        assert.equal(res.isAllCached, true, 'omitted lookbackDays must default to All Cached');
+        assert.ok(calls.length >= 3, `expected yearly chunk streaming across ~2.5y, got ${calls.length}`);
+        assert.equal(calls[0].fromSec, Math.floor(earliestMs / 1000));
+        assert.equal(res.aggTo, '5');
+        assert.ok(res.bars.length >= 3);
+    } finally {
+        if (origBc === undefined) delete globalThis.TVBarCache;
+        else globalThis.TVBarCache = origBc;
+    }
+});
+
+test('tester_bridge formats USD symbols with $ and Indian symbols with ₹ without editing strategy_tester_ui.js', () => {
+    const origW = globalThis.tvWidget;
+    const origSt = globalThis.StrategyTesterUI;
+    try {
+        const mockUi = {
+            formatCurrency: (n, plus) => `${n < 0 ? '\u2212' : (plus && n > 0 ? '+' : '')}₹${Math.abs(n).toFixed(2)}`,
+            formatCurrencyCompact: (n) => `₹${n}`,
+        };
+        globalThis.StrategyTesterUI = mockUi;
+        globalThis.tvWidget = { activeChart: () => ({ symbol: () => 'DERIV:BTCUSD' }) };
+        tb.patchStrategyTesterCurrency();
+        assert.equal(tb.resolveDisplayCurrency('Unknown'), 'USD');
+        assert.equal(mockUi.formatCurrency(12.5, true), '+$12.50');
+        assert.equal(mockUi.formatCurrency(-3.2), '\u2212$3.20');
+        globalThis.tvWidget = { activeChart: () => ({ symbol: () => 'NSE:NIFTY50-INDEX' }) };
+        assert.equal(tb.resolveDisplayCurrency('Unknown'), 'INR');
+        assert.equal(mockUi.formatCurrency(12.5, true), '+₹12.50');
+    } finally {
+        if (origW === undefined) delete globalThis.tvWidget; else globalThis.tvWidget = origW;
+        if (origSt === undefined) delete globalThis.StrategyTesterUI; else globalThis.StrategyTesterUI = origSt;
+    }
+});

@@ -22,8 +22,52 @@
     const _accountModeByStrat = new Map(); // normStratName -> SANDBOX_ID | paperAccountId
     const _viewOptsByStrat = new Map(); // normStratName -> { allowConcurrentChains, rangePreset, startDate, endDate, isLiveEnd }
     let _uiWired = false;
+    let _currencyPatched = false;
     let _lastActiveStrat = '';
     let _lastSymbol = '';
+
+    function resolveDisplayCurrency(strategyName) {
+        const name = strategyName || getActiveStrategyName();
+        const selId = getSelectedAccountId(name);
+        if (selId && selId !== SANDBOX_ID) {
+            const pt = getPaper();
+            const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(selId) : null;
+            if (acc && acc.currency) return String(acc.currency).toUpperCase() === 'INR' ? 'INR' : 'USD';
+        }
+        let sym = _lastSymbol;
+        if (!sym) {
+            try { sym = String(root.tvWidget?.activeChart?.()?.symbol?.() || ''); } catch (_) {}
+        }
+        const up = String(sym || '').toUpperCase();
+        if (/^(NSE|BSE|MCX):/.test(up) || /NIFTY|SENSEX|BANKEX|FINNIFTY|MIDCPNIFTY/.test(up)) return 'INR';
+        return up ? 'USD' : 'INR';
+    }
+
+    function patchStrategyTesterCurrency() {
+        const ui = root.StrategyTesterUI;
+        if (_currencyPatched || !ui || typeof ui.formatCurrency !== 'function') return false;
+        _currencyPatched = true;
+        const origFmt = ui.formatCurrency.bind(ui);
+        const origCompact = typeof ui.formatCurrencyCompact === 'function' ? ui.formatCurrencyCompact.bind(ui) : null;
+        ui.formatCurrency = function (num, showPlus = false) {
+            const cur = resolveDisplayCurrency();
+            if (cur === 'INR') return origFmt(num, showPlus);
+            if (num === null || num === undefined || isNaN(num)) return '$0.00';
+            const val = Number(num);
+            const absStr = Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            if (val < 0) return `\u2212$${absStr}`;
+            if (showPlus && val > 0) return `+$${absStr}`;
+            return `$${absStr}`;
+        };
+        if (origCompact) {
+            ui.formatCurrencyCompact = function (num) {
+                if (resolveDisplayCurrency() === 'INR') return origCompact(num);
+                if (num === null || num === undefined || isNaN(num)) return '$0';
+                return `$${Number(num).toLocaleString('en-US')}`;
+            };
+        }
+        return true;
+    }
 
     function getMath() { return root.TVStrategyTesterMath; }
     function getPaper() { return root.PaperTrading; }
@@ -228,7 +272,9 @@
         if (typeof document === 'undefined') return;
         const selEl = document.getElementById('st-paper-mode-select');
         const saveBtn = document.getElementById('st-paper-save-btn');
+        const scopeEl = document.getElementById('st-data-scope-pill');
         if (!selEl) return;
+        patchStrategyTesterCurrency();
         const name = strategyName || getActiveStrategyName();
         const curSel = getSelectedAccountId(name);
         const pt = getPaper();
@@ -242,6 +288,18 @@
         }
         selEl.value = curSel;
         if (saveBtn) saveBtn.style.display = curSel === SANDBOX_ID ? 'inline-flex' : 'none';
+        if (scopeEl) {
+            if (curSel !== SANDBOX_ID) {
+                scopeEl.textContent = 'Live Paper';
+                scopeEl.title = 'Reads actual [STRAT:...] trades & P&L from the selected Paper Account (no duplicate simulation).';
+            } else {
+                const buf = _signalBuffers.get(normKey(name));
+                const n = buf ? buf.signals.length : 0;
+                const dSpan = (buf && buf.signals.length >= 2) ? Math.max(1, Math.round((buf.signals[buf.signals.length - 1].time - buf.signals[0].time) / 86400000)) : 0;
+                scopeEl.textContent = dSpan ? `Chart: ${dSpan}d (${n} sig)` : (n ? `Chart (${n} sig)` : 'Chart bars');
+                scopeEl.title = 'Temp Sandbox simulates ONLY signals emitted by bars loaded on the chart. Scroll left for more bars, or use Paper Account → Indicator Strategy → Run Instant Backtest (All Cached) for full cached history.';
+            }
+        }
     }
 
     function injectHeaderControls() {
@@ -262,6 +320,8 @@
                 style="height:22px;padding:0 7px;border-radius:5px;border:1px solid rgba(37,99,235,0.4);background:rgba(37,99,235,0.08);color:#2563eb;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">
                 + Save Paper
             </button>
+            <span id="st-data-scope-pill" title="Data scope used by Strategy Tester"
+                style="height:22px;padding:0 7px;border-radius:5px;border:1px solid #e2e8f0;background:#f1f5f9;color:#475569;font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap;cursor:help;">Chart bars</span>
         `;
         badge.parentNode.appendChild(wrap);
 
@@ -329,16 +389,19 @@
     }
 
     function init() {
+        patchStrategyTesterCurrency();
         bindHeaderOverrides();
         injectHeaderControls();
         // Retry once if StrategyTesterUI mounts slightly after IndicatorStrategy
         if (typeof document !== 'undefined' && !document.getElementById('st-paper-bridge-wrap')) {
-            setTimeout(() => injectHeaderControls(), 1200);
+            setTimeout(() => { patchStrategyTesterCurrency(); injectHeaderControls(); }, 1200);
         }
     }
 
     const api = {
         SANDBOX_ID,
+        resolveDisplayCurrency,
+        patchStrategyTesterCurrency,
         recordStudySignal,
         purgeRemovedStrategies,
         getSelectedAccountId,
