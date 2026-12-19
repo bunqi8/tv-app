@@ -396,11 +396,64 @@
         }
     }
 
+    function getChartBrokerKey() {
+        try {
+            if (root.TradingEngine && typeof root.TradingEngine.getActiveBrokerKey === 'function') {
+                return root.TradingEngine.getActiveBrokerKey();
+            }
+            if (root.PaperTrading && typeof root.PaperTrading.isTabPaperMode === 'function' && root.PaperTrading.isTabPaperMode()) {
+                return 'paper';
+            }
+        } catch (_) {}
+        return '';
+    }
+
+    function renderHeaderStatusHtml(brokerKey, snap, theme = {}) {
+        const tAcc = snap && snap.targetAccount;
+        const chartBroker = getChartBrokerKey();
+        const isChartMatch = !chartBroker || chartBroker === brokerKey;
+        const accColor = theme.accent || '#2962ff';
+        const mutColor = theme.muted || '#64748b';
+        const txtColor = theme.text || '#0f172a';
+        const bdColor = theme.border || '#cbd5e1';
+        const bLbl = String(brokerKey || '').toUpperCase();
+
+        // Paper works universally on ANY chart
+        if (brokerKey === 'paper') {
+            if (chartBroker && chartBroker !== 'paper') {
+                return `<button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${accColor};color:#fff;" title="Activate Paper Mode on this tab with this account (works on any chart)">Set Active</button>`;
+            }
+            if (snap && snap.isInspectingOther) {
+                return `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${accColor};">Inspecting</span><button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${txtColor};border-color:${bdColor};">Back</button><button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${accColor};color:#fff;">Set Active</button>`;
+            }
+            return tAcc ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '';
+        }
+
+        // Real brokers (MT5 / FYERS): distinguish active-on-this-chart vs other-market default
+        const otherMarketTip = `Current chart is ${String(chartBroker || 'other').toUpperCase()} — open a ${bLbl} chart (${brokerKey === 'fyers' ? 'NSE/BSE/MCX' : 'Forex/Gold/Crypto'}) to trade this account.`;
+        if (!isChartMatch) {
+            if (snap && snap.isInspectingOther) {
+                return `<span class="tv-bp-pill" style="background:rgba(100,116,139,0.14);color:${mutColor};font-weight:600;" title="${esc(otherMarketTip)}">${bLbl} Only</span><button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${txtColor};border-color:${bdColor};">Back</button><button type="button" class="tv-bp-btn tv-bp-set-active" style="background:transparent;color:${txtColor};border-color:${bdColor};" title="${esc(otherMarketTip)} Save as default ${bLbl} account.">Set Default</button>`;
+            }
+            return tAcc ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(100,116,139,0.14);color:${mutColor};font-weight:600;" title="${esc(otherMarketTip)}">${bLbl} Default</span>` : '';
+        }
+
+        if (snap && snap.isInspectingOther) {
+            return `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${accColor};">Inspecting</span><button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${txtColor};border-color:${bdColor};">Back</button><button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${accColor};color:#fff;">Set Active</button>`;
+        }
+        return tAcc ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '';
+    }
+
     async function handleSetActive(panel, brokerKey, snap) {
         if (!panel || !snap || !snap.targetAccount) return;
         const id = String(snap.targetAccount.id || snap.targetAccount.fy_id || '');
         const label = snap.targetAccount.name || snap.targetAccount.nickname || id;
         const toast = (m, t = 'info', ms = 4500) => root.FyersAPI?.showToast?.(m, t, ms);
+        const cbNow = getChartBrokerKey();
+        const isOtherMarket = cbNow && cbNow !== brokerKey;
+        const okMsg = (b) => isOtherMarket
+            ? `Default ${b} account set to ${label} (open a ${b} chart to trade it)`
+            : `Active ${b} account: ${label}`;
         panel.confirmActionKey = null;
         if (brokerKey === 'paper') {
             const pt = root.PaperTrading;
@@ -417,7 +470,7 @@
             toast(`Active Paper account: ${label}`, 'success');
         } else if (brokerKey === 'fyers') {
             if (!root.FyersAPI?.setActiveAccount) { toast('FYERS API not ready.', 'warning'); return; }
-            try { await root.FyersAPI.setActiveAccount(id); panel.renderOrPatch('fyers', true); toast(`Active FYERS account: ${label}`, 'success'); }
+            try { await root.FyersAPI.setActiveAccount(id); panel.renderOrPatch('fyers', true); toast(okMsg('FYERS'), isOtherMarket ? 'info' : 'success'); }
             catch (err) { toast(`Failed to activate "${label}": ${(err && err.message) || err}`, 'error'); }
         } else if (root.MT5API) {
             try {
@@ -427,14 +480,14 @@
                 panel.renderOrPatch('mt5', true);
                 panel.syncBadgesToDock();
                 panel._syncInspectQuoteLoop?.();
-                toast(`Active MT5 account: ${label}`, 'success');
+                toast(okMsg('MT5'), isOtherMarket ? 'info' : 'success');
             } catch (err) { toast(`Failed to activate "${label}": ${(err && err.message) || err}`, 'error'); }
         } else {
             toast('Active broker API is not ready yet.', 'warning');
         }
     }
 
-    const api = { enhance, buildItems, filterItems, openPopover, closePopover, handleBackToActive, handleSetActive };
+    const api = { enhance, buildItems, filterItems, openPopover, closePopover, renderHeaderStatusHtml, handleBackToActive, handleSetActive };
     if (root) root.TVBrokerAccountMenu = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

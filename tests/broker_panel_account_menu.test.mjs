@@ -80,3 +80,28 @@ test('TVBrokerAccountMenu.handleSetActive blocks locked Paper accounts with clea
     assert.equal(panel.inspectedPaperAccountId, null);
     assert.equal(toasts[1].type, 'success');
 });
+
+test('TVBrokerAccountMenu.renderHeaderStatusHtml distinguishes active chart broker vs other-market default while Paper works on any chart', () => {
+    const theme = { accent: '#2962ff', muted: '#64748b', text: '#0f172a', border: '#cbd5e1' };
+    // FYERS chart open
+    globalThis.TradingEngine = { getActiveBrokerKey: () => 'fyers' };
+
+    // FYERS active account -> green Active
+    assert.match(Menu.renderHeaderStatusHtml('fyers', { targetAccount: { id: 'f1' }, isInspectingOther: false }, theme), />Active</);
+    // MT5 default account on FYERS chart -> slate MT5 Default (NOT Active!)
+    const mt5Def = Menu.renderHeaderStatusHtml('mt5', { targetAccount: { id: 'm1' }, isInspectingOther: false }, theme);
+    assert.match(mt5Def, />MT5 Default</);
+    assert.doesNotMatch(mt5Def, />Active</);
+    // MT5 inspecting another account on FYERS chart -> MT5 Only + Set Default (NOT Set Active!)
+    const mt5Oth = Menu.renderHeaderStatusHtml('mt5', { targetAccount: { id: 'm2' }, isInspectingOther: true }, theme);
+    assert.match(mt5Oth, />MT5 Only</);
+    assert.match(mt5Oth, />Set Default</);
+    assert.doesNotMatch(mt5Oth, />Set Active</);
+    // Paper on FYERS chart (Paper OFF) -> Set Active (works on ANY chart!)
+    assert.match(Menu.renderHeaderStatusHtml('paper', { targetAccount: { id: 'p1' }, isInspectingOther: false }, theme), />Set Active</);
+
+    // Paper ON -> active shows Active, inspecting shows Inspecting/Back/Set Active
+    globalThis.TradingEngine = { getActiveBrokerKey: () => 'paper' };
+    assert.match(Menu.renderHeaderStatusHtml('paper', { targetAccount: { id: 'p1' }, isInspectingOther: false }, theme), />Active</);
+    assert.match(Menu.renderHeaderStatusHtml('paper', { targetAccount: { id: 'p2' }, isInspectingOther: true }, theme), />Inspecting<.*>Set Active</);
+});
