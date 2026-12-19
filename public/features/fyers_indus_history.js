@@ -555,8 +555,8 @@
                                     } else {
                                         chunkOk = true; chunkHttp200 = true; usedEndpoint = 'indus'; chunkBars = r.bars; chunkIsEnd = isInteriorGap ? false : Boolean(r.isEnd);
                                         if (r.noData && r.nextTime) {
-                                            if (r.nextTime > curFrom && r.nextTime < curTo) verifiedStartSec = r.nextTime;
-                                            else if (r.nextTime <= curFrom) { chunkIsEnd = false; nextJumpToSec = r.nextTime + Math.max(60, intervalSec); }
+                                            if (!isInteriorGap && r.nextTime > curFrom && r.nextTime < curTo) verifiedStartSec = r.nextTime;
+                                            else if (!isInteriorGap && r.nextTime <= curFrom) { chunkIsEnd = false; nextJumpToSec = r.nextTime + Math.max(60, intervalSec); }
                                         } else if (chunkBars.length >= 400 && !chunkIsEnd) {
                                             const firstBarSec = Math.floor(Number(chunkBars[0].time) / 1000);
                                             if (firstBarSec > curFrom + Math.max(7 * SEC_PER_DAY, intervalSec * 200) && firstBarSec < curTo) verifiedStartSec = firstBarSec;

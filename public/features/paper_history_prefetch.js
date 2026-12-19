@@ -176,7 +176,7 @@
                         if (n === 0) emptyStreak++; else emptyStreak = 0;
                     } else {
                         if (!root.FyersAPI?.getDeepHistory) throw new Error('FYERS API not ready');
-                        const r = await root.FyersAPI.getDeepHistory(job.fetchSym, job.res, chunk.from, chunk.to, 'paper_prefetch');
+                        const r = await root.FyersAPI.getDeepHistory(job.fetchSym, job.res, chunk.from, chunk.to, { reason: 'paper_prefetch' });
                         const n = Array.isArray(r?.data) ? r.data.length : 0;
                         stats.fetchedBars += n;
                         if (r?.hadError) {
@@ -286,12 +286,15 @@
 
     async function fillSeriesGaps(broker, symbol, res) {
         const bc = root.TVBarCache;
-        if (!bc || typeof bc.listAllCaches !== 'function') return { filled: 0, total: 0, errors: ['Cache unavailable'] };
-        const list = await bc.listAllCaches().catch(() => []);
+        if (!bc || typeof bc.listAllCaches !== 'function') return { filled: 0, total: 0, remainingGaps: 0, errors: ['Cache unavailable'] };
+        const findMeta = async () => {
+            const list = await bc.listAllCaches().catch(() => []);
+            return list.find((m) => m && String(m.broker || '').toUpperCase() === String(broker || '').toUpperCase() && String(m.symbol || '').toUpperCase() === String(symbol || '').toUpperCase() && String(m.res || '').toUpperCase() === String(res || '').toUpperCase()) || null;
+        };
         const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
-        const meta = list.find((m) => m && String(m.broker || '').toUpperCase() === String(broker || '').toUpperCase() && String(m.symbol || '').toUpperCase() === String(symbol || '').toUpperCase() && String(m.res || '').toUpperCase() === String(res || '').toUpperCase());
+        const meta = await findMeta();
         const gaps = (meta && Array.isArray(meta.internalGaps)) ? meta.internalGaps.filter((g) => g && g.to > g.from) : [];
-        if (!gaps.length) return { filled: 0, total: 0, errors: [] };
+        if (!gaps.length) return { filled: 0, total: 0, remainingGaps: 0, errors: [] };
         let filled = 0; const errors = [];
         for (const g of gaps.slice().reverse()) {
             try {
@@ -301,12 +304,20 @@
                     if (Array.isArray(bars)) filled++;
                 } else {
                     if (!root.FyersAPI?.getDeepHistory) throw new Error('FYERS API not ready');
-                    const r = await root.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, 'gap_fill');
-                    if (!r?.hadError) filled++; else errors.push(String(r.error || 'Gap fill error'));
+                    const r = await root.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, { reason: 'gap_fill' });
+                    if (!r?.hadError) {
+                        filled++;
+                        // Close verified HTTP 200 empty holiday/weekend spans so they never reappear as gaps
+                        if ((!Array.isArray(r?.data) || r.data.length === 0) && typeof bc.saveBars === 'function') {
+                            await bc.saveBars(broker, symbol, res, [], { fromSec: g.from, toSec: g.to, verifiedHttp200: true, isEnd: false });
+                        }
+                    } else errors.push(String(r.error || r.errorMsg || 'Gap fill error'));
                 }
             } catch (err) { errors.push((err && err.message) || String(err)); }
         }
-        return { filled, total: gaps.length, errors };
+        const afterMeta = await findMeta();
+        const remainingGaps = (afterMeta && Array.isArray(afterMeta.internalGaps)) ? afterMeta.internalGaps.filter((g) => g && g.to > g.from).length : 0;
+        return { filled, total: gaps.length, remainingGaps, errors };
     }
 
     async function getTickerCoverageSummary(ticker) {

@@ -142,3 +142,31 @@ test('pre-2001 ms timestamps are not double-multiplied and gaps expand with Fill
     assert.ok(html.includes('2020-03-12 → 2020-03-15'));
     assert.ok(html.includes('Fill Gaps'));
 });
+
+test('fillSeriesGaps passes opts object and closes verified HTTP 200 empty holiday/weekend spans', async () => {
+    const fi = fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8');
+    assert.ok(fi.includes('!isInteriorGap && r.nextTime > curFrom'), 'interior gap must not shrink verifiedStartSec');
+
+    const origFyers = globalThis.FyersAPI;
+    const origCache = globalThis.TVBarCache;
+    let passedOpts = null;
+    let savedEmpty = null;
+    let gapsLeft = [{ from: 1514073600, to: 1514246400 }];
+    try {
+        globalThis.TVBarCache = {
+            listAllCaches: async () => [{ broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: '1', internalGaps: gapsLeft }],
+            saveBars: async (br, sym, res, bars, cov) => { savedEmpty = { br, sym, res, bars, cov }; gapsLeft = []; }
+        };
+        globalThis.FyersAPI = {
+            getDeepHistory: async (_s, _r, _f, _t, opts) => { passedOpts = opts; return { data: [], hadError: false }; }
+        };
+        const out = await php.fillSeriesGaps('FYERS', 'NSE:NIFTY50-INDEX', '1');
+        assert.deepEqual(passedOpts, { reason: 'gap_fill' });
+        assert.equal(out.filled, 1);
+        assert.equal(out.remainingGaps, 0);
+        assert.equal(savedEmpty.cov.verifiedHttp200, true);
+    } finally {
+        globalThis.FyersAPI = origFyers;
+        globalThis.TVBarCache = origCache;
+    }
+});

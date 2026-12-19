@@ -647,7 +647,11 @@
                         if (!br || !sym || !res || !root.TVPaperHistoryPrefetch?.fillSeriesGaps) return;
                         el.disabled = true; el.textContent = 'Filling…';
                         const out = await root.TVPaperHistoryPrefetch.fillSeriesGaps(br, sym, res);
-                        root.FyersAPI?.showToast?.(`Filled ${out.filled}/${out.total} gap(s) for ${sym} ${res}${out.errors.length ? ` (${out.errors[0]})` : ''}`, out.errors.length ? 'warning' : 'success', 5000);
+                        if (out.remainingGaps === 0) pfGapExpKey = '';
+                        const msg = out.remainingGaps === 0
+                            ? `Closed ${out.filled}/${out.total} gap(s) for ${sym} ${res} — 0 remaining`
+                            : `Checked ${out.filled}/${out.total} gap(s) for ${sym} ${res} — ${out.remainingGaps} still open${out.errors.length ? ` (${out.errors[0]})` : ''}`;
+                        root.FyersAPI?.showToast?.(msg, (out.errors.length || out.remainingGaps > 0) ? 'warning' : 'success', 5000);
                         await loadCov(pfCustomTicker || pfCovTicker);
                     };
                 });

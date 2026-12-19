@@ -8263,8 +8263,8 @@
             if (typeof window.TVLazyLoadFeature === 'function') {
                 Promise.all([
                     window.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
-                    window.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261219php7', { immediate: true }),
-                    window.TVLazyLoadFeature('features/paper_account_modal.js?v=20261219pam7', { immediate: true })
+                    window.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261219php8', { immediate: true }),
+                    window.TVLazyLoadFeature('features/paper_account_modal.js?v=20261219pam8', { immediate: true })
                 ]).then(() => window.TVPaperAccountModal?.open?.(accountId, opts, deps))
                     .catch(() => window.FyersAPI?.showToast?.('Failed to load Paper Account modal', 'error'));
             }
