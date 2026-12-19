@@ -137,27 +137,55 @@
         const key = ep && ep.apiKey ? String(ep.apiKey).trim() : '';
         if (!base || !key) return null;
         const acc = (typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null);
-        const srv = String((account && account.boundServer) || (acc && acc.server) || '').toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+        const isBoundMt5 = String((account && account.boundBrokerKey) || '').toLowerCase().startsWith('mt5');
+        const rawSrv = (acc && acc.server) || (isBoundMt5 && account && account.boundServer) || '';
+        const srv = String(rawSrv).toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+        const accId = acc && acc.id ? String(acc.id) : null;
+        const brokerNs = srv ? `MT5@${srv}` : (accId ? `MT5@ACC_${accId.toUpperCase().replace(/[^A-Z0-9-]+/g, '_')}` : 'MT5');
         return {
             base,
             headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' },
-            accountId: acc && acc.id ? String(acc.id) : null,
-            brokerNs: srv ? `MT5@${srv}` : 'MT5'
+            accountId: accId,
+            brokerNs
         };
+    }
+
+    function calcTurboStagePct(stage, meta, dlRatio) {
+        const st = String(stage || (meta && meta.status) || '').toLowerCase();
+        const elapsed = Math.max(0, Number(meta && meta.elapsed_sec || 0));
+        const hccMb = Math.max(0, Number(meta && meta.hcc_mb || 0));
+        if (st === 'queued' || st === 'starting') return 5;
+        if (st === 'warming_hcc') return Math.min(34, 10 + Math.round(elapsed * 0.8 + Math.min(8, hccMb / 40)));
+        if (st === 'packing_parquet') return Math.min(48, 36 + Math.round(Math.min(12, elapsed * 0.5)));
+        if (st === 'downloading') return 50 + Math.round(Math.max(0, Math.min(1, Number(dlRatio || 0))) * 42);
+        if (st === 'verifying') return 95;
+        if (st === 'merging') return 98;
+        return 10;
+    }
+
+    function blendTurboSubPct(stats, jobChunksLen, stagePct) {
+        const total = Number(stats && stats.totalChunks || 0);
+        const done = Number(stats && stats.doneChunks || 0);
+        const span = Math.max(1, Number(jobChunksLen || 1));
+        if (total > 0) return Math.min(99, Math.max(1, Math.round(((done + span * (stagePct / 100)) / total) * 100)));
+        return Math.min(99, Math.max(1, Math.round(stagePct)));
     }
 
     async function tryMt5TurboParquetJob(job, fromSec, toSec, effDays, account, signal, onProgress, stats) {
         if (effDays < 180 || (job.res !== '1' && job.res !== '1D')) return { handled: false };
         const target = resolveMt5BridgeTarget(account);
         const bc = root.TVBarCache;
-        if (!target || !bc || typeof bc.decodeBars !== 'function' || typeof bc.saveBars !== 'function') return { handled: false };
+        const canSave = bc && (typeof bc.saveRawParquet === 'function' || (typeof bc.decodeBars === 'function' && typeof bc.saveBars === 'function'));
+        if (!target || !canSave) return { handled: false };
         let jobId = '';
+        const jobChunksLen = Array.isArray(job && job.chunks) ? job.chunks.length : 1;
+        const emitTurbo = (stagePct, current) => onProgress({ ...stats, subPct: blendTurboSubPct(stats, jobChunksLen, stagePct), current });
         const cleanupRemote = () => {
             if (!jobId) return;
             fetch(`${target.base}/api/history/export/${jobId}`, { method: 'DELETE', headers: target.headers }).catch(() => {});
         };
         try {
-            onProgress({ ...stats, current: `${job.ticker} · ${job.res} · MT5 Turbo .hcc warmup…` });
+            emitTurbo(calcTurboStagePct('starting'), `${job.ticker} · ${job.res} · MT5 Turbo .hcc warmup…`);
             const stResp = await fetch(`${target.base}/api/history/export/start`, {
                 method: 'POST', headers: target.headers, signal,
                 body: JSON.stringify({ symbol: job.fetchSym, resolution: job.res, from_ts: fromSec, to_ts: toSec, account_id: target.accountId })
@@ -219,7 +247,7 @@
                     latest = m;
                     lastEventAt = Date.now(); // Reset idle watchdog on every live WS/poll update
                     if (isTerminal(m.status)) { finish(m); return; }
-                    onProgress({ ...stats, current: fmtProgLabel(m) });
+                    emitTurbo(calcTurboStagePct(m.status, m), fmtProgLabel(m));
                 };
 
                 const onWsProgress = (ev) => applyUpdate(ev && ev.detail);
@@ -256,7 +284,7 @@
             if (jobMeta.status !== 'ready') { cleanupRemote(); return { handled: false, fallbackReason: jobMeta.error || jobMeta.status }; }
 
             const totalBytes = Number(jobMeta.file_size || 0);
-            onProgress({ ...stats, subPct: 10, current: `${job.ticker} · ${job.res} · Downloading ${(totalBytes / 1048576).toFixed(1)} MB Parquet…` });
+            emitTurbo(calcTurboStagePct('downloading', null, 0), `${job.ticker} · ${job.res} · Downloading ${(totalBytes / 1048576).toFixed(1)} MB Parquet…`);
             const dlResp = await fetch(`${target.base}/api/history/export/download/${jobId}`, { method: 'GET', headers: target.headers, signal });
             if (!dlResp || !dlResp.ok) { cleanupRemote(); return { handled: false }; }
             let u8 = null;
@@ -273,8 +301,9 @@
                         const now = Date.now();
                         if (now - lastUi > 250) {
                             lastUi = now;
-                            const pct = Math.min(92, Math.round((got / totalBytes) * 100));
-                            onProgress({ ...stats, subPct: pct, current: `${job.ticker} · ${job.res} · Downloading ${(got / 1048576).toFixed(1)} / ${(totalBytes / 1048576).toFixed(1)} MB (${pct}%)` });
+                            const ratio = got / totalBytes;
+                            const dlPct = Math.min(100, Math.round(ratio * 100));
+                            emitTurbo(calcTurboStagePct('downloading', null, ratio), `${job.ticker} · ${job.res} · Downloading ${(got / 1048576).toFixed(1)} / ${(totalBytes / 1048576).toFixed(1)} MB (${dlPct}%)`);
                         }
                     }
                 }
@@ -287,7 +316,7 @@
             }
             const expectedSha = String(dlResp.headers.get('X-Content-SHA256') || jobMeta.sha256 || '').toLowerCase();
             if (expectedSha) {
-                onProgress({ ...stats, subPct: 95, current: `${job.ticker} · ${job.res} · Verifying SHA-256…` });
+                emitTurbo(calcTurboStagePct('verifying'), `${job.ticker} · ${job.res} · Verifying SHA-256…`);
                 const gotSha = await sha256Hex(u8);
                 if (gotSha && gotSha !== expectedSha) { u8 = null; cleanupRemote(); return { handled: false, fallbackReason: 'SHA-256 mismatch' }; }
             }
@@ -301,7 +330,7 @@
                 if (!root.TVParquetMerge && typeof root.TVLazyLoadFeature === 'function') {
                     await root.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg1', { immediate: true }).catch(() => {});
                 }
-                onProgress({ ...stats, subPct: 98, current: `${job.ticker} · ${job.res} · Merging ${(fileSize / 1048576).toFixed(1)} MB Parquet into IndexedDB…` });
+                emitTurbo(calcTurboStagePct('merging'), `${job.ticker} · ${job.res} · Merging ${(fileSize / 1048576).toFixed(1)} MB Parquet into IndexedDB…`);
                 const saved = await bc.saveRawParquet(target.brokerNs, job.fetchSym, job.res, u8, {
                     barCount, codec, fromSec, toSec, isEnd: verifiedComplete,
                     earliestMs: Number(jobMeta.earliest_ms || 0),
@@ -554,7 +583,7 @@
 
     const api = {
         TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
-        buildChunks, inferBrokerForTicker, resolveSymbolForFetch, isHardStopError,
+        buildChunks, inferBrokerForTicker, resolveSymbolForFetch, resolveMt5BridgeTarget, calcTurboStagePct, isHardStopError,
         formatCoverageRow, renderCoverageTableHtml, fillSeriesGaps, tryMt5TurboParquetJob, prefetchTickers, getTickerCoverageSummary
     };
     if (root) root.TVPaperHistoryPrefetch = api;

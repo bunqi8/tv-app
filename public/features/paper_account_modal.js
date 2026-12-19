@@ -324,10 +324,11 @@
                         </span>
                     </div>`).join('')}</div>`
                 : `<div class="pm-note info">No traded tickers pinned yet. As soon as this account executes a trade on any chart, that ticker's OHLCV cache stays pinned forever until this account is fully deleted (purged).</div>`;
-            const pct = pfStatus && Number(pfStatus.subPct) > 0 && pfStatus.doneChunks === 0 ? Math.min(99, Math.round(pfStatus.subPct)) : (pfStatus && pfStatus.totalChunks > 0 ? Math.min(100, Math.round((pfStatus.doneChunks / pfStatus.totalChunks) * 100)) : 0);
+            const isSub = Boolean(pfStatus && Number(pfStatus.subPct) > 0);
+            const pct = isSub ? Math.min(99, Math.round(pfStatus.subPct)) : (pfStatus && pfStatus.totalChunks > 0 ? Math.min(100, Math.round((pfStatus.doneChunks / pfStatus.totalChunks) * 100)) : 0);
             const progHtml = pfStatus ? `
                 <div style="padding:7px 9px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);font-size:11px;display:flex;flex-direction:column;gap:4px;">
-                    <div style="display:flex;justify-content:space-between;gap:8px;"><span><strong>${escHtml(pfStatus.current || '')}</strong></span><span>${pfStatus.doneChunks}/${pfStatus.totalChunks} (${pct}%)</span></div>
+                    <div style="display:flex;justify-content:space-between;gap:8px;"><span><strong>${escHtml(pfStatus.current || '')}</strong></span><span style="white-space:nowrap;">${isSub ? `Turbo · ${pct}%` : `${pfStatus.doneChunks}/${pfStatus.totalChunks} (${pct}%)`}</span></div>
                     <div style="height:4px;background:var(--pm-bd);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:#2962ff;transition:width .15s;"></div></div>
                     <div style="color:var(--pm-mut);">${pfStatus.skippedCached} cached · +${Number(pfStatus.fetchedBars || 0).toLocaleString()} bars${pfStatus.errors && pfStatus.errors.length ? ` · <span style="color:#d97706;">${pfStatus.errors.length} note(s): ${escHtml(pfStatus.errors[0])}</span>` : ''}</div>
                 </div>` : '';

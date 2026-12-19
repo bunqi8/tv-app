@@ -300,3 +300,79 @@ test('tryMt5TurboParquetJob stores raw Parquet directly via saveRawParquet with 
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('resolveMt5BridgeTarget never leaks FYERS boundServer into MT5@ namespace', () => {
+    const origMt5 = globalThis.MT5API;
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'Deriv-Demo' })
+        };
+        const fyersPaper = { boundBrokerKey: 'fyers', boundServer: 'YA11841' };
+        assert.equal(php.resolveMt5BridgeTarget(fyersPaper).brokerNs, 'MT5@DERIV-DEMO');
+
+        const mt5PaperOther = { boundBrokerKey: 'mt5', boundServer: 'Exness-Trial' };
+        assert.equal(php.resolveMt5BridgeTarget(mt5PaperOther).brokerNs, 'MT5@DERIV-DEMO', 'active MT5 server wins because it served the file');
+
+        globalThis.MT5API.getActiveAccount = () => ({ id: 'a9', server: '' });
+        assert.equal(php.resolveMt5BridgeTarget(fyersPaper).brokerNs, 'MT5@ACC_A9', 'FYERS boundServer must not leak even when MT5 server empty');
+        assert.equal(php.resolveMt5BridgeTarget(mt5PaperOther).brokerNs, 'MT5@EXNESS-TRIAL');
+    } finally {
+        globalThis.MT5API = origMt5;
+    }
+});
+
+test('tryMt5TurboParquetJob emits non-zero monotonic subPct during warming_hcc and packing_parquet', async () => {
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    const wsListeners = new Map();
+    const fakeWs = { addEventListener: (k, fn) => wsListeners.set(k, fn), removeEventListener: (k) => wsListeners.delete(k) };
+    const seen = [];
+    let savedBroker = '';
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'Deriv-Demo' }),
+            wsSockets: new Map([['ep1', fakeWs]])
+        };
+        globalThis.TVBarCache = {
+            saveRawParquet: async (br) => { savedBroker = br; return { confirmedDb: true, saved: 5000 }; }
+        };
+        globalThis.fetch = async (url) => {
+            if (String(url).includes('/start')) return { ok: true, json: async () => ({ job_id: 'c'.repeat(32), status: 'warming_hcc' }) };
+            if (String(url).includes('/download/')) {
+                const hdrs = { 'X-Bar-Count': '5000', 'X-Parquet-Codec': 'parquet_zstd_7', 'X-Verified-Complete': '1', 'X-Content-SHA256': '' };
+                return { ok: true, headers: { get: (k) => hdrs[k] || '' }, arrayBuffer: async () => new Uint8Array(64).buffer };
+            }
+            return { ok: true, json: async () => ({}) };
+        };
+        const p = php.tryMt5TurboParquetJob(
+            { ticker: 'BTCUSD', fetchSym: 'BTCUSD', broker: 'MT5', res: '1', chunks: new Array(184).fill({}) },
+            1324648238, 1797688238, 5475,
+            { boundBrokerKey: 'fyers', boundServer: 'YA11841' },
+            null,
+            (st) => seen.push({ pct: st.subPct, current: st.current }),
+            { doneChunks: 0, totalChunks: 185 }
+        );
+        await new Promise((r) => setTimeout(r, 20));
+        const emit = wsListeners.get('message');
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'c'.repeat(32), status: 'warming_hcc', detail: 'Syncing .hcc', hcc_mb: 120, elapsed_sec: 8 }) });
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'c'.repeat(32), status: 'packing_parquet', hcc_mb: 271.4, elapsed_sec: 9 }) });
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'c'.repeat(32), status: 'ready', file_size: 64, bar_count: 5000, codec: 'parquet_zstd_7' }) });
+        const out = await p;
+        assert.equal(out.handled, true);
+        assert.equal(savedBroker, 'MT5@DERIV-DEMO', 'must save under real MT5 server, never MT5@YA11841');
+        assert.ok(seen.length >= 4);
+        assert.ok(seen.every((s) => Number(s.pct) > 0), `every Turbo stage must report >0% subPct: ${JSON.stringify(seen)}`);
+        for (let i = 1; i < seen.length; i++) {
+            assert.ok(seen[i].pct >= seen[i - 1].pct, `subPct must be monotonic: ${seen[i - 1].pct} -> ${seen[i].pct}`);
+        }
+        const modalSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_account_modal.js'), 'utf8');
+        assert.ok(modalSrc.includes('Turbo · ${pct}%'), 'modal must show Turbo · N% instead of 0/185 (0%)');
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});
