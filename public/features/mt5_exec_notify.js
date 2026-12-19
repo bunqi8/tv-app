@@ -86,6 +86,7 @@
         let netPnl = 0;
         let pxSum = 0;
         let pxWeight = 0;
+        let parsedCount = 0;
         const symbols = new Set();
 
         for (const item of list) {
@@ -99,6 +100,7 @@
                 }
                 : parseRawTradeLine(item);
             if (!parsed) continue;
+            if (parsed.side === 'BUY' || parsed.side === 'SELL' || (parsed.profit !== null && Number.isFinite(parsed.profit))) parsedCount += 1;
             if (parsed.side === 'BUY') buyCount += 1;
             else if (parsed.side === 'SELL') sellCount += 1;
             if (parsed.lots > 0) totalLots += parsed.lots;
@@ -136,6 +138,7 @@
         }
         return {
             count,
+            parsedCount,
             buyCount,
             sellCount,
             totalLots: Number(totalLots.toFixed(4)),
@@ -407,7 +410,12 @@
             if (tc <= 1) return st.items[0] || cleanMsg;
             const sum = summarizeRawMessages(st.items);
             if (sum && (sum.buyCount || sum.sellCount || sum.netPnl !== null)) {
-                return `${prefix ? `(${tc}) ${prefix}: ` : `(${tc}) `}${sum.text}`;
+                if (sum.parsedCount === tc) {
+                    return `${prefix ? `(${tc}) ${prefix}: ` : `(${tc}) `}${sum.text}`;
+                }
+                if (!prefix) {
+                    return entry || cleanMsg || st.items[st.items.length - 1];
+                }
             }
             return `${prefix ? `(${tc}) ${prefix}: ` : ''}${tc > 2 ? `${st.items.slice(0, 2).join(' · ')} (+${tc - 2} more)` : st.items.join(' · ')}`;
         },

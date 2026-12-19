@@ -1061,7 +1061,7 @@ const _tvAppBootOnLoad = function() {
             .then(() => window.TVLazyLoadFeature('features/hover_price_scale/boot.js?v=20261218hps1', { immediate: true }))
             .then(() => window.__tvHoverScaleBootLoad)
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261211pool22', { immediate: true }))
+        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261219pool23', { immediate: true }))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         window.TVBootProgress?.markStage?.('ui_kit', 'loading');
         Promise.all([orderUiKitPromise, window.__tvHoverScalePromise, draftModesPromise])
@@ -1123,7 +1123,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm9'),
-            window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261218not1'),
+            window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261219not2'),
             window.TVLazyLoadFeature('features/bulk_order_ledger.js?v=20261219blk2'),
             window.TVLazyLoadFeature('features/mt5_bulk_close.js?v=20261218bulk2'),
             window.TVLazyLoadFeature('features/mt5_batch_modify.js?v=20261218mod1'),

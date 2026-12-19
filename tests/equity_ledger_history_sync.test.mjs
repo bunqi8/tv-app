@@ -56,6 +56,21 @@ test('TVExecNotify single-ticket close upgrades trade:<ticket> toast with replac
     assert.doesNotMatch(shownCalls[0].message, /\(2\)/);
 });
 
+test('TVExecNotify.formatGroupDisplay never emits fake (2) BTCUSD · 1 BUY for mixed open+close status lines', () => {
+    const mod = require(path.join(ROOT, 'public/features/mt5_exec_notify.js'));
+    const st = { items: [], totalCount: 0, batchTitle: '' };
+    const openMsg = '1-Click Fill: ✓ [Deriv-DemoNoSwap] 1-Click BUY 0.01 BTCUSD filled @ 46962.33 (#202905108)';
+    const closeMsg = 'Position Closed: Ticket #202905108 (Closed via WS · 42ms)';
+    mod.formatGroupDisplay(st, openMsg, '', openMsg);
+    const out = mod.formatGroupDisplay(st, closeMsg, '', closeMsg);
+    assert.equal(out, closeMsg);
+    assert.doesNotMatch(out, /\(2\)/);
+    assert.doesNotMatch(out, /1 BUY/);
+    const draftSrc = fs.readFileSync(path.join(ROOT, 'public/features/draft_order_modes.js'), 'utf8');
+    assert.match(draftSrc, /!opts\.replaceMessage/);
+    assert.match(draftSrc, /replaceMessage:\s*Boolean\(tktM\)/);
+});
+
 test('MT5Client.fetchOrderHistory resolves canonId IDB key, fetches incremental deltas, and self-heals gaps', async () => {
     const store = new Map();
     const idbDb = new Map();
