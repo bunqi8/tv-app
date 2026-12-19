@@ -432,3 +432,32 @@ test('Parquet cold read pushes WHERE time filter directly into DuckDB SQL and re
     assert.equal(dec[0].close, 10.5);
     assert.match(seenSql[0], /WHERE time >= \d+ AND time <= \d+/);
 });
+
+test('CacheManagerUI.parseCacheKey parses BROKER:SYMBOL::RES accurately and deleteSeries removes legacy rows', async () => {
+    const sb = { window: {}, indexedDB: makeFakeIndexedDb(), setTimeout, clearTimeout, console };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/ui.js'), 'utf8'), sb);
+
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(sb.TVCacheManagerUI.parseCacheKey('FYERS:NSE:NIFTY50-INDEX::5'))),
+        { broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: '5' }
+    );
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(sb.TVCacheManagerUI.parseCacheKey('MT5:XAUUSD::5'))),
+        { broker: 'MT5', symbol: 'XAUUSD', res: '5' }
+    );
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    await sb.TVBarCache.saveBars('MT5', 'XAUUSD', '5', [{ time: (nowSec - 300) * 1000, open: 2000, high: 2001, low: 1999, close: 2000.5, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5', [{ time: (nowSec - 300) * 1000, open: 25000, high: 25010, low: 24990, close: 25005, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    assert.equal((await sb.TVBarCache.listAllCaches()).length, 2);
+
+    const t1 = sb.TVCacheManagerUI.parseCacheKey('MT5:XAUUSD::5');
+    await sb.TVBarCache.deleteSeries(t1.broker, t1.symbol, t1.res);
+    assert.equal((await sb.TVBarCache.listAllCaches()).length, 1);
+
+    const flushed = await sb.TVBarCache.clearAllCaches();
+    assert.equal(flushed, true);
+    assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
+});

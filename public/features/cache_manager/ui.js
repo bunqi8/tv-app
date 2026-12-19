@@ -338,7 +338,7 @@
         if (searchEl) searchEl.oninput = () => { STATE.search = searchEl.value; redraw(); };
         modal.querySelectorAll('[data-cm-filter]').forEach((b) => { b.onclick = () => { STATE.filter = b.getAttribute('data-cm-filter') || 'all'; redraw(); }; });
         modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { STATE.selectedKey = b.getAttribute('data-cm-select') || ''; redraw(); }; });
-        const parseKey = (k) => { const p = String(k || '').split('|'); return { broker: p[0] || 'FYERS', symbol: p[1] || '', res: p[2] || '1' }; };
+        const parseKey = (k) => parseCacheKey(k, items);
         modal.querySelectorAll('[data-cm-fill]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-fill')); runBusy(`Filling gaps for ${t.symbol} (${fmtRes(t.res)})…`, () => fillSeriesGaps(t.broker, t.symbol, t.res)); }; });
         modal.querySelectorAll('[data-cm-del]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-del')); runBusy(`Deleting ${t.symbol} (${fmtRes(t.res)})…`, () => bc.deleteSeries(t.broker, t.symbol, t.res)); }; });
         document.getElementById('tv-cm-refresh')?.addEventListener('click', () => { STATE.confirmAll = 0; redraw(); });
@@ -360,6 +360,16 @@
         }
     }
 
+    function parseCacheKey(k, list = []) {
+        const keyStr = String(k || '').trim();
+        const hit = Array.isArray(list) ? list.find((x) => x && x.key === keyStr) : null;
+        if (hit) return { broker: hit.broker, symbol: hit.symbol, res: hit.res };
+        const sep = keyStr.lastIndexOf('::');
+        const head = sep >= 0 ? keyStr.slice(0, sep) : keyStr;
+        const res = sep >= 0 ? keyStr.slice(sep + 2) : '1';
+        const col = head.indexOf(':');
+        return col >= 0 ? { broker: head.slice(0, col), symbol: head.slice(col + 1), res } : { broker: 'FYERS', symbol: head, res };
+    }
     const open = () => global.TVFlightRecorder?.openInspectorModal?.('cache');
-    global.TVCacheManagerUI = { render, open, fillSeriesGaps, fetchRangeForSeries, resToBaseTF, isBaseTF, getCurrentChartTarget, matchSeriesForChart, purgeLegacyNonBaseSeries };
+    global.TVCacheManagerUI = { render, open, parseCacheKey, fillSeriesGaps, fetchRangeForSeries, resToBaseTF, isBaseTF, getCurrentChartTarget, matchSeriesForChart, purgeLegacyNonBaseSeries };
 })(typeof window !== 'undefined' ? window : globalThis);

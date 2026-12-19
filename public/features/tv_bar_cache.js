@@ -1,12 +1,8 @@
 /**
  * Unified Compressed Local Bar Cache (IndexedDB + DuckDB Parquet ZSTD Level 7)
  * ---------------------------------------------------------------------------
- * Caches OHLCV chart bars locally for both FYERS and MT5 tickers:
- *   - Seconds (*S / *T): retained for max 1 day (24h) to keep DB lean
- *   - Intraday (1..240): retained across sessions while opened, pruned if unused > 7 days
- *   - Daily+ (D/W/M): retained FOREVER (survives >7d inactivity & offline/expired tokens)
- *   - Compression: Parquet ZSTD level 7 via DuckDB-WASM when active, native gzip columnar fallback
- *   - Consistency: gapless interval tracking, unfinalized live-candle guard, per-key write lock
+ * Caches OHLCV bars locally (FYERS & MT5): Seconds 30d max, Intraday 7d idle TTL, Daily+ forever.
+ * Compression: DuckDB Parquet ZSTD lvl-7 (gzip columnar fallback); gapless coverage & write locks.
  */
 (function (global) {
     'use strict';
@@ -26,13 +22,7 @@
     const _metaCache = new Map();
     const _hotBars = new Map();
     const _writeLocks = new Map();
-    function getHotBars(key) {
-        const b = _hotBars.get(key);
-        if (!b) return null;
-        _hotBars.delete(key);
-        _hotBars.set(key, b);
-        return b;
-    }
+    function getHotBars(key) { const b = _hotBars.get(key); if (!b) return null; _hotBars.delete(key); _hotBars.set(key, b); return b; }
     function setHotBars(key, bars) {
         if (!Array.isArray(bars) || !bars.length) { _hotBars.delete(key); return; }
         _hotBars.delete(key);
@@ -52,6 +42,7 @@
     let _hydrated = false;
     let _hydratePromise = null;
     let _pruneScheduled = false;
+    let _clearEpoch = 0;
 
     function canonResolution(res) { const s = String(res || '1').toUpperCase().trim(); return s === '1D' || s === 'D' ? 'D' : (s === '1W' || s === 'W' ? 'W' : (s === '1M' || s === 'M' ? 'M' : (s || '1'))); }
     function classifyResolution(res) { const s = canonResolution(res); return /^(\d*S|\d*T)$/.test(s) ? 'seconds' : (/^(\d*[DWM])$/.test(s) ? 'daily' : 'intraday'); }
@@ -448,8 +439,9 @@
         await hydrateMeta();
         const key = makeSeriesKey(broker, symbol, res);
         const tier = classifyResolution(res);
-        const nowMs = Date.now();
+        const nowMs = Date.now(), opEpoch = _clearEpoch;
         return withKeyLock(key, async () => {
+            if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
             const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
             const cleanIncoming = sanitizeBars(newBars);
             let newRange = null;
@@ -517,6 +509,7 @@
                 lastOpenedAt: nowMs,
                 updatedAt: nowMs
             };
+            if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
             const wroteOk = await idbPutMany([
                 { store: META_STORE, key, val: meta },
                 { store: BLOB_STORE, key, val: { key, codec: encoded.codec, payload: encoded.payload, updatedAt: nowMs } }
@@ -681,11 +674,12 @@
         return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
     }
     async function clearAllCaches() {
-        _metaCache.clear(); _hotBars.clear();
+        _clearEpoch++; _metaCache.clear(); _hotBars.clear();
         if (global._barsCache && typeof global._barsCache === 'object') for (const k of Object.keys(global._barsCache)) delete global._barsCache[k];
+        if (global.BarLimitManager?.resetCounts) try { global.BarLimitManager.resetCounts(); } catch (_) {}
         const db = await openDb();
         const ok = db ? await new Promise((r) => { try { const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite'); tx.objectStore(META_STORE).clear(); tx.objectStore(BLOB_STORE).clear(); tx.oncomplete = () => r(true); tx.onerror = tx.onabort = () => r(false); } catch (_) { r(false); } }) : false;
-        await clearLegacyFyersDb(); return ok;
+        return Boolean(ok && (await clearLegacyFyersDb()));
     }
 
     async function resetSeriesCoverage(broker, symbol, res, opts = {}) {
