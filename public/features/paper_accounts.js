@@ -8635,10 +8635,15 @@
                 const delBtn = overlay.querySelector('#tv-pm-del');
                 if (delBtn) {
                     delBtn.onclick = async () => {
-                        if (!confirm(`Permanently delete Paper account "${acc.name}" and all its trade history?`)) return;
+                        const mh = engine._hotCache[`${acc.id}::main`] || {}, rh = engine._hotCache[`${acc.id}::replay`] || {};
+                        const openN = (Array.isArray(mh.positions) ? mh.positions.length : 0) + (Array.isArray(rh.positions) ? rh.positions.length : 0);
+                        const ordN = (Array.isArray(mh.orders) ? mh.orders.length : 0) + (Array.isArray(rh.orders) ? rh.orders.length : 0);
+                        const [hRows, lRows] = await Promise.all([dbStore.getAllForScope('history', acc.id, 'main', 5000).catch(() => []), dbStore.getAllForScope('ledger', acc.id, 'main', 5000).catch(() => [])]);
+                        const msg = `Archive Paper account "${acc.name}"?\n\nRecords found: ${openN} open pos · ${ordN} pending ord · ${hRows.length} closed trades · ${lRows.length} ledger rows.\n\nIt will NOT be wiped — view, inspect P&L/History, restore, or permanently purge it anytime under Paper → All Accounts → Archived.`;
+                        if (!confirm(msg)) return;
                         const r = await engine.deleteAccount(acc.id);
                         if (!r.success) window.FyersAPI?.showToast?.(r.error, 'error');
-                        else window.FyersAPI?.showToast?.(`Deleted "${acc.name}"`, 'info');
+                        else window.FyersAPI?.showToast?.(`Archived "${acc.name}" — find it in Paper → All Accounts → Archived`, 'info', 5500);
                         overlay.remove();
                     };
                 }
