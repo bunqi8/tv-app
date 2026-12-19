@@ -20,8 +20,64 @@
     const _viewOptsByStrat = new Map();
     let _uiWired = false;
     let _currencyPatched = false;
+    let _paginationPatched = false;
     let _lastActiveStrat = '';
     let _lastSymbol = '';
+
+    function patchStrategyTesterPagination() {
+        const ui = root.StrategyTesterUI;
+        if (_paginationPatched || !ui) return false;
+        _paginationPatched = true;
+        const PAGE_SIZE = 100;
+        const makePager = (label, pageProp, total, page, totalPages) => {
+            if (totalPages <= 1) return null;
+            const d = document.createElement('div');
+            d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:8px 10px;font-size:11px;color:#475569;border-top:1px solid #e2e8f0;';
+            const s = page * PAGE_SIZE + 1, e = Math.min(total, (page + 1) * PAGE_SIZE);
+            d.innerHTML = `<span>Showing ${s.toLocaleString()}–${e.toLocaleString()} of ${total.toLocaleString()} ${label}</span><div style="display:flex;gap:6px;align-items:center;"><button type="button" data-dir="-1" ${page <= 0 ? 'disabled' : ''} style="padding:3px 9px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;font-size:11px;">← Prev</button><span>Page ${page + 1} / ${totalPages}</span><button type="button" data-dir="1" ${page >= totalPages - 1 ? 'disabled' : ''} style="padding:3px 9px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;font-size:11px;">Next →</button></div>`;
+            d.querySelectorAll('button').forEach((b) => b.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                ui[pageProp] = Math.max(0, Math.min(totalPages - 1, page + Number(b.getAttribute('data-dir'))));
+                ui.renderActiveTab?.();
+            }));
+            return d;
+        };
+        if (typeof ui.renderTradeChains === 'function') {
+            const origChains = ui.renderTradeChains.bind(ui);
+            ui.renderTradeChains = function (body) {
+                const cd = this.currentData;
+                const closed = (cd && Array.isArray(cd.closedChains)) ? cd.closedChains : [];
+                const open = (cd && Array.isArray(cd.openChains)) ? cd.openChains : [];
+                const total = open.length + closed.length;
+                if (!cd || total <= PAGE_SIZE) return origChains(body);
+                const totalPages = Math.ceil(total / PAGE_SIZE);
+                const page = Math.max(0, Math.min(totalPages - 1, Number(this._chainsPage || 0)));
+                this._chainsPage = page;
+                const slice = [...open, ...closed].slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+                this.currentData = { ...cd, openChains: slice.filter((c) => c && c.status === 'OPEN'), closedChains: slice.filter((c) => c && c.status !== 'OPEN') };
+                try { origChains(body); } finally { this.currentData = cd; }
+                const pager = makePager('chains', '_chainsPage', total, page, totalPages);
+                if (pager && body && typeof body.appendChild === 'function') body.appendChild(pager);
+            };
+        }
+        if (typeof ui.renderTradesList === 'function') {
+            const origTrades = ui.renderTradesList.bind(ui);
+            ui.renderTradesList = function (body) {
+                const cd = this.currentData;
+                const all = (cd && Array.isArray(cd.executedTrades)) ? cd.executedTrades : [];
+                if (!cd || all.length <= PAGE_SIZE) return origTrades(body);
+                const totalPages = Math.ceil(all.length / PAGE_SIZE);
+                const page = Math.max(0, Math.min(totalPages - 1, Number(this._tradesPage || 0)));
+                this._tradesPage = page;
+                const slice = all.slice().reverse().slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+                this.currentData = { ...cd, executedTrades: slice };
+                try { origTrades(body); } finally { this.currentData = cd; }
+                const pager = makePager('trades (newest first)', '_tradesPage', all.length, page, totalPages);
+                if (pager && body && typeof body.appendChild === 'function') body.appendChild(pager);
+            };
+        }
+        return true;
+    }
 
     function getMath() { return root.TVStrategyTesterMath; }
     function getPaper() { return root.PaperTrading; }
@@ -150,7 +206,48 @@
         buf.cachedTimerId = setTimeout(() => {
             buf.cachedTimerId = null;
             runAllCachedForStrategy(buf.name, { force: false }).catch(() => {});
-        }, 700);
+        }, 1500);
+    }
+
+    function ensureStrategyTabVisible(strategyName) {
+        const name = String(strategyName || '').trim();
+        if (!name) return;
+        _lastActiveStrat = name;
+        try {
+            if (root.StrategyEngine && !root.StrategyEngine.activeStrategyName) {
+                root.StrategyEngine.activeStrategyName = name;
+            }
+            root.TVBottomDock?.syncStrategyTab?.({ visible: true, name, activate: false });
+        } catch (_) {}
+    }
+
+    function scanAttachedChartStrategies() {
+        const hp = getHeadless();
+        if (!hp || typeof hp.findLocalScriptSource !== 'function') return 0;
+        let studies = [];
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (ch && typeof ch.getAllStudies === 'function') studies = ch.getAllStudies() || [];
+        } catch (_) { studies = []; }
+        if (!Array.isArray(studies) || !studies.length) return 0;
+        let found = 0;
+        for (const st of studies) {
+            const nm = st && st.name ? String(st.name).trim() : '';
+            if (!nm) continue;
+            const code = hp.findLocalScriptSource(nm);
+            if (!code || !/this\.signals\s*=/.test(code)) continue;
+            const buf = getOrCreateBuffer(nm);
+            if (!buf) continue;
+            ensureStrategyTabVisible(buf.name);
+            const tp = getTempPaper();
+            if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID) {
+                tp.ensureTempAccount(buf.name, { currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
+            }
+            syncControlsUI(buf.name);
+            scheduleAutoAllCachedRun(buf.name);
+            found++;
+        }
+        return found;
     }
 
     async function runAllCachedForStrategy(strategyName, opts = {}) {
@@ -178,7 +275,7 @@
         }
 
         buf.cachedBusy = true;
-        buf.cachedInfo = { busy: true, sym, res };
+        buf.cachedInfo = { busy: true, sym, res, pct: 0 };
         syncControlsUI(buf.name);
         try {
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 'all' });
@@ -188,7 +285,18 @@
                 syncControlsUI(buf.name);
                 return buf.cachedInfo;
             }
-            const evalRes = hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code });
+            const evalRes = typeof hp.runScriptOnBarsAsync === 'function'
+                ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, {
+                    symbol: sym,
+                    code,
+                    chunkSize: 12000,
+                    onProgress: (pct) => {
+                        buf.cachedInfo = { busy: true, sym, res, pct };
+                        const pill = typeof document !== 'undefined' ? document.getElementById('st-data-scope-pill') : null;
+                        if (pill) pill.textContent = `All Cached: ${pct}% (${loaded.bars.length.toLocaleString()} bars)…`;
+                    },
+                })
+                : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code });
             if (!evalRes || !evalRes.ok || !evalRes.hasSignalsFn) {
                 buf.cachedRunKey = runKey;
                 buf.cachedInfo = { barsCount: loaded.bars.length, error: (evalRes && evalRes.error) || 'Script has no signals()' };
@@ -215,6 +323,7 @@
                 error: '',
             };
             if (sym) _lastSymbol = sym;
+            ensureStrategyTabVisible(buf.name);
             recalculate(buf.name);
             return buf.cachedInfo;
         } catch (err) {
@@ -402,6 +511,7 @@
         const runBtn = document.getElementById('st-run-all-btn');
         if (!selEl) return;
         patchStrategyTesterCurrency();
+        patchStrategyTesterPagination();
 
         const name = strategyName || getActiveStrategyName();
         const curSel = getSelectedAccountId(name);
@@ -540,10 +650,14 @@
 
     function init() {
         patchStrategyTesterCurrency();
+        patchStrategyTesterPagination();
         bindHeaderOverrides();
         injectHeaderControls();
+        if (!scanAttachedChartStrategies()) {
+            setTimeout(() => { if (!scanAttachedChartStrategies()) setTimeout(() => scanAttachedChartStrategies(), 2200); }, 1000);
+        }
         if (typeof document !== 'undefined' && !document.getElementById('st-paper-bridge-bar')) {
-            setTimeout(() => { patchStrategyTesterCurrency(); injectHeaderControls(); }, 1200);
+            setTimeout(() => { patchStrategyTesterCurrency(); patchStrategyTesterPagination(); injectHeaderControls(); }, 1200);
         }
     }
 
@@ -551,6 +665,8 @@
         SANDBOX_ID,
         resolveDisplayCurrency,
         patchStrategyTesterCurrency,
+        patchStrategyTesterPagination,
+        scanAttachedChartStrategies,
         recordStudySignal,
         runAllCachedForStrategy,
         purgeRemovedStrategies,

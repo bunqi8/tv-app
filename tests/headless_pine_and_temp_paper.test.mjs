@@ -126,3 +126,41 @@ test('paper_accounts.js strictly isolates paper_temp_* / ephemeral accounts from
     const tbSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
     assert.ok(tbSrc.includes("rangeBar.parentNode.insertBefore(bar, rangeBar)"), 'bridge bar must mount on dedicated row above #st-range-bar');
 });
+
+test('headless_pine uses bounded ring buffer and runScriptOnBarsAsync yields with progress updates', async () => {
+    const bars = makeTrendBars(260);
+    const pcts = [];
+    const code = `{
+        name: "Async Ring Test",
+        metainfo: { inputs: [{ id: "f", defval: 3 }, { id: "m", defval: 10 }, { id: "t", defval: 20 }] },
+        constructor: function () {
+            this.init = function () { this._p = []; };
+            this.main = function (ctx, gi) {
+                var c = PineJS.Std.close(ctx), cs = ctx.new_var(c);
+                var ef = PineJS.Std.ema(cs, gi(0), ctx);
+                if (ctx.symbol.index === 50) this._p = [{ action: "BUY", chainId: "A1", tag: "e" }];
+                else if (ctx.symbol.index === 80) this._p = [{ action: "CLOSE", chainId: "A1", tag: "x" }];
+                else this._p = [];
+                return [{ value: ef }];
+            };
+            this.signals = function () { return this._p; };
+        }
+    }`;
+    const res = await HP.runScriptOnBarsAsync('Async Ring Test', bars, {
+        code, symbol: 'BTCUSD', chunkSize: 100, ringCap: 64,
+        onProgress: (pct) => pcts.push(pct),
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.signals.length, 2);
+    assert.equal(pcts[pcts.length - 1], 100);
+
+    // tester_bridge must paginate large StrategyTesterUI tables without modifying <head> strategy_tester_ui.js
+    const tbSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(tbSrc.includes('patchStrategyTesterPagination') && tbSrc.includes('PAGE_SIZE = 100'), 'tester_bridge must paginate');
+    // index.js must load immediately post-chartReady (no 1800ms blind spot)
+    const idxSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/index.js'), 'utf8');
+    assert.ok(!idxSrc.includes('}, 1800);'), 'index.js must not delay submodule init by 1800ms');
+    // temp_paper must seed _statsCache so History (N) badge is never stuck at 0
+    const tpSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/temp_paper.js'), 'utf8');
+    assert.ok(tpSrc.includes('pt._statsCache.set(scopeKey, computeStats(accId, scope))'));
+});

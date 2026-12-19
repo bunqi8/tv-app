@@ -183,6 +183,9 @@
         }
         ledgerRows.reverse();
         pt._tempLedgerMap.set(scopeKey, ledgerRows);
+        if (pt._statsCache && typeof pt._statsCache.set === 'function') {
+            pt._statsCache.set(scopeKey, computeStats(accId, scope));
+        }
 
         if (typeof pt.getTabAccountId === 'function' && pt.getTabAccountId() === accId && typeof pt._syncEngineActiveState === 'function') {
             try { pt._syncEngineActiveState(); } catch (_) {}
@@ -190,7 +193,11 @@
         if (typeof pt.notifyListeners === 'function') {
             try { pt.notifyListeners(); } catch (_) {}
         }
-        try { root.TVBrokerPanel?.renderOrPatch?.('paper', true); } catch (_) {}
+        try {
+            if (root.TVBottomDock?.activeTabId === 'paper' || root.TVBrokerPanel?.inspectedPaperAccountId === accId) {
+                root.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            }
+        } catch (_) {}
         return acc;
     }
 

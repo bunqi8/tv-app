@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219isA';
+    const VER = '20261219isB';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -75,6 +75,6 @@
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
     if (typeof root.TVOnChartReady === 'function') {
-        root.TVOnChartReady(() => { setTimeout(() => { loadSubmodules(); }, 1800); });
+        root.TVOnChartReady(() => { setTimeout(() => { loadSubmodules(); }, 0); });
     }
 })(typeof window !== 'undefined' ? window : globalThis);

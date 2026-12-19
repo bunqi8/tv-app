@@ -24,7 +24,8 @@
         return v === null || v === undefined || !Number.isFinite(Number(v));
     }
 
-    function createPineContext(bars) {
+    function createPineContext(bars, ringCap = 512) {
+        const cap = Math.max(16, Math.floor(Number(ringCap) || 512));
         const vars = [];
         let varCursor = 0;
         let curIdx = 0;
@@ -42,26 +43,33 @@
                 const slot = varCursor++;
                 let v = vars[slot];
                 if (!v) {
+                    const ring = new Float64Array(cap);
+                    ring.fill(NaN);
+                    const idxs = new Int32Array(cap);
+                    idxs.fill(-1);
                     v = {
-                        _arr: [],
-                        _lastIdx: -1,
+                        _ring: ring,
+                        _idxs: idxs,
                         get(offset = 0) {
                             const off = Math.max(0, Math.floor(Number(offset) || 0));
-                            const idx = curIdx - off;
-                            if (idx < 0 || idx >= this._arr.length) return NaN;
-                            const val = this._arr[idx];
-                            return val === undefined ? NaN : val;
+                            if (off >= cap) return NaN;
+                            const target = curIdx - off;
+                            if (target < 0) return NaN;
+                            const pos = target % cap;
+                            return idxs[pos] === target ? ring[pos] : NaN;
                         },
                         set(val) {
-                            this._arr[curIdx] = val;
-                            this._lastIdx = curIdx;
+                            const pos = curIdx % cap;
+                            ring[pos] = Number(val);
+                            idxs[pos] = curIdx;
                             return val;
                         },
                     };
                     vars[slot] = v;
                 }
-                v._arr[curIdx] = initialVal;
-                v._lastIdx = curIdx;
+                const pos = curIdx % cap;
+                v._ring[pos] = Number(initialVal);
+                v._idxs[pos] = curIdx;
                 return v;
             },
             new_unlimited_var(initialVal) {
@@ -386,6 +394,75 @@
         }
     }
 
+    async function runScriptOnBarsAsync(strategyName, bars, opts = {}) {
+        const list = Array.isArray(bars) ? bars : [];
+        const code = opts.code || findLocalScriptSource(strategyName);
+        if (!code) return { ok: false, signals: [], barsCount: 0, error: `Local script "${strategyName}" not found in browser storage` };
+        if (!list.length) return { ok: false, signals: [], barsCount: 0, error: 'No bars provided' };
+        let scriptObj, PineJS, inst, ctx, inputs, overrides, getInput;
+        try {
+            PineJS = createPineJS();
+            scriptObj = compileScript(code, PineJS);
+            if (!scriptObj) return { ok: false, signals: [], barsCount: 0, error: `Could not compile "${strategyName}"` };
+            inst = new scriptObj.constructor();
+            if (typeof inst.init !== 'function' || typeof inst.main !== 'function') {
+                return { ok: false, signals: [], barsCount: 0, error: 'Script missing init()/main()' };
+            }
+            inputs = (scriptObj.metainfo && Array.isArray(scriptObj.metainfo.inputs)) ? scriptObj.metainfo.inputs : [];
+            overrides = opts.inputs || {};
+            getInput = (idx) => {
+                const spec = inputs[idx];
+                if (spec && Object.prototype.hasOwnProperty.call(overrides, spec.id)) return overrides[spec.id];
+                if (spec && Object.prototype.hasOwnProperty.call(overrides, idx)) return overrides[idx];
+                return spec ? spec.defval : undefined;
+            };
+            ctx = createPineContext(list, opts.ringCap || 512);
+            inst.init(ctx, getInput);
+        } catch (err) {
+            return { ok: false, signals: [], barsCount: 0, error: String((err && err.message) || err) };
+        }
+        const chunkSize = Math.max(2000, Number(opts.chunkSize || 12000));
+        const hasSignalsFn = typeof inst.signals === 'function';
+        const sym = String(opts.symbol || '');
+        const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+        const signals = [];
+        try {
+            for (let start = 0; start < list.length; start += chunkSize) {
+                const end = Math.min(list.length, start + chunkSize);
+                for (let i = start; i < end; i++) {
+                    const bar = list[i];
+                    if (!bar) continue;
+                    ctx._resetBar(i);
+                    inst.main(ctx, getInput);
+                    if (!hasSignalsFn) continue;
+                    const raw = inst.signals(bar, ctx, getInput);
+                    const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+                    for (let j = 0; j < arr.length; j++) {
+                        const s = arr[j];
+                        if (!s || !s.action) continue;
+                        signals.push({
+                            time: Number(s.time || bar.time || 0), action: String(s.action).toUpperCase().trim(),
+                            chainId: String(s.chainId || '').trim(), tag: String(s.tag || '').trim(),
+                            price: Number(s.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
+                            high: Number(bar.high || bar.close || 0), low: Number(bar.low || bar.close || 0),
+                            close: Number(bar.close || 0), qty: Number(s.qty || 0), sl: Number(s.sl || 0),
+                            tp: Number(s.tp || 0), replaceChain: Boolean(s.replaceChain), symbol: sym,
+                        });
+                    }
+                }
+                if (onProgress) onProgress(Math.round((end / list.length) * 100), end, list.length);
+                if (end < list.length) await new Promise((r) => setTimeout(r, 0));
+            }
+            return {
+                ok: true, name: String(scriptObj.name || (scriptObj.metainfo && scriptObj.metainfo.description) || 'Strategy'),
+                signals, barsCount: list.length, rangeStartMs: Number(list[0].time || 0),
+                rangeEndMs: Number(list[list.length - 1].time || 0), hasSignalsFn,
+            };
+        } catch (err) {
+            return { ok: false, signals: [], barsCount: 0, error: String((err && err.message) || err) };
+        }
+    }
+
     const api = {
         createPineJS,
         createPineContext,
@@ -393,6 +470,7 @@
         compileScript,
         runScriptObjectOnBars,
         runScriptOnBars,
+        runScriptOnBarsAsync,
     };
     if (root) root.TVHeadlessPine = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
