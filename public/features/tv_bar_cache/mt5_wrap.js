@@ -334,7 +334,15 @@
             const reqFrom = isRanged ? Number(from) : (liveBars && liveBars.length ? Math.floor(liveBars[0].time / 1000) : Math.floor(Date.now() / 1000));
             const reqTo = isRanged ? Number(to) : (liveBars && liveBars.length ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqFrom);
 
-            await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);
+            // Chart-first boot rule: on fastBoot NEVER block initial chart render on DuckDB Parquet ZSTD-7 encoding / IDB write!
+            if (opts && opts.fastBoot) {
+                if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
+                const bg = () => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); };
+                if (typeof setTimeout === 'function') setTimeout(bg, 150);
+                else Promise.resolve().then(bg);
+            } else {
+                await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);
+            }
 
             if (Array.isArray(liveBars) && liveBars.length > 0) return liveBars;
 
@@ -375,5 +383,9 @@
     global.TVMt5BarCache = api;
 
     if (global.TVBarCache && global.MT5API) wrapMt5Api(global.MT5API);
-    if (global.TVBarCache && typeof setTimeout === 'function') setTimeout(() => { purgeLegacyUnscopedMt5Keys().catch(() => {}); }, 800);
+    if (global.TVBarCache) {
+        const schedPurge = () => { if (typeof setTimeout === 'function') setTimeout(() => { purgeLegacyUnscopedMt5Keys().catch(() => {}); }, 5000); };
+        if (typeof global.TVOnChartReady === 'function') global.TVOnChartReady(schedPurge);
+        else schedPurge();
+    }
 })(typeof window !== 'undefined' ? window : globalThis);
