@@ -86,9 +86,9 @@
         if (!db) return [];
         return new Promise((resolve) => { try { const req = db.transaction(storeName, 'readonly').objectStore(storeName).getAll(); req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []); req.onerror = () => resolve([]); } catch (_) { resolve([]); } });
     }
-    async function idbPutMany(writes) {
+    async function idbPutMany(writes, expectedEpoch = null) {
         const db = await openDb();
-        if (!db || !writes.length) return false;
+        if (!db || !writes.length || (expectedEpoch !== null && expectedEpoch !== _clearEpoch)) return false;
         return new Promise((resolve) => {
             try {
                 const tx = db.transaction(Array.from(new Set(writes.map((w) => w.store))), 'readwrite');
@@ -560,25 +560,34 @@
             bars = trimmed.bars;
             ranges = trimmed.ranges;
         }
-        // Touch lastOpenedAt at most once/min so scrolling never spams IDB writes
-        if (opts.touch !== false && (nowMs - Number(meta.lastOpenedAt || 0)) > 60000) {
-            meta.lastOpenedAt = nowMs;
-            setMemMeta(meta);
-            idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
-        }
+        // Touch ALL cached timeframes for this ticker at most once/min so scrolling never spams IDB writes
+        if (opts.touch !== false && (nowMs - Number(meta.lastOpenedAt || 0)) > 60000) touchSymbolAllTimeframes(broker, symbol, nowMs);
 
         const filtered = (!partialRead && fMs != null && tMs != null) ? sliceBarsByMs(bars, fMs, tMs) : bars;
         const covered = (fromSec != null && toSec != null) ? isRangeCovered(ranges, fromSec, Number(toSec)) : false;
         return { bars: filtered, allBars: partialRead ? [] : bars, ranges, tier: meta.tier, covered, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
     }
+    function touchSymbolAllTimeframes(broker, symbol, nowMs = Date.now()) {
+        const br = String(broker || '').toUpperCase().trim(), rawSym = String(symbol || '').toUpperCase().trim(), bare = rawSym.includes(':') ? rawSym.split(':').pop() : rawSym;
+        if (!bare) return 0;
+        const writes = [];
+        for (const m of _metaCache.values()) {
+            if (!m || m.tier === 'daily' || (br && String(m.broker || '').toUpperCase() !== br)) continue;
+            const ms = String(m.symbol || '').toUpperCase().trim(), mBare = ms.includes(':') ? ms.split(':').pop() : ms;
+            if ((ms === rawSym || mBare === bare) && (nowMs - Number(m.lastOpenedAt || 0)) > 60000) { const updated = { ...m, lastOpenedAt: nowMs }; setMemMeta(updated); writes.push({ store: META_STORE, key: m.key, val: updated }); }
+        }
+        if (writes.length) { const ep = _clearEpoch; idbPutMany(writes, ep).catch(() => {}); }
+        return writes.length;
+    }
     function readCachedHot(broker, symbol, res, fromSec, toSec, opts = {}) {
         if (!_hydrated) return null;
         const key = makeSeriesKey(broker, symbol, res), meta = _metaCache.get(key), bars = getHotBars(key);
         if (!meta || !bars || !bars.length) return null;
-        const ranges = meta.ranges || [];
-        const gaps = findUncoveredGaps(ranges, fromSec, toSec, { nowSec: Number(opts.nowSec || Math.floor(Date.now() / 1000)), liveTailSec: Number(opts.liveTailSec || 0) });
-        const planned = planGapRequests(gaps, { nowSec: Number(opts.nowSec || Math.floor(Date.now() / 1000)), liveTailSec: Number(opts.liveTailSec || 0), updatedAtMs: Number(meta.updatedAt || 0), marketClosed: Boolean(opts.marketClosed) });
+        const ranges = meta.ranges || [], nowSec = Number(opts.nowSec || Math.floor(Date.now() / 1000));
+        const gaps = findUncoveredGaps(ranges, fromSec, toSec, { nowSec, liveTailSec: Number(opts.liveTailSec || 0) });
+        const planned = planGapRequests(gaps, { nowSec, liveTailSec: Number(opts.liveTailSec || 0), updatedAtMs: Number(meta.updatedAt || 0), marketClosed: Boolean(opts.marketClosed) });
         if (planned.length > 0) return null;
+        if (opts.touch !== false) touchSymbolAllTimeframes(broker, symbol, Date.now());
         return { hit: true, bars: sliceBarsByMs(bars, Number(fromSec) * 1000, Number(toSec) * 1000), nextBarTimeSec: findNextEarlierBarSec(bars, fromSec), isEnd: ranges.some((r) => r.isEnd && r.start <= fromSec) };
     }
 
@@ -626,11 +635,8 @@
 
     function getSeriesReport(meta, nowMs = Date.now()) {
         if (!meta) return null;
-        const ranges = mergeCoverageRanges(meta.ranges || []), nowSec = Math.floor(nowMs / 1000);
-        const spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0);
-        const spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
-        const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [];
-        const failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
+        const ranges = mergeCoverageRanges(meta.ranges || []), nowSec = Math.floor(nowMs / 1000), spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0), spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
+        const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [], failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
         let ttlInfo = { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
         if (meta.tier !== 'daily') {
             const idleExp = Number(meta.lastOpenedAt || meta.updatedAt || nowMs) + INTRADAY_IDLE_TTL_MS;
@@ -784,7 +790,7 @@
         canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,
         mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
-        saveBars, readBars, readCachedHot, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
+        saveBars, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
         deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol,
         pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
