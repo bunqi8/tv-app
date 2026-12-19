@@ -205,19 +205,70 @@
         return stats;
     }
 
+    function fmtDate(ms) {
+        if (!ms || !Number.isFinite(ms)) return '—';
+        return new Date(ms).toISOString().slice(0, 10);
+    }
+
+    function fmtSpan(fromMs, toMs) {
+        const d = Math.max(0, (Number(toMs || 0) - Number(fromMs || 0)) / 86400000);
+        if (d >= 365) return `${(d / 365).toFixed(1)}y`;
+        if (d >= 30) return `${Math.round(d / 30.4)}mo`;
+        if (d >= 1) return `${Math.round(d)}d`;
+        return d > 0 ? '<1d' : '—';
+    }
+
+    function fmtBytes(bytes) {
+        const b = Number(bytes || 0);
+        if (b >= 1048576) return `${(b / 1048576).toFixed(1)} MB`;
+        if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+        return b > 0 ? `${b} B` : '—';
+    }
+
+    function esc(v) {
+        return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function formatCoverageRow(m) {
+        const gaps = Array.isArray(m.internalGaps) ? m.internalGaps.length : Number(m.gapCount || 0);
+        const fromMs = Number(m.earliestMs || (m.spanStartSec ? m.spanStartSec * 1000 : 0));
+        const toMs = Number(m.latestMs || (m.spanEndSec ? m.spanEndSec * 1000 : 0));
+        const res = String(m.res || '').toUpperCase();
+        const tf = /^\d+$/.test(res) ? `${res}m` : res;
+        return {
+            tf, broker: String(m.broker || '').toUpperCase(),
+            fromDate: fmtDate(fromMs), toDate: fmtDate(toMs), spanLabel: fmtSpan(fromMs, toMs),
+            barCount: Number(m.barCount || 0), sizeLabel: fmtBytes(m.compressedBytes),
+            gaps, isEnd: Boolean(m.isEndReached), ttlLabel: (m.ttlInfo && m.ttlInfo.label) || String(m.label || '')
+        };
+    }
+
+    function renderCoverageTableHtml(rows, tickerLabel) {
+        if (!Array.isArray(rows) || !rows.length) {
+            return tickerLabel ? `<div style="font-size:11px;color:var(--pm-mut);padding:6px 8px;border:1px dashed var(--pm-bd);border-radius:6px;">No local cached bars found for <strong>${esc(tickerLabel)}</strong> yet.</div>` : '';
+        }
+        const trs = rows.map((raw) => {
+            const r = raw.fromDate ? raw : formatCoverageRow(raw);
+            const st = r.gaps > 0 ? `<span style="color:#d97706;">${r.gaps} gap${r.gaps > 1 ? 's' : ''}</span>` : (r.isEnd ? `<span style="color:#089981;">Full</span>` : `<span style="color:var(--pm-mut);">OK</span>`);
+            return `<tr style="border-top:1px solid var(--pm-bd);"><td style="padding:4px 6px;font-weight:700;">${esc(r.tf)} <span style="font-weight:400;color:var(--pm-mut);font-size:10px;">${esc(r.broker)}</span></td><td style="padding:4px 6px;font-variant-numeric:tabular-nums;">${esc(r.fromDate)} → ${esc(r.toDate)} <span style="color:var(--pm-mut);">(${esc(r.spanLabel)})</span></td><td style="padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;">${r.barCount.toLocaleString()}</td><td style="padding:4px 6px;text-align:right;color:var(--pm-mut);">${esc(r.sizeLabel)}</td><td style="padding:4px 6px;text-align:right;white-space:nowrap;">${st}${r.ttlLabel ? ` · <span style="color:var(--pm-mut);font-size:10px;">${esc(r.ttlLabel)}</span>` : ''}</td></tr>`;
+        }).join('');
+        return `<div style="border:1px solid var(--pm-bd);border-radius:6px;overflow-x:auto;background:var(--pm-bg);"><div style="padding:4px 8px;font-size:10.5px;font-weight:700;color:var(--pm-mut);border-bottom:1px solid var(--pm-bd);display:flex;justify-content:space-between;"><span>Cached Ranges · ${esc(tickerLabel || '')}</span><span>Intraday &amp; Daily tracked separately</span></div><table style="width:100%;border-collapse:collapse;font-size:10.8px;"><thead><tr style="color:var(--pm-mut);text-align:left;"><th style="padding:3px 6px;">TF</th><th style="padding:3px 6px;">Date Range (Span)</th><th style="padding:3px 6px;text-align:right;">Bars</th><th style="padding:3px 6px;text-align:right;">Size</th><th style="padding:3px 6px;text-align:right;">Health · TTL</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+    }
+
     async function getTickerCoverageSummary(ticker) {
         const bc = root.TVBarCache;
         if (!bc || typeof bc.listAllCaches !== 'function') return [];
         const bare = normalizeBareTicker(ticker);
         const list = await bc.listAllCaches().catch(() => []);
         return list.filter((m) => m && normalizeBareTicker(m.symbol || m.key) === bare && m.barCount > 0)
-            .map((m) => ({ broker: m.broker, res: m.res, barCount: m.barCount, earliestMs: m.earliestMs, latestMs: m.latestMs, label: m.ttlInfo?.label || '' }));
+            .map((m) => formatCoverageRow(m))
+            .sort((a, b) => a.tf.localeCompare(b.tf));
     }
 
     const api = {
         TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
         buildChunks, inferBrokerForTicker, resolveSymbolForFetch, isHardStopError,
-        prefetchTickers, getTickerCoverageSummary
+        formatCoverageRow, renderCoverageTableHtml, prefetchTickers, getTickerCoverageSummary
     };
     if (root) root.TVPaperHistoryPrefetch = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -127,7 +127,8 @@
             boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || ''),
             boundAccountId: acc && acc.boundAccountId ? acc.boundAccountId : (curFeed.accountId || '')
         };
-        const initSnapJson = JSON.stringify(vals);
+        let initSnapJson = JSON.stringify(vals);
+        let lastSavedAt = '';
 
         let activeTab = options.tab || 'rules';
         let confirmKind = null; // 'reset' | 'wipe' | 'archive'
@@ -136,9 +137,8 @@
         let pfResSet = new Set(['1', '1D']);
         let pfDepthDays = 365;
         let pfCustomTicker = String((curFeed && (curFeed.symbol || curFeed.rawSymbol)) || '').split(':').pop() || '';
-        let pfRunning = false;
-        let pfAbort = null;
-        let pfStatus = null;
+        let pfRunning = false, pfAbort = null, pfStatus = null;
+        let pfCovRows = [], pfCovTicker = '', pfCovLoadedFor = '';
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
@@ -149,7 +149,8 @@
         const onKey = (e) => {
             if (overlay.style.display === 'none') return;
             if (e.key === 'Escape') { e.stopPropagation(); closeModal(); }
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save(); }
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && isEdit) { e.preventDefault(); save(true); }
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save(false); }
         };
         const closeModal = () => {
             document.removeEventListener('keydown', onKey, true);
@@ -315,9 +316,10 @@
             const pinHtml = pinRows.length
                 ? `<div class="pm-pin-list">${pinRows.map((p) => `
                     <div class="pm-pin-row">
-                        <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.ticker)}</strong>
+                        <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;cursor:pointer;" data-pm-cov-sym="${escHtml(p.ticker)}" title="View cached date ranges">${escHtml(p.ticker)}</strong>
                         <span style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
                             <span class="pm-pill" style="${p.exclusive ? 'background:rgba(124,58,237,.14);color:#8b5cf6;' : 'background:rgba(100,116,139,.14);color:var(--pm-mut);'}">${p.exclusive ? 'Forever · 7d on purge' : `Shared (+${p.otherCount})`}</span>
+                            <button type="button" class="pm-chip" data-pm-cov-sym="${escHtml(p.ticker)}" style="height:22px;padding:0 6px;font-size:10.5px;">Ranges</button>
                             <button type="button" class="pm-chip" data-pm-pf-one="${escHtml(p.ticker)}" ${pfRunning ? 'disabled' : ''} style="height:22px;padding:0 7px;font-size:10.5px;">Cache Full</button>
                         </span>
                     </div>`).join('')}</div>`
@@ -362,6 +364,7 @@
                         </div>
                     </div>
                     ${progHtml}
+                    ${php && php.renderCoverageTableHtml ? php.renderCoverageTableHtml(pfCovRows, pfCovTicker || pfCustomTicker) : ''}
                     ${pinHtml}
                 </div>
             `;
@@ -447,7 +450,7 @@
             boundAccountId: String(vals.boundAccountId || '').trim()
         });
 
-        const save = async () => {
+        const save = async (keepOpen = false) => {
             syncValsFromDom();
             const payload = buildPayload();
             let savedAcc = null;
@@ -458,17 +461,19 @@
                     return;
                 }
                 savedAcc = upd && upd.account ? upd.account : engine.getAccountById(acc.id);
+                initSnapJson = JSON.stringify(vals);
+                lastSavedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 root.FyersAPI?.showToast?.(`Saved "${payload.name}"`, 'success');
+                if (options && typeof options.onSaved === 'function') { try { options.onSaved(savedAcc); } catch (_) {} }
+                if (keepOpen) { render(); return; }
             } else {
                 const cr = await engine.createAccount({ ...payload, switchTab: true });
                 savedAcc = cr && cr.account ? cr.account : engine.getAccountById();
                 if (typeof engine.setTabPaperMode === 'function') engine.setTabPaperMode(true, savedAcc ? savedAcc.id : null);
                 root.FyersAPI?.showToast?.(`Created "${payload.name}" & activated Paper Mode`, 'success');
+                if (options && typeof options.onSaved === 'function') { try { options.onSaved(savedAcc); } catch (_) {} }
             }
             closeModal();
-            if (options && typeof options.onSaved === 'function') {
-                try { options.onSaved(savedAcc); } catch (_) {}
-            }
         };
 
         const render = () => {
@@ -504,10 +509,11 @@
                     </div>
                     <div class="pm-body">${bodyHtml}</div>
                     <div class="pm-ftr">
-                        <span id="tv-pm-dirty" style="font-size:11px;color:${dirty ? '#d97706' : 'var(--pm-mut)'};">${dirty ? '● Unsaved changes' : (isEdit ? 'Ctrl+Enter to save' : 'Creates & activates on this tab')}</span>
+                        <span id="tv-pm-dirty" style="font-size:11px;color:${dirty ? '#d97706' : (lastSavedAt ? '#089981' : 'var(--pm-mut)')};">${dirty ? '● Unsaved changes' : (lastSavedAt ? `✓ Saved ${lastSavedAt}` : (isEdit ? 'Ctrl+S save · Ctrl+Enter close' : 'Creates & activates on this tab'))}</span>
                         <div style="display:flex;gap:8px;">
-                            <button type="button" class="pm-btn" id="tv-pm-cancel">Cancel</button>
-                            <button type="button" class="pm-btn pri" id="tv-pm-save">${isEdit ? 'Save Changes' : 'Create & Activate'}</button>
+                            <button type="button" class="pm-btn" id="tv-pm-cancel">${isEdit ? 'Close' : 'Cancel'}</button>
+                            ${isEdit ? `<button type="button" class="pm-btn ok" id="tv-pm-save-keep" ${dirty ? '' : 'style="opacity:.78;"'}>Save</button>` : ''}
+                            <button type="button" class="pm-btn pri" id="tv-pm-save">${isEdit ? 'Save & Close' : 'Create & Activate'}</button>
                         </div>
                     </div>
                 </div>
@@ -517,13 +523,15 @@
                 const el = overlay.querySelector('#tv-pm-dirty');
                 if (!el) return;
                 const d = isDirty();
-                el.style.color = d ? '#d97706' : 'var(--pm-mut)';
-                el.textContent = d ? '● Unsaved changes' : (isEdit ? 'Ctrl+Enter to save' : 'Creates & activates on this tab');
+                el.style.color = d ? '#d97706' : (lastSavedAt ? '#089981' : 'var(--pm-mut)');
+                el.textContent = d ? '● Unsaved changes' : (lastSavedAt ? `✓ Saved ${lastSavedAt}` : (isEdit ? 'Ctrl+S save · Ctrl+Enter close' : 'Creates & activates on this tab'));
             };
 
             overlay.querySelector('#tv-pm-close').onclick = closeModal;
             overlay.querySelector('#tv-pm-cancel').onclick = closeModal;
-            overlay.querySelector('#tv-pm-save').onclick = save;
+            const saveKeepBtn = overlay.querySelector('#tv-pm-save-keep');
+            if (saveKeepBtn) saveKeepBtn.onclick = () => save(true);
+            overlay.querySelector('#tv-pm-save').onclick = () => save(false);
             overlay.querySelectorAll('[data-pm-tab]').forEach((b) => { b.onclick = () => { syncValsFromDom(); activeTab = b.getAttribute('data-pm-tab'); confirmKind = null; render(); }; });
             overlay.querySelectorAll('input').forEach((inp) => { inp.addEventListener('input', () => { syncValsFromDom(); updateDirtyLabel(); }); });
 
@@ -610,14 +618,26 @@
                     };
                     slotEl.appendChild(btn);
                 }
+                const loadCov = async (sym) => {
+                    const php = root.TVPaperHistoryPrefetch;
+                    const t = String(sym || '').trim();
+                    if (!php || !t || typeof php.getTickerCoverageSummary !== 'function') return;
+                    pfCovTicker = t.toUpperCase(); pfCovLoadedFor = pfCovTicker;
+                    pfCovRows = await php.getTickerCoverageSummary(t).catch(() => []);
+                    if (document.getElementById(MODAL_ID) === overlay && activeTab === 'cache') render();
+                };
+                if ((pfCustomTicker || '').trim() && pfCovLoadedFor !== pfCustomTicker.trim().toUpperCase()) loadCov(pfCustomTicker);
                 const rfBtn = overlay.querySelector('[data-pm-refresh-pins]');
                 if (rfBtn) rfBtn.onclick = async () => {
                     if (root.TVPaperCachePin) {
                         await root.TVPaperCachePin.hydrateAllAccountPins(true);
                         pinRows = root.TVPaperCachePin.getAccountPinReport(acc.id);
                     }
-                    render();
+                    await loadCov(pfCustomTicker || pfCovTicker);
                 };
+                overlay.querySelectorAll('[data-pm-cov-sym]').forEach((el) => {
+                    el.onclick = () => { pfCustomTicker = el.getAttribute('data-pm-cov-sym') || pfCustomTicker; loadCov(pfCustomTicker); };
+                });
                 const cmBtn = overlay.querySelector('[data-pm-open-cm]');
                 if (cmBtn) cmBtn.onclick = () => { root.TVCacheManager?.open?.(); };
                 const runPrefetch = async (list) => {
@@ -636,6 +656,7 @@
                             onProgress: (st) => { pfStatus = st; if (document.getElementById(MODAL_ID) === overlay && activeTab === 'cache') render(); }
                         });
                         pfStatus = { ...res, current: res.aborted ? 'Stopped' : 'Complete' };
+                        await loadCov(list[0] || pfCustomTicker);
                         root.FyersAPI?.showToast?.(`${res.aborted ? 'Stopped' : 'Cached'} ${list.length} ticker(s): +${Number(res.fetchedBars || 0).toLocaleString()} bars (${res.skippedCached} already cached)`, res.errors.length ? 'warning' : 'success', 5000);
                     } finally {
                         pfRunning = false; pfAbort = null;
@@ -649,7 +670,10 @@
                     b.onclick = () => { pfDepthDays = Number(b.getAttribute('data-pm-pf-depth') || 365); render(); };
                 });
                 const pfSymIn = overlay.querySelector('#tv-pm-pf-sym');
-                if (pfSymIn) pfSymIn.oninput = () => { pfCustomTicker = pfSymIn.value; };
+                if (pfSymIn) {
+                    pfSymIn.oninput = () => { pfCustomTicker = pfSymIn.value; };
+                    pfSymIn.onchange = () => { loadCov(pfSymIn.value); };
+                }
                 overlay.querySelectorAll('[data-pm-pf-one]').forEach((b) => { b.onclick = () => runPrefetch([b.getAttribute('data-pm-pf-one')]); });
                 const pfCustBtn = overlay.querySelector('[data-pm-pf-custom]');
                 if (pfCustBtn) pfCustBtn.onclick = () => { const v = String(pfSymIn ? pfSymIn.value : pfCustomTicker).trim(); if (v) runPrefetch([v]); };

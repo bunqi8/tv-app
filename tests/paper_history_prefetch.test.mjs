@@ -67,3 +67,26 @@ test('TF_PRESETS stores only canonical 1m, 1D, and opt-in 30d-capped 5S', () => 
     assert.ok(bc.includes('30d rolling cap (Paper pinned)'), 'pinned seconds must show 30d cap');
     assert.ok(bc.includes('if (!isPinned && lastAccess > 0 && lastAccess < idleCutoff)'), 'pinned intraday must skip 7d idle delete while seconds still trim at 30d');
 });
+
+test('formatCoverageRow and renderCoverageTableHtml distinguish 1m vs 1D date ranges cleanly', () => {
+    const r1m = php.formatCoverageRow({
+        res: '1', broker: 'FYERS', barCount: 372426, compressedBytes: 2800000,
+        earliestMs: Date.UTC(2022, 0, 3), latestMs: Date.UTC(2026, 11, 19),
+        internalGaps: [], isEndReached: false, ttlInfo: { label: '6d 23h left' }
+    });
+    const r1d = php.formatCoverageRow({
+        res: '1D', broker: 'FYERS', barCount: 5120, compressedBytes: 120000,
+        earliestMs: Date.UTC(2006, 4, 1), latestMs: Date.UTC(2026, 11, 19),
+        internalGaps: [], isEndReached: true, ttlInfo: { label: 'Forever (Daily+)' }
+    });
+    assert.equal(r1m.tf, '1m');
+    assert.equal(r1m.fromDate, '2022-01-03');
+    assert.equal(r1m.sizeLabel, '2.7 MB');
+    assert.equal(r1d.tf, '1D');
+    assert.equal(r1d.fromDate, '2006-05-01');
+    const html = php.renderCoverageTableHtml([r1m, r1d], 'NIFTY50-INDEX');
+    assert.ok(html.includes('2022-01-03 → 2026-12-19'));
+    assert.ok(html.includes('2006-05-01 → 2026-12-19'));
+    assert.ok(html.includes('372,426'));
+    assert.ok(html.includes('Full'));
+});
