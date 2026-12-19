@@ -305,13 +305,14 @@
                 } else {
                     if (!root.FyersAPI?.getDeepHistory) throw new Error('FYERS API not ready');
                     const r = await root.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, { reason: 'gap_fill' });
-                    if (!r?.hadError) {
+                    if (!r?.hadError && !r?.fetchHadError) {
                         filled++;
-                        // Close verified HTTP 200 empty holiday/weekend spans so they never reappear as gaps
-                        if ((!Array.isArray(r?.data) || r.data.length === 0) && typeof bc.saveBars === 'function') {
-                            await bc.saveBars(broker, symbol, res, [], { fromSec: g.from, toSec: g.to, verifiedHttp200: true, isEnd: false });
+                        // Always seal [g.from, g.to] on verified HTTP 200 (ok w/ boundary bar OR no_data)
+                        if (typeof bc.saveBars === 'function') {
+                            const sr = await bc.saveBars(broker, symbol, res, [], { fromSec: g.from, toSec: g.to, verifiedHttp200: true, isEnd: false });
+                            if (sr && sr.confirmedDb === false) errors.push('IndexedDB write rejected');
                         }
-                    } else errors.push(String(r.error || r.errorMsg || 'Gap fill error'));
+                    } else errors.push(String(r.fetchErrorMsg || r.error || r.errorMsg || 'Gap fill error'));
                 }
             } catch (err) { errors.push((err && err.message) || String(err)); }
         }

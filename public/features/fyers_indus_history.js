@@ -649,7 +649,7 @@
                 if (bc) {
                     const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                     const nextBarTimeSec = bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(finalRead.allBars, from) : 0;
-                    if (finalRead.bars.length > 0) return { data: finalRead.bars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '' };
+                    if (finalRead.bars.length > 0) return { data: finalRead.bars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '', fetchHadError: hadError, fetchErrorMsg: errorMsg };
                     if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd, nextBarTimeSec, invalidSymbol: false, hadError: false, errorMsg: '' };
                     return { data: [], isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError, errorMsg };
                 }

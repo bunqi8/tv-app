@@ -158,13 +158,24 @@ test('fillSeriesGaps passes opts object and closes verified HTTP 200 empty holid
             saveBars: async (br, sym, res, bars, cov) => { savedEmpty = { br, sym, res, bars, cov }; gapsLeft = []; }
         };
         globalThis.FyersAPI = {
-            getDeepHistory: async (_s, _r, _f, _t, opts) => { passedOpts = opts; return { data: [], hadError: false }; }
+            getDeepHistory: async (_s, _r, _f, _t, opts) => { passedOpts = opts; return { data: [{ time: 1577072700000 }], hadError: false, fetchHadError: false }; }
         };
         const out = await php.fillSeriesGaps('FYERS', 'NSE:NIFTY50-INDEX', '1');
         assert.deepEqual(passedOpts, { reason: 'gap_fill' });
         assert.equal(out.filled, 1);
         assert.equal(out.remainingGaps, 0);
         assert.equal(savedEmpty.cov.verifiedHttp200, true);
+
+        // Must NOT close gap if fetchHadError is true even when cached bars exist
+        gapsLeft = [{ from: 1514073600, to: 1514246400 }];
+        savedEmpty = null;
+        globalThis.FyersAPI = {
+            getDeepHistory: async () => ({ data: [{ time: 1514073600000 }], hadError: false, fetchHadError: true, fetchErrorMsg: 'Relay 502' })
+        };
+        const failOut = await php.fillSeriesGaps('FYERS', 'NSE:NIFTY50-INDEX', '1');
+        assert.equal(failOut.remainingGaps, 1);
+        assert.equal(savedEmpty, null);
+        assert.ok(failOut.errors[0].includes('Relay 502'));
     } finally {
         globalThis.FyersAPI = origFyers;
         globalThis.TVBarCache = origCache;
