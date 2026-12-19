@@ -123,6 +123,8 @@ test('paper_accounts.js strictly isolates paper_temp_* / ephemeral accounts from
     assert.ok(src.includes("startsWith('paper_temp_')"), 'paper_accounts.js must guard paper_temp_* IDs');
     assert.ok(src.includes('!a.ephemeral'), 'writeMetaRegistry must strip ephemeral accounts');
     assert.ok(src.includes("if (!k.startsWith('paper_temp_'))"), 'writeHotCache must strip paper_temp_* keys');
+    const hsIdx = src.indexOf('engine.hydrateScope = async function');
+    assert.ok(hsIdx > 0 && src.slice(hsIdx, hsIdx + 450).includes("startsWith('paper_temp_')"), 'hydrateScope must skip IDB read for paper_temp_* so in-memory history is never wiped');
     const uiSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/bridge_ui.js'), 'utf8');
     assert.ok(uiSrc.includes("rangeBar.parentNode.insertBefore(bar, rangeBar)"), 'bridge bar must mount on dedicated row above #st-range-bar');
 });

@@ -957,6 +957,11 @@
     engine.hydrateScope = async function (accountId, scope = null) {
         const sc = scope || this.getActiveScope(accountId);
         const key = `${accountId}::${sc}`;
+        // Ephemeral Temp Paper accounts live strictly in memory (zero IDB rows) — never overwrite with empty IDB read!
+        if (String(accountId || '').startsWith('paper_temp_')) {
+            this._hydratedScopes.add(key);
+            return;
+        }
         const seqBefore = this._scopeMutationSeq.get(key) || 0;
         const [openRec, recentHist, stats] = await Promise.all([
             dbStore.getOpenState(key),
