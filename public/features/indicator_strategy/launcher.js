@@ -150,9 +150,8 @@
     function injectPaperLauncherButton() {
         if (typeof document === 'undefined') return false;
         const bp = root.TVBrokerPanel;
-        const slot = (bp && bp.slots && typeof bp.slots.get === 'function')
-            ? bp.slots.get('paper')
-            : document.querySelector('[data-dock-slot="paper"], #tv-dock-slot-paper');
+        const slot = (bp && bp.slots && typeof bp.slots.get === 'function' && bp.slots.get('paper'))
+            || document.getElementById('tv-dock-slot-paper');
         const host = slot && slot.querySelector('.tv-bp-filter-row, .tv-bp-subtabs');
         if (!host || host.querySelector('#tv-open-strat-launcher-btn')) return false;
         const btn = document.createElement('button');
@@ -167,13 +166,25 @@
         return true;
     }
 
+    let _slotObserver = null;
+    function watchPaperSlot() {
+        if (_slotObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        _slotObserver = new MutationObserver(() => {
+            if (!slot.querySelector('#tv-open-strat-launcher-btn')) injectPaperLauncherButton();
+        });
+        _slotObserver.observe(slot, { childList: true, subtree: true });
+    }
+
     function init() {
         if (_paperBtnBound || typeof document === 'undefined') return;
         _paperBtnBound = true;
         injectPaperLauncherButton();
-        root.addEventListener('tv_paper_state_updated', () => injectPaperLauncherButton());
-        root.addEventListener('tv_bottom_dock_tab_changed', () => injectPaperLauncherButton());
-        setTimeout(() => injectPaperLauncherButton(), 1500);
+        watchPaperSlot();
+        root.addEventListener('tv_paper_state_updated', () => { watchPaperSlot(); injectPaperLauncherButton(); });
+        root.addEventListener('tv_bottom_dock_tab_changed', () => { watchPaperSlot(); injectPaperLauncherButton(); });
+        setTimeout(() => { watchPaperSlot(); injectPaperLauncherButton(); }, 1500);
     }
 
     const api = { listLocalStrategies, listCachedTargets, openModal, injectPaperLauncherButton, init };
