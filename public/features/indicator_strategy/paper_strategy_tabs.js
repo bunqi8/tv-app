@@ -243,7 +243,7 @@
                     const chains = rows.map((r) => r.tv || r.hl).filter(Boolean);
                     const target = rows[rIdx]?.tv || rows[rIdx]?.hl;
                     const ci = Math.max(0, chains.indexOf(target));
-                    root.TVTradeMarkNav?.openChainOnChart?.(chains, ci, { symbol: symNow, stratName, brokerKey: 'paper' });
+                    root.TVTradeMarkNav?.openChainOnChart?.(chains, ci, { symbol: symNow, stratName, brokerKey: 'paper', isCompare: true });
                 },
             });
         } else {

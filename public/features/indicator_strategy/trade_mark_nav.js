@@ -23,11 +23,12 @@
         const lastEx = exits.length ? exits[exits.length - 1] : null;
         const isLong = String(chain.direction || '').toUpperCase() === 'LONG';
         const sideTok = isLong ? 'BUY' : 'SELL';
+        const isOpen = String(chain.status || '').toUpperCase() === 'OPEN';
         const openMs = Number(chain.startTime || firstEn.time || 0);
-        const closeMs = Number((chain.status === 'OPEN' ? 0 : (chain.endTime || lastEx?.time)) || 0);
+        const closeMs = isOpen ? 0 : Number(chain.endTime || lastEx?.time || 0);
         const sym = String(chain.symbol || fallbackSym || '').trim();
         const qty = Number(chain.totalEntryQty || firstEn.qty || 0.01);
-        const pnl = Number(chain.status === 'OPEN' ? (chain.unrealizedPnL || 0) : (chain.netPnL || 0));
+        const pnl = Number(isOpen ? (chain.unrealizedPnL || 0) : (chain.netPnL || 0));
         return {
             kind: 'trade',
             symbol: sym,
@@ -37,10 +38,10 @@
             action: sideTok,
             direction: isLong ? 'LONG' : 'SHORT',
             openTime: openMs,
-            closeTime: closeMs || openMs,
+            closeTime: closeMs,
             time: closeMs || openMs,
             open_price: Number(chain.avgEntryPrice || firstEn.price || 0),
-            close_price: lastEx ? Number(lastEx.price || 0) : Number(chain.avgEntryPrice || firstEn.price || 0),
+            close_price: (!isOpen && lastEx) ? Number(lastEx.price || 0) : 0,
             volume: qty,
             lots: qty,
             qty,
@@ -68,8 +69,24 @@
         });
     }
 
+    function syncLatestChains() {
+        if (!_chainNav || !_chainNav.stratName || _chainNav.isCompare) return;
+        const sim = root.StrategyEngine?.resultsByStrategy?.get?.(_chainNav.stratName);
+        if (!sim) return;
+        const latest = [...(sim.openChains || []), ...(sim.closedChains || [])];
+        if (!latest.length) return;
+        const curCh = _chainNav.list[_chainNav.idx];
+        _chainNav.list = latest;
+        if (curCh) {
+            const found = latest.findIndex((c) => c && c.startTime === curCh.startTime && c.direction === curCh.direction);
+            if (found >= 0) _chainNav.idx = found;
+            else _chainNav.idx = Math.max(0, Math.min(latest.length - 1, _chainNav.idx));
+        }
+    }
+
     function jumpToChainIndex(targetIdx) {
         if (!_chainNav || !_chainNav.list.length) return false;
+        syncLatestChains();
         const bp = root.TVBrokerPanel;
         if (!bp?.jumpChartToTrade) return false;
         const safe = Math.max(0, Math.min(_chainNav.list.length - 1, Math.floor(Number(targetIdx || 0))));
@@ -139,6 +156,7 @@
         const bp = root.TVBrokerPanel;
         const item = flowMeta?.tradeItem || null;
         if (_chainNav && item && item._fromChain && _chainNav.list.length > 0) {
+            syncLatestChains();
             const canLoadOlder = Boolean(_chainNav.stratName && root.TVStrategyTesterBridge?.getSignalSource?.(_chainNav.stratName) === 'tv_chart');
             return {
                 mode: 'chain',
@@ -191,6 +209,7 @@
             stratName: String(opts.stratName || '').trim(),
             brokerKey,
             snap: opts.snap || bp.getBrokerSnapshot?.(brokerKey) || null,
+            isCompare: Boolean(opts.isCompare),
             loadingOlder: false,
         };
         return jumpToChainIndex(safeIdx);
@@ -223,13 +242,13 @@
         row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(128,134,155,0.22);font-size:10.5px;flex-wrap:wrap;';
         row.innerHTML = `
             <span style="display:inline-flex;gap:3px;">
-                <button type="button" class="tv-bp-btn" data-tmn-act="first" title="First / Newest ${nav.label} (Home)" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>⏮</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="first" title="Jump to First / Newest ${nav.label} (Home)" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>⏮ First</button>
                 <button type="button" class="tv-bp-btn" data-tmn-act="prev" title="Previous ${nav.label} ([)" style="${bs}">◀ Prev</button>
             </span>
             <span style="font-weight:700;font-variant-numeric:tabular-nums;opacity:0.88;padding:0 4px;">${nav.label} ${nav.idx + 1} / ${nav.total}${nav.extraLabel ? ` · ${nav.extraLabel}` : ''}</span>
             <span style="display:inline-flex;gap:3px;">
                 <button type="button" class="tv-bp-btn" data-tmn-act="next" title="Next ${nav.label} (])" style="${bs}">Next ▶</button>
-                <button type="button" class="tv-bp-btn" data-tmn-act="last" title="Last / Oldest loaded ${nav.label} (End)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>⏭</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="last" title="Jump to Last / Oldest loaded ${nav.label} (End)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>Last ⏭</button>
                 ${nav.canLoadOlder ? `<button type="button" class="tv-bp-btn" data-tmn-act="older" title="Scroll chart left to lazy-load older candles & plotted strategy signals" style="${bs}color:#1d4ed8;border-color:rgba(37,99,235,0.35);">« Load Older</button>` : ''}
             </span>
         `;

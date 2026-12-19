@@ -223,6 +223,13 @@ test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History 
     assert.equal(typeof TMN.loadOlderChartChains, 'function');
     assert.equal(typeof TMN.jumpToChainIndex, 'function');
 
+    const openItem = TMN.chainToTradeItem({ chainNumber: 10, chainId: 'EMA10', direction: 'LONG', status: 'OPEN', startTime: 1700000000000, avgEntryPrice: 47010.429, entries: [{ time: 1700000000000, price: 47010.429, qty: 0.01 }], exits: [], totalEntryQty: 0.01, unrealizedPnL: 2.4 }, 'DERIV:BTCUSD', 'EMA Test');
+    assert.equal(openItem.type, 'BUY');
+    assert.equal(openItem.closeTime, 0, 'OPEN chain must not emit a fake exit marker at entry time');
+    assert.equal(openItem.close_price, 0);
+    const tmnSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/trade_mark_nav.js'), 'utf8');
+    assert.ok(tmnSrc.includes('syncLatestChains()') && tmnSrc.includes('⏮ First') && tmnSrc.includes('Last ⏭'), 'must auto-sync newly loaded chains and clearly label First/Last');
+
     const rows = [
         { symbol: 'BTCUSD', openTime: 100, closeTime: 200, ticket: 'T1' },
         { symbol: 'BTCUSD', openTime: 300, closeTime: 400, ticket: 'T2' },
