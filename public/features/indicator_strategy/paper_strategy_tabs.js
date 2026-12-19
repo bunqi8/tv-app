@@ -209,6 +209,7 @@
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare TV vs HL</button>
                     </div>
                     ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
+                    ${(br.getSignalSource?.(stratName) === 'tv_chart' && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
                     ${root.TVChunkRecorder?.isRecording?.()
                         ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
                         : '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap (saved permanently per Paper account)">Record TV Chunks</button>'}
@@ -289,6 +290,9 @@
                 renderPane(stratName);
             });
         });
+        pane.querySelector('[data-pst-act="grab-tv"]')?.addEventListener('click', () => {
+            if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000);
+        });
         pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
@@ -304,6 +308,22 @@
             const list = (ch && typeof ch.getAllStudies === 'function') ? (ch.getAllStudies() || []) : [];
             return list.find((s) => s && String(s.name || '').trim().toLowerCase() === want) || null;
         } catch (_) { return null; }
+    }
+
+    function triggerChartSignalRescan(stratName) {
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch?.resetData || !findChartStudy(stratName)) return false;
+            const run = (attempt) => {
+                if (Number(root._tvGetBarsInFlight || 0) > 0 && attempt < 15) {
+                    setTimeout(() => run(attempt + 1), 250);
+                    return;
+                }
+                try { ch.resetData(); } catch (_) {}
+            };
+            run(0);
+            return true;
+        } catch (_) { return false; }
     }
 
     function modeBadgeLabel(mode) {
@@ -414,9 +434,18 @@
                 // Update button state immediately in place to prevent double-render tab twitching
                 modeBar.querySelectorAll('[data-src]').forEach((el) => el.classList.toggle('active', el.getAttribute('data-src') === nextSrc));
                 if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);
-                root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? 'Source: TradingView Chart Only (zero headless calculation)' : 'Source: Headless (All Cached bars)', 'info', 2200);
+                const bufNow = br.getBuffer?.(stratName);
+                const needGrab = nextSrc === 'tv_chart' && !(bufNow?.chartSignals?.length) && Boolean(findChartStudy(stratName));
+                root.FyersAPI?.showToast?.(
+                    nextSrc === 'tv_chart'
+                        ? (needGrab ? 'Source: TV Chart Only — grabbing plotted chart signals…' : 'Source: TradingView Chart Only (zero headless calculation)')
+                        : 'Source: Headless (All Cached bars)',
+                    'info',
+                    2400
+                );
                 setTimeout(() => {
                     br.setSignalSource?.(stratName, nextSrc);
+                    if (needGrab) triggerChartSignalRescan(stratName);
                     scheduleRenderPane(stratName);
                 }, 0);
             };

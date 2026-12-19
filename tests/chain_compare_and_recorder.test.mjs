@@ -191,3 +191,10 @@ test('headless_pine createStreamEvaluator matches runScriptOnBarsAsync across ch
     assert.ok(frmSrc.includes("level: 'warn', type: 'auto_heal_stage2'"), 'Stage-2 purge must log as warn, not error');
     assert.ok(frmSrc.includes("{ type: 'auto_heal_stage3_reload'"), 'Stage-3 circuit breaker stays error');
 });
+
+test('indicator_strategy index buffers early study signals and paper_strategy_tabs auto-rescans empty TV Chart Only studies', () => {
+    const idxSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/index.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(idxSrc.includes('queueEarlySignals') && idxSrc.includes('flushEarlySignals') && idxSrc.includes('rescanPlottedTvChartIfEmpty'), 'index.js must queue/flush early boot signals and rescan empty plotted tv_chart studies');
+    assert.ok(pstSrc.includes('triggerChartSignalRescan') && pstSrc.includes('data-pst-act="grab-tv"'), 'paper_strategy_tabs must expose and auto-trigger Grab Chart Signals when switching to tv_chart with 0 captured signals');
+});

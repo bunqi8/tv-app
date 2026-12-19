@@ -8,8 +8,63 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261220isZL';
+    const VER = '20261220isZM';
     let _readyPromise = null;
+    const _earlySignals = [];
+    const MAX_EARLY_SIGNALS = 5000;
+
+    function queueEarlySignals(instance, indName, PineJS, ctx, getInput, mainOut) {
+        if (!instance || typeof instance.signals !== 'function' || !PineJS?.Std) return 0;
+        try {
+            const bar = {
+                time: PineJS.Std.time(ctx), open: PineJS.Std.open(ctx), high: PineJS.Std.high(ctx),
+                low: PineJS.Std.low(ctx), close: PineJS.Std.close(ctx), volume: PineJS.Std.volume(ctx),
+            };
+            const sigs = instance.signals(bar, ctx, getInput, mainOut);
+            const arr = Array.isArray(sigs) ? sigs : (sigs ? [sigs] : []);
+            let n = 0;
+            for (const s of arr) {
+                if (!s || !s.action) continue;
+                if (_earlySignals.length >= MAX_EARLY_SIGNALS) _earlySignals.shift();
+                _earlySignals.push({ indName, bar, intent: { ...s } });
+                n++;
+            }
+            return n;
+        } catch (_) { return 0; }
+    }
+
+    function flushEarlySignals() {
+        const runner = root.TVIndicatorStrategyRunner;
+        if (!runner?.emitSignal || !_earlySignals.length) return 0;
+        const batch = _earlySignals.splice(0, _earlySignals.length);
+        let n = 0;
+        for (const item of batch) { try { n += runner.emitSignal(item.indName, item.bar, item.intent); } catch (_) {} }
+        return n;
+    }
+
+    function rescanPlottedTvChartIfEmpty() {
+        try {
+            const br = root.TVStrategyTesterBridge;
+            const ch = root.tvWidget?.activeChart?.();
+            if (!br || !ch?.getAllStudies || !ch?.resetData) return;
+            const studies = ch.getAllStudies() || [];
+            const needsRescan = studies.some((st) => {
+                if (!st?.name) return false;
+                if (br.getSignalSource?.(st.name) !== 'tv_chart') return false;
+                const buf = br.getBuffer?.(st.name);
+                return Boolean(buf && !(buf.chartSignals?.length));
+            });
+            if (!needsRescan) return;
+            const tryReset = (attempt) => {
+                if (Number(root._tvGetBarsInFlight || 0) > 0 && attempt < 15) {
+                    setTimeout(() => tryReset(attempt + 1), 250);
+                    return;
+                }
+                try { ch.resetData(); } catch (_) {}
+            };
+            setTimeout(() => tryReset(0), 250);
+        } catch (_) {}
+    }
 
     async function loadSubmodules() {
         if (_readyPromise) return _readyPromise;
@@ -48,6 +103,8 @@
             root.TVBottomDock?.syncStrategyTab?.({ visible: false });
             root.TVLiveSession?.restoreSessionsIntoRuntime?.();
             root.TVBacktestAutoSync?.init?.();
+            flushEarlySignals();
+            rescanPlottedTvChartIfEmpty();
         })().catch((err) => {
             console.warn('[IndicatorStrategy] init warning:', err);
         });
@@ -64,7 +121,10 @@
             return root.TVIndicatorStrategyRunner?.emitSignal?.(indicatorName, bar, intent, opts) || 0;
         },
         dispatchStudySignals: (instance, indName, PineJS, ctx, getInput, mainOut) => {
-            return root.TVIndicatorStrategyRunner?.dispatchStudySignals?.(instance, indName, PineJS, ctx, getInput, mainOut) || 0;
+            if (root.TVIndicatorStrategyRunner?.dispatchStudySignals) {
+                return root.TVIndicatorStrategyRunner.dispatchStudySignals(instance, indName, PineJS, ctx, getInput, mainOut);
+            }
+            return queueEarlySignals(instance, indName, PineJS, ctx, getInput, mainOut);
         },
         attachAccountModalButton: (overlay, acc) => {
             return root.TVIndicatorStrategyUI?.attachAccountModalButton?.(overlay, acc);
