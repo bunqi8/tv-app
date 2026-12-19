@@ -1110,7 +1110,8 @@ const _tvAppBootOnLoad = function() {
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261211pool7', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261219pool8', { immediate: true }),
+            window.TVLazyLoadFeature('features/account_switcher_ui.js?v=20261219asw1', { immediate: true }),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261219devsync6', { immediate: true })

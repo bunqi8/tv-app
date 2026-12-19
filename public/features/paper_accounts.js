@@ -8867,6 +8867,9 @@
                 </div>
             `;
             this.bindPopoverEvents(pop);
+            if (window.TVAccountSwitcherUI && typeof window.TVAccountSwitcherUI.enhance === 'function') {
+                window.TVAccountSwitcherUI.enhance(pop);
+            }
 
             const openFyersInNewTab = (fyAccId) => {
                 const chosen = fList.find(x => x && String(x.id) === String(fyAccId));
