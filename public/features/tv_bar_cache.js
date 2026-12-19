@@ -539,7 +539,8 @@
             const blob = await idbGet(BLOB_STORE, key);
             const canPushdown = Boolean(blob && blob.codec === 'parquet_zstd_7' && fMs != null && tMs != null && Number(meta.schemaVer || 0) >= SCHEMA_VER && meta.tier !== 'seconds' && opts.needAll !== true);
             if (canPushdown) {
-                bars = await decodeBars(blob, key, fMs, tMs); partialRead = true;
+                bars = await decodeBars(blob, key, fMs, tMs); partialRead = bars.length > 0;
+                if (!bars.length && Number(meta.barCount || 0) > 0) { bars = await decodeBars(blob, key); if (bars.length > 0) setHotBars(key, bars); }
             } else {
                 bars = blob ? await decodeBars(blob, key) : [];
                 if (bars.length > 0) setHotBars(key, bars);

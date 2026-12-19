@@ -234,3 +234,19 @@ test('bar_replay blocks silent multi-day jumps in _preloadedFutureChartBars and 
     assert.ok(src.includes('this._pausedOnDataGap = { fromSec: gapFromSec, toSec: firstRelSec,'));
     assert.ok(src.includes('if (this.playing) this.pause();'));
 });
+
+test('tv_bar_cache falls back to full decode on empty pushdown gap and normalizeSymbol adds NSE:/BSE: to bare *-INDEX', () => {
+    const tvcSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8');
+    assert.ok(tvcSrc.includes('partialRead = bars.length > 0;'));
+    assert.ok(tvcSrc.includes('if (!bars.length && Number(meta.barCount || 0) > 0)'));
+
+    const fySrc = fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8');
+    const m = fySrc.match(/normalizeSymbol\(symbol\) \{[\s\S]*?\n    \}/);
+    assert.ok(m);
+    const sb = {};
+    vm.runInNewContext('function ' + m[0], sb);
+    assert.equal(sb.normalizeSymbol('NIFTY50-INDEX'), 'NSE:NIFTY50-INDEX');
+    assert.equal(sb.normalizeSymbol('BANKNIFTY-INDEX'), 'NSE:NIFTYBANK-INDEX');
+    assert.equal(sb.normalizeSymbol('SENSEX-INDEX'), 'BSE:SENSEX-INDEX');
+    assert.equal(sb.normalizeSymbol('MCX:GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
+});
