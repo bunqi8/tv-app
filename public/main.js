@@ -1117,7 +1117,7 @@ const _tvAppBootOnLoad = function() {
             window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc12', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih22', { immediate: true })),
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
-            window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm3'),
+            window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm4'),
             window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261218not1'),
             window.TVLazyLoadFeature('features/bulk_order_ledger.js?v=20261219blk2'),
             window.TVLazyLoadFeature('features/mt5_bulk_close.js?v=20261218bulk2'),

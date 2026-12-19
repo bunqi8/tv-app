@@ -115,3 +115,22 @@ test('TVMt5TunnelGuard stops Gist decrypt spam and explains cloaked HTTP 404 cle
     assert.ok(ep2._nextProbeAt > Date.now() + 50000);
     assert.equal(hErr._tgLogged, true);
 });
+
+test('Fleet Manager prevents hover/backdrop flicker and exposes QR/Camera sync in Edit & Add Bridge', () => {
+    const uiSrc = fs.readFileSync(path.join(ROOT, 'public/mt5_ui.js'), 'utf8');
+    assert.ok(uiSrc.includes("const busy = Boolean(this.editingEndpointId || this.showAddBridgeForm || (modal && modal.querySelector('input:focus, textarea:focus, button:hover')));"));
+    assert.ok(!uiSrc.includes('backdrop-filter: blur(4px);'));
+
+    const stylesSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/styles.js'), 'utf8');
+    assert.ok(stylesSrc.includes('.tv-fm-btn svg, .tv-fm-tab svg, .tv-fm-eye-btn svg { pointer-events: none; }'));
+    assert.ok(stylesSrc.includes('transform: translateZ(0); backface-visibility: hidden;'));
+
+    const bvSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/bridges_view.js'), 'utf8');
+    assert.ok(bvSrc.includes('Sync API Key via QR / Barcode'));
+    assert.ok(bvSrc.includes('class="mt5-btn-edit-upload-qr'));
+    assert.ok(bvSrc.includes('class="mt5-btn-cam-qr'));
+
+    const gaSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/gist_auto.js'), 'utf8');
+    assert.ok(gaSrc.includes('openCameraQrScanner'));
+    assert.ok(gaSrc.includes('getUserMedia'));
+});

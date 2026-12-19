@@ -64,6 +64,7 @@
                 border-radius: 12px; width: min(880px, 95vw); max-height: 90vh;
                 display: flex; flex-direction: column; box-shadow: 0 16px 48px rgba(0,0,0,0.22);
                 overflow: hidden; font-family: ${FONT_STACK};
+                transform: translateZ(0); backface-visibility: hidden; contain: layout style;
             }
             .tv-fm-header {
                 display: flex; align-items: center; justify-content: space-between;
@@ -102,9 +103,10 @@
                 display: inline-flex; align-items: center; justify-content: center; gap: 5px;
                 height: 26px; padding: 0 9px; border-radius: 6px; font-size: 11px; font-weight: 600;
                 cursor: pointer; border: 1px solid ${theme.border}; background: ${surfSubtle}; color: ${theme.textMuted};
-                transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+                transition: background-color 0.08s ease, border-color 0.08s ease, color 0.08s ease;
                 white-space: nowrap; font-family: inherit; user-select: none; touch-action: manipulation; outline: none;
             }
+            .tv-fm-btn svg, .tv-fm-tab svg, .tv-fm-eye-btn svg { pointer-events: none; }
             .tv-fm-btn:hover:not(:disabled) { background: ${tabHover}; color: ${theme.text}; border-color: ${borderHover}; }
             .tv-fm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
             .tv-fm-btn-primary {
@@ -207,9 +209,9 @@
             .tv-fm-card {
                 position: relative; background: ${theme.cardBg}; border: 1px solid ${theme.border};
                 border-radius: 9px; padding: 9px 12px 9px 14px; display: flex; flex-direction: column; gap: 7px;
-                transition: border-color 0.12s ease, background-color 0.12s ease; overflow: hidden;
+                overflow: hidden;
             }
-            .tv-fm-card:hover { border-color: ${borderHover}; background: ${rowHover}; }
+            .tv-fm-card:hover { border-color: ${borderHover}; }
             .tv-fm-card.is-feed { border-color: ${primaryBorder}; }
             .tv-fm-accent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
             .tv-fm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

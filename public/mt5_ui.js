@@ -171,7 +171,9 @@
                         } else if (this.viewMode === 'details') {
                             this.updateLiveDetailsFinancials();
                         } else if (this.viewMode === 'bridges' || this.viewMode === 'routing') {
-                            this.renderModal();
+                            const modal = document.getElementById(this.modalId);
+                            const busy = Boolean(this.editingEndpointId || this.showAddBridgeForm || (modal && modal.querySelector('input:focus, textarea:focus, button:hover')));
+                            if (!busy) this.renderModal();
                         }
                     }
                 });
@@ -626,8 +628,7 @@
                 modal.style.cssText = `
                     position: fixed;
                     top: 0; left: 0; right: 0; bottom: 0;
-                    background: rgba(0, 0, 0, 0.65);
-                    backdrop-filter: blur(4px);
+                    background: rgba(11, 15, 25, 0.72);
                     display: flex;
                     align-items: center;
                     justify-content: center;
@@ -642,7 +643,7 @@
 
             modal.style.display = 'flex';
             if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261218fm1', { immediate: true }).catch(() => {});
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm4', { immediate: true }).catch(() => {});
             }
             this.renderModal();
 

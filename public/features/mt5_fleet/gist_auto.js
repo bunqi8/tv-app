@@ -195,7 +195,123 @@
         check();
     }
 
+    async function openCameraQrScanner(modal, ctx, onDecoded, theme) {
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            global.TVNotify?.show?.({ type: 'warning', message: 'Camera unavailable on this browser/context — use Upload QR instead.', durationMs: 4500 });
+            return;
+        }
+        const prev = document.getElementById('tv-fm-qr-cam-modal');
+        if (prev) prev.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'tv-fm-qr-cam-modal';
+        wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483500;background:rgba(11,15,25,0.82);display:flex;align-items:center;justify-content:center;padding:16px;';
+        wrap.innerHTML = `
+            <div style="background:${theme.bg};border:1px solid ${theme.border};border-radius:12px;width:min(420px,94vw);padding:14px;display:flex;flex-direction:column;gap:10px;color:${theme.text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:13px;">Scan BRIDGE_QR.png</strong>
+                    <button type="button" id="tv-fm-cam-close" class="tv-fm-btn tv-fm-btn-sm">Close</button>
+                </div>
+                <video id="tv-fm-cam-video" playsinline muted autoplay style="width:100%;max-height:300px;border-radius:8px;background:#000;object-fit:cover;"></video>
+                <div id="tv-fm-cam-status" style="font-size:11px;color:${theme.textMuted};text-align:center;">Point camera at the QR code on your VPS Desktop…</div>
+            </div>
+        `;
+        document.body.appendChild(wrap);
+        let stream = null;
+        let stopped = false;
+        let timer = null;
+        const stop = () => {
+            stopped = true;
+            if (timer) { clearTimeout(timer); timer = null; }
+            if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {} stream = null; }
+            wrap.remove();
+        };
+        wrap.querySelector('#tv-fm-cam-close').onclick = stop;
+        wrap.onclick = (e) => { if (e.target === wrap) stop(); };
+        const statusEl = wrap.querySelector('#tv-fm-cam-status');
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+            const video = wrap.querySelector('#tv-fm-cam-video');
+            video.srcObject = stream;
+            await video.play().catch(() => {});
+            const detector = ('BarcodeDetector' in global) ? new global.BarcodeDetector({ formats: ['qr_code'] }) : null;
+            const canvas = document.createElement('canvas');
+            const tick = async () => {
+                if (stopped) return;
+                try {
+                    let raw = '';
+                    if (detector && video.readyState >= 2) {
+                        const codes = await detector.detect(video);
+                        if (codes && codes.length && codes[0].rawValue) raw = String(codes[0].rawValue).trim();
+                    } else if (video.readyState >= 2 && video.videoWidth > 0 && ctx && typeof ctx.decodeQrFromImage === 'function') {
+                        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+                        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                        const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+                        if (blob) raw = String((await ctx.decodeQrFromImage(blob)) || '').trim();
+                    }
+                    if (raw) {
+                        stop();
+                        await onDecoded(raw);
+                        return;
+                    }
+                } catch (_) {}
+                timer = setTimeout(tick, 320);
+            };
+            timer = setTimeout(tick, 250);
+        } catch (err) {
+            if (statusEl) statusEl.textContent = (err && err.message) || 'Camera permission denied — use Upload QR instead.';
+        }
+    }
+
+    function bindQrActions(modal, ctx, theme) {
+        const handleDecoded = async (raw, hintEl) => {
+            const txt = String(raw || '').trim();
+            if (!txt) return;
+            if (txt.startsWith('qr:v1:') && ctx && typeof ctx.promptAndUnlockQR === 'function') {
+                if (hintEl) hintEl.textContent = 'Encrypted 4-Word Diceware QR detected — enter unlock phrase…';
+                await ctx.promptAndUnlockQR(modal, txt);
+            } else if (ctx && typeof ctx.parseBridgeCredentialsText === 'function' && typeof ctx.applySmartExtractedFields === 'function') {
+                const parsed = ctx.parseBridgeCredentialsText(txt);
+                const fields = ctx.applySmartExtractedFields(modal, parsed);
+                if (hintEl) hintEl.textContent = fields.length ? `✓ Updated: ${fields.join(', ')}` : 'QR read, but no bridge credentials recognized.';
+            }
+        };
+
+        // Edit drawer Upload QR buttons
+        modal.querySelectorAll('.mt5-btn-edit-upload-qr').forEach((btn) => {
+            const epId = btn.getAttribute('data-id');
+            const card = btn.closest('.mt5-ep-edit-container');
+            const fileIn = card ? card.querySelector('.mt5-edit-file-qr-input') : null;
+            const hintEl = card ? card.querySelector('.mt5-edit-qr-hint') : null;
+            if (!fileIn) return;
+            btn.onclick = () => fileIn.click();
+            fileIn.onchange = async (e) => {
+                const file = e.target.files && e.target.files[0];
+                fileIn.value = '';
+                if (!file || !ctx || typeof ctx.decodeQrFromImage !== 'function') return;
+                if (hintEl) hintEl.textContent = 'Decoding QR image…';
+                const raw = await ctx.decodeQrFromImage(file);
+                if (!raw) {
+                    if (hintEl) hintEl.textContent = 'Could not read QR code — try a sharper BRIDGE_QR.png screenshot.';
+                    return;
+                }
+                await handleDecoded(raw, hintEl);
+                if (epId && card) {
+                    const kIn = card.querySelector('.mt5-in-edit-key');
+                    if (kIn && kIn.value) kIn.style.borderColor = theme.success;
+                }
+            };
+        });
+
+        // Both Add & Edit drawer live camera QR scanners
+        modal.querySelectorAll('.mt5-btn-cam-qr').forEach((btn) => {
+            const card = btn.closest('.mt5-ep-edit-container');
+            const hintEl = card ? card.querySelector('.mt5-edit-qr-hint') : modal.querySelector('#mt5-paste-hint');
+            btn.onclick = () => openCameraQrScanner(modal, ctx, (raw) => handleDecoded(raw, hintEl), theme);
+        });
+    }
+
     function bindAutoGistControls(modal, ctx, theme) {
+        bindQrActions(modal, ctx, theme);
         const S = global.TVMt5FleetStyles;
         const esc = S ? S.esc : (v) => String(v || '');
         const api = global.MT5API;
