@@ -1122,6 +1122,7 @@ window.getCustomIndicators = function (PineJS) {
                         return origMain.call(instance, ctx, get_input);
                     };
                 }
+                if (typeof instance.signals === 'function') { const om = instance.main; instance.main = function (c, gi) { const o = om.call(this, c, gi); window.TVIndicatorStrategy?.dispatchStudySignals?.(this, ind.name, PineJS, c, gi, o); return o; }; }
                 return instance;
             };
         });

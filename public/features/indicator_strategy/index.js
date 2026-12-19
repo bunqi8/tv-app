@@ -1,0 +1,73 @@
+/**
+ * Public Orchestrator (`window.TVIndicatorStrategy`)
+ * --------------------------------------------------
+ * Loads submodules under `public/features/indicator_strategy/` and connects
+ * Paper Accounts, BarReplay, and custom indicator `signals(ctx)` hooks.
+ */
+(function (root) {
+    'use strict';
+
+    const BASE = 'features/indicator_strategy/';
+    const VER = '20261219is1';
+    let _readyPromise = null;
+
+    async function loadSubmodules() {
+        if (_readyPromise) return _readyPromise;
+        _readyPromise = (async () => {
+            if (typeof root.TVLazyLoadFeature !== 'function') return;
+            await root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true });
+            await Promise.all([
+                root.TVLazyLoadFeature(`${BASE}store.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}runner.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}ui_panel.js?v=${VER}`, { immediate: true }),
+            ]);
+            await root.TVIndicatorStrategyStore?.hydrate?.();
+            root.TVIndicatorStrategyRunner?.bindReplayListener?.();
+        })().catch((err) => {
+            console.warn('[IndicatorStrategy] init warning:', err);
+        });
+        return _readyPromise;
+    }
+
+    const api = {
+        ensureLoaded: loadSubmodules,
+        openModal: async (accountId) => {
+            await loadSubmodules();
+            return root.TVIndicatorStrategyUI?.openModal?.(accountId);
+        },
+        emitSignal: (indicatorName, bar, intent, opts) => {
+            return root.TVIndicatorStrategyRunner?.emitSignal?.(indicatorName, bar, intent, opts) || 0;
+        },
+        dispatchStudySignals: (instance, indName, PineJS, ctx, getInput, mainOut) => {
+            return root.TVIndicatorStrategyRunner?.dispatchStudySignals?.(instance, indName, PineJS, ctx, getInput, mainOut) || 0;
+        },
+        attachAccountModalButton: (overlay, acc) => {
+            return root.TVIndicatorStrategyUI?.attachAccountModalButton?.(overlay, acc);
+        },
+        getConfigSync: (accountId) => {
+            return root.TVIndicatorStrategyStore?.getConfigSync?.(accountId) || null;
+        },
+        groupHistoryByChain: (historyRows, openPositions) => {
+            return root.TVIndicatorStrategyMath?.groupHistoryByChain?.(historyRows, openPositions) || [];
+        },
+        runInstantBacktest: async (accountId, cfg, opts) => {
+            await loadSubmodules();
+            return root.TVIndicatorStrategyRunner?.runInstantBacktest?.(accountId, cfg, opts);
+        },
+        syncActiveAccountPlot: async (accountId) => {
+            await loadSubmodules();
+            const cfg = await root.TVIndicatorStrategyStore?.getConfig?.(accountId);
+            if (cfg && cfg.enabled && cfg.autoPlot) {
+                return root.TVIndicatorStrategyRunner?.plotIndicatorOnChart?.(accountId, cfg);
+            }
+            return null;
+        },
+    };
+
+    if (root) root.TVIndicatorStrategy = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+
+    if (typeof root.TVOnChartReady === 'function') {
+        root.TVOnChartReady(() => { setTimeout(() => { loadSubmodules(); }, 1800); });
+    }
+})(typeof window !== 'undefined' ? window : globalThis);

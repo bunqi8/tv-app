@@ -8644,6 +8644,7 @@
                     window.FyersAPI?.showToast?.(`Clean wiped "${acc.name}"`, 'success');
                     overlay.remove();
                 };
+                if (isEdit) window.TVIndicatorStrategy?.attachAccountModalButton?.(overlay, acc);
                 const delBtn = overlay.querySelector('#tv-pm-del');
                 if (delBtn) {
                     delBtn.onclick = async () => {

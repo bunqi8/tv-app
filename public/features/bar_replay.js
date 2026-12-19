@@ -4466,10 +4466,12 @@
                 }
                 if (bucketChanged && prev) {
                     try { sub.onRealtimeCallback(prev); } catch (_) {}
+                    try { window.dispatchEvent(new CustomEvent('tv_bar_replay_bar', { detail: { bar: prev, closed: true, symbol: sub?.symbolInfo?.name || '', resolution: sub?.resolution || '' } })); } catch (_) {}
                 }
                 this._lastDeliveredBarByRes.set(key, outBar);
                 if (isBatchTail || !prev) {
                     try { sub.onRealtimeCallback(outBar); } catch (_) {}
+                    try { window.dispatchEvent(new CustomEvent('tv_bar_replay_bar', { detail: { bar: outBar, closed: false, symbol: sub?.symbolInfo?.name || '', resolution: sub?.resolution || '' } })); } catch (_) {}
                 }
             }
         }
