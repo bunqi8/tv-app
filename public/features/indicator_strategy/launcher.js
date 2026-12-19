@@ -251,6 +251,10 @@
                         </select>
                     </label>
                 </div>
+                <label class="tvsl-lbl" id="tv-sl-start-wrap" style="display:${mode === 'live' ? 'flex' : 'none'};">
+                    <span>Start Tracking From <span style="font-weight:400;">(leave blank = Now · draws green line on chart)</span></span>
+                    <input type="datetime-local" id="tv-sl-start" class="tvsl-sel" />
+                </label>
                 <label class="tvsl-plot">
                     <input type="checkbox" id="tv-sl-plot" ${MODE_META[mode].defaultPlot ? 'checked' : ''} />
                     <span>Also plot indicator on the chart <span id="tv-sl-plot-hint" style="color:var(--tvsl-mut);">(${MODE_META[mode].defaultPlot ? 'recommended for ' + MODE_META[mode].label : 'off by default for Backtest'})</span></span>
@@ -274,6 +278,8 @@
             ov.querySelectorAll('.tvsl-mcard').forEach((b) => b.classList.toggle('active', b.getAttribute('data-sl-mode') === mode));
             const srcEl = ov.querySelector('#tv-sl-source');
             if (srcEl) srcEl.value = mode === 'backtest' ? 'headless' : 'tv_chart';
+            const stWrap = ov.querySelector('#tv-sl-start-wrap');
+            if (stWrap) stWrap.style.display = mode === 'live' ? 'flex' : 'none';
             const plotEl = ov.querySelector('#tv-sl-plot');
             if (plotEl) plotEl.checked = meta.defaultPlot;
             const ph = ov.querySelector('#tv-sl-plot-hint');
@@ -302,6 +308,9 @@
             const targetVal = ov.querySelector('#tv-sl-target').value;
             const accPick = ov.querySelector('#tv-sl-acc').value;
             const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
+            const startRaw = ov.querySelector('#tv-sl-start')?.value || '';
+            const parsedStart = startRaw ? Date.parse(startRaw) : NaN;
+            const startedAtMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
             if (!stratName || !targetVal) return;
             const [symbol, resolution] = targetVal.split('|');
@@ -321,10 +330,13 @@
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
                 paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
             }
-            // Set runMode & signalSource BEFORE plotting so initial historical pass respects both
+            // Set runMode, signalSource & live watermark BEFORE plotting so initial pass respects all 3
             if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
+            if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
+            else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false });
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
+            if (chosenMode !== 'backtest') root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode);
 
             if (chosenMode === 'backtest') {
                 if (br?.openStandaloneTest) {

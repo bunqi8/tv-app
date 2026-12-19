@@ -159,8 +159,19 @@
     }
 
     function renderChains(pane, stratName, sim, br) {
-        const open = (sim && Array.isArray(sim.openChains)) ? sim.openChains : [];
-        const closed = (sim && Array.isArray(sim.closedChains)) ? sim.closedChains : [];
+        const rawOpen = (sim && Array.isArray(sim.openChains)) ? sim.openChains : [];
+        const rawClosed = (sim && Array.isArray(sim.closedChains)) ? sim.closedChains : [];
+        const runMode = (br.getRunMode && br.getRunMode(stratName)) || 'backtest';
+        const ls = root.TVLiveSession;
+        let sess = ls?.getSession?.(stratName) || null;
+        if (ls && (runMode === 'live' || runMode === 'replay') && (!sess || sess.mode !== runMode)) {
+            sess = ls.startSession(stratName, runMode, Date.now());
+        }
+        const filtered = (ls && (runMode === 'live' || runMode === 'replay'))
+            ? ls.filterChains(stratName, rawOpen, rawClosed)
+            : { open: rawOpen, closed: rawClosed, hiddenCount: 0, session: null };
+        const open = filtered.open;
+        const closed = filtered.closed;
         const all = [...open, ...closed];
         const PAGE = 100;
         const totalPages = Math.max(1, Math.ceil(all.length / PAGE));
@@ -170,17 +181,28 @@
         const fmtPnl = (n) => `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(Number(n || 0)).toFixed(2)}`;
         const info = br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
-        const spanTxt = (dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—';
+        const isLiveOrRep = runMode === 'live' || runMode === 'replay';
+        const spanTxt = (isLiveOrRep && sess)
+            ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
+            : ((dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—');
+        const pillStyle = isLiveOrRep
+            ? (runMode === 'replay' ? 'background:rgba(217,119,6,0.1);border-color:rgba(217,119,6,0.35);color:#b45309;' : 'background:rgba(8,153,129,0.1);border-color:rgba(8,153,129,0.35);color:#047857;')
+            : '';
+        const emptyMsg = isLiveOrRep
+            ? `Clean ${runMode === 'replay' ? 'Replay' : 'Live'} view — no chains since <b>${esc(ls?.formatStartLabel?.(sess?.startedAtMs) || 'start')}</b>${filtered.hiddenCount ? ` <span style="color:#64748b;">(${filtered.hiddenCount} older pre-start chains left of dashed chart line hidden)</span>` : ''}.`
+            : 'No trade chains yet — click <b>⟳ Run All</b>.';
 
         pane.innerHTML = `
             <div class="tv-pst-bar">
                 <div class="tv-pst-grp">
-                    <span class="tv-pst-pill">${esc(spanTxt)}</span>
+                    <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
                     <span class="tv-pst-pill" style="color:#047857;background:rgba(8,153,129,0.08);border-color:rgba(8,153,129,0.28);">${closed.length}${open.length ? `+${open.length} open` : ''} chains</span>
+                    ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
+                    ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
-                    <button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>
-                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Parity</button>
+                    ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
+                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Compare TV vs HL</button>
                 </div>
             </div>
             <div style="overflow-x:auto;">
@@ -200,14 +222,16 @@
                                 <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
                                 <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
                             </tr>`;
-                        }).join('') : '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">No trade chains yet — click <b>⟳ Run All</b>.</td></tr>'}
+                        }).join('') : `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
                     </tbody>
                 </table>
             </div>
             ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
         `;
-        pane.querySelector('[data-pst-act="run"]').onclick = () => br.runAllCachedForStrategy?.(stratName, { force: true });
-        pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
+        pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
+        pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
+        pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); _chainsPage = 0; renderPane(stratName); });
+        pane.querySelector('[data-pst-act="toggle-pre"]')?.addEventListener('click', () => { ls?.setShowPreStart?.(stratName, !sess?.showPreStart); _chainsPage = 0; renderPane(stratName); });
         pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
     }
 
@@ -290,6 +314,8 @@
             b.onclick = () => {
                 const next = b.getAttribute('data-rm');
                 br.setRunMode?.(stratName, next);
+                if (next === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
+                else root.TVLiveSession?.startSession?.(stratName, next, Date.now());
                 syncModeBadge(stratName);
                 root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${next.toUpperCase()} (simulated only — no broker orders)`, 'info', 2200);
                 renderPane(stratName);
@@ -327,6 +353,7 @@
         });
         modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
             _activeSub = '';
+            root.TVLiveSession?.clearSession?.(stratName);
             const cur = findChartStudy(stratName);
             if (cur && cur.id) {
                 try { root.tvWidget?.activeChart?.()?.removeEntity?.(cur.id); } catch (_) {}

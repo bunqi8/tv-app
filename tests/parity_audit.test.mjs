@@ -305,3 +305,35 @@ test('Signal Source toggle isolates TV Chart Only from Headless and summarizeSig
     const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
     assert.ok(paSrc.includes('TV Chart Rendered') && paSrc.includes('Headless Internal') && paSrc.includes('tv-parity-run-hl'), 'Parity Audit modal must render side-by-side comparison and snapshot button');
 });
+
+test('TVLiveSession hides pre-start chains in Live/Replay and draws a disableUndo vertical divider line', () => {
+    const LS = require('../public/features/indicator_strategy/live_session.js');
+    const shapes = [];
+    const removed = [];
+    globalThis.tvWidget = {
+        activeChart: () => ({
+            createShape: (pt, opts) => { shapes.push({ pt, opts }); return 'shp_1'; },
+            removeEntity: (id) => { removed.push(id); },
+        }),
+    };
+    const cut = Date.parse('2026-12-20T00:00:00Z');
+    LS.startSession('Demo Live Strat', 'live', cut);
+    assert.equal(shapes.length, 1);
+    assert.equal(shapes[0].opts.shape, 'vertical_line');
+    assert.equal(shapes[0].opts.disableUndo, true);
+    assert.equal(shapes[0].opts.disableSave, true);
+
+    const open = [{ startTime: cut - 86400000 }, { startTime: cut + 60000 }];
+    const closed = [{ startTime: cut - 500000 }, { startTime: cut - 10000 }, { startTime: cut + 120000 }];
+    const f = LS.filterChains('Demo Live Strat', open, closed);
+    assert.equal(f.open.length, 1);
+    assert.equal(f.closed.length, 1);
+    assert.equal(f.hiddenCount, 3);
+
+    LS.setShowPreStart('Demo Live Strat', true);
+    assert.equal(LS.filterChains('Demo Live Strat', open, closed).closed.length, 3);
+
+    LS.clearSession('Demo Live Strat');
+    assert.deepEqual(removed, ['shp_1']);
+    delete globalThis.tvWidget;
+});
