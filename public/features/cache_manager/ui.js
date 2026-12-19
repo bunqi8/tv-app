@@ -154,7 +154,7 @@
         return { cls: 'ok', text: 'Full · New (100%)', sub: `+${fmtDur(c.reqSec)} cached` };
     }
 
-    const retentionLabel = (it) => it.tier === 'daily' ? 'Permanent (never expires)' : (it.tier === 'seconds' ? `30d cap · ${it.ttlInfo?.label || '30d left'}` : `7d idle · ${it.ttlInfo?.label || '7d left'}`);
+    const retentionLabel = (it) => it.ttlInfo?.pinnedByPaper ? `Pinned · ${it.ttlInfo.label}` : (it.tier === 'daily' ? 'Permanent (never expires)' : (it.tier === 'seconds' ? `30d cap · ${it.ttlInfo?.label || '30d left'}` : `7d idle · ${it.ttlInfo?.label || '7d left'}`));
     function healthInfo(it) {
         const g = (it.internalGaps || []).length, f = (it.failedSpans || []).length;
         if (g || f) return { cls: 'warn', label: [g && `${g} Gap${g > 1 ? 's' : ''}`, f && `${f} Failed`].filter(Boolean).join(' · ') };

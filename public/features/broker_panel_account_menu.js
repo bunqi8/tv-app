@@ -519,7 +519,18 @@
             : { mode: 'broker_active', label: 'Active', showExitPaper: false, showBack: false };
     }
 
-    let _pbdLoading = null;
+    let _pbdLoading = null, _pcpLoading = null;
+    function ensurePaperModules() {
+        if (!_pcpLoading && typeof root.TVLazyLoadFeature === 'function') {
+            _pcpLoading = Promise.all([
+                root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
+                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261219pam1', { immediate: true })
+            ]).then(() => {
+                setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);
+            }).catch(() => { _pcpLoading = null; });
+        }
+    }
+    ensurePaperModules();
     function enhancePaperBulkDelete(panel, slot, snap) {
         if (!slot || typeof document === 'undefined') return;
         const run = () => {

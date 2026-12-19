@@ -640,8 +640,9 @@
         if (!meta) return null;
         const ranges = mergeCoverageRanges(meta.ranges || []), nowSec = Math.floor(nowMs / 1000), spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0), spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
         const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [], failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
-        let ttlInfo = { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
-        if (meta.tier !== 'daily') {
+        const pinInfo = global.TVPaperCachePin?.isSeriesPinned?.(meta);
+        let ttlInfo = pinInfo?.pinned ? { neverExpires: true, pinnedByPaper: true, pinnedAccounts: pinInfo.accountNames, expiresAtMs: 0, remainingMs: Infinity, label: pinInfo.label } : { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
+        if (meta.tier !== 'daily' && !pinInfo?.pinned) {
             const idleExp = Number(meta.lastOpenedAt || meta.updatedAt || nowMs) + INTRADAY_IDLE_TTL_MS;
             const secExp = (meta.tier === 'seconds' && meta.earliestMs > 0) ? (meta.earliestMs + SECONDS_RETENTION_MS) : Infinity;
             const expiresAtMs = Math.min(idleExp, secExp), remainingMs = Math.max(0, expiresAtMs - nowMs), hrs = Math.floor(remainingMs / 3600000);
@@ -726,7 +727,7 @@
         for (const m of allMeta) {
             if (!m || !m.key) continue;
             // Rule: Daily+ data NEVER deleted regardless of inactivity or offline tokens
-            if (m.tier === 'daily') continue;
+            if (m.tier === 'daily' || global.TVPaperCachePin?.isSeriesPinned?.(m)?.pinned) continue;
 
             const lastAccess = Number(m.lastOpenedAt || m.updatedAt || 0);
             if (lastAccess > 0 && lastAccess < idleCutoff) {
