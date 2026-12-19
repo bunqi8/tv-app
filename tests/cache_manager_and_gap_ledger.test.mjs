@@ -461,3 +461,11 @@ test('CacheManagerUI.parseCacheKey parses BROKER:SYMBOL::RES accurately and dele
     assert.equal(flushed, true);
     assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
 });
+
+test('SyncManager cache.js gates HF syncRoot by 30m TTL, CSV expiries by 6h TTL, and eliminates 60s poll storm', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/cache.js'), 'utf8');
+    assert.match(src, /SYNC_TTL_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000/);
+    assert.match(src, /csvTtl\s*=\s*6\s*\*\s*3600\s*\*\s*1000/);
+    assert.match(src, /!document\.hidden\)\s*SyncManager\.syncRoot\(false\)/);
+    assert.doesNotMatch(src, /setInterval\(\(\) => \{\s*SyncManager\.syncRoot\(\);\s*\},\s*60000\)/);
+});
