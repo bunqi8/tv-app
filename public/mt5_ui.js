@@ -643,7 +643,7 @@
 
             modal.style.display = 'flex';
             if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm5', { immediate: true }).catch(() => {});
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm6', { immediate: true }).catch(() => {});
             }
             this.renderModal();
 

@@ -94,10 +94,11 @@
                 box-shadow: 0 1px 3px rgba(0,0,0,0.06);
             }
             .tv-fm-body {
-                padding: 12px 16px; overflow-y: auto; overflow-x: hidden; flex: 1;
+                padding: 12px 16px; overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; min-height: 0;
                 display: flex; flex-direction: column; gap: 10px;
                 -webkit-overflow-scrolling: touch; touch-action: pan-y;
             }
+            .tv-fm-body > * { flex-shrink: 0; }
             /* Indicators-matched button grammar */
             .tv-fm-btn {
                 display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -176,13 +177,13 @@
             }
             .tv-fm-search-wrap svg { position: absolute; left: 9px; color: ${theme.textMuted}; pointer-events: none; }
             .tv-fm-input {
-                width: 100%; height: 32px; padding: 5px 10px; border-radius: 7px; font-size: 11.5px;
+                width: 100%; max-width: 100%; min-width: 0; height: 32px; padding: 5px 10px; border-radius: 7px; font-size: 11.5px;
                 background: ${theme.inputBg}; color: ${theme.inputText}; border: 1px solid ${theme.inputBorder};
                 outline: none; transition: border-color 0.12s ease, box-shadow 0.12s ease; font-family: inherit;
-                line-height: 1.3;
+                line-height: 1.3; margin: 0;
             }
             .tv-fm-input:focus { border-color: ${theme.primary}; box-shadow: 0 0 0 2px ${theme.primarySoft}; }
-            .tv-fm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+            .tv-fm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; width: 100%; }
             .tv-fm-label-row {
                 display: flex; align-items: center; justify-content: space-between; gap: 6px;
                 min-height: 22px; flex-wrap: nowrap;
@@ -208,12 +209,12 @@
             }
             .tv-fm-card {
                 position: relative; background: ${theme.cardBg}; border: 1px solid ${theme.border};
-                border-radius: 9px; padding: 9px 12px 9px 14px; display: flex; flex-direction: column; gap: 7px;
-                overflow: hidden;
+                border-radius: 9px; padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 8px;
+                flex-shrink: 0; overflow: visible;
             }
             .tv-fm-card:hover { border-color: ${borderHover}; }
             .tv-fm-card.is-feed { border-color: ${primaryBorder}; }
-            .tv-fm-accent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+            .tv-fm-accent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 9px 0 0 9px; }
             .tv-fm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
             .tv-fm-acc-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1 1 250px; }
             .tv-fm-acc-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
@@ -227,8 +228,9 @@
                 padding-top: 6px; border-top: 1px solid ${isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9'}; font-size: 11px;
                 font-variant-numeric: tabular-nums;
             }
-            .tv-fm-grid-3 { display: grid; grid-template-columns: 1.1fr 1.9fr 1fr; gap: 10px; align-items: end; }
-            .tv-fm-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
+            .tv-fm-grid-3 { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 10px; align-items: end; width: 100%; }
+            .tv-fm-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; width: 100%; }
+            .tv-fm-grid-3 > *, .tv-fm-grid-2 > * { min-width: 0; max-width: 100%; }
             .mt5-ghost-btn { background: ${surfSubtle} !important; color: ${theme.textMuted} !important; border: 1px solid ${theme.border} !important; transition: all 0.12s ease !important; }
             .mt5-ghost-btn:hover { background: ${tabHover} !important; color: ${theme.text} !important; border-color: ${borderHover} !important; }
             .mt5-btn-chart-symbol { background: ${primarySoft} !important; color: ${primaryInk} !important; border: 1px solid ${primaryBorder} !important; transition: all 0.12s ease !important; }

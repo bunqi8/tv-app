@@ -124,6 +124,9 @@ test('Fleet Manager prevents hover/backdrop flicker and exposes QR/Camera sync i
     const stylesSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/styles.js'), 'utf8');
     assert.ok(stylesSrc.includes('.tv-fm-btn svg, .tv-fm-tab svg, .tv-fm-eye-btn svg { pointer-events: none; }'));
     assert.ok(stylesSrc.includes('transform: translateZ(0); backface-visibility: hidden;'));
+    assert.ok(stylesSrc.includes('.tv-fm-body > * { flex-shrink: 0; }'));
+    assert.ok(stylesSrc.includes('flex-shrink: 0; overflow: visible;'));
+    assert.ok(stylesSrc.includes('.tv-fm-grid-3 > *, .tv-fm-grid-2 > * { min-width: 0; max-width: 100%; }'));
 
     const bvSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/bridges_view.js'), 'utf8');
     assert.ok(bvSrc.includes('Sync API Key via QR / Barcode'));

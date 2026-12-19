@@ -246,7 +246,7 @@
                 statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}">${SVG.pause}<span>Disabled</span></span>`;
             } else if (ep.status === 'unauthorized') {
                 accentCol = theme.warning;
-                const isGistMismatch = ep._offlineReason === 'gist_key_mismatch';
+                const isGistMismatch = ep._offlineReason === 'gist_key_mismatch' || /decrypt/i.test(String(ep.error || ''));
                 statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}" style="background:${theme.errorSoft};color:${theme.error};border-color:${theme.errorBorder};" title="${esc(ep.error || 'Key mismatch or 401 Unauthorized')}">${SVG.key}<span>${isGistMismatch ? 'Key Mismatch' : '401 Key Invalid'}</span></span>`;
             } else if (isOnline) {
                 accentCol = theme.success;
@@ -291,9 +291,9 @@
                         ${ep.gistId ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">${SVG.sync}<span>Gist ${esc(ctx.morphGistId(ep.gistId))} (${bridgeToken ? 'Custom PAT' : (hasMasterToken ? 'Master PAT' : 'No PAT')})</span></span>` : `<span class="tv-fm-chip">Static / Direct</span>`}
                     </div>
 
-                    ${(ep.status === 'unauthorized' || ep._offlineReason === 'shield_rejected') ? `
+                    ${(!isEditing && (ep.status === 'unauthorized' || ep._offlineReason === 'shield_rejected')) ? `
                         <div class="tv-fm-row" style="padding:6px 9px;border-radius:6px;background:${theme.errorSoft};border:1px solid ${theme.errorBorder};font-size:10.5px;color:${theme.text};">
-                            <span><strong style="color:${theme.error};">${ep._offlineReason === 'gist_key_mismatch' ? 'API key rotated:' : (ep._offlineReason === 'shield_rejected' ? 'Shield path rejected (404):' : 'Auth rejected (401):')}</strong> ${esc(ep.error || 'Update the bridge API key to reconnect and decrypt the latest tunnel URL.')}</span>
+                            <span><strong style="color:${theme.error};">${(ep._offlineReason === 'gist_key_mismatch' || /decrypt/i.test(String(ep.error || ''))) ? 'API key rotated:' : (ep._offlineReason === 'shield_rejected' ? 'Shield path rejected (404):' : 'Auth rejected (401):')}</strong> ${esc(ep.error || 'Update the bridge API key to reconnect and decrypt the latest tunnel URL.')}</span>
                             <button type="button" class="mt5-btn-edit-endpoint tv-fm-btn tv-fm-btn-sm tv-fm-btn-primary" data-id="${esc(ep.id)}">${SVG.edit}<span>Update Key</span></button>
                         </div>
                     ` : ''}
@@ -369,7 +369,7 @@
                     <div style="font-weight:700;font-size:12.5px;color:${theme.text};">No Bridge Gateways Configured</div>
                     <div style="font-size:11px;color:${theme.textMuted};margin-top:3px;">Click <strong>Add Bridge</strong> to pair your Windows VPS or local VM via QR/Gist.</div>
                 </div>
-            ` : `<div style="display:flex;flex-direction:column;gap:8px;">${cards}</div>`}
+            ` : `<div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0;">${cards}</div>`}
 
             ${(ctx.showAddBridgeForm || endpoints.length === 0) ? renderAddBridgeDrawer(ctx, theme, hasMasterToken, SVG, esc) : ''}
         `;
