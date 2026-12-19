@@ -121,6 +121,87 @@
 
     function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+    async function sha256Hex(u8) {
+        try {
+            if (!root.crypto || !root.crypto.subtle) return '';
+            const buf = await root.crypto.subtle.digest('SHA-256', u8);
+            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        } catch (_) { return ''; }
+    }
+
+    function resolveMt5BridgeTarget(account) {
+        const api = root.MT5API;
+        if (!api) return null;
+        const ep = (typeof api.getActiveEndpoint === 'function' ? api.getActiveEndpoint() : null);
+        const base = ep && ep.url ? String(ep.url).replace(/\/+$/, '') : '';
+        const key = ep && ep.apiKey ? String(ep.apiKey).trim() : '';
+        if (!base || !key) return null;
+        const acc = (typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null);
+        const srv = String((account && account.boundServer) || (acc && acc.server) || '').toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+        return {
+            base,
+            headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' },
+            accountId: acc && acc.id ? String(acc.id) : null,
+            brokerNs: srv ? `MT5@${srv}` : 'MT5'
+        };
+    }
+
+    async function tryMt5TurboParquetJob(job, fromSec, toSec, effDays, account, signal, onProgress, stats) {
+        if (effDays < 180 || (job.res !== '1' && job.res !== '1D')) return { handled: false };
+        const target = resolveMt5BridgeTarget(account);
+        const bc = root.TVBarCache;
+        if (!target || !bc || typeof bc.decodeBars !== 'function' || typeof bc.saveBars !== 'function') return { handled: false };
+        let jobId = '';
+        const cleanupRemote = () => {
+            if (!jobId) return;
+            fetch(`${target.base}/api/history/export/${jobId}`, { method: 'DELETE', headers: target.headers }).catch(() => {});
+        };
+        try {
+            onProgress({ ...stats, current: `${job.ticker} · ${job.res} · MT5 Turbo .hcc warmup…` });
+            const stResp = await fetch(`${target.base}/api/history/export/start`, {
+                method: 'POST', headers: target.headers, signal,
+                body: JSON.stringify({ symbol: job.fetchSym, resolution: job.res, from_ts: fromSec, to_ts: toSec, account_id: target.accountId })
+            });
+            if (!stResp || !stResp.ok) return { handled: false, fallbackReason: `HTTP ${stResp ? stResp.status : 0}` };
+            const started = await stResp.json();
+            jobId = String(started && started.job_id || '');
+            if (!jobId) return { handled: false };
+
+            let jobMeta = started;
+            const deadline = Date.now() + 210000;
+            while (Date.now() < deadline) {
+                if (signal && signal.aborted) { cleanupRemote(); return { handled: true, aborted: true, barsCount: 0 }; }
+                await sleep(1200);
+                const pResp = await fetch(`${target.base}/api/history/export/status/${jobId}`, { method: 'GET', headers: target.headers, signal });
+                if (!pResp || !pResp.ok) { cleanupRemote(); return { handled: false }; }
+                jobMeta = await pResp.json();
+                if (jobMeta.status === 'ready' || jobMeta.status === 'empty' || jobMeta.status === 'error' || jobMeta.status === 'cancelled') break;
+                onProgress({ ...stats, current: `${job.ticker} · ${job.res} · MT5 ${jobMeta.status === 'packing_parquet' ? 'packing ZSTD-7 Parquet' : 'warming .hcc'}…` });
+            }
+            if (jobMeta.status === 'empty') { cleanupRemote(); return { handled: true, barsCount: 0, verifiedComplete: Boolean(jobMeta.verified_complete) }; }
+            if (jobMeta.status !== 'ready') { cleanupRemote(); return { handled: false, fallbackReason: jobMeta.error || jobMeta.status }; }
+
+            onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Downloading ${(Number(jobMeta.file_size || 0) / 1048576).toFixed(1)} MB Parquet…` });
+            const dlResp = await fetch(`${target.base}/api/history/export/download/${jobId}`, { method: 'GET', headers: target.headers, signal });
+            if (!dlResp || !dlResp.ok) { cleanupRemote(); return { handled: false }; }
+            const u8 = new Uint8Array(await dlResp.arrayBuffer());
+            const expectedSha = String(dlResp.headers.get('X-Content-SHA256') || jobMeta.sha256 || '').toLowerCase();
+            if (expectedSha) {
+                const gotSha = await sha256Hex(u8);
+                if (gotSha && gotSha !== expectedSha) { cleanupRemote(); return { handled: false, fallbackReason: 'SHA-256 mismatch' }; }
+            }
+            const codec = String(dlResp.headers.get('X-Parquet-Codec') || jobMeta.codec || 'parquet_zstd_7');
+            const decoded = await bc.decodeBars({ codec, payload: u8 }, `${target.brokerNs}:${job.fetchSym}::${job.res}`);
+            if (!Array.isArray(decoded) || !decoded.length) { cleanupRemote(); return { handled: false, fallbackReason: 'Parquet decode empty' }; }
+            await bc.saveBars(target.brokerNs, job.fetchSym, job.res, decoded, { fromSec, toSec, verifiedHttp200: true, isEnd: Boolean(jobMeta.verified_complete), maxBarsInChunk: 5000000 });
+            cleanupRemote();
+            return { handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize: u8.byteLength };
+        } catch (err) {
+            cleanupRemote();
+            return { handled: false, fallbackReason: (err && err.message) || 'turbo_error' };
+        }
+    }
+
     async function prefetchTickers(opts) {
         const o = opts && typeof opts === 'object' ? opts : {};
         const tickers = Array.from(new Set((Array.isArray(o.tickers) ? o.tickers : [o.ticker]).map((t) => String(t || '').trim()).filter(Boolean)));
@@ -139,9 +220,10 @@
             for (const res of resList) {
                 const effDays = getEffectiveDays(res, requestedDays, broker);
                 const chunkSec = getChunkWindowSec(broker, res);
-                const chunks = buildChunks(nowSec - effDays * DAY_SEC, nowSec, chunkSec);
+                const fromSec = nowSec - effDays * DAY_SEC;
+                const chunks = buildChunks(fromSec, nowSec, chunkSec);
                 const meta = findCachedMeta(broker, fetchSym, res, cacheList);
-                jobs.push({ ticker: normalizeBareTicker(t), fetchSym, broker, res, chunks, meta });
+                jobs.push({ ticker: normalizeBareTicker(t), fetchSym, broker, res, fromSec, toSec: nowSec, effDays, chunks, meta });
             }
         }
 
@@ -153,6 +235,18 @@
             const ranges = (job.meta && Array.isArray(job.meta.ranges)) ? job.meta.ranges : [];
             const isMt5 = job.broker.startsWith('MT5');
             const emptyLimit = isMt5 ? 2 : 1; // FYERS 200 no_data is authoritative end; MT5 cold .hcc uses 2-chunk guard
+
+            if (isMt5) {
+                const turbo = await tryMt5TurboParquetJob(job, job.fromSec, job.toSec, job.effDays, o.account, signal, onProgress, stats);
+                if (turbo.handled) {
+                    if (turbo.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }
+                    stats.fetchedBars += Number(turbo.barsCount || 0);
+                    stats.doneChunks += job.chunks.length;
+                    stats.turboUsed = (stats.turboUsed || 0) + 1;
+                    onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Turbo Parquet (${Number(turbo.barsCount || 0).toLocaleString()} bars)` });
+                    continue;
+                }
+            }
 
             for (let i = 0; i < job.chunks.length; i++) {
                 if (signal && signal.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }
@@ -334,7 +428,7 @@
     const api = {
         TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
         buildChunks, inferBrokerForTicker, resolveSymbolForFetch, isHardStopError,
-        formatCoverageRow, renderCoverageTableHtml, fillSeriesGaps, prefetchTickers, getTickerCoverageSummary
+        formatCoverageRow, renderCoverageTableHtml, fillSeriesGaps, tryMt5TurboParquetJob, prefetchTickers, getTickerCoverageSummary
     };
     if (root) root.TVPaperHistoryPrefetch = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

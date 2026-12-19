@@ -181,3 +181,24 @@ test('fillSeriesGaps passes opts object and closes verified HTTP 200 empty holid
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('tryMt5TurboParquetJob skips short spans and safely falls back on older bridge 404', async () => {
+    const shortRes = await php.tryMt5TurboParquetJob({ ticker: 'XAUUSD', fetchSym: 'XAUUSD', broker: 'MT5', res: '1' }, 0, 86400 * 90, 90, null, null, () => {}, {});
+    assert.equal(shortRes.handled, false);
+
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    try {
+        globalThis.MT5API = { getActiveEndpoint: () => ({ url: 'https://example.invalid', apiKey: 'dummy' }), getActiveAccount: () => ({ id: 'a1', server: 'Deriv-Demo' }) };
+        globalThis.TVBarCache = { decodeBars: async () => [], saveBars: async () => ({}) };
+        globalThis.fetch = async () => ({ ok: false, status: 404 });
+        const fbRes = await php.tryMt5TurboParquetJob({ ticker: 'XAUUSD', fetchSym: 'XAUUSD', broker: 'MT5', res: '1' }, 0, 86400 * 365, 365, null, null, () => {}, {});
+        assert.equal(fbRes.handled, false);
+        assert.equal(fbRes.fallbackReason, 'HTTP 404');
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});
