@@ -411,6 +411,7 @@
             b.onclick = () => {
                 const nextSrc = b.getAttribute('data-src');
                 br.setSignalSource?.(stratName, nextSrc);
+                if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);
                 root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? 'Source: TradingView Chart Only (zero headless calculation)' : 'Source: Headless (All Cached bars)', 'info', 2200);
                 renderPane(stratName);
             };

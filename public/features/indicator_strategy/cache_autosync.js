@@ -96,6 +96,10 @@
     function register(strategyName, opts = {}) {
         const key = normKey(strategyName);
         if (!key || !opts.symbol) return null;
+        if (opts.signalSource === 'tv_chart' || root.TVStrategyTesterBridge?.getSignalSource?.(strategyName) === 'tv_chart') {
+            unregister(strategyName);
+            return null;
+        }
         const prev = _bindings.get(key);
         const nextHash = computeInputsHash(opts.inputs);
         const inputsChanged = Boolean(prev && opts.inputs !== undefined && prev.inputsHash !== nextHash);
@@ -106,6 +110,7 @@
             symbol: String(opts.symbol).trim(),
             baseSym: normBaseSym(opts.symbol),
             res: normRes(opts.res || opts.resolution || 'D'),
+            signalSource: 'headless',
             inputsHash: opts.inputs !== undefined ? nextHash : (prev?.inputsHash || ''),
             lastBarCount: inputsChanged ? 0 : Number(opts.lastBarCount || 0),
             lastSpanEndMs: inputsChanged ? 0 : Number(opts.lastSpanEndMs || 0),
@@ -157,7 +162,7 @@
             for (const entry of Array.from(_bindings.values())) {
                 // Skip if strategy switched into active Live/Replay session or locked to TV Chart Only
                 if (root.TVLiveSession?.getSession?.(entry.strategyName)) continue;
-                if (br.getSignalSource?.(entry.strategyName) === 'tv_chart') continue;
+                if (entry.signalSource === 'tv_chart' || br.getSignalSource?.(entry.strategyName) === 'tv_chart') continue;
                 // Auto-prune if Temp or Saved Paper account was deleted
                 if (entry.accountId && !isAccountActive(entry.accountId)) {
                     unregister(entry.strategyName);

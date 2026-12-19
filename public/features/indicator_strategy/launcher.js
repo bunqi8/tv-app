@@ -349,11 +349,16 @@
             if (chosenMode !== 'backtest') { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {
                 if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot });
-                const info = br?.getBuffer?.(stratName)?.cachedInfo;
-                root.TVBacktestAutoSync?.register?.(stratName, { accountId: paperAccId, symbol, res: nRes, lastBarCount: info?.barsCount || 0, lastSpanEndMs: info?.endMs || 0 });
+                if (chosenSource === 'tv_chart') {
+                    root.TVBacktestAutoSync?.unregister?.(stratName);
+                    root.FyersAPI?.showToast?.('TV Chart Only ready — click Record TV Chunks in Chains (zero headless calculation)', 'info', 3400);
+                } else {
+                    const info = br?.getBuffer?.(stratName)?.cachedInfo;
+                    root.TVBacktestAutoSync?.register?.(stratName, { accountId: paperAccId, symbol, res: nRes, signalSource: 'headless', lastBarCount: info?.barsCount || 0, lastSpanEndMs: info?.endMs || 0 });
+                    root.FyersAPI?.showToast?.('Backtest complete — auto-updates as cache grows (Paper only)', 'info', 2800);
+                }
                 if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
                 if (paperAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
-                root.FyersAPI?.showToast?.('Backtest complete — auto-updates as cache grows (Paper only)', 'info', 2800);
                 return;
             }
             root.TVBacktestAutoSync?.unregister?.(stratName);

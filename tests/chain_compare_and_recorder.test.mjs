@@ -114,3 +114,30 @@ test('datafeed, tester_bridge, and paper_strategy_tabs wire TVChunkRecorder, TVC
     assert.ok(pstSrc.includes('TVChainCompare?.renderSideBySide') && pstSrc.includes('data-pst-act="rec-tv"'), 'Chains tab must expose Compare TV vs HL and Record TV Chunks');
     assert.ok(pstSrc.includes('data-pst-orig-style'), 'must clear and restore inline native active tab style so History(0) does not stay dark next to Chains');
 });
+
+test('TVBacktestAutoSync refuses registration and skips persisted entries when signalSource is tv_chart', async () => {
+    const AS = require('../public/features/indicator_strategy/cache_autosync.js');
+    const launcherSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/launcher.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(launcherSrc.includes("if (chosenSource === 'tv_chart') {\n                    root.TVBacktestAutoSync?.unregister?.(stratName);"), 'launcher must unregister AutoSync on tv_chart');
+    assert.ok(pstSrc.includes("if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);"), 'toggling Source to tv_chart must unregister AutoSync');
+
+    const prevBr = globalThis.TVStrategyTesterBridge;
+    const prevBc = globalThis.TVBarCache;
+    let ranHeadless = 0;
+    try {
+        globalThis.TVStrategyTesterBridge = {
+            getSignalSource: () => 'tv_chart',
+            runAllCachedForStrategy: async () => { ranHeadless++; },
+        };
+        globalThis.TVBarCache = { listAllCaches: async () => [{ symbol: 'BTCUSD', res: '1', barCount: 5000000, spanEndSec: 1800000000 }] };
+        assert.equal(AS.register('TV Only Test', { accountId: 'paper_temp_x', symbol: 'BTCUSD', res: '1', signalSource: 'tv_chart' }), null);
+        assert.equal(AS.getBinding('TV Only Test'), null);
+        const res = await AS.checkNow({ force: true });
+        assert.equal(res.updated, 0);
+        assert.equal(ranHeadless, 0);
+    } finally {
+        globalThis.TVStrategyTesterBridge = prevBr;
+        globalThis.TVBarCache = prevBc;
+    }
+});
