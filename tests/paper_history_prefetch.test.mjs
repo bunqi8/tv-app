@@ -90,3 +90,32 @@ test('formatCoverageRow and renderCoverageTableHtml distinguish 1m vs 1D date ra
     assert.ok(html.includes('372,426'));
     assert.ok(html.includes('Full'));
 });
+
+test('prefetchTickers stops on 1 empty FYERS chunk (not error) and uses 2-empty guard for MT5', async () => {
+    const origFyers = globalThis.FyersAPI;
+    const origMt5 = globalThis.MT5API;
+    const origCache = globalThis.TVBarCache;
+    let fCalls = 0, mCalls = 0;
+    try {
+        globalThis.TVBarCache = { isRangeCovered: () => false, listAllCaches: async () => [], canonResolution: (r) => r };
+        globalThis.FyersAPI = {
+            getDeepHistory: async () => {
+                fCalls++;
+                if (fCalls === 1) return { data: [], hadError: true, error: 'Transient 502' }; // must NOT count as end-of-data!
+                return { data: [], hadError: false }; // 1st real no_data -> stop immediately
+            }
+        };
+        const rf = await php.prefetchTickers({ ticker: 'NSE:NIFTY50-INDEX', broker: 'FYERS', resList: ['1'], depthDays: 1825 });
+        assert.equal(fCalls, 2);
+        assert.equal(rf.stoppedEarly, 1);
+
+        globalThis.MT5API = { fetchBars: async () => { mCalls++; return []; } };
+        const rm = await php.prefetchTickers({ ticker: 'XAUUSD', broker: 'MT5', resList: ['1'], depthDays: 150 });
+        assert.equal(mCalls, 2); // MT5 requires 2 consecutive empty chunks
+        assert.ok(rm.errors.some((e) => e.includes('2 empty MT5 chunks')));
+    } finally {
+        globalThis.FyersAPI = origFyers;
+        globalThis.MT5API = origMt5;
+        globalThis.TVBarCache = origCache;
+    }
+});

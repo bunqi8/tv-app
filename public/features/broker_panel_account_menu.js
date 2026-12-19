@@ -524,7 +524,7 @@
         if (!_pcpLoading && typeof root.TVLazyLoadFeature === 'function') {
             _pcpLoading = Promise.all([
                 root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261219php5', { immediate: true }),
+                root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261219php6', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261219pam6', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);

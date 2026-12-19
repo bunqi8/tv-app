@@ -152,6 +152,7 @@
             let emptyStreak = 0;
             const ranges = (job.meta && Array.isArray(job.meta.ranges)) ? job.meta.ranges : [];
             const isMt5 = job.broker.startsWith('MT5');
+            const emptyLimit = isMt5 ? 2 : 1; // FYERS 200 no_data is authoritative end; MT5 cold .hcc uses 2-chunk guard
 
             for (let i = 0; i < job.chunks.length; i++) {
                 if (signal && signal.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }
@@ -165,6 +166,7 @@
                 }
 
                 onProgress({ ...stats, current: `${job.ticker} · ${job.res} · ${job.broker} (${i + 1}/${job.chunks.length})` });
+                let hadErr = false;
                 try {
                     if (isMt5) {
                         if (!root.MT5API?.fetchBars) throw new Error('MT5 API not connected');
@@ -178,24 +180,25 @@
                         const n = Array.isArray(r?.data) ? r.data.length : 0;
                         stats.fetchedBars += n;
                         if (r?.hadError) {
+                            hadErr = true;
                             const msg = String(r.error || r.message || 'Fetch error');
                             stats.errors.push(`${job.ticker} ${job.res}: ${msg}`);
                             if (isHardStopError(msg)) { stats.stoppedEarly++; stats.doneChunks += (job.chunks.length - i); break; }
-                            emptyStreak++;
                         } else if (n === 0) emptyStreak++;
                         else emptyStreak = 0;
                     }
                 } catch (err) {
+                    hadErr = true;
                     const msg = (err && err.message) || String(err);
                     stats.errors.push(`${job.ticker} ${job.res}: ${msg}`);
                     if (isHardStopError(msg)) { stats.stoppedEarly++; stats.doneChunks += (job.chunks.length - i); break; }
-                    emptyStreak++;
                 }
 
                 stats.doneChunks++;
-                if (emptyStreak >= 2) {
+                if (!hadErr && emptyStreak >= emptyLimit) {
                     stats.stoppedEarly++;
                     stats.doneChunks += (job.chunks.length - i - 1);
+                    if (isMt5) stats.errors.push(`${job.ticker} ${job.res}: Stopped after 2 empty MT5 chunks (older .hcc may not be synced yet)`);
                     break;
                 }
                 if (i < job.chunks.length - 1) await sleep(220);
