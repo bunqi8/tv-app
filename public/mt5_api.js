@@ -5952,8 +5952,8 @@
                 if (this._canFetchResource(ep)) {
                     try {
                         const res = await fetch(`${ep.url}/api/positions`, {
-                            headers: this.getReqHeaders(ep),
-                            signal: AbortSignal.timeout(4000)
+                            headers: this.getReqHeaders(ep), _tvFrSilent: true,
+                            signal: AbortSignal.timeout(9000)
                         });
                         if (res.ok) {
                             const data = await res.json();
