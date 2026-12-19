@@ -258,9 +258,13 @@
         return mapObj;
     }
 
+    const _badSpecUntil = new Map();
     function normalizeQuerySymbol(symbol) {
-        const s = String(symbol || '').toUpperCase().trim();
-        if (!s || s.includes(':')) return s;
+        let s = String(symbol || '').toUpperCase().trim();
+        if (!s) return '';
+        s = s.replace(/^(?:FYERS|PAPER):/i, '');
+        if (/^(?:NSE:)?BANKNIFTY-INDEX$/i.test(s)) return 'NSE:NIFTYBANK-INDEX';
+        if (s.includes(':')) return s;
         if (s.includes('SENSEX') || s.includes('BANKEX')) return `BSE:${s}`;
         if (/(CRUDEOIL|GOLDM|SILVERM|NATURALGAS)/.test(s)) return `MCX:${s}`;
         return `NSE:${s}`;
@@ -369,7 +373,8 @@
 
     async function fetchMultiSymbolsFromApi(symbols = []) {
         if (!canUseIndusDirect()) return {};
-        const cleanList = Array.from(new Set((symbols || []).map(normalizeQuerySymbol).filter(Boolean)));
+        const nowTs = Date.now();
+        const cleanList = Array.from(new Set((symbols || []).map(normalizeQuerySymbol).filter((s) => s && !((_badSpecUntil.get(s) || 0) > nowTs))));
         if (!cleanList.length) return {};
         let tok = await getWebuiToken();
         if (!tok) return {};
@@ -425,13 +430,19 @@
                     if (!res || !res.ok) break;
                     const json = await res.json();
                     if (!json || json.s !== 'ok' || !Array.isArray(json.data)) break;
-                    for (const item of json.data) {
-                        if (!item || item.s !== 'ok' || !Array.isArray(item.value) || !item.value[0]) continue;
+                    for (let idx = 0; idx < json.data.length; idx++) {
+                        const item = json.data[idx];
+                        if (!item || item.s !== 'ok' || !Array.isArray(item.value) || !item.value[0]) {
+                            const badSym = batch[idx];
+                            if (badSym && (Number(item?.code) === -300 || /valid symbol/i.test(String(item?.message || '')))) _badSpecUntil.set(badSym, Date.now() + 6 * 3600 * 1000);
+                            continue;
+                        }
                         const v = item.value[0];
                         const sym = String(v.symbol || '').toUpperCase().trim();
                         if (!sym) continue;
                         const norm = buildNormalizedSpec(sym, { ...v, updatedAt: Date.now(), source: 'fyers_indus_multiSymbols' });
                         setMemSpec(sym, norm);
+                        if (sym === 'NSE:NIFTYBANK-INDEX') setMemSpec('NSE:BANKNIFTY-INDEX', norm);
                         out[sym] = norm;
                         await idbPut(SYM_STORE, norm);
                     }

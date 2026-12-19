@@ -1887,6 +1887,7 @@ class FyersEngine {
         // Collapse repeated exchange prefixes e.g. MCX:MCX:FOO or NSE:MCX:FOO -> MCX:FOO
         s = s.replace(/^(?:NSE|BSE|MCX):+(?=(?:NSE|BSE|MCX):)/i, '');
         s = s.replace(/^(?:NSE|BSE|MCX):+/i, (m) => `${m.split(':')[0]}:`);
+        s = s.replace(/^((?:NSE:)?)(BANKNIFTY-INDEX)$/i, '$1NIFTYBANK-INDEX');
         return s;
     }
 

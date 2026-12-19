@@ -503,3 +503,40 @@ test('Opening a ticker resets 7d idle TTL across ALL cached timeframes for that 
     assert.equal(m5s.lastOpenedAt, nowMs);
     assert.equal(mBn.lastOpenedAt, staleMs);
 });
+
+test('FyersSymbolSpec aliases BANKNIFTY-INDEX to NIFTYBANK-INDEX and caches -300 invalid symbol errors for 6h', async () => {
+    const queried = [];
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        MT5API: { getActiveEndpoint: () => ({ url: 'https://br.example.com/gw_1', status: 'online', enabled: true, apiKey: 'k' }), getReqHeaders: (ep) => ({ 'X-Bridge-Key': ep.apiKey }) },
+        FyersAPI: {
+            getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: makeJwt({ at_hash: 'T1' }) }),
+            getAccounts: () => [{ id: 'FY1', webuiAccessToken: makeJwt({ at_hash: 'T1' }) }]
+        },
+        fetch: async (u) => {
+            queried.push(decodeURIComponent(String(u)));
+            if (String(u).includes('NIFTYBANK-INDEX') && String(u).includes('BADTEST-INDEX')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', data: [
+                    { s: 'ok', value: [{ symbol: 'NSE:NIFTYBANK-INDEX', tick_size: 0.05, lot_size: 0 }] },
+                    { code: -300, message: 'Please provide a valid symbol', s: 'error' }
+                ] }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ s: 'ok', data: [{ code: -300, message: 'Please provide a valid symbol', s: 'error' }] }) };
+        },
+        CustomEvent: function (t, i) { this.type = t; this.detail = i?.detail; },
+        dispatchEvent: () => {}, setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8'), sb);
+    const out1 = await sb.FyersSymbolSpec.fetchMultiSymbolsFromApi(['NSE:BANKNIFTY-INDEX', 'NSE:BADTEST-INDEX']);
+    assert.ok(queried[0].includes('NSE:NIFTYBANK-INDEX'));
+    assert.ok(!queried[0].includes('NSE:BANKNIFTY-INDEX'));
+    assert.ok(out1['NSE:NIFTYBANK-INDEX']);
+    const countAfterFirst = queried.length;
+    await sb.FyersSymbolSpec.fetchMultiSymbolsFromApi(['NSE:BADTEST-INDEX']);
+    assert.equal(queried.length, countAfterFirst); // -300 skipped cleanly for 6h!
+});
