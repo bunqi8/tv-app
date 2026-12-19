@@ -133,7 +133,7 @@
             if (!b) continue;
             let t = Number(b.time ?? b.t ?? b[0]);
             if (!Number.isFinite(t) || t <= 0) continue;
-            if (t < 1e12) t = Math.round(t * 1000);
+            if (t < 1e10) t = Math.round(t * 1000); // 1e10 safely splits 1970-2286 sec vs ms (1e12 breaks pre-2001-09-09 ms!)
             const o = Number(b.open ?? b.o ?? b[1]);
             const h = Number(b.high ?? b.h ?? b[2]);
             const l = Number(b.low ?? b.l ?? b[3]);

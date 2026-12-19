@@ -347,7 +347,7 @@
                 if (!Array.isArray(c) || c.length < 5) continue;
                 const ts = Number(c[0]);
                 bars.push({
-                    time: ts < 1e12 ? ts * 1000 : ts,
+                    time: ts < 1e10 ? ts * 1000 : ts,
                     open: Number(c[1]),
                     high: Number(c[2]),
                     low: Number(c[3]),
@@ -360,7 +360,7 @@
             for (let i = 0; i < n; i++) {
                 const ts = Number(data.t[i]);
                 bars.push({
-                    time: ts < 1e12 ? ts * 1000 : ts,
+                    time: ts < 1e10 ? ts * 1000 : ts,
                     open: Number((data.o && data.o[i]) ?? data.c[i]),
                     high: Number((data.h && data.h[i]) ?? data.c[i]),
                     low: Number((data.l && data.l[i]) ?? data.c[i]),

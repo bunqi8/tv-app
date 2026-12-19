@@ -119,3 +119,26 @@ test('prefetchTickers stops on 1 empty FYERS chunk (not error) and uses 2-empty 
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('pre-2001 ms timestamps are not double-multiplied and gaps expand with Fill Gaps button', () => {
+    const bc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8');
+    const fi = fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8');
+    assert.ok(bc.includes('t < 1e10'), 'tv_bar_cache must use 1e10 sec/ms cutoff');
+    assert.ok(!fi.includes('ts < 1e12'), 'fyers_indus_history must not use 1e12 cutoff');
+
+    const badRow = php.formatCoverageRow({
+        res: '1D', broker: 'FYERS', barCount: 7128, compressedBytes: 109568,
+        earliestMs: Date.UTC(2001, 8, 10), latestMs: 999907200000000, internalGaps: []
+    });
+    assert.equal(badRow.badTs, true);
+    assert.ok(php.renderCoverageTableHtml([badRow], 'NIFTY50-INDEX').includes('Corrupt TS'));
+
+    const gapRow = php.formatCoverageRow({
+        res: '1', symbol: 'NSE:NIFTY50-INDEX', broker: 'FYERS', barCount: 872981, compressedBytes: 11953766,
+        earliestMs: Date.UTC(2017, 6, 17), latestMs: Date.UTC(2026, 11, 18),
+        internalGaps: [{ from: Math.floor(Date.UTC(2020, 2, 12) / 1000), to: Math.floor(Date.UTC(2020, 2, 15) / 1000) }]
+    });
+    const html = php.renderCoverageTableHtml([gapRow], 'NIFTY50-INDEX', 'FYERS|NSE:NIFTY50-INDEX|1');
+    assert.ok(html.includes('2020-03-12 → 2020-03-15'));
+    assert.ok(html.includes('Fill Gaps'));
+});

@@ -210,10 +210,12 @@
 
     function fmtDate(ms) {
         if (!ms || !Number.isFinite(ms)) return '—';
+        if (ms > 1e14) return 'Bad TS (delete)';
         return new Date(ms).toISOString().slice(0, 10);
     }
 
     function fmtSpan(fromMs, toMs) {
+        if (Number(fromMs) > 1e14 || Number(toMs) > 1e14) return 'corrupt';
         const d = Math.max(0, (Number(toMs || 0) - Number(fromMs || 0)) / 86400000);
         if (d >= 365) return `${(d / 365).toFixed(1)}y`;
         if (d >= 30) return `${Math.round(d / 30.4)}mo`;
@@ -238,32 +240,73 @@
     }
 
     function formatCoverageRow(m) {
-        const gaps = Array.isArray(m.internalGaps) ? m.internalGaps.length : Number(m.gapCount || 0);
+        const rawGaps = Array.isArray(m.internalGaps) ? m.internalGaps.filter((g) => g && g.to > g.from) : [];
+        const gaps = rawGaps.length || Number(m.gapCount || 0);
         const fromMs = Number(m.earliestMs || (m.spanStartSec ? m.spanStartSec * 1000 : 0));
         const toMs = Number(m.latestMs || (m.spanEndSec ? m.spanEndSec * 1000 : 0));
         const rawRes = String(m.res || '').toUpperCase();
         const tf = /^\d+$/.test(rawRes) ? `${rawRes}m` : rawRes;
+        const gapList = rawGaps.map((g) => ({
+            from: Number(g.from), to: Number(g.to),
+            label: `${fmtDate(g.from * 1000)} → ${fmtDate(g.to * 1000)} (${fmtSpan(g.from * 1000, g.to * 1000)})`
+        }));
         return {
             tf, rawRes, symbol: String(m.symbol || ''), broker: String(m.broker || '').toUpperCase(),
-            redundant: !isCanonicalRes(rawRes),
+            redundant: !isCanonicalRes(rawRes), badTs: fromMs > 1e14 || toMs > 1e14,
             fromDate: fmtDate(fromMs), toDate: fmtDate(toMs), spanLabel: fmtSpan(fromMs, toMs),
             barCount: Number(m.barCount || 0), sizeLabel: fmtBytes(m.compressedBytes),
-            gaps, isEnd: Boolean(m.isEndReached), ttlLabel: (m.ttlInfo && m.ttlInfo.label) || String(m.label || '')
+            gaps, gapList, isEnd: Boolean(m.isEndReached), ttlLabel: (m.ttlInfo && m.ttlInfo.label) || String(m.label || '')
         };
     }
 
-    function renderCoverageTableHtml(rows, tickerLabel) {
+    function renderCoverageTableHtml(rows, tickerLabel, expandedKey) {
         if (!Array.isArray(rows) || !rows.length) {
             return tickerLabel ? `<div style="font-size:11px;color:var(--pm-mut);padding:6px 8px;border:1px dashed var(--pm-bd);border-radius:6px;">No local cached bars found for <strong>${esc(tickerLabel)}</strong> yet.</div>` : '';
         }
         const trs = rows.map((raw) => {
             const r = raw.fromDate ? raw : formatCoverageRow(raw);
+            const sKey = `${r.broker}|${r.symbol}|${r.rawRes}`;
+            const isExp = Boolean(expandedKey && expandedKey === sKey);
             const redBadge = r.redundant ? ` <span style="font-size:9.5px;padding:1px 4px;border-radius:4px;background:rgba(245,158,11,.16);color:#d97706;font-weight:600;" title="Built natively from 1m / 1D — safe to delete">derived</span>` : '';
-            const st = r.gaps > 0 ? `<span style="color:#d97706;">${r.gaps} gap${r.gaps > 1 ? 's' : ''}</span>` : (r.isEnd ? `<span style="color:#089981;">Full</span>` : `<span style="color:var(--pm-mut);">OK</span>`);
-            const delBtn = r.symbol ? `<button type="button" class="pm-chip" data-pm-del-series="${esc(r.broker)}|${esc(r.symbol)}|${esc(r.rawRes)}" title="Delete cached ${esc(r.tf)} series" style="height:20px;padding:0 5px;font-size:10px;color:#f23645;border-color:rgba(242,54,69,.35);">✕</button>` : '';
-            return `<tr style="border-top:1px solid var(--pm-bd);"><td style="padding:4px 6px;font-weight:700;white-space:nowrap;">${esc(r.tf)} <span style="font-weight:400;color:var(--pm-mut);font-size:10px;">${esc(r.broker)}</span>${redBadge}</td><td style="padding:4px 6px;font-variant-numeric:tabular-nums;">${esc(r.fromDate)} → ${esc(r.toDate)} <span style="color:var(--pm-mut);">(${esc(r.spanLabel)})</span></td><td style="padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;">${r.barCount.toLocaleString()}</td><td style="padding:4px 6px;text-align:right;color:var(--pm-mut);">${esc(r.sizeLabel)}</td><td style="padding:4px 6px;text-align:right;white-space:nowrap;">${st}${r.ttlLabel ? ` · <span style="color:var(--pm-mut);font-size:10px;">${esc(r.ttlLabel)}</span>` : ''}</td><td style="padding:4px 5px;text-align:right;">${delBtn}</td></tr>`;
+            const st = r.badTs
+                ? `<span style="color:#f23645;font-weight:700;">Corrupt TS</span>`
+                : (r.gaps > 0
+                    ? `<button type="button" class="pm-chip" data-pm-toggle-gaps="${esc(sKey)}" style="height:20px;padding:0 6px;font-size:10px;color:#d97706;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.10);" title="Show missing date spans">${r.gaps} gap${r.gaps > 1 ? 's' : ''} ${isExp ? '▾' : '▸'}</button>`
+                    : (r.isEnd ? `<span style="color:#089981;">Full</span>` : `<span style="color:var(--pm-mut);">OK</span>`));
+            const delBtn = r.symbol ? `<button type="button" class="pm-chip" data-pm-del-series="${esc(sKey)}" title="Delete cached ${esc(r.tf)} series" style="height:20px;padding:0 5px;font-size:10px;color:#f23645;border-color:rgba(242,54,69,.35);">✕</button>` : '';
+            let gapRow = '';
+            if (isExp && r.gapList && r.gapList.length) {
+                const items = r.gapList.slice(0, 12).map((g) => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:var(--pm-bg);border:1px solid var(--pm-bd);font-variant-numeric:tabular-nums;">${esc(g.label)}</span>`).join('');
+                gapRow = `<tr style="border-top:1px dashed var(--pm-bd);background:rgba(245,158,11,.06);"><td colspan="6" style="padding:6px 8px;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;"><strong style="font-size:10px;color:#d97706;">Missing:</strong>${items}${r.gapList.length > 12 ? `<span style="font-size:10px;color:var(--pm-mut);">+${r.gapList.length - 12} more</span>` : ''}</div><button type="button" class="pm-chip" data-pm-fill-gaps="${esc(sKey)}" style="height:22px;padding:0 8px;font-size:10.5px;color:#2962ff;border-color:rgba(41,98,255,.45);background:rgba(41,98,255,.08);">Fill Gaps</button></div></td></tr>`;
+            }
+            return `<tr style="border-top:1px solid var(--pm-bd);"><td style="padding:4px 6px;font-weight:700;white-space:nowrap;">${esc(r.tf)} <span style="font-weight:400;color:var(--pm-mut);font-size:10px;">${esc(r.broker)}</span>${redBadge}</td><td style="padding:4px 6px;font-variant-numeric:tabular-nums;">${esc(r.fromDate)} → ${esc(r.toDate)} <span style="color:var(--pm-mut);">(${esc(r.spanLabel)})</span></td><td style="padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;">${r.barCount.toLocaleString()}</td><td style="padding:4px 6px;text-align:right;color:var(--pm-mut);">${esc(r.sizeLabel)}</td><td style="padding:4px 6px;text-align:right;white-space:nowrap;">${st}${r.ttlLabel ? ` · <span style="color:var(--pm-mut);font-size:10px;">${esc(r.ttlLabel)}</span>` : ''}</td><td style="padding:4px 5px;text-align:right;">${delBtn}</td></tr>${gapRow}`;
         }).join('');
-        return `<div style="border:1px solid var(--pm-bd);border-radius:6px;overflow-x:auto;background:var(--pm-bg);"><div style="padding:4px 8px;font-size:10.5px;font-weight:700;color:var(--pm-mut);border-bottom:1px solid var(--pm-bd);display:flex;justify-content:space-between;"><span>Cached Ranges · ${esc(tickerLabel || '')}</span><span>Intraday &amp; Daily tracked separately</span></div><table style="width:100%;border-collapse:collapse;font-size:10.8px;"><thead><tr style="color:var(--pm-mut);text-align:left;"><th style="padding:3px 6px;">TF</th><th style="padding:3px 6px;">Date Range (Span)</th><th style="padding:3px 6px;text-align:right;">Bars</th><th style="padding:3px 6px;text-align:right;">Size</th><th style="padding:3px 6px;text-align:right;">Health · TTL</th><th style="padding:3px 5px;"></th></tr></thead><tbody>${trs}</tbody></table></div>`;
+        return `<div style="border:1px solid var(--pm-bd);border-radius:6px;overflow-x:auto;background:var(--pm-bg);"><div style="padding:4px 8px;font-size:10.5px;font-weight:700;color:var(--pm-mut);border-bottom:1px solid var(--pm-bd);display:flex;justify-content:space-between;"><span>Cached Ranges · ${esc(tickerLabel || '')}</span><span>Click gap badge to inspect &amp; fill</span></div><table style="width:100%;border-collapse:collapse;font-size:10.8px;"><thead><tr style="color:var(--pm-mut);text-align:left;"><th style="padding:3px 6px;">TF</th><th style="padding:3px 6px;">Date Range (Span)</th><th style="padding:3px 6px;text-align:right;">Bars</th><th style="padding:3px 6px;text-align:right;">Size</th><th style="padding:3px 6px;text-align:right;">Health · TTL</th><th style="padding:3px 5px;"></th></tr></thead><tbody>${trs}</tbody></table></div>`;
+    }
+
+    async function fillSeriesGaps(broker, symbol, res) {
+        const bc = root.TVBarCache;
+        if (!bc || typeof bc.listAllCaches !== 'function') return { filled: 0, total: 0, errors: ['Cache unavailable'] };
+        const list = await bc.listAllCaches().catch(() => []);
+        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        const meta = list.find((m) => m && String(m.broker || '').toUpperCase() === String(broker || '').toUpperCase() && String(m.symbol || '').toUpperCase() === String(symbol || '').toUpperCase() && String(m.res || '').toUpperCase() === String(res || '').toUpperCase());
+        const gaps = (meta && Array.isArray(meta.internalGaps)) ? meta.internalGaps.filter((g) => g && g.to > g.from) : [];
+        if (!gaps.length) return { filled: 0, total: 0, errors: [] };
+        let filled = 0; const errors = [];
+        for (const g of gaps.slice().reverse()) {
+            try {
+                if (isMt5) {
+                    if (!root.MT5API?.fetchBars) throw new Error('MT5 API not connected');
+                    const bars = await root.MT5API.fetchBars(symbol, res, g.from, g.to, 50000, null, { noCacheFallback: true });
+                    if (Array.isArray(bars)) filled++;
+                } else {
+                    if (!root.FyersAPI?.getDeepHistory) throw new Error('FYERS API not ready');
+                    const r = await root.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, 'gap_fill');
+                    if (!r?.hadError) filled++; else errors.push(String(r.error || 'Gap fill error'));
+                }
+            } catch (err) { errors.push((err && err.message) || String(err)); }
+        }
+        return { filled, total: gaps.length, errors };
     }
 
     async function getTickerCoverageSummary(ticker) {
@@ -279,7 +322,7 @@
     const api = {
         TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
         buildChunks, inferBrokerForTicker, resolveSymbolForFetch, isHardStopError,
-        formatCoverageRow, renderCoverageTableHtml, prefetchTickers, getTickerCoverageSummary
+        formatCoverageRow, renderCoverageTableHtml, fillSeriesGaps, prefetchTickers, getTickerCoverageSummary
     };
     if (root) root.TVPaperHistoryPrefetch = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

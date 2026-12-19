@@ -138,7 +138,7 @@
         let pfDepthDays = 365;
         let pfCustomTicker = String((curFeed && (curFeed.symbol || curFeed.rawSymbol)) || '').split(':').pop() || '';
         let pfRunning = false, pfAbort = null, pfStatus = null;
-        let pfCovRows = [], pfCovTicker = '', pfCovLoadedFor = '';
+        let pfCovRows = [], pfCovTicker = '', pfCovLoadedFor = '', pfGapExpKey = '';
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
@@ -364,7 +364,7 @@
                         </div>
                     </div>
                     ${progHtml}
-                    ${php && php.renderCoverageTableHtml ? php.renderCoverageTableHtml(pfCovRows, pfCovTicker || pfCustomTicker) : ''}
+                    ${php && php.renderCoverageTableHtml ? php.renderCoverageTableHtml(pfCovRows, pfCovTicker || pfCustomTicker, pfGapExpKey) : ''}
                     ${pinHtml}
                 </div>
             `;
@@ -637,6 +637,19 @@
                 };
                 overlay.querySelectorAll('[data-pm-cov-sym]').forEach((el) => {
                     el.onclick = () => { pfCustomTicker = el.getAttribute('data-pm-cov-sym') || pfCustomTicker; loadCov(pfCustomTicker); };
+                });
+                overlay.querySelectorAll('[data-pm-toggle-gaps]').forEach((el) => {
+                    el.onclick = () => { const k = el.getAttribute('data-pm-toggle-gaps') || ''; pfGapExpKey = pfGapExpKey === k ? '' : k; render(); };
+                });
+                overlay.querySelectorAll('[data-pm-fill-gaps]').forEach((el) => {
+                    el.onclick = async () => {
+                        const [br, sym, res] = String(el.getAttribute('data-pm-fill-gaps') || '').split('|');
+                        if (!br || !sym || !res || !root.TVPaperHistoryPrefetch?.fillSeriesGaps) return;
+                        el.disabled = true; el.textContent = 'Filling…';
+                        const out = await root.TVPaperHistoryPrefetch.fillSeriesGaps(br, sym, res);
+                        root.FyersAPI?.showToast?.(`Filled ${out.filled}/${out.total} gap(s) for ${sym} ${res}${out.errors.length ? ` (${out.errors[0]})` : ''}`, out.errors.length ? 'warning' : 'success', 5000);
+                        await loadCov(pfCustomTicker || pfCovTicker);
+                    };
                 });
                 overlay.querySelectorAll('[data-pm-del-series]').forEach((el) => {
                     el.onclick = async () => {
