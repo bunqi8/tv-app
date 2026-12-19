@@ -65,7 +65,7 @@
         return `${sig.time}|${sig.action}|${sig.chainId}|${sig.tag}`;
     }
 
-    function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes) {
+    function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes, barWindow = null) {
         let minTs = Infinity, maxTs = 0;
         for (let i = 0; i < allTimes.length; i++) {
             const t = allTimes[i];
@@ -73,40 +73,57 @@
             if (t > maxTs) maxTs = t;
         }
         if (minTs === Infinity) minTs = 0;
-        if (!(maxTs > 0)) maxTs = Date.now();
-        const now = Date.now();
+        const bwStart = num(barWindow && barWindow.startMs, 0);
+        const bwEnd = num(barWindow && barWindow.endMs, 0);
+        const dataStart = bwStart > 0 ? bwStart : minTs;
+        const dataEnd = bwEnd > 0 ? Math.max(bwEnd, maxTs) : (maxTs > 0 ? maxTs : Date.now());
         const live = isLiveEnd !== false;
-        let endMs = live ? Math.max(now, maxTs) : (endDateStr ? Date.parse(`${endDateStr}T23:59:59.999Z`) : maxTs);
-        if (!Number.isFinite(endMs) || endMs <= 0) endMs = maxTs || now;
+        let endMs = live ? dataEnd : (endDateStr ? Date.parse(`${endDateStr}T23:59:59.999Z`) : dataEnd);
+        if (!Number.isFinite(endMs) || endMs <= 0) endMs = dataEnd;
 
         let startMs = 0;
         const p = String(preset || 'default');
         if (p === 'custom' && startDateStr) {
             const parsed = Date.parse(`${startDateStr}T00:00:00.000Z`);
-            startMs = Number.isFinite(parsed) ? parsed : minTs;
+            startMs = Number.isFinite(parsed) ? parsed : dataStart;
         } else if (p === '1M') startMs = endMs - 30 * DAY_MS;
         else if (p === '3M') startMs = endMs - 90 * DAY_MS;
         else if (p === '6M') startMs = endMs - 183 * DAY_MS;
         else if (p === '1Y') startMs = endMs - 365 * DAY_MS;
-        else startMs = minTs;
+        else startMs = dataStart;
 
-        if (!(startMs > 0)) startMs = minTs;
-        return { startMs, endMs, isLiveEnd: live, preset: p };
+        if (!(startMs > 0)) startMs = dataStart;
+        if (bwStart > 0 && startMs < bwStart && p !== 'custom') startMs = bwStart;
+        return {
+            startMs,
+            endMs,
+            isLiveEnd: live,
+            preset: p,
+            firstBarMs: bwStart,
+            lastBarMs: bwEnd,
+            firstTradeMs: minTs,
+            lastTradeMs: maxTs,
+        };
     }
 
     function computeDateRangeMeta(win, closedCount, openCount, executedCount, allCount) {
         const sMs = num(win.startMs, 0);
         const eMs = num(win.endMs, Date.now());
-        const fmt = (ms) => new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        const isoDay = (ms) => (ms > 0 ? new Date(ms).toISOString().slice(0, 10) : '');
+        const fmt = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
         return {
             startMs: sMs,
             endMs: eMs,
             isLiveEnd: Boolean(win.isLiveEnd),
             preset: win.preset || 'default',
-            startDateStr: sMs > 0 ? new Date(sMs).toISOString().split('T')[0] : '',
-            endDateStr: eMs > 0 ? new Date(eMs).toISOString().split('T')[0] : '',
-            startDateFormatted: sMs > 0 ? fmt(sMs) : 'Max Data',
-            endDateFormatted: win.isLiveEnd ? `${fmt(eMs)} (Live \u{1F7E2})` : fmt(eMs),
+            startDateStr: isoDay(sMs),
+            endDateStr: isoDay(eMs),
+            startDateFormatted: sMs > 0 ? fmt(sMs) : 'All Cached',
+            endDateFormatted: win.isLiveEnd ? `${fmt(eMs)} (Latest)` : fmt(eMs),
+            firstBarDateStr: isoDay(num(win.firstBarMs, 0)),
+            lastBarDateStr: isoDay(num(win.lastBarMs, 0)),
+            firstTradeDateStr: isoDay(num(win.firstTradeMs, 0)),
+            lastTradeDateStr: isoDay(num(win.lastTradeMs, 0)),
             totalTradesInRange: executedCount,
             totalTradesAllTime: allCount,
             totalChainsInRange: closedCount,
@@ -237,7 +254,7 @@
         const defaultQty = Math.max(0.0001, num(opts.fixedLots, 0.01));
         const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
         const allTimes = list.map((s) => s.time);
-        const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes);
+        const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes, opts.barWindow || null);
         const filtered = list.filter((s) => s.time >= win.startMs && s.time <= win.endMs);
 
         let equity = initialCapital;

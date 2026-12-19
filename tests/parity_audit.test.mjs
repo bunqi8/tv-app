@@ -87,3 +87,50 @@ test('tester_bridge patches checkStrategyPresence so legacy instances.size === 0
     assert.ok(src.includes('function patchStrategyTesterPresence()'), 'must wrap StrategyTesterUI.checkStrategyPresence');
     assert.ok(src.includes('if (_signalBuffers.size > 0) return;'), 'must skip legacy destroyAll when bridge-managed study is active');
 });
+
+test('compareSignals matches daily bars by UTC trading date (00:00Z cache vs 23:05Z TV stamp)', () => {
+    const chart = [
+        { time: Date.parse('2026-09-08T23:05:00.000Z'), action: 'SELL', price: 4349.91 },
+        { time: Date.parse('2026-09-09T23:05:00.000Z'), action: 'BUY', price: 4394.27 },
+    ];
+    const headless = [
+        { time: Date.parse('2026-09-08T00:00:00.000Z'), action: 'SELL', price: 4349.91 },
+        { time: Date.parse('2026-09-10T00:00:00.000Z'), action: 'CLOSE', price: 4315.26 },
+    ];
+    const p = PA.compareSignals(chart, headless, { resolution: '1D' });
+    assert.equal(p.dailyMode, true);
+    assert.equal(p.matched, 1);
+    assert.equal(p.missingInHeadless, 1);
+    assert.equal(p.extraInHeadless, 0);
+    assert.equal(p.matchPct, 50);
+});
+
+test('resolveDateWindow anchors default and 1Y ranges to barWindow rather than first signal or wall clock', () => {
+    const bw = { startMs: Date.parse('2020-07-14T00:00:00.000Z'), endMs: Date.parse('2026-12-18T00:00:00.000Z') };
+    const sigTimes = [Date.parse('2021-07-21T00:00:00.000Z'), Date.parse('2026-12-10T00:00:00.000Z')];
+    const winAll = TM.resolveDateWindow('default', '', '', true, sigTimes, bw);
+    assert.equal(new Date(winAll.startMs).toISOString().slice(0, 10), '2020-07-14');
+    assert.equal(new Date(winAll.endMs).toISOString().slice(0, 10), '2026-12-18');
+    assert.equal(new Date(winAll.firstTradeMs).toISOString().slice(0, 10), '2021-07-21');
+    assert.equal(new Date(winAll.lastTradeMs).toISOString().slice(0, 10), '2026-12-10');
+});
+
+test('computeStrategyInsights includes open chain start time in lastSignalMs', () => {
+    const sim = {
+        closedChains: [{ direction: 'SHORT', startTime: Date.parse('2026-11-10T00:00:00Z'), endTime: Date.parse('2026-12-09T00:00:00Z'), netPnL: 10 }],
+        openChains: [{ direction: 'SHORT', startTime: Date.parse('2026-12-10T00:00:00Z'), netPnL: 0 }],
+        equitySeries: [],
+    };
+    const ins = PA.computeStrategyInsights(sim, { startMs: Date.parse('2020-07-14T00:00:00Z'), endMs: Date.parse('2026-12-18T00:00:00Z'), barsCount: 2000 });
+    assert.equal(new Date(ins.lastSignalMs).toISOString().slice(0, 10), '2026-12-10');
+});
+
+test('runner normalizes 1D/1W/1M resolution aliases and tester_bridge never interleaves chart signals onto headless', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const runnerSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
+    const bridgeSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(runnerSrc.includes("s === '1D'"), 'runner must normalize 1D -> D');
+    assert.ok(bridgeSrc.includes('buf.headlessActive = true;'), 'bridge must lock headless single source of truth');
+    assert.ok(!bridgeSrc.includes('for (const s of (buf.chartSignals || [])) fresh.set('), 'must NOT interleave chart signals onto headless');
+});

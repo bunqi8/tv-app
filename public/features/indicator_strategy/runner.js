@@ -337,9 +337,17 @@
                 if (mBare === cleanBare) candidates.push(m);
             }
         }
-        const exact = candidates.find((m) => String(m.res).toUpperCase() === String(res).toUpperCase());
-        const base1m = candidates.find((m) => String(m.res) === '1');
-        const pick = exact || (/^\d+$/.test(String(res)) ? base1m : null) || candidates[0];
+        const normRes = (r) => {
+            const s = String(r || '').trim().toUpperCase();
+            if (s === '1D' || s === 'D1' || s === 'DAY' || s === 'DAILY') return 'D';
+            if (s === '1W' || s === 'W1' || s === 'WEEK' || s === 'WEEKLY') return 'W';
+            if (s === '1MO' || s === '1MN' || s === 'MN1' || s === 'MN' || s === 'MONTH' || s === 'MONTHLY') return 'M';
+            return s;
+        };
+        const wantResNorm = normRes(res);
+        const exact = candidates.find((m) => normRes(m.res) === wantResNorm);
+        const base1m = candidates.find((m) => normRes(m.res) === '1');
+        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : null) || candidates[0];
         if (!pick && !(all || []).length) {
             return { bars: [], broker: '', sourceRes: res, diag: `No cached series in IndexedDB yet (sym="${sym || '(empty)'}")` };
         }
@@ -353,8 +361,8 @@
         const earliestSec = pick.earliestMs > 0 ? Math.floor(pick.earliestMs / 1000) : (pick.spanStartSec || 0);
         const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
         const startSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
-        const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
-        const willAggregate = String(readRes) === '1' && wantMin > 1;
+        const wantMin = /^\d+$/.test(wantResNorm) ? Number(wantResNorm) : 0;
+        const willAggregate = normRes(readRes) === '1' && wantMin > 1;
         const YEAR_SEC = 365 * 86400;
         try {
             let bars = [];

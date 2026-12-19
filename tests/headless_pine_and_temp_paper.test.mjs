@@ -123,8 +123,8 @@ test('paper_accounts.js strictly isolates paper_temp_* / ephemeral accounts from
     assert.ok(src.includes("startsWith('paper_temp_')"), 'paper_accounts.js must guard paper_temp_* IDs');
     assert.ok(src.includes('!a.ephemeral'), 'writeMetaRegistry must strip ephemeral accounts');
     assert.ok(src.includes("if (!k.startsWith('paper_temp_'))"), 'writeHotCache must strip paper_temp_* keys');
-    const tbSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
-    assert.ok(tbSrc.includes("rangeBar.parentNode.insertBefore(bar, rangeBar)"), 'bridge bar must mount on dedicated row above #st-range-bar');
+    const uiSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/bridge_ui.js'), 'utf8');
+    assert.ok(uiSrc.includes("rangeBar.parentNode.insertBefore(bar, rangeBar)"), 'bridge bar must mount on dedicated row above #st-range-bar');
 });
 
 test('headless_pine uses bounded ring buffer and runScriptOnBarsAsync yields with progress updates', async () => {

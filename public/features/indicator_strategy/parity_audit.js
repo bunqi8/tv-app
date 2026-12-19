@@ -29,16 +29,28 @@
         try { return new Date(Number(ms)).toISOString().slice(0, 10); } catch (_) { return '—'; }
     }
 
-    function sigParityKey(sig) {
-        return `${Math.floor(Number(sig.time || 0))}|${String(sig.action || '').toUpperCase().trim()}`;
+    function isDailyOrHigherRes(res) {
+        const s = String(res || '').trim().toUpperCase();
+        return s === 'D' || s === '1D' || s === 'D1' || s === 'W' || s === '1W' || s === 'W1' || s === 'M' || s === '1M' || s === '1MO' || s === 'MN' || s === 'MN1' || s === 'DAY' || s === 'WEEK' || s === 'MONTH';
     }
 
-    function compareSignals(chartSignals, headlessSignals) {
+    function sigParityKey(sig, dailyMode = false) {
+        const act = String(sig.action || '').toUpperCase().trim();
+        const t = Math.floor(Number(sig.time || 0));
+        if (dailyMode && t > 0) {
+            return `${new Date(t).toISOString().slice(0, 10)}|${act}`;
+        }
+        return `${t}|${act}`;
+    }
+
+    function compareSignals(chartSignals, headlessSignals, opts = {}) {
         const chart = Array.isArray(chartSignals) ? chartSignals.filter((s) => s && Number(s.time) > 0) : [];
         const head = Array.isArray(headlessSignals) ? headlessSignals.filter((s) => s && Number(s.time) > 0) : [];
+        const dailyMode = Boolean(opts.dailyMode || isDailyOrHigherRes(opts.resolution));
         if (!chart.length || !head.length) {
             return {
                 status: 'pending',
+                dailyMode,
                 chartCount: chart.length,
                 headlessCount: head.length,
                 overlapStartMs: 0,
@@ -61,14 +73,22 @@
             if (t < minC) minC = t;
             if (t > maxC) maxC = t;
         }
-        // Only compare headless signals inside the exact overlapping chart window
+        // On daily/higher bars allow ±24h padding so 00:00Z cache bars match 23:05Z TV session stamps
+        const padMs = dailyMode ? 86400000 : 0;
+        const minKey = dailyMode ? new Date(minC).toISOString().slice(0, 10) : '';
+        const maxKey = dailyMode ? new Date(maxC).toISOString().slice(0, 10) : '';
         const cMap = new Map();
-        for (let i = 0; i < chart.length; i++) cMap.set(sigParityKey(chart[i]), chart[i]);
+        for (let i = 0; i < chart.length; i++) cMap.set(sigParityKey(chart[i], dailyMode), chart[i]);
         const hMap = new Map();
         for (let i = 0; i < head.length; i++) {
             const s = head[i];
             const t = Number(s.time);
-            if (t >= minC && t <= maxC) hMap.set(sigParityKey(s), s);
+            if (dailyMode) {
+                const dk = new Date(t).toISOString().slice(0, 10);
+                if (dk >= minKey && dk <= maxKey) hMap.set(sigParityKey(s, true), s);
+            } else if (t >= minC - padMs && t <= maxC + padMs) {
+                hMap.set(sigParityKey(s, false), s);
+            }
         }
 
         let matched = 0, missingInHeadless = 0, extraInHeadless = 0, priceDiffs = 0, maxPriceDiff = 0;
@@ -105,6 +125,7 @@
         const status = (missingInHeadless === 0 && extraInHeadless === 0 && priceDiffs === 0) ? 'match' : 'drift';
         return {
             status,
+            dailyMode,
             chartCount: chart.length,
             headlessCount: head.length,
             overlapStartMs: minC,
@@ -123,6 +144,7 @@
 
     function computeStrategyInsights(simResult, cachedInfo = null) {
         const closed = (simResult && Array.isArray(simResult.closedChains)) ? simResult.closedChains : [];
+        const open = (simResult && Array.isArray(simResult.openChains)) ? simResult.openChains : [];
         let holdSum = 0, holdCnt = 0, minHold = Infinity, maxHold = 0;
         let longN = 0, longW = 0, longSum = 0;
         let shortN = 0, shortW = 0, shortSum = 0;
@@ -142,6 +164,11 @@
             const p = Number(c.netPnL || 0);
             if (c.direction === 'LONG') { longN++; longSum += p; if (p > 0) longW++; }
             else { shortN++; shortSum += p; if (p > 0) shortW++; }
+        }
+        for (let i = 0; i < open.length; i++) {
+            const st = Number((open[i] && open[i].startTime) || 0);
+            if (st > 0 && st < firstSigMs) firstSigMs = st;
+            if (st > lastSigMs) lastSigMs = st;
         }
         if (firstSigMs === Infinity) firstSigMs = 0;
         const eq = (simResult && Array.isArray(simResult.equitySeries)) ? simResult.equitySeries : [];
@@ -216,7 +243,8 @@
             <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:11.5px;max-height:75vh;overflow-y:auto;">
                 <div style="padding:8px 10px;border-radius:7px;background:#f8fafc;border:1px solid #e2e8f0;">
                     <div style="font-weight:700;color:${statusColor};">${esc(statusLabel)}</div>
-                    <div style="color:#64748b;margin-top:3px;">Overlap Window: ${fmtDate(parity.overlapStartMs)} → ${fmtDate(parity.overlapEndMs)} · Chart signals: ${parity.overlapChart} · Headless signals: ${parity.overlapHeadless} · Max price diff: ${parity.maxPriceDiff}</div>
+                    <div style="color:#64748b;margin-top:3px;">Overlap Window: ${fmtDate(parity.overlapStartMs)} → ${fmtDate(parity.overlapEndMs)}${parity.dailyMode ? ' (matched by UTC date)' : ''} · Chart signals: ${parity.overlapChart} · Headless signals: ${parity.overlapHeadless} · Max price diff: ${parity.maxPriceDiff}</div>
+                    ${parity.status === 'drift' ? '<div style="color:#92400e;margin-top:3px;font-size:10.5px;">Note: TradingView chart lazy-loads fewer warmup bars than All-Cached; Strategy Tester uses All-Cached as the single clean source of truth so chart drift never swallows later trades.</div>' : ''}
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
                     <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;"><div style="color:#64748b;font-size:10px;">Avg Hold / Range</div><b>${fmtDuration(insights.avgHoldMs)}</b><div style="font-size:10px;color:#64748b;">${fmtDuration(insights.minHoldMs)} – ${fmtDuration(insights.maxHoldMs)}</div></div>
@@ -232,7 +260,7 @@
         ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
     }
 
-    const api = { fmtDuration, fmtDate, compareSignals, computeStrategyInsights, openParityModal };
+    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, computeStrategyInsights, openParityModal };
     if (root) root.TVParityAudit = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
