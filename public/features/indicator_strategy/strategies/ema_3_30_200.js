@@ -17,7 +17,7 @@
 (function (root) {
     'use strict';
 
-    const STRATEGY_NAME = 'EMA 3/30/200 Crossover (Test)';
+    const STRATEGY_NAME = 'EMA 3/30/200 Strategy Test';
     const STRATEGY_ID = 'ema_3_30_200_test';
 
     function aggregateBars(bars, tfMinutes) {

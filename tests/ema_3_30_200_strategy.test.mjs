@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const math = require('../public/features/indicator_strategy/chain_math.js');
 const runner = require('../public/features/indicator_strategy/runner.js');
 const strat = require('../public/features/indicator_strategy/strategies/ema_3_30_200.js');
+const studyMod = require('../public/features/indicator_strategy/strategies/ema_3_30_200_study.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function makeBars(closes, startMs = 1790000000000, stepMs = 60000) {
@@ -110,4 +111,77 @@ test('existing 5 EMAs indicator in custom_indicators.js remains untouched', () =
     const ci = fs.readFileSync(path.join(ROOT, 'public/custom_indicators.js'), 'utf8');
     assert.ok(ci.includes('shortDescription: "5 EMAs"'));
     assert.ok(!ci.includes('ema_3_30_200_test'));
+});
+
+test('plottable TradingView study parses cleanly, plots 7 series, emits BUY/SL/SELL signals, and seeds once', () => {
+    assert.equal(studyMod.STUDY_NAME, strat.name, 'study and headless backtest names must match 1:1');
+    const saved = {};
+    const origStore = globalThis.TVLocalStore;
+    try {
+        globalThis.TVLocalStore = {
+            getIndicators: () => saved,
+            saveIndicator: (name, code) => { saved[name] = code; },
+        };
+        assert.equal(studyMod.seedLocalStudyIfMissing().seeded, true);
+        assert.equal(studyMod.seedLocalStudyIfMissing().seeded, false, 'must NOT overwrite existing user script');
+        assert.ok(saved[studyMod.STUDY_NAME]);
+    } finally {
+        globalThis.TVLocalStore = origStore;
+    }
+
+    // Execute real PineJS study factory & confirm 7 plot outputs + exact BUY / CLOSE / SELL / CLOSE events
+    let curClose = 100, curTs = 1790000000000;
+    const varHist = new Map();
+    let varSlot = 0;
+    const emaState = new Map();
+    const ctx = {
+        new_var: (v) => {
+            const slot = varSlot++;
+            const arr = varHist.get(slot) || [];
+            arr.push(v);
+            varHist.set(slot, arr);
+            return { _slot: slot, get: (off = 0) => arr[arr.length - 1 - off] };
+        },
+    };
+    const fakePine = {
+        Std: {
+            close: () => curClose,
+            time: () => curTs,
+            ema: (series, len) => {
+                const v = series.get(0);
+                const prev = emaState.has(len) ? emaState.get(len) : v;
+                const next = prev + (v - prev) * (2 / (len + 1));
+                emaState.set(len, next);
+                return next;
+            },
+        },
+    };
+    const def = new Function('PineJS', 'return (' + studyMod.STUDY_CODE + ');')(fakePine);
+    assert.equal(def.metainfo.plots.length, 7);
+    const inst = new def.constructor();
+    const inputs = [3, 30, 200];
+    inst.init(ctx, (i) => inputs[i]);
+
+    const closes = [];
+    for (let i = 0; i < 210; i++) closes.push(100 + i * 0.05);
+    for (let i = 0; i < 20; i++) closes.push(110.5 - i * 0.35);
+    for (let i = 0; i < 25; i++) closes.push(103.5 + i * 0.8);
+    for (let i = 0; i < 35; i++) closes.push(123.5 - i * 1.1);
+    for (let i = 0; i < 15; i++) closes.push(85.0 + i * 0.9);
+    for (let i = 0; i < 20; i++) closes.push(98.5 - i * 1.1);
+    for (let i = 0; i < 35; i++) closes.push(76.5 + i * 1.2);
+
+    const emitted = [];
+    for (let i = 0; i < closes.length; i++) {
+        curClose = closes[i];
+        curTs = 1790000000000 + i * 300000;
+        varSlot = 0;
+        const out = inst.main(ctx, (idx) => inputs[idx]);
+        assert.equal(out.length, 7);
+        for (const s of inst.signals()) emitted.push({ i, ...s });
+    }
+    assert.ok(emitted.some((e) => e.action === 'BUY'), `study must emit BUY: ${JSON.stringify(emitted)}`);
+    assert.ok(emitted.some((e) => e.action === 'CLOSE' && e.tag === 'sl_ema30_cross_ema3'), 'study must emit BUY SL');
+    assert.ok(emitted.some((e) => e.action === 'SELL'), 'study must emit SELL');
+    assert.ok(emitted.some((e) => e.action === 'CLOSE' && e.tag === 'sl_ema3_cross_ema30'), 'study must emit SELL SL');
 });
