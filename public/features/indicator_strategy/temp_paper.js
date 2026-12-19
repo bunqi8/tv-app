@@ -1,0 +1,280 @@
+/**
+ * Real Ephemeral Temp Paper Account Bridge (`paper_temp_*`)
+ * ----------------------------------------------------------
+ * Mirrors any attached strategy's simulated trades & open position directly into
+ * a real in-memory Paper Account inside `window.PaperTrading`:
+ *   - Shows up natively in the Paper Account tab dropdown (`🧪 Temp: <name>`),
+ *     Positions, History, P&L, Ledger, and Activity — zero duplicate fake UI.
+ *   - Zero localStorage / IndexedDB writes (`paper_accounts.js` guards skip
+ *     `ephemeral` / `paper_temp_*`).
+ *   - Auto-deleted when the strategy is removed from the chart, or promoted to
+ *     a real permanent Paper Account with one click (`+ Save Paper`).
+ */
+(function (root) {
+    'use strict';
+
+    const TEMP_PREFIX = 'paper_temp_';
+
+    function slugKey(strategyName) {
+        return String(strategyName || 'strategy')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 28) || 'strategy';
+    }
+
+    function getTempAccountId(strategyName) {
+        return `${TEMP_PREFIX}${slugKey(strategyName)}`;
+    }
+
+    function isTempAccountId(accountId) {
+        return String(accountId || '').startsWith(TEMP_PREFIX);
+    }
+
+    function getPaper() {
+        return root.PaperTrading;
+    }
+
+    function ensureTempAccount(strategyName, opts = {}) {
+        const pt = getPaper();
+        if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return null;
+        const id = getTempAccountId(strategyName);
+        const shortName = String(strategyName || 'Strategy').trim().slice(0, 24);
+        const currency = String(opts.currency || 'USD').toUpperCase() === 'INR' ? 'INR' : 'USD';
+        const initialBalance = Math.max(10, Number(opts.initialBalance || 100000));
+        let acc = pt._meta.accounts.find((a) => a && a.id === id);
+        if (!acc) {
+            acc = {
+                id,
+                name: `\u{1F9EA} Temp: ${shortName}`,
+                ephemeral: true,
+                strategyName: String(strategyName || '').trim(),
+                currency,
+                initialBalance,
+                leverage: 100,
+                commissionPerLot: 0,
+                feeMode: 'custom_lot',
+                executionMode: 'hybrid',
+                spreadPips: 0,
+                replayPermission: 'forward_only',
+                tickerMode: 'all',
+                allowedTickers: [],
+                brokerBindMode: 'any_broker',
+                boundBrokerKey: '',
+                boundServer: '',
+                boundAccountId: '',
+                createdAt: Date.now(),
+            };
+            pt._meta.accounts.push(acc);
+        } else {
+            acc.ephemeral = true;
+            acc.currency = currency;
+            acc.initialBalance = initialBalance;
+        }
+        return acc;
+    }
+
+    function syncSimResult(strategyName, simResult, meta = {}) {
+        const pt = getPaper();
+        if (!pt || !pt._meta || !simResult) return null;
+        const initBal = Number(simResult.summary?.initialCapital || meta.initialBalance || 100000);
+        const endBal = Number(simResult.summary?.endingEquity || initBal);
+        const acc = ensureTempAccount(strategyName, { currency: meta.currency || 'USD', initialBalance: initBal });
+        if (!acc) return null;
+        const accId = acc.id;
+        const scope = 'main';
+        const scopeKey = `${accId}::${scope}`;
+        const sym = String(meta.symbol || 'BTCUSD').trim();
+
+        // Build real Paper History rows (newest-first, 1 row per closed trade chain)
+        const historyRows = [];
+        const closedChains = Array.isArray(simResult.closedChains) ? simResult.closedChains : [];
+        let ticketSeq = 900001;
+        for (let i = 0; i < closedChains.length; i++) {
+            const c = closedChains[i];
+            if (!c) continue;
+            const eLeg = (c.entries && c.entries[0]) || null;
+            const xLeg = (c.exits && c.exits[c.exits.length - 1]) || null;
+            const openTs = Number((eLeg && eLeg.time) || c.startTime || Date.now());
+            const closeTs = Number((xLeg && xLeg.time) || c.endTime || openTs);
+            const openPx = Number((eLeg && eLeg.price) || c.avgEntryPrice || 0);
+            const closePx = Number((xLeg && xLeg.price) || openPx);
+            const lots = Number(c.totalEntryQty || (eLeg && eLeg.qty) || 0.01);
+            const side = c.direction === 'SHORT' ? 'SELL' : 'BUY';
+            const tag = (xLeg && xLeg.tag) || (eLeg && eLeg.tag) || '';
+            historyRows.push({
+                id: ticketSeq,
+                ticket: ticketSeq++,
+                accountId: accId,
+                scope,
+                symbol: sym,
+                type: side,
+                lots,
+                open_price: openPx,
+                close_price: closePx,
+                profit: Number(c.netPnL || 0),
+                commission: 0,
+                swap: 0,
+                open_ts: openTs,
+                close_ts: closeTs,
+                ts: closeTs,
+                open_time: new Date(openTs).toISOString(),
+                close_time: new Date(closeTs).toISOString(),
+                reason: tag ? `Strategy ${tag} (${c.chainId})` : `Strategy (${c.chainId})`,
+                comment: `[STRAT:${c.chainId}] ${tag}`.trim(),
+                openComment: `[STRAT:${c.chainId}] ${(eLeg && eLeg.tag) || 'entry'}`.trim(),
+            });
+        }
+        // Newest-first matching PaperIndexedDB.queryPaged(..., 'prev')
+        historyRows.sort((a, b) => Number(b.close_ts || 0) - Number(a.close_ts || 0));
+
+        // Build real open positions from openChains
+        const openPositions = [];
+        const openChains = Array.isArray(simResult.openChains) ? simResult.openChains : [];
+        for (let i = 0; i < openChains.length; i++) {
+            const c = openChains[i];
+            if (!c) continue;
+            const eLeg = (c.entries && c.entries[0]) || null;
+            const openTs = Number((eLeg && eLeg.time) || c.startTime || Date.now());
+            openPositions.push({
+                ticket: ticketSeq++,
+                symbol: sym,
+                type: c.direction === 'SHORT' ? 'SELL' : 'BUY',
+                lots: Number(c.openQty || c.totalEntryQty || 0.01),
+                open_price: Number(c.avgEntryPrice || 0),
+                current_price: Number(meta.markPrice || c.avgEntryPrice || 0),
+                sl: 0,
+                tp: 0,
+                profit: Number(c.unrealizedPnL || 0),
+                margin: 0,
+                ts: openTs,
+                open_ts: openTs,
+                time: new Date(openTs).toISOString(),
+                comment: `[STRAT:${c.chainId}] ${(eLeg && eLeg.tag) || 'entry'}`.trim(),
+            });
+        }
+
+        // Write into PaperTrading in-memory hot cache & history cache (ZERO IDB writes!)
+        if (!pt._hotCache) pt._hotCache = {};
+        pt._hotCache[scopeKey] = {
+            scopeKey,
+            accountId: accId,
+            scope,
+            balance: endBal,
+            initialBalance: initBal,
+            positions: openPositions,
+            orders: [],
+            nextTicket: ticketSeq,
+            updatedAt: Date.now(),
+        };
+        if (pt._historyMemCache && typeof pt._historyMemCache.set === 'function') {
+            pt._historyMemCache.set(scopeKey, historyRows);
+        }
+        // Build in-memory ledger (deposit + realized trade P&L, newest-first)
+        if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
+        const ledgerRows = [];
+        let runBal = initBal;
+        const asc = historyRows.slice().reverse();
+        const startTs = asc.length ? Math.max(0, Number(asc[0].open_ts || Date.now()) - 1000) : Date.now();
+        ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: 'Temp Strategy Sandbox Starting Balance' });
+        for (const r of asc) {
+            runBal = Number((runBal + Number(r.profit || 0)).toFixed(2));
+            ledgerRows.push({ accountId: accId, scope, ts: r.close_ts, time: r.close_time, kind: 'realized_pnl', amount: Number(r.profit || 0), balanceAfter: runBal, note: `${r.symbol} ${r.type} ${r.lots} (${r.comment})` });
+        }
+        ledgerRows.reverse();
+        pt._tempLedgerMap.set(scopeKey, ledgerRows);
+
+        if (typeof pt.getTabAccountId === 'function' && pt.getTabAccountId() === accId && typeof pt._syncEngineActiveState === 'function') {
+            try { pt._syncEngineActiveState(); } catch (_) {}
+        }
+        if (typeof pt.notifyListeners === 'function') {
+            try { pt.notifyListeners(); } catch (_) {}
+        }
+        try { root.TVBrokerPanel?.renderOrPatch?.('paper', true); } catch (_) {}
+        return acc;
+    }
+
+    function computeStats(accountId, scope = 'main') {
+        const pt = getPaper();
+        const rows = (pt && pt._historyMemCache && pt._historyMemCache.get(`${accountId}::${scope}`)) || [];
+        let wins = 0, losses = 0, grossProfit = 0, grossLoss = 0, netProfit = 0, running = 0, peak = 0, maxDrawdown = 0;
+        const asc = rows.slice().reverse();
+        for (const r of asc) {
+            const p = Number(r && r.profit || 0);
+            netProfit += p;
+            if (p >= 0) { wins++; grossProfit += p; }
+            else { losses++; grossLoss += Math.abs(p); }
+            running += p;
+            if (running > peak) peak = running;
+            const dd = peak - running;
+            if (dd > maxDrawdown) maxDrawdown = dd;
+        }
+        const totalTrades = rows.length;
+        return {
+            totalTrades,
+            wins,
+            losses,
+            netProfit: Number(netProfit.toFixed(2)),
+            grossProfit: Number(grossProfit.toFixed(2)),
+            grossLoss: Number(grossLoss.toFixed(2)),
+            maxDrawdown: Number(maxDrawdown.toFixed(2)),
+            winRate: totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0,
+            profitFactor: grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0),
+        };
+    }
+
+    function removeTempAccount(strategyName) {
+        const pt = getPaper();
+        if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return false;
+        const id = getTempAccountId(strategyName);
+        const before = pt._meta.accounts.length;
+        pt._meta.accounts = pt._meta.accounts.filter((a) => !a || a.id !== id);
+        for (const sc of ['main', 'replay']) {
+            const sk = `${id}::${sc}`;
+            if (pt._hotCache) delete pt._hotCache[sk];
+            pt._historyMemCache?.delete?.(sk);
+            pt._tempLedgerMap?.delete?.(sk);
+            pt._statsCache?.delete?.(sk);
+        }
+        if (before !== pt._meta.accounts.length) {
+            if (typeof pt.getTabAccountId === 'function' && pt.getTabAccountId() === id && typeof pt.selectTabAccount === 'function') {
+                const fallback = pt._meta.accounts.find((a) => a && !a.ephemeral) || pt._meta.accounts[0];
+                if (fallback) pt.selectTabAccount(fallback.id, false);
+            }
+            if (typeof pt.notifyListeners === 'function') {
+                try { pt.notifyListeners(); } catch (_) {}
+            }
+            try { root.TVBrokerPanel?.renderOrPatch?.('paper', true); } catch (_) {}
+            return true;
+        }
+        return false;
+    }
+
+    function openInPaperTab(strategyName) {
+        const pt = getPaper();
+        const id = getTempAccountId(strategyName);
+        if (!pt || !id) return false;
+        if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, false);
+        try {
+            if (root.TVBrokerPanel) {
+                root.TVBrokerPanel.inspectedPaperAccountId = id;
+                root.TVBrokerPanel.openTab?.('paper');
+                root.TVBrokerPanel.renderOrPatch?.('paper', true);
+            }
+        } catch (_) {}
+        return true;
+    }
+
+    const api = {
+        TEMP_PREFIX,
+        getTempAccountId,
+        isTempAccountId,
+        ensureTempAccount,
+        syncSimResult,
+        computeStats,
+        removeTempAccount,
+        openInPaperTab,
+    };
+    if (root) root.TVTempPaper = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

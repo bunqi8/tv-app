@@ -161,6 +161,7 @@
         }
 
         async putOpenState(record) {
+            if (record && String(record.accountId || record.scopeKey || '').startsWith('paper_temp_')) return true;
             const db = await this.open();
             if (!db || !record) return false;
             return new Promise((resolve) => {
@@ -174,6 +175,7 @@
         }
 
         async addHistory(row) {
+            if (row && String(row.accountId || '').startsWith('paper_temp_')) return null;
             const db = await this.open();
             if (!db) return null;
             return new Promise((resolve) => {
@@ -201,6 +203,7 @@
         }
 
         async addLedger(row) {
+            if (row && String(row.accountId || '').startsWith('paper_temp_')) return null;
             const db = await this.open();
             if (!db) return null;
             return new Promise((resolve) => {
@@ -516,7 +519,8 @@
 
     function writeMetaRegistry(meta) {
         try {
-            localStorage.setItem(META_KEY, JSON.stringify(meta));
+            const clean = meta && Array.isArray(meta.accounts) ? { ...meta, accounts: meta.accounts.filter((a) => a && !a.ephemeral && !String(a.id || '').startsWith('paper_temp_')) } : meta;
+            localStorage.setItem(META_KEY, JSON.stringify(clean));
         } catch (_) {}
     }
 
@@ -532,7 +536,9 @@
     let _lastTickHotLsAt = 0;
     function writeHotCache(cache) {
         try {
-            const raw = JSON.stringify(cache);
+            const filtered = {};
+            for (const k of Object.keys(cache || {})) { if (!k.startsWith('paper_temp_')) filtered[k] = cache[k]; }
+            const raw = JSON.stringify(filtered);
             if (raw === _lastHotCacheJson) return;
             _lastHotCacheJson = raw;
             localStorage.setItem(HOT_CACHE_KEY, raw);
@@ -1740,12 +1746,22 @@
     engine.queryHistoryPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
+        if (String(accId || '').startsWith('paper_temp_')) {
+            const rows = this._historyMemCache.get(`${accId}::${sc}`) || [];
+            const start = Math.max(0, page * pageSize);
+            return Promise.resolve({ totalCount: rows.length, items: rows.slice(start, start + pageSize), page, pageSize });
+        }
         return dbStore.queryPaged('history', accId, sc, page, pageSize);
     };
 
     engine.queryLedgerPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
+        if (String(accId || '').startsWith('paper_temp_')) {
+            const rows = (this._tempLedgerMap && this._tempLedgerMap.get(`${accId}::${sc}`)) || [];
+            const start = Math.max(0, page * pageSize);
+            return Promise.resolve({ totalCount: rows.length, items: rows.slice(start, start + pageSize), page, pageSize });
+        }
         return dbStore.queryPaged('ledger', accId, sc, page, pageSize);
     };
 
@@ -1753,6 +1769,11 @@
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
         const key = `${accId}::${sc}`;
+        if (String(accId || '').startsWith('paper_temp_') && typeof window.TVTempPaper?.computeStats === 'function') {
+            const st = window.TVTempPaper.computeStats(accId, sc);
+            this._statsCache.set(key, st);
+            return st;
+        }
         const st = await dbStore.computeStats(accId, sc);
         this._statsCache.set(key, st);
         return st;

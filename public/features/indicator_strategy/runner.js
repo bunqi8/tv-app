@@ -410,9 +410,53 @@
         const regStrat = resolveRegisteredStrategy(cfg);
         let plotFn = typeof opts.plotSeriesFn === 'function' ? opts.plotSeriesFn : null;
         let usedRealStrategy = false;
+        let usedHeadlessLocal = false;
+        let headlessSignals = null;
         if (!plotFn && regStrat) {
             plotFn = regStrat.createEvaluator(opts.strategyOpts || {});
             usedRealStrategy = true;
+        }
+        if (!plotFn && cfg && cfg.indicatorName && root.TVHeadlessPine && typeof root.TVHeadlessPine.runScriptOnBars === 'function') {
+            const hp = root.TVHeadlessPine.runScriptOnBars(cfg.indicatorName, bars, { symbol: sym, inputs: opts.inputs || {} });
+            if (hp && hp.ok && hp.hasSignalsFn) {
+                headlessSignals = hp;
+                usedHeadlessLocal = true;
+            }
+        }
+        if (usedHeadlessLocal && headlessSignals && root.TVStrategyTesterMath?.simulateSignals) {
+            const initBal = acc ? Number(acc.initialBalance || acc.balance || 100000) : 100000;
+            const sim = root.TVStrategyTesterMath.simulateSignals(cfg.indicatorName, headlessSignals.signals, {
+                initialCapital: initBal,
+                fixedLots: Number(cfg.fixedLots || 0.01),
+                commissionPerLot: acc ? Number(acc.commissionPerLot || 0) : 0,
+                allowConcurrentChains: cfg.chainMode === 'concurrent',
+                markPrice: bars.length ? Number(bars[bars.length - 1].close || 0) : 0,
+            });
+            const s = sim.summary || {};
+            const out = {
+                netPnL: s.netProfit || 0,
+                totalTrades: s.totalChains || 0,
+                winCount: s.winningChains || 0,
+                lossCount: s.losingChains || 0,
+                winRatePct: s.winRate || 0,
+                profitFactor: s.profitFactor || 0,
+                maxDrawdownPct: s.maxDrawdownPct || 0,
+                endingEquity: s.endingEquity || initBal,
+                symbol: sym,
+                broker: brokerUsed,
+                sourceNote,
+                strategyName: headlessSignals.name || cfg.indicatorName,
+                barsCount: bars.length,
+                isAllCached: Boolean(loadedMeta && loadedMeta.isAllCached),
+                rangeStartMs: (loadedMeta && loadedMeta.rangeStartMs) || (bars.length ? Number(bars[0].time) : 0),
+                rangeEndMs: (loadedMeta && loadedMeta.rangeEndMs) || (bars.length ? Number(bars[bars.length - 1].time) : 0),
+                totalCachedBars: (loadedMeta && loadedMeta.totalCachedBars) || bars.length,
+                usedFallbackEma: false,
+                usedHeadlessLocal: true,
+                simResult: sim,
+            };
+            getRuntime(accountId).lastBacktest = out;
+            return out;
         }
         if (!plotFn) {
             let fast = null, slow = null;

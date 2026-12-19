@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219is9';
+    const VER = '20261219isA';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -18,6 +18,8 @@
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
             ]);
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}store.js?v=${VER}`, { immediate: true }),

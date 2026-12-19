@@ -1,0 +1,399 @@
+/**
+ * Headless PineJS Shim & Local Custom-Script Runner
+ * -------------------------------------------------
+ * Runs any user-added local TradingView JS indicator/strategy (from `tv_local_indicators`
+ * or `window.TVLocalStore`) identically over arbitrary OHLCV arrays — e.g. ALL cached
+ * bars from `TVBarCache` (2011 -> 2026) — without requiring TradingView to render them
+ * on canvas and without committing custom scripts to git.
+ *
+ * Pure JS (zero DOM dependencies): runs cleanly in browser AND `node --test`.
+ */
+(function (root) {
+    'use strict';
+
+    function isFiniteNum(v) {
+        return typeof v === 'number' && Number.isFinite(v);
+    }
+
+    function nz(v, rep = 0) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : rep;
+    }
+
+    function na(v) {
+        return v === null || v === undefined || !Number.isFinite(Number(v));
+    }
+
+    function createPineContext(bars) {
+        const vars = [];
+        let varCursor = 0;
+        let curIdx = 0;
+
+        const ctx = {
+            symbol: { index: 0, time: 0, info: null },
+            _bars: bars,
+            _resetBar(i) {
+                curIdx = i;
+                varCursor = 0;
+                ctx.symbol.index = i;
+                ctx.symbol.time = bars[i] ? Number(bars[i].time || 0) : 0;
+            },
+            new_var(initialVal) {
+                const slot = varCursor++;
+                let v = vars[slot];
+                if (!v) {
+                    v = {
+                        _arr: [],
+                        _lastIdx: -1,
+                        get(offset = 0) {
+                            const off = Math.max(0, Math.floor(Number(offset) || 0));
+                            const idx = curIdx - off;
+                            if (idx < 0 || idx >= this._arr.length) return NaN;
+                            const val = this._arr[idx];
+                            return val === undefined ? NaN : val;
+                        },
+                        set(val) {
+                            this._arr[curIdx] = val;
+                            this._lastIdx = curIdx;
+                            return val;
+                        },
+                    };
+                    vars[slot] = v;
+                }
+                v._arr[curIdx] = initialVal;
+                v._lastIdx = curIdx;
+                return v;
+            },
+            new_unlimited_var(initialVal) {
+                return ctx.new_var(initialVal);
+            },
+        };
+        return ctx;
+    }
+
+    function makeSeriesKey(fnName, slot) {
+        return `${fnName}_${slot}`;
+    }
+
+    function createPineJS() {
+        // Per-context memoized state for stateful indicators (ema, rma, sma, etc.)
+        const stateByCtx = new WeakMap();
+        function getState(ctx) {
+            let st = stateByCtx.get(ctx);
+            if (!st) {
+                st = { ema: new Map(), rma: new Map(), sma: new Map(), barCursor: 0, lastBarIdx: -1 };
+                stateByCtx.set(ctx, st);
+            }
+            if (st.lastBarIdx !== ctx.symbol.index) {
+                st.lastBarIdx = ctx.symbol.index;
+                st.barCursor = 0;
+            }
+            return st;
+        }
+        function curBar(ctx) {
+            return (ctx && ctx._bars && ctx._bars[ctx.symbol.index]) || null;
+        }
+        function readSeries(src, off = 0, ctx = null) {
+            if (src && typeof src.get === 'function') return Number(src.get(off));
+            if (off === 0 && typeof src === 'number') return src;
+            if (ctx && ctx._bars) {
+                const b = ctx._bars[ctx.symbol.index - off];
+                return b ? Number(b.close) : NaN;
+            }
+            return NaN;
+        }
+
+        const Std = {
+            time: (ctx) => { const b = curBar(ctx); return b ? Number(b.time) : NaN; },
+            open: (ctx) => { const b = curBar(ctx); return b ? Number(b.open) : NaN; },
+            high: (ctx) => { const b = curBar(ctx); return b ? Number(b.high) : NaN; },
+            low: (ctx) => { const b = curBar(ctx); return b ? Number(b.low) : NaN; },
+            close: (ctx) => { const b = curBar(ctx); return b ? Number(b.close) : NaN; },
+            volume: (ctx) => { const b = curBar(ctx); return b ? Number(b.volume || 0) : NaN; },
+            hl2: (ctx) => { const b = curBar(ctx); return b ? (Number(b.high) + Number(b.low)) / 2 : NaN; },
+            hlc3: (ctx) => { const b = curBar(ctx); return b ? (Number(b.high) + Number(b.low) + Number(b.close)) / 3 : NaN; },
+            ohlc4: (ctx) => { const b = curBar(ctx); return b ? (Number(b.open) + Number(b.high) + Number(b.low) + Number(b.close)) / 4 : NaN; },
+            hlcc4: (ctx) => { const b = curBar(ctx); return b ? (Number(b.high) + Number(b.low) + 2 * Number(b.close)) / 4 : NaN; },
+            nz, na,
+            isNumber: (v) => isFiniteNum(v),
+            eq: (a, b) => a === b,
+            neq: (a, b) => a !== b,
+            max: Math.max, min: Math.min, abs: Math.abs, sign: Math.sign,
+            floor: Math.floor, ceil: Math.ceil, round: Math.round,
+            pow: Math.pow, sqrt: Math.sqrt, log: Math.log, exp: Math.exp,
+            sma(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                let sum = 0;
+                for (let i = 0; i < n; i++) {
+                    const v = readSeries(src, i, ctx);
+                    if (!Number.isFinite(v)) return NaN;
+                    sum += v;
+                }
+                return sum / n;
+            },
+            ema(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                const st = getState(ctx);
+                const k = makeSeriesKey('ema', st.barCursor++);
+                const val = readSeries(src, 0, ctx);
+                if (!Number.isFinite(val)) return NaN;
+                let s = st.ema.get(k);
+                if (!s) {
+                    s = { prev: NaN, seedSum: 0, seedCnt: 0, lastIdx: -1 };
+                    st.ema.set(k, s);
+                }
+                if (!Number.isFinite(s.prev)) {
+                    // Exact TradingView SMA seed over the first `n` finite samples
+                    s.seedSum += val;
+                    s.seedCnt += 1;
+                    if (s.seedCnt < n) return NaN;
+                    s.prev = s.seedSum / n;
+                    s.lastIdx = ctx.symbol.index;
+                    return s.prev;
+                }
+                const alpha = 2 / (n + 1);
+                const out = alpha * val + (1 - alpha) * s.prev;
+                s.prev = out;
+                s.lastIdx = ctx.symbol.index;
+                return out;
+            },
+            rma(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                const st = getState(ctx);
+                const k = makeSeriesKey('rma', st.barCursor++);
+                const val = readSeries(src, 0, ctx);
+                if (!Number.isFinite(val)) return NaN;
+                let s = st.rma.get(k);
+                if (!s) {
+                    s = { prev: NaN, seedSum: 0, seedCnt: 0 };
+                    st.rma.set(k, s);
+                }
+                if (!Number.isFinite(s.prev)) {
+                    s.seedSum += val;
+                    s.seedCnt += 1;
+                    if (s.seedCnt < n) return NaN;
+                    s.prev = s.seedSum / n;
+                    return s.prev;
+                }
+                const alpha = 1 / n;
+                const out = alpha * val + (1 - alpha) * s.prev;
+                s.prev = out;
+                return out;
+            },
+            wma(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                let norm = 0, sum = 0;
+                for (let i = 0; i < n; i++) {
+                    const v = readSeries(src, i, ctx);
+                    if (!Number.isFinite(v)) return NaN;
+                    const w = n - i;
+                    sum += v * w;
+                    norm += w;
+                }
+                return sum / norm;
+            },
+            highest(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                let best = -Infinity;
+                for (let i = 0; i < n; i++) {
+                    const v = readSeries(src, i, ctx);
+                    if (Number.isFinite(v) && v > best) best = v;
+                }
+                return best === -Infinity ? NaN : best;
+            },
+            lowest(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                let best = Infinity;
+                for (let i = 0; i < n; i++) {
+                    const v = readSeries(src, i, ctx);
+                    if (Number.isFinite(v) && v < best) best = v;
+                }
+                return best === Infinity ? NaN : best;
+            },
+            tr(handleNa, ctx) {
+                const c = curBar(ctx);
+                const p = ctx && ctx._bars ? ctx._bars[ctx.symbol.index - 1] : null;
+                if (!c) return NaN;
+                const h = Number(c.high), l = Number(c.low);
+                if (!p) return handleNa ? (h - l) : NaN;
+                const pc = Number(p.close);
+                return Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            },
+            atr(len, ctx) {
+                const trVal = Std.tr(true, ctx);
+                const trVar = ctx.new_var(trVal);
+                return Std.rma(trVar, len, ctx);
+            },
+            stdev(src, len, ctx) {
+                const mean = Std.sma(src, len, ctx);
+                if (!Number.isFinite(mean)) return NaN;
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                let sq = 0;
+                for (let i = 0; i < n; i++) {
+                    const d = readSeries(src, i, ctx) - mean;
+                    sq += d * d;
+                }
+                return Math.sqrt(sq / n);
+            },
+            change(src, len = 1, ctx = null) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                return readSeries(src, 0, ctx) - readSeries(src, n, ctx);
+            },
+            crossover(a, b, ctx) {
+                return readSeries(a, 1, ctx) <= readSeries(b, 1, ctx) && readSeries(a, 0, ctx) > readSeries(b, 0, ctx);
+            },
+            crossunder(a, b, ctx) {
+                return readSeries(a, 1, ctx) >= readSeries(b, 1, ctx) && readSeries(a, 0, ctx) < readSeries(b, 0, ctx);
+            },
+            rising(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                const cur = readSeries(src, 0, ctx);
+                for (let i = 1; i <= n; i++) { if (!(cur > readSeries(src, i, ctx))) return false; }
+                return true;
+            },
+            falling(src, len, ctx) {
+                const n = Math.max(1, Math.floor(Number(len) || 1));
+                const cur = readSeries(src, 0, ctx);
+                for (let i = 1; i <= n; i++) { if (!(cur < readSeries(src, i, ctx))) return false; }
+                return true;
+            },
+            fixnan(src, ctx) {
+                for (let i = 0; i < 500; i++) {
+                    const v = readSeries(src, i, ctx);
+                    if (Number.isFinite(v)) return v;
+                }
+                return NaN;
+            },
+            hour: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCHours() : NaN; },
+            minute: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCMinutes() : NaN; },
+            dayofweek: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCDay() + 1 : NaN; },
+            dayofmonth: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCDate() : NaN; },
+            month: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCMonth() + 1 : NaN; },
+            year: (ctx) => { const b = curBar(ctx); return b ? new Date(Number(b.time)).getUTCFullYear() : NaN; },
+        };
+
+        return { Std };
+    }
+
+    function cleanName(raw) {
+        return String(raw || '').replace(/\s*\([vV]?\d+(\.\d+)*\)/i, '').trim().toLowerCase();
+    }
+
+    function findLocalScriptSource(strategyName) {
+        const target = cleanName(strategyName);
+        if (!target) return null;
+        let stored = null;
+        try {
+            if (root.TVLocalStore && typeof root.TVLocalStore.getIndicators === 'function') {
+                stored = root.TVLocalStore.getIndicators();
+            } else if (root.localStorage) {
+                stored = JSON.parse(root.localStorage.getItem('tv_local_indicators') || '{}');
+            }
+        } catch (_) { stored = null; }
+        if (!stored || typeof stored !== 'object') return null;
+        for (const k of Object.keys(stored)) {
+            const code = stored[k];
+            if (!code || typeof code !== 'string') continue;
+            if (cleanName(k) === target) return code;
+            const mName = code.match(/name\s*:\s*["']([^"']+)["']/);
+            if (mName && cleanName(mName[1]) === target) return code;
+            const mDesc = code.match(/description\s*:\s*["']([^"']+)["']/);
+            if (mDesc && cleanName(mDesc[1]) === target) return code;
+        }
+        return null;
+    }
+
+    function compileScript(code, PineJS) {
+        if (!code || typeof code !== 'string') return null;
+        const factory = new Function('PineJS', `return (${code});`);
+        const obj = factory(PineJS);
+        if (!obj || typeof obj.constructor !== 'function') return null;
+        return obj;
+    }
+
+    function runScriptObjectOnBars(scriptObj, PineJS, bars, opts = {}) {
+        const list = Array.isArray(bars) ? bars : [];
+        if (!scriptObj || !list.length) return { ok: false, signals: [], barsCount: 0, error: 'Missing script or bars' };
+        const inst = new scriptObj.constructor();
+        if (typeof inst.init !== 'function' || typeof inst.main !== 'function') {
+            return { ok: false, signals: [], barsCount: 0, error: 'Script missing init()/main()' };
+        }
+        const inputs = (scriptObj.metainfo && Array.isArray(scriptObj.metainfo.inputs)) ? scriptObj.metainfo.inputs : [];
+        const overrides = opts.inputs || {};
+        const getInput = (idx) => {
+            const spec = inputs[idx];
+            if (spec && Object.prototype.hasOwnProperty.call(overrides, spec.id)) return overrides[spec.id];
+            if (spec && Object.prototype.hasOwnProperty.call(overrides, idx)) return overrides[idx];
+            return spec ? spec.defval : undefined;
+        };
+
+        const ctx = createPineContext(list);
+        inst.init(ctx, getInput);
+        const signals = [];
+        const sym = String(opts.symbol || '');
+        const hasSignalsFn = typeof inst.signals === 'function';
+
+        for (let i = 0; i < list.length; i++) {
+            const bar = list[i];
+            if (!bar) continue;
+            ctx._resetBar(i);
+            inst.main(ctx, getInput);
+            if (!hasSignalsFn) continue;
+            const raw = inst.signals(bar, ctx, getInput);
+            const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+            for (let j = 0; j < arr.length; j++) {
+                const s = arr[j];
+                if (!s || !s.action) continue;
+                signals.push({
+                    time: Number(s.time || bar.time || 0),
+                    action: String(s.action).toUpperCase().trim(),
+                    chainId: String(s.chainId || '').trim(),
+                    tag: String(s.tag || '').trim(),
+                    price: Number(s.price || bar.close || 0),
+                    open: Number(bar.open || bar.close || 0),
+                    high: Number(bar.high || bar.close || 0),
+                    low: Number(bar.low || bar.close || 0),
+                    close: Number(bar.close || 0),
+                    qty: Number(s.qty || 0),
+                    sl: Number(s.sl || 0),
+                    tp: Number(s.tp || 0),
+                    replaceChain: Boolean(s.replaceChain),
+                    symbol: sym,
+                });
+            }
+        }
+        return {
+            ok: true,
+            name: String(scriptObj.name || (scriptObj.metainfo && scriptObj.metainfo.description) || 'Strategy'),
+            signals,
+            barsCount: list.length,
+            rangeStartMs: Number(list[0].time || 0),
+            rangeEndMs: Number(list[list.length - 1].time || 0),
+            hasSignalsFn,
+        };
+    }
+
+    function runScriptOnBars(strategyName, bars, opts = {}) {
+        const code = opts.code || findLocalScriptSource(strategyName);
+        if (!code) return { ok: false, signals: [], barsCount: 0, error: `Local script "${strategyName}" not found in browser storage` };
+        try {
+            const PineJS = createPineJS();
+            const obj = compileScript(code, PineJS);
+            if (!obj) return { ok: false, signals: [], barsCount: 0, error: `Could not compile "${strategyName}"` };
+            return runScriptObjectOnBars(obj, PineJS, bars, opts);
+        } catch (err) {
+            return { ok: false, signals: [], barsCount: 0, error: String((err && err.message) || err) };
+        }
+    }
+
+    const api = {
+        createPineJS,
+        createPineContext,
+        findLocalScriptSource,
+        compileScript,
+        runScriptObjectOnBars,
+        runScriptOnBars,
+    };
+    if (root) root.TVHeadlessPine = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

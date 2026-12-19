@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const HP = require('../public/features/indicator_strategy/headless_pine.js');
+const TP = require('../public/features/indicator_strategy/temp_paper.js');
+const TM = require('../public/features/indicator_strategy/tester_math.js');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeTrendBars(count = 260) {
+    const bars = [];
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    for (let i = 0; i < count; i++) {
+        // Strong uptrend keeps close > EMA20, with two shallow pullbacks so EMA3 crosses below then above EMA10 WHILE staying > EMA20
+        let close = 100 + i * 0.5;
+        if (i >= 40 && i < 48) close -= (i - 39) * 1.4;
+        else if (i >= 48 && i < 65) close -= 11 - (i - 48) * 0.9;
+        else if (i >= 90 && i < 100) close -= (i - 89) * 1.6;
+        else if (i >= 100 && i < 120) close -= 16 - (i - 100) * 1.0;
+        else if (i >= 140 && i < 152) close -= (i - 139) * 1.4;
+        else if (i >= 152) close -= 17 - Math.min(17, (i - 152) * 0.8);
+        bars.push({ time: t0 + i * 300000, open: close - 0.1, high: close + 0.5, low: close - 0.5, close, volume: 100 });
+    }
+    return bars;
+}
+
+test('headless_pine executes EMA crossover script with TradingView SMA-seeded EMA math and emits BUY/CLOSE signals', () => {
+    const scriptCode = `{
+        name: "Inline EMA Test",
+        metainfo: { inputs: [{ id: "fast", defval: 3 }, { id: "mid", defval: 10 }, { id: "trend", defval: 20 }] },
+        constructor: function () {
+            this.init = function (ctx, gi) { this._ctx = ctx; this._gi = gi; this._side = ""; this._seq = 1; this._cid = ""; this._pend = []; };
+            this.main = function (ctx, gi) {
+                var c = PineJS.Std.close(ctx);
+                var cs = ctx.new_var(c);
+                var ef = PineJS.Std.ema(cs, gi(0), ctx);
+                var em = PineJS.Std.ema(cs, gi(1), ctx);
+                var et = PineJS.Std.ema(cs, gi(2), ctx);
+                var sf = ctx.new_var(ef), sm = ctx.new_var(em);
+                var pf = sf.get(1), pm = sm.get(1);
+                var out = [];
+                if (Number.isFinite(pf) && Number.isFinite(pm) && Number.isFinite(et)) {
+                    var up = pf <= pm && ef > em;
+                    var dn = pf >= pm && ef < em;
+                    if (this._side === "BUY" && dn) { out.push({ action: "CLOSE", chainId: this._cid, tag: "sl" }); this._side = ""; this._cid = ""; }
+                    if (this._side === "SELL" && up) { out.push({ action: "CLOSE", chainId: this._cid, tag: "sl" }); this._side = ""; this._cid = ""; }
+                    if (!this._side && up && c > et) { this._cid = "E" + (this._seq++); this._side = "BUY"; out.push({ action: "BUY", chainId: this._cid, tag: "long" }); }
+                    if (!this._side && dn && c < et) { this._cid = "E" + (this._seq++); this._side = "SELL"; out.push({ action: "SELL", chainId: this._cid, tag: "short" }); }
+                }
+                this._pend = out;
+                return [{ value: ef }, { value: em }, { value: et }];
+            };
+            this.signals = function () { var s = this._pend || []; this._pend = []; return s; };
+        }
+    }`;
+    const bars = makeTrendBars(260);
+    const res = HP.runScriptOnBars('Inline EMA Test', bars, { code: scriptCode, symbol: 'BTCUSD' });
+    assert.equal(res.ok, true);
+    assert.equal(res.hasSignalsFn, true);
+    assert.equal(res.barsCount, 260);
+    assert.ok(res.signals.length >= 2, `expected >= 2 signals, got ${res.signals.length}`);
+    assert.ok(res.signals.some((s) => s.action === 'BUY' || s.action === 'SELL'));
+    assert.ok(res.signals.some((s) => s.action === 'CLOSE'));
+});
+
+test('temp_paper creates real ephemeral Paper account, populates history/positions/stats, and cleans up cleanly', () => {
+    const origPt = globalThis.PaperTrading;
+    let notified = 0;
+    let selectedId = 'paper_default';
+    const mockPt = {
+        _meta: { accounts: [{ id: 'paper_default', name: 'Paper Sim', currency: 'USD', initialBalance: 100000 }] },
+        _hotCache: { 'paper_default::main': { scopeKey: 'paper_default::main', accountId: 'paper_default', balance: 100000, positions: [], orders: [] } },
+        _historyMemCache: new Map(),
+        _tempLedgerMap: new Map(),
+        _statsCache: new Map(),
+        getTabAccountId: () => selectedId,
+        selectTabAccount: (id) => { selectedId = id; },
+        _syncEngineActiveState: () => {},
+        notifyListeners: () => { notified++; },
+    };
+    globalThis.PaperTrading = mockPt;
+    try {
+        const t0 = Date.UTC(2026, 11, 10, 10, 0, 0);
+        const sigs = [
+            TM.normalizeSignalEvent({ time: t0, close: 100 }, { action: 'BUY', chainId: 'E1', tag: 'entry' }),
+            TM.normalizeSignalEvent({ time: t0 + 300000, close: 110 }, { action: 'CLOSE', chainId: 'E1', tag: 'sl' }),
+            TM.normalizeSignalEvent({ time: t0 + 600000, close: 105 }, { action: 'SELL', chainId: 'E2', tag: 'entry' }),
+            TM.normalizeSignalEvent({ time: t0 + 900000, close: 115 }, { action: 'CLOSE', chainId: 'E2', tag: 'sl' }),
+            TM.normalizeSignalEvent({ time: t0 + 1200000, close: 120 }, { action: 'BUY', chainId: 'E3', tag: 'open' }),
+        ];
+        const sim = TM.simulateSignals('EMA 3/30/200 Strategy Test', sigs, { initialCapital: 100000, fixedLots: 1, markPrice: 125 });
+        const acc = TP.syncSimResult('EMA 3/30/200 Strategy Test', sim, { symbol: 'BTCUSD', currency: 'USD', markPrice: 125 });
+        assert.ok(acc && acc.ephemeral === true && acc.id.startsWith('paper_temp_'));
+        assert.equal(mockPt._meta.accounts.length, 2, 'Temp account must appear alongside Paper Sim');
+        const hist = mockPt._historyMemCache.get(`${acc.id}::main`);
+        assert.equal(hist.length, 2);
+        assert.ok(hist[0].close_ts >= hist[1].close_ts, 'history must be newest-first');
+        assert.equal(mockPt._hotCache[`${acc.id}::main`].positions.length, 1);
+        const st = TP.computeStats(acc.id, 'main');
+        assert.equal(st.totalTrades, 2);
+        assert.equal(st.wins, 1);
+        assert.equal(st.losses, 1);
+        assert.equal(st.maxDrawdown, 10);
+        assert.ok(notified >= 1);
+
+        // Select temp account, then remove strategy -> must auto-switch back to Paper Sim and remove temp account
+        selectedId = acc.id;
+        assert.equal(TP.removeTempAccount('EMA 3/30/200 Strategy Test'), true);
+        assert.equal(mockPt._meta.accounts.length, 1);
+        assert.equal(selectedId, 'paper_default');
+    } finally {
+        if (origPt === undefined) delete globalThis.PaperTrading;
+        else globalThis.PaperTrading = origPt;
+    }
+});
+
+test('paper_accounts.js strictly isolates paper_temp_* / ephemeral accounts from localStorage and IndexedDB', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/features/paper_accounts.js'), 'utf8');
+    assert.ok(src.includes("startsWith('paper_temp_')"), 'paper_accounts.js must guard paper_temp_* IDs');
+    assert.ok(src.includes('!a.ephemeral'), 'writeMetaRegistry must strip ephemeral accounts');
+    assert.ok(src.includes("if (!k.startsWith('paper_temp_'))"), 'writeHotCache must strip paper_temp_* keys');
+    const tbSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(tbSrc.includes("rangeBar.parentNode.insertBefore(bar, rangeBar)"), 'bridge bar must mount on dedicated row above #st-range-bar');
+});
