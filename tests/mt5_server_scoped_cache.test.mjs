@@ -222,7 +222,7 @@ test('MT5 cache handles truncated 200, syncing, error, unverified empty, and ver
     // 4. Verified empty (closed weekend) SHOULD mark coverage complete and avoid repeat calls
     mode = 'verified_empty';
     seenRanges.length = 0;
-    await mt5Api.fetchBars('XAUUSD', '1', f2, t2, 500, '301');
+    await mt5Api.fetchBars('XAUUSD', '1', f2, t2, 500, '301', { bypassBackoff: true });
     assert.equal(seenRanges.length, 1);
     const secondEmpty = await mt5Api.fetchBars('XAUUSD', '1', f2, t2, 500, '301');
     assert.equal(secondEmpty.length, 0);
@@ -247,4 +247,56 @@ test('Legacy MT5 bridge response without status never marks capped or empty rang
     const meta = await sb.TVBarCache.getMeta('MT5@FUNDEDNEXT-SERVER3', 'EURUSD', '1');
     assert.equal(meta.barCount, 50);
     assert.equal(sb.TVBarCache.isRangeCovered(meta.ranges, f, t), false, 'Legacy capped response must NOT mark prefix covered');
+});
+
+test('MT5 error backoff blocks spam loops, clears on recovery, and auto-cleans legacy un-scoped MT5 keys', async () => {
+    const sb = loadSandbox();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const acc = { id: '501', server: 'Deriv-Demo' };
+    let bridgeCalls = 0;
+    let healthy = false;
+
+    const mt5Api = {
+        accounts: [acc],
+        getActiveAccount: () => acc,
+        async fetchBars(symbol, resolution, from, to) {
+            bridgeCalls++;
+            if (!healthy) {
+                sb.TVMt5BarCache.recordMeta(acc, symbol, resolution, {
+                    status: 'error', complete: false, truncated: false, verified_empty: false,
+                    error: 'Worker HTTP 422', source_method: 'none', server: acc.server
+                }, 'http', acc.id);
+                return [];
+            }
+            sb.TVMt5BarCache.recordMeta(acc, symbol, resolution, {
+                status: 'ok', complete: true, truncated: false, verified_empty: false,
+                source_method: 'copy_rates_range', server: acc.server
+            }, 'http', acc.id);
+            return [makeBar(from + 60, 46500)];
+        }
+    };
+    sb.TVMt5BarCache.wrapMt5Api(mt5Api);
+
+    // 1. Seed a legacy un-scoped MT5:BTCUSD::1 entry and verify auto-cleanup removes it while keeping MT5@* entries
+    await sb.TVBarCache.saveBars('MT5', 'BTCUSD', '1', [makeBar(nowSec - 120, 44000)], { fromSec: nowSec - 180, toSec: nowSec - 60, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('MT5@DERIV-DEMO', 'ETHUSD', '1', [makeBar(nowSec - 120, 3200)], { fromSec: nowSec - 180, toSec: nowSec - 60, verifiedHttp200: true });
+    const removed = await sb.TVMt5BarCache.purgeLegacyUnscopedMt5Keys();
+    assert.equal(removed, 1);
+    const remainingKeys = (await sb.TVBarCache.listAllCaches()).map((c) => c.key);
+    assert.deepEqual(remainingKeys, ['MT5@DERIV-DEMO:ETHUSD::1']);
+
+    // 2. First error triggers backoff so subsequent spam calls do NOT hit the bridge
+    const f = nowSec - 3600, t = nowSec - 600;
+    await mt5Api.fetchBars('BTCUSD', '1', f, t, 500, '501');
+    await mt5Api.fetchBars('BTCUSD', '1', f - 3600, f, 500, '501');
+    await mt5Api.fetchBars('BTCUSD', '1', f - 7200, f - 3600, 500, '501');
+    assert.equal(bridgeCalls, 1, 'Backoff must block immediate spam retries on bridge error');
+    assert.equal(sb.TVMt5BarCache.getLastOutcome(acc, 'BTCUSD', '1', '501').status, 'error');
+
+    // 3. Auto-heal: bypassBackoff (or once timer expires) clears backoff immediately on healthy response
+    healthy = true;
+    const healed = await mt5Api.fetchBars('BTCUSD', '1', f, t, 500, '501', { bypassBackoff: true });
+    assert.equal(healed.length, 1);
+    assert.equal(sb.TVMt5BarCache.getActiveBackoff('MT5@DERIV-DEMO', 'BTCUSD', '1'), null);
+    assert.equal(sb.TVMt5BarCache.getLastOutcome(acc, 'BTCUSD', '1', '501').status, 'ok');
 });

@@ -10,6 +10,10 @@
 
     const MAX_META_ENTRIES = 64;
     const _lastMetaByKey = new Map();
+    const _lastOutcomeByKey = new Map();
+    const _backoffByKey = new Map();
+    let _legacyPurgeStarted = false;
+    const BACKOFF_STEPS_MS = [2000, 5000, 12000, 25000];
 
     function sanitizeServerToken(raw) {
         return String(raw || '').toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
@@ -104,6 +108,64 @@
         return entry;
     }
 
+    function setOutcome(brokerNs, cleanSym, resolution, status, error = '', retryAfterMs = 0) {
+        const mk = metaKey(brokerNs, cleanSym, resolution);
+        const now = Date.now();
+        _lastOutcomeByKey.delete(mk);
+        if (_lastOutcomeByKey.size >= MAX_META_ENTRIES) {
+            const oldest = _lastOutcomeByKey.keys().next().value;
+            if (oldest) _lastOutcomeByKey.delete(oldest);
+        }
+        _lastOutcomeByKey.set(mk, { status: String(status || ''), error: String(error || ''), retryAfterMs: Math.max(0, Number(retryAfterMs || 0)), atMs: now });
+        if (status === 'error' || status === 'syncing') {
+            const prev = _backoffByKey.get(mk) || { fails: 0, untilMs: 0 };
+            const fails = prev.fails + 1;
+            const delay = retryAfterMs > 0 ? retryAfterMs : BACKOFF_STEPS_MS[Math.min(fails - 1, BACKOFF_STEPS_MS.length - 1)];
+            _backoffByKey.set(mk, { fails, untilMs: now + delay, status, error: String(error || '') });
+        } else if (status === 'ok' || status === 'no_data') {
+            _backoffByKey.delete(mk);
+        }
+    }
+
+    function getLastOutcome(acc, symbol, resolution, accountId = null) {
+        const cleanSym = cleanSymToken(symbol);
+        const ns = getMt5BrokerNamespace(acc, accountId);
+        const out = _lastOutcomeByKey.get(metaKey(ns, cleanSym, resolution)) || null;
+        if (!out || (Date.now() - out.atMs) > 60000) return null;
+        return out;
+    }
+
+    function getActiveBackoff(brokerNs, cleanSym, resolution) {
+        const mk = metaKey(brokerNs, cleanSym, resolution);
+        const bo = _backoffByKey.get(mk);
+        if (!bo) return null;
+        const remainMs = bo.untilMs - Date.now();
+        if (remainMs <= 0) return null;
+        return { ...bo, remainMs };
+    }
+
+    async function purgeLegacyUnscopedMt5Keys() {
+        if (_legacyPurgeStarted) return 0;
+        _legacyPurgeStarted = true;
+        const bc = global.TVBarCache;
+        if (!bc || typeof bc.listAllCaches !== 'function' || typeof bc.deleteSeries !== 'function') return 0;
+        try {
+            const items = await bc.listAllCaches();
+            let removed = 0;
+            for (const it of (items || [])) {
+                // Auto-clean pre-fix un-scoped MT5:<SYM>::<RES> entries so mixed-server bars never linger
+                if (it && String(it.broker || '').toUpperCase() === 'MT5' && String(it.key || '').startsWith('MT5:')) {
+                    await bc.deleteSeries('MT5', it.symbol, it.res).catch(() => {});
+                    removed++;
+                }
+            }
+            if (removed > 0) console.info(`[TVMt5BarCache] Auto-cleaned ${removed} legacy un-scoped MT5 cache entries.`);
+            return removed;
+        } catch (_) {
+            return 0;
+        }
+    }
+
     function consumeMeta(brokerNs, cleanSym, resolution, startedAtMs = 0) {
         const mk = metaKey(brokerNs, cleanSym, resolution);
         const entry = _lastMetaByKey.get(mk) || null;
@@ -135,6 +197,7 @@
         // Authoritative backend envelope present
         if (meta && meta.hasEnvelope) {
             if (meta.status === 'error' || meta.status === 'syncing') {
+                setOutcome(brokerNs, cleanSym, resolution, meta.status, meta.error || meta.status);
                 if (typeof bc.recordCallAttempt === 'function') {
                     bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                         ok: false, outcome: meta.status, status: meta.status === 'syncing' ? 202 : 500,
@@ -146,6 +209,7 @@
             }
             if (bars.length === 0) {
                 if (meta.status === 'no_data' && meta.verifiedEmpty === true) {
+                    setOutcome(brokerNs, cleanSym, resolution, 'no_data', '');
                     await bc.saveBars(brokerNs, cleanSym, resolution, [], {
                         fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
                     }).catch(() => {});
@@ -156,17 +220,21 @@
                             endpoint, completeness: 'verified_empty'
                         }).catch(() => {});
                     }
-                } else if (typeof bc.recordCallAttempt === 'function') {
-                    bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
-                        ok: false, outcome: 'empty_unverified', status: 200,
-                        fromSec: reqFrom, toSec: reqTo, barsCount: 0,
-                        endpoint, error: meta.error || 'Unverified empty response', completeness: 'unverified'
-                    }).catch(() => {});
+                } else {
+                    setOutcome(brokerNs, cleanSym, resolution, 'no_data', meta.error || 'Unverified empty response');
+                    if (typeof bc.recordCallAttempt === 'function') {
+                        bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                            ok: false, outcome: 'empty_unverified', status: 200,
+                            fromSec: reqFrom, toSec: reqTo, barsCount: 0,
+                            endpoint, error: meta.error || 'Unverified empty response', completeness: 'unverified'
+                        }).catch(() => {});
+                    }
                 }
                 return;
             }
             // Partial/truncated response: persist bars for speed, mark coverage ONLY for the received tail!
             const isTrunc = Boolean(meta.truncated || meta.complete === false);
+            setOutcome(brokerNs, cleanSym, resolution, 'ok', '');
             const covFrom = isTrunc ? actualFrom : reqFrom;
             const covTo = isTrunc ? actualTo : reqTo;
             await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
@@ -233,15 +301,28 @@
                 if (gaps.length > 0 && gaps.length <= 4 && !(opts && opts.noGapSplit)) {
                     let merged = cached && Array.isArray(cached.bars) ? cached.bars.slice() : [];
                     for (const g of gaps) {
+                        const bo = getActiveBackoff(brokerNs, cleanSym, resolution);
+                        if (bo && !(opts && opts.bypassBackoff)) {
+                            setOutcome(brokerNs, cleanSym, resolution, bo.status, bo.error || 'Backoff active', bo.remainMs);
+                            break;
+                        }
                         const t0 = Date.now();
                         const gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
                         const gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
                         await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
                         if (Array.isArray(gBars) && gBars.length > 0) merged = mergeBarsSorted(merged, gBars);
+                        if (gMeta && (gMeta.status === 'error' || gMeta.status === 'syncing')) break;
                     }
                     const fMs = Number(from) * 1000, tMs = Number(to) * 1000;
                     return merged.filter((b) => b && b.time >= fMs && b.time <= tMs);
                 }
+            }
+
+            const boMain = getActiveBackoff(brokerNs, cleanSym, resolution);
+            if (boMain && !(opts && opts.bypassBackoff)) {
+                setOutcome(brokerNs, cleanSym, resolution, boMain.status, boMain.error || 'Backoff active', boMain.remainMs);
+                if (!(opts && opts.noCacheFallback) && cached && Array.isArray(cached.bars) && cached.bars.length > 0) return cached.bars;
+                return [];
             }
 
             const startedAt = Date.now();
@@ -274,9 +355,11 @@
     const api = {
         sanitizeServerToken, cleanSymToken, resolveMt5Account,
         getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
+        getLastOutcome, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
         persistFetchOutcome, readMt5Hot, wrapMt5Api
     };
     global.TVMt5BarCache = api;
 
     if (global.TVBarCache && global.MT5API) wrapMt5Api(global.MT5API);
+    if (global.TVBarCache && typeof setTimeout === 'function') setTimeout(() => { purgeLegacyUnscopedMt5Keys().catch(() => {}); }, 800);
 })(typeof window !== 'undefined' ? window : globalThis);

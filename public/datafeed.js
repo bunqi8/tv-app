@@ -2198,11 +2198,33 @@ const Datafeed = {
                     }
                 }
 
+                // Check authoritative bridge outcome BEFORE weekend lookback or nextTime pagination hops (stops error/422 spam loops!)
+                const mt5Out = (!mt5Bars || mt5Bars.length === 0) ? (window.TVMt5BarCache?.getLastOutcome?.(targetAcc, cleanSym, resolution, accId) || null) : null;
+                if (mt5Out && (mt5Out.status === 'error' || mt5Out.status === 'syncing')) {
+                    window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
+                    if (typeof onErrorCallback === 'function') {
+                        onErrorCallback(mt5Out.error || (mt5Out.status === 'syncing' ? 'Syncing broker history — auto-retrying' : 'MT5 history temporarily unavailable — auto-healing'));
+                        return;
+                    }
+                    onHistoryCallback([], { noData: false });
+                    return;
+                }
+
                 // If still empty when scrolling back (not firstDataRequest), look back up to 4 days prior to bridge weekend gap
                 if ((!mt5Bars || mt5Bars.length === 0) && !firstDataRequest && rawTo > earliestTimeSec) {
                     const weekendLookback = 4 * 86400; // 4 days prior
                     const bridgeFrom = Math.max(earliestTimeSec, rawFrom - weekendLookback);
                     mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, bridgeFrom, rawTo, countBack || 500, accId);
+                    const retryOut = (!mt5Bars || mt5Bars.length === 0) ? (window.TVMt5BarCache?.getLastOutcome?.(targetAcc, cleanSym, resolution, accId) || null) : null;
+                    if (retryOut && (retryOut.status === 'error' || retryOut.status === 'syncing')) {
+                        window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
+                        if (typeof onErrorCallback === 'function') {
+                            onErrorCallback(retryOut.error || 'MT5 history temporarily unavailable — auto-healing');
+                            return;
+                        }
+                        onHistoryCallback([], { noData: false });
+                        return;
+                    }
                 }
 
                 if (mt5Bars && mt5Bars.length > 0) {
