@@ -592,7 +592,7 @@
                                 }
                             }
 
-                            if (!chunkOk && !isEnd && !useExpiredFno && origGetDeepHistory && api.token && curTo > gapFrom) {
+                            if (!chunkOk && !isEnd && !useExpiredFno && !/^\d*(S|T)$/i.test(String(resolution || '')) && origGetDeepHistory && api.token && curTo > gapFrom) {
                                 curFrom = Math.max(gapFrom, curTo - backupWin);
                                 verifiedStartSec = curFrom;
                                 const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);

@@ -1902,7 +1902,7 @@ class FyersEngine {
     async getHistory(symbol, resolution, from, to) {
         if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getHistory(symbol, resolution, from, to); }
         symbol = this.normalizeSymbol(symbol);
-        if (!symbol || this._invalidSymbols?.has(symbol)) return [];
+        if (!symbol || this._invalidSymbols?.has(symbol) || /^\d*(S|T)$/i.test(String(resolution || ''))) return [];
         const mx=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,fmtIst=s=>new Date((s+19800)*1000).toISOString().split('T')[0];
         if(to-from>mx)from=to-mx;
         const cacheKey=`${symbol}_${resolution}_${from}_${to}`,db=await this.dbPromise;
@@ -1942,7 +1942,7 @@ class FyersEngine {
         if (!this.token) return { data: [], isEnd: false };
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };
-        if (this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
+        if (/^\d*(S|T)$/i.test(String(resolution || '')) || this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
         const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
         let currentTo=to,fetchStartMin=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
         while (!inv && currentTo > from) {

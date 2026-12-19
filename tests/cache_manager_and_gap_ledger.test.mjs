@@ -325,3 +325,33 @@ test('Truncated HTTP 200 JSON from relay is flagged json_truncated, Data API fal
     const leftLegacy = await new Promise((res) => { const q = fDb.transaction(['deep_history_bars'], 'readonly').objectStore('deep_history_bars').getAll(); q.onsuccess = () => res(q.result); });
     assert.equal(leftLegacy.length, 0);
 });
+
+test('Seconds resolution (5S) never falls back to /data/history (prevents guaranteed HTTP 422)', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let dataApiCalls = 0;
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        URL, URLSearchParams,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        MT5API: { getActiveEndpoint: () => null },
+        FyersAPI: {
+            token: 'APP:TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [], getActiveAccount: () => null,
+            isWebuiExpired: () => true, isRefreshExpired: () => true,
+            getHistory: async () => [],
+            getDeepHistory: async () => { dataApiCalls++; return { data: [], hadError: true }; }
+        },
+        fetch: async () => { dataApiCalls++; return { ok: false, status: 422, text: async () => '{}' }; },
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+    await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5S', nowSec - 86400, nowSec);
+    assert.equal(dataApiCalls, 0);
+});
