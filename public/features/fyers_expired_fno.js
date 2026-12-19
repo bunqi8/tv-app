@@ -29,6 +29,11 @@
         return /(?:FUT|\d+(?:CE|PE))$/.test(body);
     }
 
+    function isWeeklyFnoContract(sym) {
+        const body = String(sym || '').toUpperCase().trim().split(':').pop();
+        return /^[A-Z]+?\d{2}[1-9OND]\d{2}\d+(?:CE|PE)$/.test(body);
+    }
+
     function inferFnoApproxEndSec(sym) {
         const body = String(sym || '').toUpperCase().trim().split(':').pop();
         if (!body) return 0;
@@ -39,7 +44,8 @@
             const mo = mCh === 'O' ? 10 : mCh === 'N' ? 11 : mCh === 'D' ? 12 : Number(mCh);
             const dd = Number(wk[4]);
             if (mo >= 1 && mo <= 12 && dd >= 1 && dd <= 31) {
-                return Math.floor(Date.UTC(yy, mo - 1, dd, 18, 30, 0) / 1000) + 3 * SEC_PER_DAY;
+                // Exact expiry day end (15:30 IST = 10:00 UTC); do not overshoot past expiry into 422 Invalid input
+                return Math.floor(Date.UTC(yy, mo - 1, dd, 10, 0, 0) / 1000);
             }
         }
         const moMatch = body.match(/^([A-Z]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:FUT|\d+(?:CE|PE))$/);
@@ -122,11 +128,11 @@
         return new Date((Math.floor(Number(sec) || 0) + 19800) * 1000).toISOString().slice(0, 10);
     }
 
-    function getExpiredFnoChunkWindowSec(resolution) {
+    function getExpiredFnoChunkWindowSec(resolution, sym = '') {
         const s = String(resolution || '1').toUpperCase().trim();
         if (/^\d*(S|T)$/.test(s)) return 28 * SEC_PER_DAY;
         if (/^\d*(D|W|M)$/.test(s)) return 350 * SEC_PER_DAY;
-        return 90 * SEC_PER_DAY;
+        return isWeeklyFnoContract(sym) ? 30 * SEC_PER_DAY : 60 * SEC_PER_DAY;
     }
 
     function parseExpiredFnoPayload(data) {
@@ -166,23 +172,27 @@
 
     async function fetchExpiredFnoChunk(opts = {}, api = global.FyersAPI) {
         if (!api || !api.token) return { ok: false, bars: [], error: 'api_token_required_for_expired_fno', noAuth: true };
-        const fromYmd = toIstYmd(opts.fromSec);
-        const toYmd = toIstYmd(Math.max(Number(opts.fromSec) || 0, Number(opts.toSec) || 0));
-        const params = new URLSearchParams({
-            symbol: String(opts.symbol || ''),
-            resolution: normalizeExpiredFnoResolution(opts.resolution),
-            date_format: '1',
-            range_from: fromYmd,
-            range_to: toYmd,
-            include_oi: opts.includeOi === false ? '0' : '1'
-        });
+        const sym = String(opts.symbol || ''), expCap = inferFnoApproxEndSec(sym);
+        let toSec = Number(opts.toSec) || 0;
+        if (expCap > 0 && toSec > expCap) toSec = expCap;
+        const fromSec = Math.min(Number(opts.fromSec) || 0, Math.max(0, toSec - SEC_PER_DAY));
+        const resNorm = normalizeExpiredFnoResolution(opts.resolution);
+        const buildUrl = (fS, tS, incOi) => `${EXPIRED_FNO_DATA_URL}?${new URLSearchParams({
+            symbol: sym, resolution: resNorm, date_format: '1', range_from: toIstYmd(fS), range_to: toIstYmd(Math.max(fS, tS)), include_oi: incOi ? '1' : '0'
+        }).toString()}`;
+        const tryFetch = async (fS, tS, incOi) => {
+            const { res, json, status } = await _fetchOfficialDataWithRetry(buildUrl(fS, tS, incOi), api);
+            if (!res || status !== 200) return { ok: false, bars: [], verifiedHttp200: false, status, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${status}` };
+            return { ...parseExpiredFnoPayload(json), verifiedHttp200: true, status };
+        };
         try {
-            const { res, json, status } = await _fetchOfficialDataWithRetry(`${EXPIRED_FNO_DATA_URL}?${params.toString()}`, api);
-            if (!res || status !== 200) {
-                return { ok: false, bars: [], verifiedHttp200: false, status, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${status}` };
+            let out = await tryFetch(fromSec, toSec, opts.includeOi !== false);
+            if (!out.ok && out.status === 422 && /invalid input/i.test(String(out.error || ''))) {
+                const shrunkFrom = Math.max(fromSec, toSec - 30 * SEC_PER_DAY);
+                if (shrunkFrom > fromSec) { out = await tryFetch(shrunkFrom, toSec, opts.includeOi !== false); if (out.ok) out.clampedFromSec = shrunkFrom; }
+                if (!out.ok && out.status === 422 && opts.includeOi !== false) out = await tryFetch(Math.max(fromSec, toSec - 30 * SEC_PER_DAY), toSec, false);
             }
-            const parsed = parseExpiredFnoPayload(json);
-            return { ...parsed, verifiedHttp200: Boolean(parsed.ok && status === 200), status };
+            return { ...out, verifiedHttp200: Boolean(out.ok && out.status === 200) };
         } catch (e) {
             return { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'expired_fno_network_error' };
         }
@@ -224,6 +234,7 @@
         EXPIRED_FNO_CONTRACTS_URL,
         EXPIRED_FNO_DATA_URL,
         isFnoContractSymbol,
+        isWeeklyFnoContract,
         inferFnoApproxEndSec,
         getExpiredFnoMinEpochSec,
         isKnownExpiredFno,

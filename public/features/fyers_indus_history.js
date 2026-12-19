@@ -49,7 +49,7 @@
     async function ensureExpiredFnoLoaded() {
         if (global.FyersExpiredFno) return global.FyersExpiredFno;
         if (typeof global.TVLazyLoadFeature === 'function') {
-            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef3', { immediate: true }); } catch (_) {}
+            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef4', { immediate: true }); } catch (_) {}
         }
         return global.FyersExpiredFno || null;
     }
@@ -507,7 +507,7 @@
                 const canIndus = hasWebuiHistoryAuth(api);
                 let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym, tNow));
                 const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : (/^\d*(S|T)$/.test(String(resolution || '').toUpperCase()) ? 28 * SEC_PER_DAY : 90 * SEC_PER_DAY);
-                const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
+                const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution, normSym) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                 const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin, marketClosed }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
                 let hadError = false, errorMsg = '', expiredRecoveredBars = [];
@@ -523,12 +523,13 @@
                         if (!isLiveTailOnly && nextCoveredStart > curTo && (nextCoveredStart - curTo) <= 14 * SEC_PER_DAY) curTo = nextCoveredStart;
                         const approxExpEnd = isFno && expMod ? expMod.inferFnoApproxEndSec(normSym) : 0;
                         const isInteriorGap = prevCoveredEnd > 0 && curTo <= maxCoveredEnd;
-                        const effectiveFrom = (useExpiredFno || isInteriorGap) ? gapFrom : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin));
+                        const maxExpLifeSec = isFno && expMod?.isWeeklyFnoContract?.(normSym) ? 75 * SEC_PER_DAY : 180 * SEC_PER_DAY;
+                        const effectiveFrom = isInteriorGap ? gapFrom : (useExpiredFno ? Math.max(gapFrom, approxExpEnd > 0 ? approxExpEnd - maxExpLifeSec : curTo - activeWin) : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin)));
                         let jumpedToExpiry = false, emptyExpChunks = 0, loopCount = 0;
 
                         while (curTo > effectiveFrom && (!isBgFill || loopCount < 5)) {
                             loopCount++;
-                            const chunkWin = useExpiredFno && expMod ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
+                            const chunkWin = useExpiredFno && expMod ? expMod.getExpiredFnoChunkWindowSec(resolution, normSym) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                             let curFrom = Math.max(effectiveFrom, curTo - chunkWin), shrunk100d = false;
                             let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false, lastCallHttpStatus = 0, usedEndpoint = '', rawBytes = 0, indusFailNote = '';
                             const callReason = (opts && opts.reason) || (isBgFill ? 'bg_fill' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : (existing.ranges?.length ? 'scroll_back' : 'initial_load'))));
@@ -585,27 +586,23 @@
                             }
 
                             if (!chunkOk && !isEnd && useExpiredFno && expMod && api.token) {
-                                const expWin = expMod.getExpiredFnoChunkWindowSec(resolution);
+                                const expWin = expMod.getExpiredFnoChunkWindowSec(resolution, normSym);
                                 const minEpoch = expMod.getExpiredFnoMinEpochSec(normSym);
                                 let eTo = curTo;
-                                if (!jumpedToExpiry && approxExpEnd > minEpoch && eTo > approxExpEnd + 5 * SEC_PER_DAY) {
-                                    coverageToSec = curTo;
-                                    eTo = approxExpEnd;
-                                    jumpedToExpiry = true;
-                                }
+                                if (!jumpedToExpiry && approxExpEnd > minEpoch && eTo > approxExpEnd + 2 * SEC_PER_DAY) { coverageToSec = curTo; eTo = approxExpEnd; jumpedToExpiry = true; }
                                 curFrom = Math.max(minEpoch, eTo - expWin);
                                 verifiedStartSec = curFrom;
                                 const eRes = await expMod.fetchExpiredFnoChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: eTo }, api);
                                 if (eRes.ok && eRes.verifiedHttp200) {
                                     chunkOk = true; chunkHttp200 = true; usedEndpoint = 'expired_fno'; chunkBars = eRes.bars || []; curTo = eTo;
+                                    if (eRes.clampedFromSec > 0) { curFrom = eRes.clampedFromSec; verifiedStartSec = eRes.clampedFromSec; }
+                                    const firstExSec = (existing.allBars || []).length ? Math.floor(Number(existing.allBars[0].time) / 1000) : 0;
                                     emptyExpChunks = chunkBars.length === 0 ? emptyExpChunks + 1 : 0;
-                                    if (curFrom <= minEpoch || emptyExpChunks >= 2) chunkIsEnd = emptyExpChunks > 0;
+                                    if (curFrom <= minEpoch || emptyExpChunks >= 2 || (chunkBars.length === 0 && firstExSec > 0 && eTo <= firstExSec)) chunkIsEnd = true;
                                     if (chunkBars.length > 0 && eTo < from) expiredRecoveredBars = chunkBars.concat(expiredRecoveredBars);
                                 } else {
                                     errorMsg = eRes.error || errorMsg;
-                                    if (markInvalidSymbol(api, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) {
-                                        isEnd = true; hadError = false; break;
-                                    }
+                                    if (markInvalidSymbol(api, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) { isEnd = true; hadError = false; break; }
                                 }
                             }
 

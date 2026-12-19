@@ -2550,9 +2550,11 @@ const Datafeed = {
                 }
             }
 
-            // 6. No data at all — determine whether to halt or continue pagination
+            // 6. No data at all — still return nextTime when older cached bars exist (e.g. expired F&O)
             if (isEnd) {
-                return onHistoryCallback([], { noData: true });
+                return (deepNextBarSec > 0 && deepNextBarSec < rawFrom)
+                    ? onHistoryCallback([], { noData: true, nextTime: deepNextBarSec * 1000 })
+                    : onHistoryCallback([], { noData: true });
             }
             
             // Calculate absolute earliest time from Parquet metadata

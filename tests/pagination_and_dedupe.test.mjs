@@ -126,3 +126,37 @@ test('bar_replay and fyers_indus_history handle >30d FYERS 5S cleanly and bound 
     assert.ok(fihSrc.includes("usedEndpoint = 'indus_30d_cap'"));
     assert.ok(fihSrc.includes("usedEndpoint !== 'indus_30d_cap'"));
 });
+
+test('FyersExpiredFno clamps weekly expiry cleanly, uses 30d window, retries 422 Invalid input, and datafeed returns nextTime on isEnd', async () => {
+    const calls = [];
+    const sb = {
+        window: {}, globalThis: {},
+        URLSearchParams,
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            calls.push(String(url));
+            if (calls.length === 1) return { status: 422, json: async () => ({ s: 'error', code: -50, message: 'Invalid input' }) };
+            return { status: 200, json: async () => ({ s: 'ok', candles: [[1774320000, 100, 105, 99, 104, 500]] }) };
+        }
+    };
+    sb.window = sb; sb.globalThis = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
+    const ef = sb.FyersExpiredFno;
+
+    const endSec = ef.inferFnoApproxEndSec('NSE:NIFTY2632422900CE');
+    assert.equal(new Date((endSec + 19800) * 1000).toISOString().slice(0, 10), '2026-03-24');
+    assert.equal(ef.getExpiredFnoChunkWindowSec('1', 'NSE:NIFTY2632422900CE'), 30 * 86400);
+    assert.equal(ef.getExpiredFnoChunkWindowSec('1', 'NSE:NIFTY26MAR22900CE'), 60 * 86400);
+
+    const out = await ef.fetchExpiredFnoChunk({
+        symbol: 'NSE:NIFTY2632422900CE', resolution: '1',
+        fromSec: endSec - 90 * 86400, toSec: endSec + 5 * 86400
+    }, { token: 'APP:TOK' });
+    assert.equal(out.ok, true);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].includes('range_to=2026-03-24'));
+    assert.ok(calls[1].includes('range_from=2026-02-22'));
+
+    const dfSrc = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
+    assert.ok(dfSrc.includes('deepNextBarSec > 0 && deepNextBarSec < rawFrom'));
+});
