@@ -996,6 +996,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
+            window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as1', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261211rp1', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
             window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc12', { immediate: true })

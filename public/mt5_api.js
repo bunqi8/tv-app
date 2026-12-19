@@ -715,20 +715,19 @@
             return shield;
         }
 
+        _authTok(ep, raw) {
+            const k = this._getCleanSecret(raw !== undefined ? raw : (ep ? ep.apiKey : (this.apiKey || '')));
+            if (!k || k === 'none') return '';
+            const s = window.TVMt5AuthSigner;
+            return (s && s.getAuthToken) ? s.getAuthToken(k, ep?.id || 'default') : k;
+        }
         getReqHeaders(endpointObj) {
             const ep = endpointObj || this.getActiveEndpoint();
             const h = { 'Content-Type': 'application/json' };
-            let key = this._getCleanSecret(ep ? ep.apiKey : (this.apiKey || ''));
-            if (key && key !== 'none') {
-                h['Authorization'] = `Bearer ${key}`;
-                h['X-Bridge-Key'] = key;
-            }
-
-            // Origin-Level Zero-Trust Shield Token
+            const tok = this._authTok(ep);
+            if (tok) h['Authorization'] = `Bearer ${tok}`;
             const shield = this._getDecryptedShieldToken(ep);
-            if (shield) {
-                h['X-Shield-Token'] = shield;
-            }
+            if (shield) h['X-Shield-Token'] = shield;
             return h;
         }
 
@@ -5178,7 +5177,7 @@
                             action: 'subscribe',
                             symbol: this.activeSymbol,
                             resolution: this.activeResolution || '1',
-                            token: this._getCleanSecret(targetEp.apiKey),
+                            token: this._authTok(targetEp),
                             account_id: targetAcc ? targetAcc.id : null
                         }));
                     } catch (_) {}
@@ -5192,7 +5191,7 @@
                                 action: 'subscribe',
                                 symbol: this.activeSymbol,
                                 resolution: this.activeResolution || '1',
-                                token: this._getCleanSecret(ep ? ep.apiKey : ''),
+                                token: this._authTok(ep),
                                 account_id: targetAcc ? targetAcc.id : null
                             }));
                         } catch (_) {}
@@ -5416,7 +5415,7 @@
                     wsUrl += (wsUrl.includes('?') ? '&' : '?') + `shield_token=${encodeURIComponent(shield)}`;
                 }
 
-                const rawKey = this._getCleanSecret(ep.apiKey);
+                const rawKey = this._authTok(ep);
 
                 const socket = new WebSocket(wsUrl);
                 socket._createdAt = Date.now();
@@ -5453,7 +5452,7 @@
                     }
                     socket._connectedAt = Date.now();
                     socket._lastActivityTime = Date.now();
-                        const activeToken = this._getCleanSecret(ep.apiKey) || rawKey;
+                        const activeToken = this._authTok(ep) || rawKey;
 
                         // 1. Re-subscribe all active chart / quote listeners currently registered
                         let reSubscribedCount = 0;
@@ -5813,7 +5812,7 @@
                 pending.resetTimer();
                 if (!this._wsPendingRequests) this._wsPendingRequests = new Map();
                 this._wsPendingRequests.set(reqId, pending);
-                try { socket.send(JSON.stringify({ ...payload, req_id: reqId, token: this._getCleanSecret(ep.apiKey) || undefined })); }
+                try { socket.send(JSON.stringify({ ...payload, req_id: reqId, token: this._authTok(ep) || undefined })); }
                 catch (err) { clearTimeout(pending.timer); this._wsPendingRequests.delete(reqId); reject(err); }
             });
         }
