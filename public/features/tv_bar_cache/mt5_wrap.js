@@ -352,11 +352,23 @@
         return true;
     }
 
+    function shouldSkipHttpTickPoll(api, ep, target, accId, nowMs = Date.now()) {
+        const ws = api && api.wsSockets && ep ? api.wsSockets.get(ep.id) : null;
+        if (ws && ws.readyState === 1 && (nowMs - (ws._lastActivityTime || ws._connectedAt || 0)) < 12000) {
+            if (!ep._lastWsNudge || (nowMs - ep._lastWsNudge) > 5000) {
+                ep._lastWsNudge = nowMs;
+                try { ws.send(JSON.stringify({ action: 'subscribe', symbol: target.symbol, resolution: api.activeResolution || '1', token: api._authTok?.(ep), account_id: accId || null })); } catch (_) {}
+            }
+            return true;
+        }
+        return false;
+    }
+
     const api = {
         sanitizeServerToken, cleanSymToken, resolveMt5Account,
         getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
         getLastOutcome, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
-        persistFetchOutcome, readMt5Hot, wrapMt5Api
+        shouldSkipHttpTickPoll, persistFetchOutcome, readMt5Hot, wrapMt5Api
     };
     global.TVMt5BarCache = api;
 

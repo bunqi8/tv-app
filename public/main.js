@@ -1000,7 +1000,7 @@ const _tvAppBootOnLoad = function() {
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261211rp1', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
             window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc2', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc3', { immediate: true }))
                 .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true }))
                 .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih23', { immediate: true }))
                 .catch(() => {});
@@ -1115,7 +1115,7 @@ const _tvAppBootOnLoad = function() {
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg5', { immediate: true }),
-            window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true }).then(() => window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc2', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih23', { immediate: true })),
+            window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true }).then(() => window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261219mwc3', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih23', { immediate: true })),
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm8'),

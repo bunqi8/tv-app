@@ -1664,7 +1664,7 @@
                     if (!targetAcc) targetAcc = this.getActiveAccount();
                     const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
                     if (!ep || !ep.url || !ep.enabled || ep.status !== 'online') continue;
-
+                    if (window.TVMt5BarCache?.shouldSkipHttpTickPoll?.(this, ep, target, targetAcc?.id, now)) continue;
                     const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
                     const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
                     const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(4500) });
@@ -5283,9 +5283,9 @@
             this._fallbackTickTimer = setInterval(async () => {
                 if (!this.endpoints || this.endpoints.length === 0 || !this.tickListeners || this.tickListeners.size === 0) return;
                 if (this._fallbackTickInFlight) return;
-                if (Date.now() - (this._lastTickReceivedTime || 0) < 1800) {
-                    return;
-                }
+                const nowMs = Date.now();
+                if (nowMs - (this._lastTickReceivedTime || 0) < 3500) return;
+                if (this._lastHttpTickPollAt && (nowMs - this._lastHttpTickPollAt) < 3500) return;
 
                 // Group active listeners by unique symbol and accountId so every open chart gets ticks
                 const targets = new Map();
@@ -5309,6 +5309,8 @@
                             if (!targetAcc) targetAcc = this.getActiveAccount();
                             const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
                             if (!this._canFetchResource(ep, targetAcc ? targetAcc.id : null, { requireConnectedAccount: false })) continue;
+                            if (window.TVMt5BarCache?.shouldSkipHttpTickPoll?.(this, ep, target, targetAcc?.id)) continue;
+                            this._lastHttpTickPollAt = Date.now();
                             const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
                             const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
                             try {
@@ -5685,7 +5687,7 @@
                             if (!ep.enabled) return;
 
                             const now = Date.now();
-                            const gistInterval = Math.min(20000, Math.round(3500 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 5))));
+                            const gistInterval = Math.min(60000, Math.round(15000 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 4))));
                             const pastBootGrace = Boolean(window.__tvChartReady || (now - (this._bootedAt || 0)) > 12000);
 
                             if (ep.gistId && (!ep.url || pastBootGrace) && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > gistInterval))) {
