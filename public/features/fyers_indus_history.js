@@ -629,6 +629,7 @@
                                     const completeness = chunkIsEnd ? 'end_reached' : (!chunkBars.length ? 'no_data' : (headGapTrunc ? 'truncated' : 'full'));
                                     await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: true, status: 200, fromSec: apiFromSec, toSec: coverageToSec, tvFromSec: from, tvToSec: to, gotFromSec, gotToSec, rawBytes, spanNote, fallbackFrom: usedEndpoint !== 'indus' ? indusFailNote : '', completeness, outcome: chunkBars.length ? 'ok' : 'no_data', barsCount: chunkBars.length, reason: callReason, endpoint: usedEndpoint });
                                 }
+                                if (startEpoch !== null && bc?.getClearEpoch && bc.getClearEpoch() !== startEpoch) { isEnd = true; break; }
                                 await bc.saveBars('FYERS', normSym, resolution, chunkBars, { fromSec: verifiedStartSec, toSec: coverageToSec, isEnd: chunkIsEnd, verifiedHttp200: chunkHttp200, maxBarsInChunk: 50000 });
                             }
                             if (chunkIsEnd) { isEnd = true; break; }

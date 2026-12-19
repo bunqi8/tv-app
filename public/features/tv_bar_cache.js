@@ -521,7 +521,7 @@
                 const checkBlob = await idbGet(BLOB_STORE, key);
                 confirmedDb = Boolean(checkMeta && checkMeta.updatedAt === nowMs && checkMeta.barCount === mergedBars.length && checkBlob && checkBlob.updatedAt === nowMs);
             }
-            if (confirmedDb) setMemMeta(meta);
+            if (confirmedDb && opEpoch === _clearEpoch) setMemMeta(meta);
             return { saved: mergedBars.length, codec: encoded.codec, ranges: confirmedDb ? mergedRanges : (existingMeta ? existingMeta.ranges : []), confirmedDb };
         });
     }
