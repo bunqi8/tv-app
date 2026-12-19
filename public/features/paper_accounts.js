@@ -2466,11 +2466,12 @@
             const mt5Online = Boolean(mt5Acc && (mt5Acc.connected || mt5Acc.is_connected || window.MT5API.isConnected));
             if (mt5Online) {
                 try {
-                    const maxSpanForTicks = String(tf).toUpperCase() === '1T' ? 86400 * 3 : (toSec - fromSec + 60);
-                    if ((toSec - fromSec) <= maxSpanForTicks || String(tf).toUpperCase() !== '1T') {
+                    const isTickTf = String(tf).toUpperCase() === '1T';
+                    const maxSpanForTicks = isTickTf ? 3600 : (toSec - fromSec + 60);
+                    if ((toSec - fromSec) <= maxSpanForTicks || !isTickTf) {
                         const bars = await Promise.race([
-                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, String(tf).toUpperCase() === '1T' ? 20000 : 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
-                            new Promise(r => setTimeout(() => r([]), String(tf).toUpperCase() === '1T' ? 5000 : 4500))
+                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
+                            new Promise(r => setTimeout(() => r([]), isTickTf ? 4000 : 4500))
                         ]);
                         const f = filterBars(bars);
                         if (f.length > 0) return f;

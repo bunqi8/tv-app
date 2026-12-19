@@ -285,6 +285,15 @@
             const cleanSym = cleanSymToken(symbol);
             const acc = resolveMt5Account(mt5Api, accountId);
             const brokerNs = getMt5BrokerNamespace(acc, accountId);
+            // Hard client-side guard: never send multi-day *T / *S raw tick bombs to MT5 workers!
+            const resUp = String(resolution || '').toUpperCase().trim();
+            if (from != null && to != null && /^\d*(T|S)$/.test(resUp)) {
+                const maxSpan = resUp.endsWith('T') ? 3600 : 21600;
+                if ((Number(to) - Number(from)) > maxSpan) {
+                    if (resUp.endsWith('T')) resolution = '1';
+                    else from = Number(to) - maxSpan;
+                }
+            }
             const isRanged = Boolean(from != null && to != null && Number(to) > Number(from) && !(opts && opts.fastBoot));
             let cached = null;
 

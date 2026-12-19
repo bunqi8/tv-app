@@ -3572,7 +3572,8 @@
                     result = { bars: filtered, hadError: Boolean(r?.hadError), errMsg: String(r?.errorMsg || ''), verifiedEmpty: Boolean(!r?.hadError && filtered.length === 0) };
                 } else if (!isInd && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
                     const acc = window.MT5API.getActiveAccount?.();
-                    const rawList = await window.MT5API.fetchBars(clean, tf, gF, gT, 5000, acc?.id || null);
+                    const safeTf = (String(tf).toUpperCase().endsWith('T') && (gT - gF) > 3600) ? '1' : tf;
+                    const rawList = await window.MT5API.fetchBars(clean, safeTf, gF, gT, 5000, acc?.id || null);
                     const filtered = this._normalizeBarList(rawList || []).filter(b => b.time > gF * 1000 && b.time < gT * 1000);
                     result = { bars: filtered, hadError: false, errMsg: '', verifiedEmpty: filtered.length === 0 };
                 }
