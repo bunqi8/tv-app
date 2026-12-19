@@ -305,16 +305,22 @@ test('MT5 error backoff blocks spam loops, clears on recovery, and auto-cleans l
     assert.equal(sb.TVMt5BarCache.getActiveBackoff('MT5@DERIV-DEMO', 'BTCUSD', '1'), null);
     assert.equal(sb.TVMt5BarCache.getLastOutcome(acc, 'BTCUSD', '1', '501').status, 'ok');
 
-    // 4. WS-first guard skips HTTP /api/tick when WS is OPEN and rate-limits WS subscribe nudges to 5s
+    // 4. WS-first guard skips HTTP /api/tick ONLY while actual ticks flow (not stale pong/positions activity!)
     const sent = [];
     const ep = { id: 'ep1' };
-    const ws = { readyState: 1, _lastActivityTime: Date.now(), send: (m) => sent.push(JSON.parse(m)) };
-    const apiMock = { wsSockets: new Map([['ep1', ws]]), activeResolution: '1', _authTok: () => 'bvs1.tok' };
-    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', Date.now()), true);
-    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', Date.now() + 1000), true);
+    const nowT = Date.now();
+    const ws = { readyState: 1, _lastActivityTime: nowT, send: (m) => sent.push(JSON.parse(m)) };
+    const apiMock = { wsSockets: new Map([['ep1', ws]]), activeResolution: '1', _lastTickReceivedTime: nowT, _authTok: () => 'bvs1.tok' };
+    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', nowT + 1000), true);
+    assert.equal(sent.length, 0, 'Fresh ticks must not nudge WS');
+    // Pause 5s: nudges WS subscribe once, still stays on WS (< 8s)
+    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', nowT + 5000), true);
+    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', nowT + 6000), true);
     assert.equal(sent.length, 1, 'Should send at most 1 WS subscribe nudge per 5s');
     assert.equal(sent[0].action, 'subscribe');
-    // Dead/closed WS allows HTTP fallback
+    // Pause >= 8s even with fresh ws._lastActivityTime: allows HTTP fallback + auto-heals via WS re-subscribe!
+    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', nowT + 9000), false);
+    // Dead/closed WS allows HTTP fallback immediately
     ws.readyState = 3;
-    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', Date.now() + 6000), false);
+    assert.equal(sb.TVMt5BarCache.shouldSkipHttpTickPoll(apiMock, ep, { symbol: 'BTCUSD' }, '501', nowT + 1000), false);
 });
