@@ -320,7 +320,7 @@ test('Truncated HTTP 200 JSON from relay is flagged json_truncated, Data API fal
     lTx.objectStore('deep_history_bars').put({ k: 'old_bar' });
     await new Promise((r) => { lTx.oncomplete = r; });
     await sb.TVBarCache.clearAllCaches();
-    assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
+    assert.deepEqual((await sb.TVBarCache.listAllCaches()).map((x) => x.key), []);
     assert.equal(Object.keys(sb._barsCache).length, 0);
     const leftLegacy = await new Promise((res) => { const q = fDb.transaction(['deep_history_bars'], 'readonly').objectStore('deep_history_bars').getAll(); q.onsuccess = () => res(q.result); });
     assert.equal(leftLegacy.length, 0);
