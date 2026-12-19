@@ -185,3 +185,16 @@ test('runner normalizes 1D/1W/1M resolution aliases and tester_bridge never inte
     assert.ok(bridgeSrc.includes('buf.headlessActive = true;'), 'bridge must lock headless single source of truth');
     assert.ok(!bridgeSrc.includes('for (const s of (buf.chartSignals || [])) fresh.set('), 'must NOT interleave chart signals onto headless');
 });
+
+test('broker_panel paged history staleness never loops when memHistory > pageSize and strategy subtabs use slot delegation', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const bpSrc = fs.readFileSync(path.resolve('public/features/broker_panel.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(!bpSrc.includes('(this.paperPagedHistory.items || []).length < memHistory.length'), 'must NOT compare single-page items.length against full memHistory.length');
+    assert.ok(bpSrc.includes('const expectedPageLen = Math.min(memHistory.length, pagedSize);'), 'must bound expected page length by pagedSize');
+    assert.ok(bpSrc.includes('this._paperPageBlocked'), 'must guard paged history fetch with retry backoff');
+    assert.ok(bpSrc.includes('needLargerPage'), 'P&L must upgrade page size when cached page is smaller than 400');
+    assert.ok(pstSrc.includes('slot._tvPstDelegated'), 'paper_strategy_tabs must delegate events on slot so DOM replacement never drops clicks');
+    assert.ok(pstSrc.includes("b.classList.toggle('active', b.getAttribute('data-subtab') === curNat);"), 'hidePane must restore native active tab pill');
+});

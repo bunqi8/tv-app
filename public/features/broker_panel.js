@@ -2780,16 +2780,13 @@
             const positions = sortByLatestUpdate((pt && typeof pt.getPositions === 'function') ? pt.getPositions(targetId, effectiveScope) : []);
             const orders = sortByLatestUpdate((pt && typeof pt.getOrders === 'function') ? pt.getOrders(targetId, effectiveScope) : []);
             const memHistory = (pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : [];
-            const pagedKey = `${targetId}::${effectiveScope}::${this.paperHistoryPage}`;
+            const curHistPage = Number(this.paperHistoryPage || 0);
+            const pagedKey = `${targetId}::${effectiveScope}::${curHistPage}`;
             const pagedMatch = Boolean(this.paperPagedHistory && this.paperPagedHistory.key === pagedKey);
-            const pagedStale = Boolean(
-                pagedMatch
-                && this.paperHistoryPage === 0
-                && (
-                    (this.paperPagedHistory.items || []).length < memHistory.length
-                    || (Number(summary.closedTradesCount || 0) > Number(this.paperPagedHistory.totalCount || 0))
-                )
-            );
+            const pagedTotal = pagedMatch ? Number(this.paperPagedHistory.totalCount || 0) : 0;
+            const pagedSize = pagedMatch ? Math.max(1, Number(this.paperPagedHistory.pageSize || 100)) : 100;
+            const expectedPageLen = Math.min(memHistory.length, pagedSize);
+            const pagedStale = Boolean(pagedMatch && curHistPage === 0 && (pagedTotal < memHistory.length || (this.paperPagedHistory.items || []).length < expectedPageLen || Number(summary.closedTradesCount || 0) > pagedTotal));
             if (pagedStale) this.paperPagedHistory = null;
             const history = (pagedMatch && !pagedStale)
                 ? this.paperPagedHistory.items
@@ -5789,20 +5786,25 @@
                 const pageSz = isPnl ? 400 : 100;
                 const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
                 const wantKey = `${targetId}::${pScope}::${pageIdx}`;
-                if (!cacheObj || cacheObj.key !== wantKey) {
-                    const loadKey = `${activeSub}::${wantKey}`;
-                    if (this._paperPageLoadingKey !== loadKey) {
+                const needLargerPage = isPnl && cacheObj && Number(cacheObj.pageSize || 100) < pageSz && Number(cacheObj.totalCount || 0) > (cacheObj.items || []).length;
+                if (!cacheObj || cacheObj.key !== wantKey || needLargerPage) {
+                    const loadKey = `${activeSub}::${wantKey}::${pageSz}`;
+                    const isStaleBlocked = Boolean(this._paperPageBlocked && this._paperPageBlocked.key === loadKey && (Date.now() - this._paperPageBlocked.at) < 2000);
+                    if (this._paperPageLoadingKey !== loadKey && !isStaleBlocked) {
                         this._paperPageLoadingKey = loadKey;
                         const fn = isLed ? window.PaperTrading.queryLedgerPaged : window.PaperTrading.queryHistoryPaged;
                         fn.call(window.PaperTrading, pageIdx, pageSz, targetId, pScope).then((res) => {
                             if (this._paperPageLoadingKey === loadKey) this._paperPageLoadingKey = null;
-                            if (isLed) this.paperPagedLedger = { key: wantKey, ...res };
-                            else this.paperPagedHistory = { key: wantKey, ...res };
-                            if (this.subTabs.paper === activeSub) {
-                                this.renderOrPatch('paper', true);
-                            }
+                            const safeRes = (res && typeof res === 'object') ? res : { totalCount: 0, items: [], page: pageIdx, pageSize: pageSz };
+                            const normRes = { ...safeRes, key: wantKey, pageSize: Math.max(1, Number(safeRes.pageSize || pageSz)) };
+                            if (isLed) this.paperPagedLedger = normRes; else this.paperPagedHistory = normRes;
+                            const expectTotal = Math.max(Number(snap.totalHistoryCount || 0), Number(normRes.totalCount || 0));
+                            const stillShort = !isLed && pageIdx === 0 && (Number(normRes.totalCount || 0) < expectTotal || (normRes.items || []).length < Math.min(Number(normRes.totalCount || 0), normRes.pageSize));
+                            this._paperPageBlocked = stillShort ? { key: loadKey, at: Date.now() } : ((this._paperPageBlocked && this._paperPageBlocked.key === loadKey) ? null : this._paperPageBlocked);
+                            if (this.subTabs.paper === activeSub) this.renderOrPatch('paper', true);
                         }).catch(() => {
                             if (this._paperPageLoadingKey === loadKey) this._paperPageLoadingKey = null;
+                            this._paperPageBlocked = { key: loadKey, at: Date.now() };
                         });
                     }
                 }

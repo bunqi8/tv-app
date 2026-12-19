@@ -298,6 +298,12 @@
         const bpBody = slot.querySelector('.tv-bp-body');
         if (bpBody) bpBody.style.display = '';
         slot.querySelectorAll('.tv-pst-subtab').forEach((b) => b.classList.remove('is-pst-on'));
+        const curNat = root.TVBrokerPanel?.subTabs?.paper;
+        if (curNat) {
+            slot.querySelectorAll('.tv-bp-subtab:not(.tv-pst-subtab)').forEach((b) => {
+                b.classList.toggle('active', b.getAttribute('data-subtab') === curNat);
+            });
+        }
     }
 
     let _rendering = false;
@@ -352,10 +358,49 @@
         badge.title = `Strategy Run Mode: ${mode.toUpperCase()} (change in Strategy sub-tab)`;
     }
 
+    let _lastStratName = '';
+    function wireSlotDelegation(slot) {
+        if (!slot || slot._tvPstDelegated) return;
+        slot._tvPstDelegated = true;
+        const handlePstClick = (e, btn) => {
+            e.stopPropagation();
+            const next = btn.getAttribute('data-pst');
+            if (!next || !SUB_IDS.includes(next)) return;
+            _activeSub = next;
+            renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+        };
+        slot.addEventListener('pointerdown', (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            const pstBtn = e.target?.closest?.('.tv-pst-subtab');
+            if (pstBtn && slot.contains(pstBtn)) {
+                e.stopPropagation();
+                return;
+            }
+            const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab');
+            if (natBtn && slot.contains(natBtn) && _activeSub) {
+                _activeSub = '';
+                hidePane();
+            }
+        });
+        slot.addEventListener('click', (e) => {
+            const pstBtn = e.target?.closest?.('.tv-pst-subtab');
+            if (pstBtn && slot.contains(pstBtn)) {
+                handlePstClick(e, pstBtn);
+                return;
+            }
+            const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab');
+            if (natBtn && slot.contains(natBtn) && _activeSub) {
+                _activeSub = '';
+                hidePane();
+            }
+        });
+    }
+
     function injectSubTabs() {
         if (typeof document === 'undefined') return false;
         const slot = document.getElementById('tv-dock-slot-paper');
         if (!slot) return false;
+        wireSlotDelegation(slot);
         const tabsBar = slot.querySelector('.tv-bp-subtabs');
         if (!tabsBar) return false;
         const stratName = resolveStrategyForAccount(getInspectedAccountId());
@@ -363,6 +408,7 @@
         if (!stratName) {
             existing.forEach((e) => e.remove());
             tabsBar.querySelector('#tv-pst-mode-badge')?.remove();
+            _lastStratName = '';
             if (_activeSub) { _activeSub = ''; hidePane(); }
             return false;
         }
@@ -379,22 +425,16 @@
                 btn.className = 'tv-bp-subtab tv-pst-subtab';
                 btn.setAttribute('data-pst', d.id);
                 btn.textContent = d.label;
-                btn.addEventListener('pointerdown', (e) => {
-                    e.stopPropagation();
-                });
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    _activeSub = d.id;
-                    renderPane(resolveStrategyForAccount(getInspectedAccountId()));
-                };
                 tabsBar.appendChild(btn);
-            });
-            tabsBar.querySelectorAll('.tv-bp-subtab:not(.tv-pst-subtab)').forEach((nat) => {
-                nat.addEventListener('pointerdown', () => { _activeSub = ''; hidePane(); });
-                nat.addEventListener('click', () => { _activeSub = ''; hidePane(); });
             });
         }
         syncModeBadge(stratName);
+        if (_activeSub && _lastStratName !== stratName) {
+            _lastStratName = stratName;
+            renderPane(stratName);
+        } else {
+            _lastStratName = stratName;
+        }
         return true;
     }
 
