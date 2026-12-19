@@ -116,11 +116,14 @@
             .tv-bam-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: ${mut}; padding-left: 13px; }
             .tv-bam-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
             .tv-bam-empty { padding: 18px 8px; text-align: center; font-size: 11px; color: ${mut}; }
-            .tv-bp-head-row { flex-wrap: nowrap !important; gap: 8px !important; align-items: center !important; }
+            .tv-bp-hdr-bar { flex-wrap: nowrap !important; gap: 8px !important; align-items: center !important; overflow-x: auto !important; scrollbar-width: none !important; }
+            .tv-bp-hdr-bar::-webkit-scrollbar { display: none !important; }
             .tv-bp-toolbar { flex-wrap: nowrap !important; gap: 4px !important; overflow: visible !important; flex-shrink: 0 !important; }
-            .tv-bp-kpis { flex-wrap: nowrap !important; gap: 10px !important; overflow: hidden !important; }
+            .tv-bp-kpis { flex-wrap: nowrap !important; gap: 10px !important; overflow: hidden !important; flex: 0 1 auto !important; }
             .tv-bp-kpi { flex-shrink: 0 !important; }
             .tv-bp-kpi:nth-child(n+6) { display: none !important; }
+            .tv-bp-exit-paper-btn { border: 1px solid rgba(245,158,11,0.55) !important; background: rgba(245,158,11,0.10) !important; color: ${dark ? '#fbbf24' : '#b45309'} !important; font-weight: 700 !important; transition: all 90ms ease !important; }
+            .tv-bp-exit-paper-btn:hover { background: rgba(242,54,69,0.14) !important; border-color: rgba(242,54,69,0.55) !important; color: #f23645 !important; }
             .tv-bp-subtabs-row { flex-wrap: wrap !important; row-gap: 4px !important; }
             .tv-bp-paper-other-banner { flex-wrap: wrap !important; row-gap: 4px !important; }
             .tv-bp-btn { height: 26px !important; padding: 0 7px !important; font-size: 11px !important; white-space: nowrap !important; }

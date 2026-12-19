@@ -4637,7 +4637,7 @@
                     : '';
                 const tabLockBtnHtml = (snap.isInspectingOther || !isTabPaper)
                     ? ''
-                    : `<button type="button" class="tv-bp-btn tv-bp-btn-primary is-on tv-bp-paper-tablock" ${tabLockDisabled ? 'disabled' : ''} title="${escHtml(tabLockTitle)}"${tabLockDisabled ? ' style="opacity:0.5;cursor:not-allowed;"' : ''}>${BP_SVG.check}<span>Paper ON</span></button>`;
+                    : `<button type="button" class="tv-bp-btn tv-bp-paper-tablock tv-bp-exit-paper-btn" ${tabLockDisabled ? 'disabled' : ''} title="Turn OFF Paper Mode and return this tab to Live broker execution"><span>↩ Exit Paper</span></button>`;
                 controlsRight = `
                     ${lockPillHtml}
                     ${otherActiveBadgeHtml}
