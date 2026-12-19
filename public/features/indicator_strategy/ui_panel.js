@@ -30,10 +30,12 @@
         return `${n >= 0 ? '+' : '-'}$${Math.abs(n).toFixed(2)}`;
     }
 
-    async function openModal(accountId) {
+    async function openModal(accountId, opts) {
         if (typeof document === 'undefined' || !document.body) return;
         const old = document.getElementById(MODAL_ID);
         if (old) old.remove();
+        const options = opts && typeof opts === 'object' ? opts : {};
+        const hasBack = typeof options.onClose === 'function';
         const store = root.TVIndicatorStrategyStore;
         const M = root.TVIndicatorStrategyMath;
         const runner = root.TVIndicatorStrategyRunner;
@@ -84,15 +86,18 @@
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:100020;background:rgba(15,23,42,0.52);display:flex;align-items:center;justify-content:center;padding:12px;';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:100105;background:rgba(15,23,42,0.52);display:flex;align-items:center;justify-content:center;padding:12px;';
         overlay.innerHTML = `
             <div style="width:min(680px,96vw);max-height:88vh;display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${bd};border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,0.35);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;overflow:hidden;">
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${bd};">
-                    <div>
-                        <div style="font-size:14px;font-weight:700;">Indicator Strategy · ${esc(acc ? acc.name : targetId)}</div>
-                        <div style="font-size:11px;color:${mut};">Attach any indicator as core logic — rules &amp; trade chains live in IndexedDB (zero script mutation).</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid ${bd};">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                        ${hasBack ? `<button id="tvis-back" type="button" style="height:28px;padding:0 10px;border-radius:6px;border:1px solid ${bd};background:${sub};color:${fg};font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">← Back</button>` : ''}
+                        <div style="min-width:0;">
+                            <div style="font-size:14px;font-weight:700;">Indicator Strategy · ${esc(acc ? acc.name : targetId)}</div>
+                            <div style="font-size:11px;color:${mut};">Attach any indicator as core logic — rules &amp; trade chains live in IndexedDB (zero script mutation).</div>
+                        </div>
                     </div>
-                    <button id="tvis-close" type="button" style="border:none;background:transparent;color:${mut};font-size:18px;cursor:pointer;padding:2px 6px;">✕</button>
+                    <button id="tvis-close" type="button" style="border:none;background:transparent;color:${mut};font-size:18px;cursor:pointer;padding:2px 6px;" title="${hasBack ? 'Back to Manage Paper Account' : 'Close'}">✕</button>
                 </div>
                 <div style="overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:${sub};border:1px solid ${bd};border-radius:8px;">
@@ -203,7 +208,7 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid ${bd};">
                     <button id="tvis-bt" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:${sub};color:${fg};font-size:12px;font-weight:700;cursor:pointer;">▶ Run Instant Backtest</button>
                     <div style="display:flex;gap:8px;">
-                        <button id="tvis-cancel" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:transparent;color:${fg};font-size:12px;cursor:pointer;">Close</button>
+                        <button id="tvis-cancel" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:transparent;color:${fg};font-size:12px;cursor:pointer;">${hasBack ? '← Back' : 'Close'}</button>
                         <button id="tvis-save" type="button" style="height:32px;padding:0 14px;border-radius:7px;border:none;background:${pri};color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Save &amp; Apply</button>
                     </div>
                 </div>
@@ -261,8 +266,22 @@
             });
         };
 
-        overlay.querySelector('#tvis-close').onclick = () => overlay.remove();
-        overlay.querySelector('#tvis-cancel').onclick = () => overlay.remove();
+        const finish = (saved = false) => {
+            document.removeEventListener('keydown', onEsc, true);
+            overlay.remove();
+            if (hasBack) {
+                try { options.onClose({ saved }); } catch (_) {}
+            }
+        };
+        const onEsc = (e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); finish(false); }
+        };
+        document.addEventListener('keydown', onEsc, true);
+        overlay.onclick = (e) => { if (e.target === overlay) finish(false); };
+        const backBtn = overlay.querySelector('#tvis-back');
+        if (backBtn) backBtn.onclick = () => finish(false);
+        overlay.querySelector('#tvis-close').onclick = () => finish(false);
+        overlay.querySelector('#tvis-cancel').onclick = () => finish(false);
         overlay.querySelector('#tvis-bt').onclick = async () => {
             const outEl = overlay.querySelector('#tvis-bt-out');
             outEl.innerHTML = 'Running backtest over cached bars…';
@@ -293,7 +312,7 @@
                 next.enabled ? `Strategy saved: ${next.indicatorName || 'Rule'} (${next.chainMode})` : 'Indicator strategy disabled',
                 'success'
             );
-            overlay.remove();
+            finish(true);
         };
     }
 
@@ -310,7 +329,10 @@
         btn.textContent = existing && existing.enabled
             ? `⚡ Strategy: ${existing.indicatorName || 'Active'}`
             : '⚡ Indicator Strategy…';
-        btn.onclick = () => { overlay.remove(); openModal(acc.id); };
+        btn.onclick = () => {
+            overlay.style.display = 'none';
+            openModal(acc.id, { onClose: () => { overlay.style.display = 'flex'; } });
+        };
         wipeBtn.insertAdjacentElement('afterend', btn);
     }
 

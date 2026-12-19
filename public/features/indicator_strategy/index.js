@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219is1';
+    const VER = '20261219is2';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -31,9 +31,9 @@
 
     const api = {
         ensureLoaded: loadSubmodules,
-        openModal: async (accountId) => {
+        openModal: async (accountId, opts) => {
             await loadSubmodules();
-            return root.TVIndicatorStrategyUI?.openModal?.(accountId);
+            return root.TVIndicatorStrategyUI?.openModal?.(accountId, opts);
         },
         emitSignal: (indicatorName, bar, intent, opts) => {
             return root.TVIndicatorStrategyRunner?.emitSignal?.(indicatorName, bar, intent, opts) || 0;

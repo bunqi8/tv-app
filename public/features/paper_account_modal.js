@@ -147,6 +147,7 @@
             : '--pm-bg:#ffffff;--pm-sub:#f6f8fb;--pm-bd:#d5d9e2;--pm-fg:#131722;--pm-mut:#64748b;--pm-hov:#eef2f7;';
 
         const onKey = (e) => {
+            if (overlay.style.display === 'none') return;
             if (e.key === 'Escape') { e.stopPropagation(); closeModal(); }
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save(); }
         };
@@ -580,11 +581,24 @@
                     const btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'pm-btn strat';
-                    btn.textContent = '⚡ Open Indicator Strategy…';
+                    const stratCfg = root.TVIndicatorStrategy?.getConfigSync?.(acc.id);
+                    btn.textContent = stratCfg && stratCfg.enabled
+                        ? `⚡ Strategy: ${stratCfg.indicatorName || 'Active'} (Edit…)`
+                        : '⚡ Open Indicator Strategy…';
                     btn.onclick = () => {
+                        syncValsFromDom();
                         if (root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.openModal === 'function') {
-                            closeModal();
-                            root.TVIndicatorStrategy.openModal(acc.id);
+                            overlay.style.display = 'none';
+                            root.TVIndicatorStrategy.openModal(acc.id, {
+                                onClose: () => {
+                                    if (document.getElementById(MODAL_ID) === overlay) {
+                                        overlay.style.display = 'flex';
+                                        render();
+                                    }
+                                }
+                            }).catch(() => {
+                                if (document.getElementById(MODAL_ID) === overlay) overlay.style.display = 'flex';
+                            });
                         } else if (root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.attachAccountModalButton === 'function') {
                             root.TVIndicatorStrategy.attachAccountModalButton(overlay, acc);
                             const injected = overlay.querySelector('#tv-pm-strat-btn');
