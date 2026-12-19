@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219isU';
+    const VER = '20261219isV';
     let _readyPromise = null;
 
     async function loadSubmodules() {

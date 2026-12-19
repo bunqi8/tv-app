@@ -277,7 +277,7 @@
         pane.appendChild(modeBar);
         pane.appendChild(statusStrip);
         pane.appendChild(bodyWrap);
-        if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br);
+        if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br, stratName);
 
         modeBar.querySelectorAll('[data-rm]').forEach((b) => {
             b.onclick = () => {

@@ -29,9 +29,9 @@
         }
     }
 
-    function render(body, bridge) {
+    function render(body, bridge, explicitStrategyName) {
         if (!body || !bridge) return;
-        const name = bridge.getActiveStrategyName?.() || '';
+        const name = explicitStrategyName || bridge.getActiveStrategyName?.() || '';
         const buf = bridge.getBuffer?.(name);
         const opts = bridge.getViewOpts?.(name) || { allowConcurrentChains: false, rangePreset: 'default', initialCapital: 100000, fixedLots: 0.01, commissionPerLot: 0, inputs: {} };
         const scriptInputs = parseScriptInputs(name);
@@ -160,7 +160,7 @@
         body.querySelector('#tvss-lock').onclick = (e) => {
             e.stopPropagation();
             bridge.toggleTargetLock?.(name);
-            render(body, bridge);
+            render(body, bridge, name);
         };
         body.querySelector('#tvss-reset').onclick = (e) => {
             e.stopPropagation();
@@ -173,7 +173,7 @@
             opts.isLiveEnd = true;
             syncModeBtns(false);
             bridge.runAllCachedForStrategy(name, { force: true, inputs: {} });
-            render(body, bridge);
+            render(body, bridge, name);
             root.FyersAPI?.showToast?.('Strategy settings reset to defaults', 'info', 2200);
         };
         body.querySelectorAll('.tvss-rbtn[data-rp]').forEach((btn) => {
@@ -182,7 +182,7 @@
                 opts.rangePreset = btn.getAttribute('data-rp') || 'default';
                 if (opts.rangePreset !== 'custom') opts.isLiveEnd = true;
                 bridge.recalculate(name);
-                render(body, bridge);
+                render(body, bridge, name);
             };
         });
         body.querySelector('#tvss-rerun-all')?.addEventListener('click', (e) => {
@@ -191,7 +191,7 @@
             if (stEl) stEl.textContent = 'Running All Cached bars…';
             bridge.runAllCachedForStrategy(name, { force: true }).then(() => {
                 if (stEl) stEl.textContent = 'All Cached backtest complete.';
-                render(body, bridge);
+                render(body, bridge, name);
             });
         });
         body.querySelector('#tvss-save-paper')?.addEventListener('click', (e) => {
