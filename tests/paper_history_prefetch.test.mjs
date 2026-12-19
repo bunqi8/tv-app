@@ -252,3 +252,51 @@ test('tryMt5TurboParquetJob consumes WebSocket progress events with zero HTTP st
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('tryMt5TurboParquetJob stores raw Parquet directly via saveRawParquet with zero JS decoding', async () => {
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    let rawSaved = null;
+    let decodeCalls = 0;
+    let saveCalls = 0;
+    const wsListeners = new Map();
+    const fakeWs = { addEventListener: (k, fn) => wsListeners.set(k, fn), removeEventListener: (k) => wsListeners.delete(k) };
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'Deriv-Demo' }),
+            wsSockets: new Map([['ep1', fakeWs]])
+        };
+        globalThis.TVBarCache = {
+            saveRawParquet: async (br, sym, res, payload, info) => { rawSaved = { br, sym, res, len: payload.byteLength, info }; return { confirmedDb: true }; },
+            decodeBars: async () => { decodeCalls++; return []; },
+            saveBars: async () => { saveCalls++; return { confirmedDb: true }; }
+        };
+        globalThis.fetch = async (url) => {
+            if (String(url).includes('/start')) return { ok: true, json: async () => ({ job_id: 'b'.repeat(32), status: 'warming_hcc' }) };
+            if (String(url).includes('/download/')) {
+                const hdrs = { 'X-Bar-Count': '4800000', 'X-Parquet-Codec': 'parquet_zstd_7', 'X-Verified-Complete': '1', 'X-Content-SHA256': '' };
+                return { ok: true, headers: { get: (k) => hdrs[k] || '' }, arrayBuffer: async () => new Uint8Array(1024).buffer };
+            }
+            return { ok: true, json: async () => ({}) };
+        };
+        const p = php.tryMt5TurboParquetJob(
+            { ticker: 'BTCUSD', fetchSym: 'BTCUSD', broker: 'MT5', res: '1' },
+            1324648238, 1797688238, 5475, null, null, () => {}, {}
+        );
+        await new Promise((r) => setTimeout(r, 20));
+        wsListeners.get('message')({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'b'.repeat(32), status: 'ready', file_size: 1024, bar_count: 4800000, earliest_ms: 1324648238000, latest_ms: 1797688238000, codec: 'parquet_zstd_7' }) });
+        const out = await p;
+        assert.equal(out.handled, true);
+        assert.equal(out.barsCount, 4800000);
+        assert.equal(decodeCalls, 0, 'MUST NOT decode 4.8M bars into V8 JS heap');
+        assert.equal(saveCalls, 0, 'MUST NOT re-encode Parquet via saveBars');
+        assert.equal(rawSaved.len, 1024);
+        assert.equal(rawSaved.info.barCount, 4800000);
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});

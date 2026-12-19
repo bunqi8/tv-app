@@ -255,21 +255,70 @@
             if (jobMeta.status === 'empty') { cleanupRemote(); return { handled: true, barsCount: 0, verifiedComplete: Boolean(jobMeta.verified_complete) }; }
             if (jobMeta.status !== 'ready') { cleanupRemote(); return { handled: false, fallbackReason: jobMeta.error || jobMeta.status }; }
 
-            onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Downloading ${(Number(jobMeta.file_size || 0) / 1048576).toFixed(1)} MB Parquet…` });
+            const totalBytes = Number(jobMeta.file_size || 0);
+            onProgress({ ...stats, subPct: 10, current: `${job.ticker} · ${job.res} · Downloading ${(totalBytes / 1048576).toFixed(1)} MB Parquet…` });
             const dlResp = await fetch(`${target.base}/api/history/export/download/${jobId}`, { method: 'GET', headers: target.headers, signal });
             if (!dlResp || !dlResp.ok) { cleanupRemote(); return { handled: false }; }
-            const u8 = new Uint8Array(await dlResp.arrayBuffer());
+            let u8 = null;
+            if (dlResp.body && typeof dlResp.body.getReader === 'function' && totalBytes > 0) {
+                const reader = dlResp.body.getReader();
+                const chunks = [];
+                let got = 0, lastUi = 0;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value && value.byteLength) {
+                        chunks.push(value);
+                        got += value.byteLength;
+                        const now = Date.now();
+                        if (now - lastUi > 250) {
+                            lastUi = now;
+                            const pct = Math.min(92, Math.round((got / totalBytes) * 100));
+                            onProgress({ ...stats, subPct: pct, current: `${job.ticker} · ${job.res} · Downloading ${(got / 1048576).toFixed(1)} / ${(totalBytes / 1048576).toFixed(1)} MB (${pct}%)` });
+                        }
+                    }
+                }
+                u8 = new Uint8Array(got);
+                let off = 0;
+                for (const c of chunks) { u8.set(c, off); off += c.byteLength; }
+                chunks.length = 0;
+            } else {
+                u8 = new Uint8Array(await dlResp.arrayBuffer());
+            }
             const expectedSha = String(dlResp.headers.get('X-Content-SHA256') || jobMeta.sha256 || '').toLowerCase();
             if (expectedSha) {
+                onProgress({ ...stats, subPct: 95, current: `${job.ticker} · ${job.res} · Verifying SHA-256…` });
                 const gotSha = await sha256Hex(u8);
-                if (gotSha && gotSha !== expectedSha) { cleanupRemote(); return { handled: false, fallbackReason: 'SHA-256 mismatch' }; }
+                if (gotSha && gotSha !== expectedSha) { u8 = null; cleanupRemote(); return { handled: false, fallbackReason: 'SHA-256 mismatch' }; }
             }
             const codec = String(dlResp.headers.get('X-Parquet-Codec') || jobMeta.codec || 'parquet_zstd_7');
+            const barCount = Number(dlResp.headers.get('X-Bar-Count') || jobMeta.bar_count || 0);
+            const verifiedComplete = dlResp.headers.get('X-Verified-Complete') === '1' || Boolean(jobMeta.verified_complete);
+            const fileSize = u8.byteLength;
+
+            // Zero-decode fast path: store verified ZSTD-7 Parquet straight into IndexedDB (prevents multi-GB V8 OOM!)
+            if (typeof bc.saveRawParquet === 'function' && barCount > 0) {
+                onProgress({ ...stats, subPct: 98, current: `${job.ticker} · ${job.res} · Saving ${(fileSize / 1048576).toFixed(1)} MB Parquet to IndexedDB…` });
+                const saved = await bc.saveRawParquet(target.brokerNs, job.fetchSym, job.res, u8, {
+                    barCount, codec, fromSec, toSec, isEnd: verifiedComplete,
+                    earliestMs: Number(jobMeta.earliest_ms || 0),
+                    latestMs: Number(jobMeta.latest_ms || 0)
+                });
+                u8 = null;
+                cleanupRemote();
+                if (!saved || !saved.confirmedDb) return { handled: false, fallbackReason: 'IndexedDB save failed' };
+                return { handled: true, barsCount: barCount, method: jobMeta.method || 'turbo_hcc', codec, fileSize };
+            }
+            if (fileSize > 16 * 1024 * 1024) {
+                u8 = null; cleanupRemote();
+                return { handled: false, fallbackReason: 'Parquet >16 MB requires TVBarCache.saveRawParquet' };
+            }
             const decoded = await bc.decodeBars({ codec, payload: u8 }, `${target.brokerNs}:${job.fetchSym}::${job.res}`);
+            u8 = null;
             if (!Array.isArray(decoded) || !decoded.length) { cleanupRemote(); return { handled: false, fallbackReason: 'Parquet decode empty' }; }
-            await bc.saveBars(target.brokerNs, job.fetchSym, job.res, decoded, { fromSec, toSec, verifiedHttp200: true, isEnd: Boolean(jobMeta.verified_complete), maxBarsInChunk: 5000000 });
+            await bc.saveBars(target.brokerNs, job.fetchSym, job.res, decoded, { fromSec, toSec, verifiedHttp200: true, isEnd: verifiedComplete, maxBarsInChunk: 5000000 });
             cleanupRemote();
-            return { handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize: u8.byteLength };
+            return { handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize };
         } catch (err) {
             cleanupRemote();
             return { handled: false, fallbackReason: (err && err.message) || 'turbo_error' };

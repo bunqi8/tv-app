@@ -489,26 +489,7 @@
             if (newRange && coverageInfo && coverageInfo.verifiedHttp200 === true) {
                 failedSpans = subtractCoveredFromSpans(failedSpans, newRange.start, newRange.end);
             }
-            const meta = {
-                key,
-                broker: String(broker || 'FYERS').toUpperCase(),
-                symbol: String(symbol || '').toUpperCase().trim(),
-                res: canonResolution(res),
-                tier,
-                schemaVer: SCHEMA_VER,
-                ranges: mergedRanges,
-                failedSpans: failedSpans.slice(-30),
-                callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [],
-                lastCallStatus: existingMeta?.lastCallStatus || null,
-                wasteStats: existingMeta?.wasteStats || null,
-                barCount: mergedBars.length,
-                codec: encoded.codec,
-                compressedBytes: encoded.payload.byteLength,
-                earliestMs: mergedBars.length ? mergedBars[0].time : 0,
-                latestMs: mergedBars.length ? mergedBars[mergedBars.length - 1].time : 0,
-                lastOpenedAt: nowMs,
-                updatedAt: nowMs
-            };
+            const meta = { key, broker: String(broker || 'FYERS').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: failedSpans.slice(-30), callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: mergedBars.length, codec: encoded.codec, compressedBytes: encoded.payload.byteLength, earliestMs: mergedBars.length ? mergedBars[0].time : 0, latestMs: mergedBars.length ? mergedBars[mergedBars.length - 1].time : 0, lastOpenedAt: nowMs, updatedAt: nowMs };
             if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
             const wroteOk = await idbPutMany([
                 { store: META_STORE, key, val: meta },
@@ -785,6 +766,25 @@
         mt5Api._tvBarCacheWrapped = true;
     }
 
+    async function saveRawParquet(broker, symbol, res, payload, info = {}) {
+        await hydrateMeta();
+        const u8 = payload instanceof Uint8Array ? payload : (payload ? new Uint8Array(payload) : null);
+        if (!u8 || !u8.byteLength || !(Number(info.barCount) > 0)) return { saved: 0, codec: 'none', confirmedDb: false };
+        const key = makeSeriesKey(broker, symbol, res), tier = classifyResolution(res), nowMs = Date.now(), opEpoch = _clearEpoch;
+        return withKeyLock(key, async () => {
+            if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
+            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
+            const eMs = Number(info.earliestMs || 0), lMs = Number(info.latestMs || 0), codec = String(info.codec || 'parquet_zstd_7');
+            const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0));
+            const rng = (tSec > fSec) ? [{ start: fSec, end: Math.min(tSec, Math.floor(nowMs / 1000)), isEnd: Boolean(info.isEnd) }] : [];
+            const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergeCoverageRanges(rng), failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: Number(info.barCount), codec, compressedBytes: u8.byteLength, earliestMs: eMs, latestMs: lMs, lastOpenedAt: nowMs, updatedAt: nowMs };
+            _hotBars.delete(key); // Reads push WHERE time directly into DuckDB Parquet (O(1) RAM)
+            const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec, payload: u8, updatedAt: nowMs } }], opEpoch);
+            const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch);
+            if (confirmedDb) setMemMeta(meta);
+            return { saved: meta.barCount, codec, ranges: confirmedDb ? meta.ranges : [], confirmedDb };
+        });
+    }
     hydrateMeta().catch(() => {});
     wrapMt5Api();
 
@@ -792,7 +792,7 @@
         canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,
         mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
-        saveBars, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
+        saveBars, saveRawParquet, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
         deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol, getClearEpoch: () => _clearEpoch,
         pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
