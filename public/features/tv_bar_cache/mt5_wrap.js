@@ -1,0 +1,282 @@
+/**
+ * Server-Scoped MT5 Bar Cache Wrapper & Envelope Guard
+ * ---------------------------------------------------------------------------
+ * Isolates cached MT5 OHLCV bars per broker server (e.g. MT5@DERIV-DEMO:XAUUSD::1
+ * vs MT5@5ERSBOOTCAMP:XAUUSD::1), performs partial gap-fetching, and refuses to
+ * mark coverage complete on truncated, syncing, errored, or unverified empty responses.
+ */
+(function (global) {
+    'use strict';
+
+    const MAX_META_ENTRIES = 64;
+    const _lastMetaByKey = new Map();
+
+    function sanitizeServerToken(raw) {
+        return String(raw || '').toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+    }
+
+    function cleanSymToken(symbol) {
+        return String(symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
+    }
+
+    function resolveMt5Account(mt5Api, accountId) {
+        if (!mt5Api) return null;
+        const list = Array.isArray(mt5Api.accounts) ? mt5Api.accounts : [];
+        if (accountId != null && accountId !== '') {
+            const found = list.find((a) => a && String(a.id) === String(accountId));
+            if (found) return found;
+        }
+        return (typeof mt5Api.getActiveAccount === 'function') ? (mt5Api.getActiveAccount() || null) : null;
+    }
+
+    function getMt5BrokerNamespace(acc, accountId = null, serverOverride = '') {
+        const srv = sanitizeServerToken(serverOverride || (acc && acc.server) || '');
+        if (srv) return `MT5@${srv}`;
+        const aid = sanitizeServerToken((acc && acc.id != null ? acc.id : '') || accountId || '');
+        if (aid) return `MT5@ACC_${aid}`;
+        return 'MT5';
+    }
+
+    function metaKey(brokerNs, cleanSym, res) {
+        const bc = global.TVBarCache;
+        const cRes = bc && typeof bc.canonResolution === 'function' ? bc.canonResolution(res) : String(res || '1').toUpperCase().trim();
+        return `${brokerNs}::${cleanSym}::${cRes}`;
+    }
+
+    function recordEarliest(brokerNs, cleanSym, payload) {
+        if (!payload || typeof payload !== 'object') return;
+        const scopedKey = `${brokerNs}::${cleanSym}`;
+        if (payload.earliest_time_ms) {
+            if (!global._symbolEarliestTime) global._symbolEarliestTime = {};
+            global._symbolEarliestTime[scopedKey] = payload.earliest_time_ms;
+        }
+        if (payload.earliest_date) {
+            if (!global._symbolEarliestDate) global._symbolEarliestDate = {};
+            global._symbolEarliestDate[scopedKey] = payload.earliest_date;
+        }
+    }
+
+    function getEarliest(acc, symbol, accountId = null) {
+        const cleanSym = cleanSymToken(symbol);
+        const ns = getMt5BrokerNamespace(acc, accountId);
+        const scopedKey = `${ns}::${cleanSym}`;
+        const etMap = global._symbolEarliestTime || null;
+        const edMap = global._symbolEarliestDate || null;
+        return {
+            earliestTimeMs: (etMap && (etMap[scopedKey] || (!acc?.server && etMap[cleanSym]))) || null,
+            earliestDate: (edMap && (edMap[scopedKey] || (!acc?.server && edMap[cleanSym]))) || null,
+            brokerNs: ns,
+            scopedKey
+        };
+    }
+
+    function recordMeta(acc, symbol, resolution, payload, transport = 'ws', accountId = null) {
+        if (!payload || typeof payload !== 'object') return null;
+        const cleanSym = cleanSymToken(symbol);
+        const srv = payload.server || (acc && acc.server) || '';
+        const ns = getMt5BrokerNamespace(acc, accountId, srv);
+        recordEarliest(ns, cleanSym, payload);
+        const hasEnvelope = typeof payload.status === 'string' && payload.status.length > 0;
+        const entry = {
+            brokerNs: ns,
+            server: String(srv || ''),
+            transport,
+            hasEnvelope,
+            status: hasEnvelope ? String(payload.status) : '',
+            complete: hasEnvelope ? Boolean(payload.complete) : null,
+            truncated: hasEnvelope ? Boolean(payload.truncated) : null,
+            verifiedEmpty: hasEnvelope ? Boolean(payload.verified_empty) : false,
+            error: String(payload.error || ''),
+            mt5ErrorCode: Number(payload.mt5_error_code || 0),
+            sourceMethod: String(payload.source_method || (hasEnvelope ? 'unknown' : 'legacy')),
+            atMs: Date.now()
+        };
+        const mk = metaKey(ns, cleanSym, resolution);
+        _lastMetaByKey.delete(mk);
+        if (_lastMetaByKey.size >= MAX_META_ENTRIES) {
+            const oldest = _lastMetaByKey.keys().next().value;
+            if (oldest) _lastMetaByKey.delete(oldest);
+        }
+        _lastMetaByKey.set(mk, entry);
+        // Also index under account-derived ns if server override differed (so wrapper consumeMeta finds it)
+        const accNs = getMt5BrokerNamespace(acc, accountId);
+        if (accNs !== ns) _lastMetaByKey.set(metaKey(accNs, cleanSym, resolution), entry);
+        return entry;
+    }
+
+    function consumeMeta(brokerNs, cleanSym, resolution, startedAtMs = 0) {
+        const mk = metaKey(brokerNs, cleanSym, resolution);
+        const entry = _lastMetaByKey.get(mk) || null;
+        if (!entry) return null;
+        if (startedAtMs > 0 && entry.atMs < startedAtMs) return null;
+        _lastMetaByKey.delete(mk);
+        return entry;
+    }
+
+    function mergeBarsSorted(listA, listB) {
+        const map = new Map();
+        if (Array.isArray(listA)) {
+            for (const b of listA) if (b && Number.isFinite(Number(b.time))) map.set(Number(b.time), b);
+        }
+        if (Array.isArray(listB)) {
+            for (const b of listB) if (b && Number.isFinite(Number(b.time))) map.set(Number(b.time), b);
+        }
+        return Array.from(map.values()).sort((a, b) => Number(a.time) - Number(b.time));
+    }
+
+    async function persistFetchOutcome(bc, brokerNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta) {
+        if (!bc || typeof bc.saveBars !== 'function') return;
+        const bars = Array.isArray(liveBars) ? liveBars : [];
+        const safeCount = Math.max(50, Number(count) || 500);
+        const actualFrom = bars.length ? Math.floor(Number(bars[0].time) / 1000) : 0;
+        const actualTo = bars.length ? Math.ceil(Number(bars[bars.length - 1].time) / 1000) : 0;
+        const endpoint = meta ? `mt5_${meta.transport}_${meta.sourceMethod || 'bars'}` : 'mt5_bridge';
+
+        // Authoritative backend envelope present
+        if (meta && meta.hasEnvelope) {
+            if (meta.status === 'error' || meta.status === 'syncing') {
+                if (typeof bc.recordCallAttempt === 'function') {
+                    bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        ok: false, outcome: meta.status, status: meta.status === 'syncing' ? 202 : 500,
+                        fromSec: reqFrom, toSec: reqTo, barsCount: bars.length,
+                        endpoint, error: meta.error || meta.status, completeness: 'failed'
+                    }).catch(() => {});
+                }
+                return;
+            }
+            if (bars.length === 0) {
+                if (meta.status === 'no_data' && meta.verifiedEmpty === true) {
+                    await bc.saveBars(brokerNs, cleanSym, resolution, [], {
+                        fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
+                    }).catch(() => {});
+                    if (typeof bc.recordCallAttempt === 'function') {
+                        bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                            ok: true, outcome: 'no_data', status: 200,
+                            fromSec: reqFrom, toSec: reqTo, barsCount: 0,
+                            endpoint, completeness: 'verified_empty'
+                        }).catch(() => {});
+                    }
+                } else if (typeof bc.recordCallAttempt === 'function') {
+                    bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        ok: false, outcome: 'empty_unverified', status: 200,
+                        fromSec: reqFrom, toSec: reqTo, barsCount: 0,
+                        endpoint, error: meta.error || 'Unverified empty response', completeness: 'unverified'
+                    }).catch(() => {});
+                }
+                return;
+            }
+            // Partial/truncated response: persist bars for speed, mark coverage ONLY for the received tail!
+            const isTrunc = Boolean(meta.truncated || meta.complete === false);
+            const covFrom = isTrunc ? actualFrom : reqFrom;
+            const covTo = isTrunc ? actualTo : reqTo;
+            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
+                fromSec: covFrom, toSec: covTo, isEnd: false,
+                verifiedHttp200: Boolean(covTo > covFrom),
+                maxBarsInChunk: isTrunc ? Math.max(1, bars.length + 1) : 50000
+            }).catch(() => {});
+            if (typeof bc.recordCallAttempt === 'function') {
+                bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                    ok: !isTrunc, outcome: isTrunc ? 'truncated' : 'ok', status: 200,
+                    fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
+                    barsCount: bars.length, endpoint, completeness: isTrunc ? 'truncated' : 'full'
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        // Legacy bridge fallback (no completeness envelope): never mark empty or possibly-capped results complete
+        if (bars.length > 0) {
+            const maybeCapped = bars.length >= safeCount;
+            const covFrom = maybeCapped ? actualFrom : reqFrom;
+            const covTo = maybeCapped ? actualTo : reqTo;
+            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
+                fromSec: covFrom, toSec: covTo, isEnd: false,
+                verifiedHttp200: !maybeCapped && covTo > covFrom,
+                maxBarsInChunk: safeCount
+            }).catch(() => {});
+        }
+    }
+
+    function readMt5Hot(acc, symbol, res, fromSec, toSec, opts = {}) {
+        const bc = global.TVBarCache;
+        if (!bc || typeof bc.readCachedHot !== 'function') return null;
+        const brokerNs = getMt5BrokerNamespace(acc, opts.accountId || null);
+        return bc.readCachedHot(brokerNs, cleanSymToken(symbol), res, fromSec, toSec, opts);
+    }
+
+    function wrapMt5Api(mt5Api = global.MT5API) {
+        const bc = global.TVBarCache;
+        if (!mt5Api || !bc || typeof mt5Api.fetchBars !== 'function') return false;
+        if (mt5Api._tvBarCacheWrapped && mt5Api._tvMt5ServerScoped) return true;
+        const origFetchBars = mt5Api._tvOrigFetchBars || mt5Api.fetchBars.bind(mt5Api);
+        mt5Api._tvOrigFetchBars = origFetchBars;
+
+        mt5Api.fetchBars = async function (symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
+            const cleanSym = cleanSymToken(symbol);
+            const acc = resolveMt5Account(mt5Api, accountId);
+            const brokerNs = getMt5BrokerNamespace(acc, accountId);
+            const isRanged = Boolean(from != null && to != null && Number(to) > Number(from) && !(opts && opts.fastBoot));
+            let cached = null;
+
+            if (isRanged && typeof bc.readBars === 'function') {
+                cached = await bc.readBars(brokerNs, cleanSym, resolution, Number(from), Number(to));
+                if (cached && cached.covered && cached.bars.length > 0) return cached.bars;
+
+                // Partial gap-fetching: request only uncovered sub-ranges when <= 4 gaps exist
+                const gaps = (cached && Array.isArray(cached.ranges) && cached.ranges.length > 0 && typeof bc.findUncoveredGaps === 'function')
+                    ? bc.findUncoveredGaps(cached.ranges, Number(from), Number(to), { nowSec: Math.floor(Date.now() / 1000), liveTailSec: 0 })
+                    : [];
+                if (gaps.length === 0 && cached && cached.covered) {
+                    // Verified empty range (e.g. weekend / closed market)
+                    return [];
+                }
+                if (gaps.length > 0 && gaps.length <= 4 && !(opts && opts.noGapSplit)) {
+                    let merged = cached && Array.isArray(cached.bars) ? cached.bars.slice() : [];
+                    for (const g of gaps) {
+                        const t0 = Date.now();
+                        const gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
+                        const gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
+                        await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
+                        if (Array.isArray(gBars) && gBars.length > 0) merged = mergeBarsSorted(merged, gBars);
+                    }
+                    const fMs = Number(from) * 1000, tMs = Number(to) * 1000;
+                    return merged.filter((b) => b && b.time >= fMs && b.time <= tMs);
+                }
+            }
+
+            const startedAt = Date.now();
+            const liveBars = await origFetchBars(symbol, resolution, from, to, count, accountId, opts);
+            const meta = consumeMeta(brokerNs, cleanSym, resolution, startedAt);
+            const targetNs = (meta && meta.brokerNs) || brokerNs;
+            const reqFrom = isRanged ? Number(from) : (liveBars && liveBars.length ? Math.floor(liveBars[0].time / 1000) : Math.floor(Date.now() / 1000));
+            const reqTo = isRanged ? Number(to) : (liveBars && liveBars.length ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqFrom);
+
+            await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);
+
+            if (Array.isArray(liveBars) && liveBars.length > 0) return liveBars;
+
+            // Offline / error fallback strictly scoped to this MT5 server namespace
+            if (!(opts && opts.noCacheFallback) && typeof bc.readBars === 'function') {
+                const nowSec = Math.floor(Date.now() / 1000);
+                const cFrom = from != null ? Number(from) : (nowSec - 90 * 86400);
+                const cTo = to != null ? Number(to) : nowSec;
+                const fallback = cached || await bc.readBars(targetNs, cleanSym, resolution, cFrom, cTo);
+                if (fallback && Array.isArray(fallback.bars) && fallback.bars.length > 0) return fallback.bars;
+            }
+            return Array.isArray(liveBars) ? liveBars : [];
+        };
+
+        mt5Api._tvBarCacheWrapped = true;
+        mt5Api._tvMt5ServerScoped = true;
+        return true;
+    }
+
+    const api = {
+        sanitizeServerToken, cleanSymToken, resolveMt5Account,
+        getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
+        persistFetchOutcome, readMt5Hot, wrapMt5Api
+    };
+    global.TVMt5BarCache = api;
+
+    if (global.TVBarCache && global.MT5API) wrapMt5Api(global.MT5API);
+})(typeof window !== 'undefined' ? window : globalThis);

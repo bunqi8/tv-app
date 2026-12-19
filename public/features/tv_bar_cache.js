@@ -757,30 +757,28 @@
     }
 
     function wrapMt5Api(mt5Api = global.MT5API) {
+        if (global.TVMt5BarCache && typeof global.TVMt5BarCache.wrapMt5Api === 'function') return global.TVMt5BarCache.wrapMt5Api(mt5Api);
         if (!mt5Api || typeof mt5Api.fetchBars !== 'function' || mt5Api._tvBarCacheWrapped) return;
-        const origFetchBars = mt5Api.fetchBars.bind(mt5Api);
+        const origFetchBars = mt5Api._tvOrigFetchBars || mt5Api.fetchBars.bind(mt5Api);
+        mt5Api._tvOrigFetchBars = origFetchBars;
         mt5Api.fetchBars = async function (symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
             const cleanSym = String(symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
+            const acc = accountId ? ((mt5Api.accounts || []).find((a) => a && String(a.id) === String(accountId)) || mt5Api.getActiveAccount?.()) : mt5Api.getActiveAccount?.();
+            const srv = String(acc?.server || '').toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+            const brNs = srv ? `MT5@${srv}` : (acc?.id || accountId ? `MT5@ACC_${String(acc?.id || accountId).toUpperCase().replace(/[^A-Z0-9-]+/g, '_')}` : 'MT5');
             const isRanged = Boolean(from && to && Number(to) > Number(from) && !(opts && opts.fastBoot));
             if (isRanged) {
-                const cached = await readBars('MT5', cleanSym, resolution, from, to);
+                const cached = await readBars(brNs, cleanSym, resolution, from, to);
                 if (cached.covered && cached.bars.length > 0) return cached.bars;
             }
             const liveBars = await origFetchBars(symbol, resolution, from, to, count, accountId, opts);
             if (Array.isArray(liveBars) && liveBars.length > 0) {
-                const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000);
-                const reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
-                saveBars('MT5', cleanSym, resolution, liveBars, { fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true, maxBarsInChunk: Math.max(4000, Number(count) || 500) }).catch(() => {});
+                const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000), reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
+                const maybeCap = liveBars.length >= Math.max(50, Number(count) || 500);
+                saveBars(brNs, cleanSym, resolution, liveBars, { fromSec: maybeCap ? Math.floor(liveBars[0].time / 1000) : reqFrom, toSec: maybeCap ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqTo, isEnd: false, verifiedHttp200: !maybeCap, maxBarsInChunk: Math.max(50, Number(count) || 500) }).catch(() => {});
                 return liveBars;
             }
-            // Offline fallback when MT5 bridge unavailable
-            if (!(opts && opts.noCacheFallback)) {
-                const nowSec = Math.floor(Date.now() / 1000);
-                const cFrom = from != null ? Number(from) : (nowSec - 90 * 86400);
-                const cTo = to != null ? Number(to) : nowSec;
-                const cached = await readBars('MT5', cleanSym, resolution, cFrom, cTo);
-                if (cached.bars.length > 0) return cached.bars;
-            }
+            if (!(opts && opts.noCacheFallback)) { const nowSec = Math.floor(Date.now() / 1000), cached = await readBars(brNs, cleanSym, resolution, from != null ? Number(from) : nowSec - 90 * 86400, to != null ? Number(to) : nowSec); if (cached.bars.length > 0) return cached.bars; }
             return liveBars;
         };
         mt5Api._tvBarCacheWrapped = true;

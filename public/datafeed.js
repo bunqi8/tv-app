@@ -2025,13 +2025,16 @@ const Datafeed = {
             const accId = targetAcc ? targetAcc.id : 'offline';
             const cacheKey = `MT5_${accId}_${cleanSym}_${resolution}`;
 
-            // Retrieve cached inception start time for this symbol (guarantees we know if data has ended)
-            const earliestTimeMs = (window._symbolEarliestTime && window._symbolEarliestTime[cleanSym])
+            // Retrieve cached inception start time scoped by MT5 broker server (no cross-server leakage)
+            const mt5Earliest = window.TVMt5BarCache?.getEarliest?.(targetAcc, cleanSym, accId) || null;
+            const earliestTimeMs = (mt5Earliest && mt5Earliest.earliestTimeMs)
+                || (window._symbolEarliestTime && !targetAcc?.server && window._symbolEarliestTime[cleanSym])
                 || (earliestParquetSec ? earliestParquetSec * 1000 : null)
                 || (symbolInfo.earliest_time_ms)
                 || (1086912000 * 1000);
             const earliestTimeSec = Math.floor(earliestTimeMs / 1000);
-            const earliestDateStr = (window._symbolEarliestDate && window._symbolEarliestDate[cleanSym])
+            const earliestDateStr = (mt5Earliest && mt5Earliest.earliestDate)
+                || (window._symbolEarliestDate && !targetAcc?.server && window._symbolEarliestDate[cleanSym])
                 || (symbolInfo.earliest_date)
                 || '2004-06-11';
 
@@ -2252,10 +2255,9 @@ const Datafeed = {
                         const last = returnBars[returnBars.length - 1], currLast = window._tvLastBar[cacheKey];
                         if (firstDataRequest || !currLast || last.time >= currLast.time) {
                             const lastBarObj = { time: last.time, open: Number(last.open), high: Number(last.high), low: Number(last.low), close: Number(last.close), volume: Number(last.volume) };
-                            window._tvLastBar[cacheKey] = lastBarObj; window._tvLastBar[`${cleanSym}_${resolution}`] = lastBarObj;
+                            window._tvLastBar[cacheKey] = lastBarObj;
                             if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                             window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
-                            window._tvMaxChartTime[`${cleanSym}_${resolution}`] = Math.max(Number(window._tvMaxChartTime[`${cleanSym}_${resolution}`] || 0), last.time);
                         }
 
                         if (hitLimit && window.BarLimitManager) {

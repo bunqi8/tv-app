@@ -4809,17 +4809,10 @@
                         account_id: targetAccId
                     }, wsTimeout);
 
-                    if (wsRes && wsRes.success && Array.isArray(wsRes.bars)) {
+                    if (wsRes && Array.isArray(wsRes.bars) && (wsRes.success || wsRes.status === 'syncing' || wsRes.status === 'error')) {
                         ep.status = 'online';
-                        if (wsRes.earliest_time_ms) {
-                            if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                            window._symbolEarliestTime[cleanSym] = wsRes.earliest_time_ms;
-                        }
-                        if (wsRes.earliest_date) {
-                            if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                            window._symbolEarliestDate[cleanSym] = wsRes.earliest_date;
-                        }
-                        return wsRes.bars;
+                        window.TVMt5BarCache?.recordMeta?.(acc, cleanSym, resolution, wsRes, 'ws', targetAccId);
+                        if (wsRes.success) return wsRes.bars;
                     }
                 } catch (_) {}
             }
@@ -4854,14 +4847,7 @@
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 ep.status = 'online';
-                if (data.earliest_time_ms) {
-                    if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                    window._symbolEarliestTime[cleanSym] = data.earliest_time_ms;
-                }
-                if (data.earliest_date) {
-                    if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                    window._symbolEarliestDate[cleanSym] = data.earliest_date;
-                }
+                window.TVMt5BarCache?.recordMeta?.(acc, cleanSym, resolution, data, 'http', targetAccId);
                 return data.bars || [];
             } catch (e) {
                 if (ep && ep.gistId && !this._isPlaceholderEndpointUrl(ep.url) && (!navigator || navigator.onLine !== false)) {
