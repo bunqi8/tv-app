@@ -278,6 +278,11 @@ test('startFallbackTickPolling stops spamming dead tunnel URLs and triggers fast
     assert.ok(ctx.intervals.length > beforeLen && pollEntry && typeof pollEntry.fn === 'function');
 
     await pollEntry.fn();
+    // Immediate back-to-back tick must be throttled (< 3.5s)
+    await pollEntry.fn();
+    assert.equal(tickHits, 1);
+    // After the 3.5s HTTP fallback window elapses, 2nd failure marks offline and triggers fast recovery
+    api._lastHttpTickPollAt = 0;
     await pollEntry.fn();
     assert.equal(tickHits, 2);
     assert.equal(ep.status, 'offline');
