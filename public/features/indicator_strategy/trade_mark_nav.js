@@ -215,7 +215,8 @@
         return jumpToChainIndex(safeIdx);
     }
 
-    function wireKeys() {
+    let _lastAttach = null; // { overlayEl, flowMeta, brokerKey }
+    function wireEvents() {
         if (_keyWired || typeof window === 'undefined') return;
         _keyWired = true;
         window.addEventListener('keydown', (e) => {
@@ -228,11 +229,22 @@
             const btn = ov?.querySelector(sel);
             if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
         });
+        // Live-refresh HUD counter & re-enable `Last ⏭` when TV lazy-loads older chains
+        window.addEventListener('strategy_performance_updated', () => {
+            if (!_chainNav || !_lastAttach?.overlayEl?.isConnected) return;
+            const prevLen = _chainNav.list.length;
+            const prevIdx = _chainNav.idx;
+            syncLatestChains();
+            if (_chainNav.list.length !== prevLen || _chainNav.idx !== prevIdx) {
+                attach(_lastAttach.overlayEl, _lastAttach.flowMeta, _lastAttach.brokerKey);
+            }
+        });
     }
 
     function attach(overlayEl, flowMeta, brokerKey) {
         if (!overlayEl || typeof document === 'undefined') return false;
-        wireKeys();
+        wireEvents();
+        _lastAttach = { overlayEl, flowMeta, brokerKey };
         overlayEl.querySelector(`#${NAV_ID}`)?.remove();
         const nav = getNavContext(flowMeta, brokerKey);
         if (!nav || (nav.total < 2 && !nav.canLoadOlder)) return false;
@@ -269,7 +281,7 @@
         jumpToChainIndex,
         stepChain,
         loadOlderChartChains,
-        clearChainNav: () => { _chainNav = null; },
+        clearChainNav: () => { _chainNav = null; _lastAttach = null; },
         attach,
     };
     if (root) root.TVTradeMarkNav = api;
