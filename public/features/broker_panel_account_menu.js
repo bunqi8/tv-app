@@ -116,6 +116,13 @@
             .tv-bam-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: ${mut}; padding-left: 13px; }
             .tv-bam-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
             .tv-bam-empty { padding: 18px 8px; text-align: center; font-size: 11px; color: ${mut}; }
+            .tv-bp-head-row { flex-wrap: wrap !important; row-gap: 4px !important; }
+            .tv-bp-toolbar { flex-wrap: wrap !important; row-gap: 4px !important; overflow: visible !important; }
+            .tv-bp-kpis { flex-wrap: wrap !important; gap: 6px 10px !important; }
+            .tv-bp-subtabs-row { flex-wrap: wrap !important; row-gap: 4px !important; }
+            .tv-bp-paper-other-banner { flex-wrap: wrap !important; row-gap: 4px !important; }
+            .tv-bp-btn { height: 26px !important; padding: 0 7px !important; font-size: 11px !important; }
+            .tv-bp-fund-grp .tv-bp-paper-dep-in { width: 58px !important; height: 24px !important; }
         `;
         let st = document.getElementById(STYLE_ID);
         if (!st) {
@@ -399,6 +406,9 @@
             if (root.TradingEngine?.setBrokerMode && pt.isTabPaperMode?.()) root.TradingEngine.setBrokerMode('paper', id);
             panel.inspectedPaperAccountId = null;
             panel.paperHistoryPage = 0; panel.paperLedgerPage = 0; panel.paperPagedHistory = null; panel.paperPagedLedger = null;
+            root.PaperTrading?._syncSandboxBorder?.();
+            root.TradeUIInstance?._syncLiveAccountBalanceElements?.();
+            root.TradeUIInstance?.syncNativeChartLines?.();
             panel.renderOrPatch('paper', true);
             panel.syncBadgesToDock();
             toast(`Active Paper account: ${label}`, 'success');
