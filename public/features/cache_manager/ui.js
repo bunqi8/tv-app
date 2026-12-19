@@ -60,7 +60,7 @@
 
     const fmtCodec = (c) => (!c || c === 'none') ? 'raw' : (c === 'parquet_zstd_7' ? 'zstd lvl-7' : (c === 'tvpq_gzip' ? 'gzip binary' : c));
     const REASON_LABELS = { initial_load: 'Initial Load', initial: 'Initial Load', scroll_back: 'Scroll Back', gap_fill: 'Gap Fill', bg_fill: 'Auto Preload', bg_extend: 'Auto Preload', live_tail: 'Live Tail', manual: 'Manual Fetch', force_refresh: 'Force Refresh' };
-    const SPAN_NOTE_LABELS = { full_1y: 'Full 1y window', full_20y: 'Full 20y window', full_30d: 'Full 30d window', gap_fill: 'Bounded gap fill (<1y)', live_tail: 'Live tail check (<1y)', prev_covered_bound: 'Bounded by cache (<1y)', data_api_cap_95d: 'Data API cap (95d)', shrunk_100d: 'Retried 100d (API limit)', expired_fno_cap: 'Expired F&O window', manual: 'Manual range', force_refresh: 'Force refresh' };
+    const SPAN_NOTE_LABELS = { full_1y: 'Full 1y window', full_20y: 'Full 20y window', full_30d: 'Full 30d window', gap_fill: 'Bounded gap fill (<1y)', live_tail: 'Live tail check (<1y)', prev_covered_bound: 'Bounded by cache (<1y)', data_api_cap_90d: 'Data API cap (90d intraday)', data_api_cap_95d: 'Data API cap (95d)', data_api_cap_28d: 'Data API cap (28d seconds)', data_api_cap_360d: 'Data API cap (360d daily)', shrunk_100d: 'Retried 100d (API limit)', expired_fno_cap: 'Expired F&O window', manual: 'Manual range', force_refresh: 'Force refresh' };
     const fmtReason = (r) => REASON_LABELS[String(r || 'auto').toLowerCase()] || String(r || 'auto').replace(/_/g, ' ');
     const fmtSpanNote = (n) => SPAN_NOTE_LABELS[String(n || '')] || (n ? String(n).replace(/_/g, ' ') : '');
 
@@ -237,7 +237,7 @@
                     const out = formatCallOutcome(c);
                     const chartAsk = c.tvFromSec && c.tvToSec ? `<div style="font-size:10px;color:var(--fr-mut);">Chart: ${esc(fmtIst(c.tvFromSec))} → ${esc(fmtIst(c.tvToSec))} (${fmtDur(c.tvToSec - c.tvFromSec)})</div>` : '';
                     const noteLbl = fmtSpanNote(c.spanNote);
-                    const notePill = noteLbl ? `<span class="tv-cm-p ${c.spanNote?.startsWith('full_') ? 'ok' : (c.spanNote === 'data_api_cap_95d' ? 'warn' : 'mut')}" style="font-size:9.5px;padding:1px 6px;margin-top:2px;">${esc(noteLbl)}</span>` : '';
+                    const notePill = noteLbl ? `<span class="tv-cm-p ${c.spanNote?.startsWith('full_') ? 'ok' : (c.spanNote?.startsWith('data_api_cap_') ? 'warn' : 'mut')}" style="font-size:9.5px;padding:1px 6px;margin-top:2px;">${esc(noteLbl)}</span>` : '';
                     const fbBadge = c.fallbackFrom ? `<div style="font-size:9.5px;color:var(--fr-warn);margin-top:2px;">Fallback: ${esc(c.fallbackFrom)}</div>` : '';
                     const gotRange = c.gotFromSec && c.gotToSec ? `<div>${esc(fmtIst(c.gotFromSec))} → ${esc(fmtIst(c.gotToSec))} <span style="color:var(--fr-mut);">(${fmtDur(c.gotToSec - c.gotFromSec)})</span></div>` : '<div style="color:var(--fr-mut);">—</div>';
                     const sizeSub = `${Number(c.bars || 0).toLocaleString()} bars${c.rawBytes ? ` · ${fmtBytes(c.rawBytes)}` : ''}`;

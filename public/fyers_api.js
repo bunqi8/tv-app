@@ -1903,12 +1903,12 @@ class FyersEngine {
         if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getHistory(symbol, resolution, from, to); }
         symbol = this.normalizeSymbol(symbol);
         if (!symbol || this._invalidSymbols?.has(symbol)) return [];
-        const mx=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400;
+        const mx=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,fmtIst=s=>new Date((s+19800)*1000).toISOString().split('T')[0];
         if(to-from>mx)from=to-mx;
         const cacheKey=`${symbol}_${resolution}_${from}_${to}`,db=await this.dbPromise;
         const cached=await new Promise(r=>{const q=db.transaction('history','readonly').objectStore('history').get(cacheKey);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null);});
         if(cached&&Date.now()-cached.timestamp<60000)return cached.data;
-        const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${new Date(from*1000).toISOString().split('T')[0]}&range_to=${new Date(to*1000).toISOString().split('T')[0]}`;
+        const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${fmtIst(from)}&range_to=${fmtIst(to)}`;
         const saveBars=c=>{const b=c.map(x=>({time:x[0]*1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));db.transaction('history','readwrite').objectStore('history').put({cacheKey,data:b,timestamp:Date.now()});return b;};
         try {
             const res = await fetch(url, { headers: { 'Authorization': this.token } });
@@ -1943,13 +1943,10 @@ class FyersEngine {
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };
         if (this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
-        const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
+        const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
         let currentTo=to,fetchStartMin=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
         while (!inv && currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
-            if (currentTo - currentFrom < maxRangeSec) {
-                currentFrom = currentTo - maxRangeSec;
-            }
             if (currentFrom < fetchStartMin) fetchStartMin = currentFrom;
             
             const ranges = await new Promise(r => {
@@ -1970,8 +1967,7 @@ class FyersEngine {
             }
             
             if (!isCovered) {
-                const datef = new Date(currentFrom * 1000).toISOString().split('T')[0];
-                const datet = new Date((currentTo + 19800) * 1000).toISOString().split('T')[0];
+                const fmtIst=s=>new Date((s+19800)*1000).toISOString().split('T')[0],todayIst=fmtIst(Math.floor(Date.now()/1000)),datef=fmtIst(currentFrom),datetRaw=fmtIst(currentTo),datet=datetRaw>todayIst?todayIst:datetRaw;
                 const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
                 let chunkFetchedOk = false;
                 let chunkHttp200 = false;

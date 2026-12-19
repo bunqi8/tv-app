@@ -32,7 +32,8 @@ function makeFakeIndexedDb() {
                                 get: (k) => { const r = { result: st.map.get(k) || null }; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
                                 getAll: () => { const r = { result: Array.from(st.map.values()) }; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
                                 put: (v) => { st.map.set(v[st.keyPath], v); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
-                                delete: (k) => { st.map.delete(k); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; }
+                                delete: (k) => { st.map.delete(k); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
+                                clear: () => { st.map.clear(); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; }
                             };
                         };
                         setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 2);
@@ -306,9 +307,21 @@ test('Truncated HTTP 200 JSON from relay is flagged json_truncated, Data API fal
     let rep = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '1'));
     const last = rep.callHistory[0];
     assert.equal(last.endpoint, 'data');
-    assert.equal(last.spanNote, 'data_api_cap_95d');
+    assert.equal(last.spanNote, 'data_api_cap_90d');
     assert.match(last.fallbackFrom, /json_truncated/);
     assert.ok((last.tvToSec - last.tvFromSec) <= 5 * 86400);
     assert.ok((last.toSec - last.fromSec) >= 94 * 86400);
     assert.ok(last.gotFromSec > 0 && last.gotToSec > last.gotFromSec);
+
+    // Flush DB clears BOTH tv_compressed_bar_cache_v1 AND legacy fyers_cache_db + window._barsCache!
+    sb._barsCache = { 'NSE:NIFTY50-INDEX_1': [{ time: 1 }] };
+    const fDb = await new Promise((res) => { const r = sb.indexedDB.open('fyers_cache_db', 4); r.onupgradeneeded = (e) => { for (const s of ['history', 'deep_history', 'deep_history_ranges', 'deep_history_bars']) e.target.result.createObjectStore(s, { keyPath: 'k' }); }; r.onsuccess = (e) => res(e.target.result); });
+    const lTx = fDb.transaction(['deep_history_bars'], 'readwrite');
+    lTx.objectStore('deep_history_bars').put({ k: 'old_bar' });
+    await new Promise((r) => { lTx.oncomplete = r; });
+    await sb.TVBarCache.clearAllCaches();
+    assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
+    assert.equal(Object.keys(sb._barsCache).length, 0);
+    const leftLegacy = await new Promise((res) => { const q = fDb.transaction(['deep_history_bars'], 'readonly').objectStore('deep_history_bars').getAll(); q.onsuccess = () => res(q.result); });
+    assert.equal(leftLegacy.length, 0);
 });

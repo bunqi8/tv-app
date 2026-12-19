@@ -627,53 +627,59 @@
 
     function getSeriesReport(meta, nowMs = Date.now()) {
         if (!meta) return null;
-        const ranges = mergeCoverageRanges(meta.ranges || []);
+        const ranges = mergeCoverageRanges(meta.ranges || []), nowSec = Math.floor(nowMs / 1000);
         const spanStartSec = ranges.length ? ranges[0].start : (meta.earliestMs ? Math.floor(meta.earliestMs / 1000) : 0);
         const spanEndSec = ranges.length ? ranges[ranges.length - 1].end : (meta.latestMs ? Math.ceil(meta.latestMs / 1000) : 0);
-        const nowSec = Math.floor(nowMs / 1000);
         const internalGaps = (spanEndSec > spanStartSec) ? findUncoveredGaps(ranges, spanStartSec, spanEndSec, { nowSec, liveTailSec: 0 }) : [];
         const failedSpans = Array.isArray(meta.failedSpans) ? meta.failedSpans.filter((s) => s && s.to > s.from) : [];
         let ttlInfo = { neverExpires: true, expiresAtMs: 0, remainingMs: Infinity, label: 'Forever (Daily+)' };
         if (meta.tier !== 'daily') {
             const idleExp = Number(meta.lastOpenedAt || meta.updatedAt || nowMs) + INTRADAY_IDLE_TTL_MS;
             const secExp = (meta.tier === 'seconds' && meta.earliestMs > 0) ? (meta.earliestMs + SECONDS_RETENTION_MS) : Infinity;
-            const expiresAtMs = Math.min(idleExp, secExp);
-            const remainingMs = Math.max(0, expiresAtMs - nowMs);
-            const hrs = Math.floor(remainingMs / 3600000);
-            const label = remainingMs <= 0 ? 'Expired (Pending Clean)' : (hrs >= 24 ? `${Math.floor(hrs / 24)}d ${hrs % 24}h left` : `${hrs}h left`);
-            ttlInfo = { neverExpires: false, expiresAtMs, remainingMs, label };
+            const expiresAtMs = Math.min(idleExp, secExp), remainingMs = Math.max(0, expiresAtMs - nowMs), hrs = Math.floor(remainingMs / 3600000);
+            ttlInfo = { neverExpires: false, expiresAtMs, remainingMs, label: remainingMs <= 0 ? 'Expired (Pending Clean)' : (hrs >= 24 ? `${Math.floor(hrs / 24)}d ${hrs % 24}h left` : `${hrs}h left`) };
         }
-        return {
-            key: meta.key, broker: meta.broker, symbol: meta.symbol, res: meta.res, tier: meta.tier,
-            barCount: Number(meta.barCount || 0), codec: meta.codec || 'none', compressedBytes: Number(meta.compressedBytes || 0),
-            earliestMs: Number(meta.earliestMs || 0), latestMs: Number(meta.latestMs || 0),
-            spanStartSec, spanEndSec, ranges, internalGaps, failedSpans,
-            isEndReached: ranges.some((r) => Boolean(r.isEnd)),
-            lastCall: meta.lastCallStatus || null,
-            wasteStats: meta.wasteStats || { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0 },
-            callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [],
-            updatedAt: Number(meta.updatedAt || 0),
-            ttlInfo
-        };
+        return { key: meta.key, broker: meta.broker, symbol: meta.symbol, res: meta.res, tier: meta.tier, barCount: Number(meta.barCount || 0), codec: meta.codec || 'none', compressedBytes: Number(meta.compressedBytes || 0), earliestMs: Number(meta.earliestMs || 0), latestMs: Number(meta.latestMs || 0), spanStartSec, spanEndSec, ranges, internalGaps, failedSpans, isEndReached: ranges.some((r) => Boolean(r.isEnd)), lastCall: meta.lastCallStatus || null, wasteStats: meta.wasteStats || { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0 }, callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [], updatedAt: Number(meta.updatedAt || 0), ttlInfo };
     }
-
     async function listAllCaches(nowMs = Date.now()) {
         await hydrateMeta();
-        const rows = await idbGetAll(META_STORE);
-        const list = rows.map((m) => getSeriesReport(m, nowMs)).filter(Boolean);
-        list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        return list;
+        return (await idbGetAll(META_STORE)).map((m) => getSeriesReport(m, nowMs)).filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     }
 
+    async function clearLegacyFyersDb(broker = null, symbol = null, res = null) {
+        if (typeof indexedDB === 'undefined' || (broker && String(broker).toUpperCase() !== 'FYERS')) return true;
+        return new Promise((resolve) => {
+            try {
+                const req = indexedDB.open('fyers_cache_db');
+                req.onsuccess = (e) => {
+                    const db = e.target.result;
+                    try {
+                        const stores = ['history', 'deep_history', 'deep_history_ranges', 'deep_history_bars'].filter((s) => db.objectStoreNames.contains(s));
+                        if (!stores.length) { db.close?.(); return resolve(true); }
+                        const tx = db.transaction(stores, 'readwrite');
+                        if (!symbol) { for (const s of stores) tx.objectStore(s).clear(); }
+                        else {
+                            const sym = String(symbol).toUpperCase().trim(), rc = canonResolution(res), ks = [`${sym}_${res}`, `${sym}_${rc}`, `${sym}_${rc === 'D' ? '1D' : rc}`];
+                            if (db.objectStoreNames.contains('deep_history_ranges')) for (const k of ks) tx.objectStore('deep_history_ranges').delete(k);
+                            if (db.objectStoreNames.contains('deep_history_bars')) { const bs = tx.objectStore('deep_history_bars'); if (bs.indexNames?.contains('symbol_res')) for (const k of ks) { const cr = bs.index('symbol_res').openKeyCursor(IDBKeyRange.only(k)); cr.onsuccess = () => { if (cr.result) { bs.delete(cr.result.primaryKey); cr.result.continue(); } }; } }
+                        }
+                        tx.oncomplete = () => { db.close?.(); resolve(true); }; tx.onerror = tx.onabort = () => { db.close?.(); resolve(false); };
+                    } catch (_) { db.close?.(); resolve(false); }
+                };
+                req.onerror = req.onblocked = () => resolve(false);
+            } catch (_) { resolve(false); }
+        });
+    }
     async function deleteSeries(broker, symbol, res) {
-        const key = makeSeriesKey(broker, symbol, res);
+        const key = makeSeriesKey(broker, symbol, res); await clearLegacyFyersDb(broker, symbol, res);
         return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
     }
     async function clearAllCaches() {
-        const rows = await idbGetAll(META_STORE), writes = [];
-        _hotBars.clear();
-        for (const m of rows) { if (m && m.key) { _metaCache.delete(m.key); writes.push({ store: META_STORE, op: 'delete', key: m.key }, { store: BLOB_STORE, op: 'delete', key: m.key }); } }
-        return writes.length ? await idbPutMany(writes) : true;
+        _metaCache.clear(); _hotBars.clear();
+        if (global._barsCache && typeof global._barsCache === 'object') for (const k of Object.keys(global._barsCache)) delete global._barsCache[k];
+        const db = await openDb();
+        const ok = db ? await new Promise((r) => { try { const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite'); tx.objectStore(META_STORE).clear(); tx.objectStore(BLOB_STORE).clear(); tx.oncomplete = () => r(true); tx.onerror = tx.onabort = () => r(false); } catch (_) { r(false); } }) : false;
+        await clearLegacyFyersDb(); return ok;
     }
 
     async function resetSeriesCoverage(broker, symbol, res, opts = {}) {

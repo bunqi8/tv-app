@@ -530,7 +530,7 @@
                 const rawGaps = bc ? bc.findUncoveredGaps(existing.ranges, from, to, { nowSec: tNow, intervalSec, liveTailSec: intervalSec * 2 }) : [{ from, to }];
                 const canIndus = hasWebuiHistoryAuth(api);
                 let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym, tNow));
-                const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : 95 * SEC_PER_DAY;
+                const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : (/^\d*(S|T)$/.test(String(resolution || '').toUpperCase()) ? 28 * SEC_PER_DAY : 90 * SEC_PER_DAY);
                 const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                 const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin, marketClosed }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
@@ -645,7 +645,7 @@
                                     const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
                                     const gotFromSec = chunkBars.length ? Math.floor(Number(chunkBars[0].time) / 1000) : 0;
                                     const gotToSec = chunkBars.length ? Math.ceil(Number(chunkBars[chunkBars.length - 1].time) / 1000) : 0;
-                                    const spanNote = callReason === 'manual' || callReason === 'force_refresh' ? callReason : (usedEndpoint === 'data' ? 'data_api_cap_95d' : (usedEndpoint === 'expired_fno' ? 'expired_fno_cap' : (shrunk100d ? 'shrunk_100d' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : ((prevCoveredEnd > 0 && apiFromSec <= prevCoveredEnd) ? 'prev_covered_bound' : (windowSec >= 365 * SEC_PER_DAY * 10 ? 'full_20y' : (windowSec >= 360 * SEC_PER_DAY ? 'full_1y' : 'full_30d'))))))));
+                                    const spanNote = callReason === 'manual' || callReason === 'force_refresh' ? callReason : (usedEndpoint === 'data' ? (/^\d*(D|W|M)$/i.test(String(resolution)) ? 'data_api_cap_360d' : (/^\d*(S|T)$/i.test(String(resolution)) ? 'data_api_cap_28d' : 'data_api_cap_90d')) : (usedEndpoint === 'expired_fno' ? 'expired_fno_cap' : (shrunk100d ? 'shrunk_100d' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : ((prevCoveredEnd > 0 && apiFromSec <= prevCoveredEnd) ? 'prev_covered_bound' : (windowSec >= 365 * SEC_PER_DAY * 10 ? 'full_20y' : (windowSec >= 360 * SEC_PER_DAY ? 'full_1y' : 'full_30d'))))))));
                                     const headGapTrunc = chunkBars.length >= 400 && !chunkIsEnd && gotFromSec > apiFromSec + Math.max(7 * SEC_PER_DAY, intervalSec * 200);
                                     const completeness = chunkIsEnd ? 'end_reached' : (!chunkBars.length ? 'no_data' : (headGapTrunc ? 'truncated' : 'full'));
                                     await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: true, status: 200, fromSec: apiFromSec, toSec: coverageToSec, tvFromSec: from, tvToSec: to, gotFromSec, gotToSec, rawBytes, spanNote, fallbackFrom: usedEndpoint !== 'indus' ? indusFailNote : '', completeness, outcome: chunkBars.length ? 'ok' : 'no_data', barsCount: chunkBars.length, reason: callReason, endpoint: usedEndpoint });
