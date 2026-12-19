@@ -152,15 +152,18 @@
         if (pill && label) pill.textContent = label;
     }
 
-    function getSignalSource(s) { return getViewOpts(s || getActiveStrategyName()).signalSource === 'tv_chart' ? 'tv_chart' : 'headless'; }
+    const SRC_KEY = 'tv_strat_signal_source_v1';
+    const _rSrc = () => { try { return JSON.parse(root.localStorage?.getItem(SRC_KEY) || '{}') || {}; } catch (_) { return {}; } };
+    function getSignalSource(s) { const n = s || getActiveStrategyName(), o = getViewOpts(n); if (!o.signalSource) { const sv = _rSrc()[normKey(n)]; if (sv === 'tv_chart' || sv === 'headless') o.signalSource = sv; } return o.signalSource === 'tv_chart' ? 'tv_chart' : 'headless'; }
     function setSignalSource(strategyName, src) {
-        const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name), opts = getViewOpts(name), M = getMath();
-        const next = src === 'tv_chart' ? 'tv_chart' : 'headless';
-        opts.signalSource = next;
+        const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name), opts = getViewOpts(name), M = getMath(), next = src === 'tv_chart' ? 'tv_chart' : 'headless';
+        if (opts.signalSource === next && _rSrc()[normKey(name)] === next) return next;
+        opts.signalSource = next; try { const p = _rSrc(); if (p[normKey(name)] !== next) { p[normKey(name)] = next; root.localStorage?.setItem(SRC_KEY, JSON.stringify(p)); } } catch (_) {}
         if (buf && M) {
             const arr = next === 'tv_chart' ? (buf.chartSignals || []) : (buf.headlessSignals || []);
+            let sorted = arr; for (let i = 1; i < arr.length; i++) if (arr[i].time < arr[i - 1].time) { sorted = arr.slice().sort((a, b) => a.time - b.time); break; }
             buf.headlessActive = next !== 'tv_chart' && buf.headlessSignals.length > 0;
-            buf.signals = arr.slice().sort((a, b) => a.time - b.time); buf.seen = new Set(buf.signals.map((s) => M.signalDedupKey(s)));
+            buf.signals = sorted === arr ? arr.slice() : sorted; buf.seen = new Set(buf.signals.map((s) => M.signalDedupKey(s)));
             recalculate(buf.name);
         }
         return next;
@@ -501,7 +504,7 @@
             const t = resolveChartTarget();
             if (t.symbol && targetKey(t.symbol, t.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
                 buf.standalone = false;
-                runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
+                if (getSignalSource(buf.name) !== 'tv_chart') runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
             }
         }
         syncControlsUI(buf.name);
@@ -753,7 +756,7 @@
                 for (const buf of _signalBuffers.values()) {
                     if (buf.locked || buf.standalone) continue;
                     if (targetKey(t.symbol, t.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
-                        runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
+                        if (getSignalSource(buf.name) !== 'tv_chart') runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
                     }
                 }
             };

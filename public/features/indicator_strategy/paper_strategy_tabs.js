@@ -410,10 +410,15 @@
         modeBar.querySelectorAll('[data-src]').forEach((b) => {
             b.onclick = () => {
                 const nextSrc = b.getAttribute('data-src');
-                br.setSignalSource?.(stratName, nextSrc);
+                if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;
+                // Update button state immediately in place to prevent double-render tab twitching
+                modeBar.querySelectorAll('[data-src]').forEach((el) => el.classList.toggle('active', el.getAttribute('data-src') === nextSrc));
                 if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);
                 root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? 'Source: TradingView Chart Only (zero headless calculation)' : 'Source: Headless (All Cached bars)', 'info', 2200);
-                renderPane(stratName);
+                setTimeout(() => {
+                    br.setSignalSource?.(stratName, nextSrc);
+                    scheduleRenderPane(stratName);
+                }, 0);
             };
         });
         modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));
@@ -473,6 +478,30 @@
         else bpBody?.querySelector(`#${PNL_DIAG_ID}`)?.remove();
     }
 
+    let _renderTimer = null;
+    function syncActiveTabHighlight(slot) {
+        if (!slot || !_activeSub) return;
+        slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
+            const isPst = b.classList.contains('tv-pst-subtab');
+            if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
+            else {
+                b.classList.remove('active');
+                if (!b.hasAttribute('data-pst-orig-style') && b.getAttribute('style')) {
+                    b.setAttribute('data-pst-orig-style', b.getAttribute('style'));
+                }
+                b.style.background = '';
+                b.style.color = '';
+            }
+        });
+    }
+    function scheduleRenderPane(stratName) {
+        if (_renderTimer) clearTimeout(_renderTimer);
+        _renderTimer = setTimeout(() => {
+            _renderTimer = null;
+            if (_activeSub && stratName) renderPane(stratName);
+        }, 60);
+    }
+
     let _rendering = false;
     function renderPane(stratName) {
         if (_rendering) return;
@@ -492,18 +521,7 @@
             if (!pane) return;
             if (bpBody) bpBody.style.display = 'none';
             pane.style.display = 'block';
-            slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
-                const isPst = b.classList.contains('tv-pst-subtab');
-                if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
-                else {
-                    b.classList.remove('active');
-                    if (!b.hasAttribute('data-pst-orig-style') && b.getAttribute('style')) {
-                        b.setAttribute('data-pst-orig-style', b.getAttribute('style'));
-                    }
-                    b.style.background = '';
-                    b.style.color = '';
-                }
-            });
+            syncActiveTabHighlight(slot);
             // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)
             const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
             if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
@@ -635,6 +653,8 @@
             const bpBody = slot.querySelector('.tv-bp-body');
             const pane = slot.querySelector(`#${PANE_ID}`);
             if ((pane && pane.style.display !== 'none') || (bpBody && bpBody.style.display === 'none')) hidePane();
+        } else {
+            syncActiveTabHighlight(slot);
         }
         injectPnlDiagnostics();
         if (_activeSub && _lastStratName !== stratName) {
@@ -671,7 +691,7 @@
         root.addEventListener('tv_paper_state_updated', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('strategy_performance_updated', () => {
-            if (_activeSub) renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+            if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
             else injectPnlDiagnostics();
         });
         setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);

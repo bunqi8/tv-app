@@ -141,3 +141,14 @@ test('TVBacktestAutoSync refuses registration and skips persisted entries when s
         globalThis.TVBarCache = prevBc;
     }
 });
+
+test('signalSource persists across reloads and paper_strategy_tabs prevents toggle tab twitching', () => {
+    const brSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
+    assert.ok(brSrc.includes("const SRC_KEY = 'tv_strat_signal_source_v1';"), 'must persist signalSource across reloads');
+    assert.ok(brSrc.includes('getSignalSource(buf.name) !== \'tv_chart\') runAllCachedForStrategy'), 'target-change auto-run must respect tv_chart');
+    assert.ok(ssSrc.includes("bridge.getSignalSource?.(name) !== 'tv_chart'"), 'Apply & Re-run must not run headless in tv_chart mode');
+    assert.ok(pstSrc.includes('function syncActiveTabHighlight(') && pstSrc.includes('function scheduleRenderPane('), 'must preserve active tab highlight across subbar re-renders and debounce strategy_performance_updated');
+    assert.ok(pstSrc.includes("if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;"), 'clicking already-active Source button must be a no-op');
+});
