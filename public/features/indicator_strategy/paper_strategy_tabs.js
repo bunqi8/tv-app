@@ -39,6 +39,10 @@
         const st = document.createElement('style');
         st.id = 'tv-pst-css';
         st.textContent = `
+            .tv-pst-mode-badge { display:inline-flex; align-items:center; height:19px; padding:0 6px; border-radius:999px; font-size:9.5px; font-weight:800; letter-spacing:.03em; margin-left:4px; vertical-align:middle; white-space:nowrap; }
+            .tv-pst-mb-backtest { background:rgba(37,99,235,0.12); color:#1d4ed8; }
+            .tv-pst-mb-live { background:rgba(5,150,105,0.14); color:#047857; }
+            .tv-pst-mb-replay { background:rgba(217,119,6,0.15); color:#b45309; }
             .tv-pst-subtab { border-color:rgba(37,99,235,0.28) !important; }
             .tv-pst-subtab.is-pst-on { background:rgba(37,99,235,0.12) !important; color:#1d4ed8 !important; font-weight:700 !important; }
             #${PANE_ID} { flex:1; min-height:0; overflow-y:auto; padding:8px 12px; background:#fff; color:#0f172a; font-size:11.5px; }
@@ -199,11 +203,28 @@
         pane.querySelector('[data-pst-act="parity"]').onclick = () => br.openParityAudit?.(stratName);
     }
 
+    function findChartStudy(stratName) {
+        const want = String(stratName || '').trim().toLowerCase();
+        if (!want) return null;
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            const list = (ch && typeof ch.getAllStudies === 'function') ? (ch.getAllStudies() || []) : [];
+            return list.find((s) => s && String(s.name || '').trim().toLowerCase() === want) || null;
+        } catch (_) { return null; }
+    }
+
+    function modeBadgeLabel(mode) {
+        if (mode === 'live') return '● LIVE';
+        if (mode === 'replay') return '▶ REPLAY';
+        return 'BT';
+    }
+
     function renderStrategyControls(pane, stratName, br) {
         const mode = (br.getRunMode && br.getRunMode(stratName)) || 'backtest';
         const isReplayActive = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
         const accId = getInspectedAccountId();
         const isTemp = accId.startsWith('paper_temp_');
+        const chartStudy = findChartStudy(stratName);
         const modeBar = document.createElement('div');
         modeBar.className = 'tv-pst-bar';
         modeBar.innerHTML = `
@@ -218,6 +239,7 @@
                 ${isTemp && mode !== 'backtest' ? '<button type="button" class="tv-pst-btn primary" id="tv-pst-save-live">+ Save to Paper</button>' : ''}
             </div>
             <div class="tv-pst-grp">
+                <button type="button" class="tv-pst-btn" id="tv-pst-plot-toggle" title="${chartStudy ? 'Remove this indicator from the chart' : 'Plot this strategy indicator onto the chart'}">${chartStudy ? 'Remove from Chart' : 'Plot on Chart'}</button>
                 <button type="button" class="tv-pst-btn" id="tv-pst-close-test" style="color:#dc2626;border-color:rgba(239,68,68,0.4);">✕ Close Test</button>
             </div>
         `;
@@ -231,9 +253,25 @@
             b.onclick = () => {
                 const next = b.getAttribute('data-rm');
                 br.setRunMode?.(stratName, next);
+                syncModeBadge(stratName);
                 root.FyersAPI?.showToast?.(`Strategy mode: ${next.toUpperCase()}`, 'info', 2000);
                 renderPane(stratName);
             };
+        });
+        modeBar.querySelector('#tv-pst-plot-toggle')?.addEventListener('click', async () => {
+            try {
+                const ch = root.tvWidget?.activeChart?.();
+                if (!ch) return;
+                const cur = findChartStudy(stratName);
+                if (cur && cur.id && typeof ch.removeEntity === 'function') {
+                    ch.removeEntity(cur.id);
+                    root.FyersAPI?.showToast?.(`Removed "${stratName}" from chart`, 'info', 2200);
+                } else if (typeof ch.createStudy === 'function') {
+                    await ch.createStudy(stratName, false, false);
+                    root.FyersAPI?.showToast?.(`Plotted "${stratName}" on chart`, 'success', 2200);
+                }
+            } catch (_) {}
+            setTimeout(() => renderPane(stratName), 200);
         });
         modeBar.querySelector('#tv-pst-start-replay')?.addEventListener('click', () => {
             root.TVBarReplay?.toggleReplay?.();
@@ -243,6 +281,10 @@
         });
         modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
             _activeSub = '';
+            const cur = findChartStudy(stratName);
+            if (cur && cur.id) {
+                try { root.tvWidget?.activeChart?.()?.removeEntity?.(cur.id); } catch (_) {}
+            }
             br.closeStrategy?.(stratName);
             hidePane();
         });
@@ -292,6 +334,24 @@
         }
     }
 
+    function syncModeBadge(stratName) {
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        const tabsBar = slot.querySelector('.tv-bp-subtabs');
+        if (!tabsBar) return;
+        let badge = tabsBar.querySelector('#tv-pst-mode-badge');
+        if (!stratName) { badge?.remove(); return; }
+        const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'tv-pst-mode-badge';
+            tabsBar.appendChild(badge);
+        }
+        badge.className = `tv-pst-mode-badge tv-pst-mb-${mode}`;
+        badge.textContent = modeBadgeLabel(mode);
+        badge.title = `Strategy Run Mode: ${mode.toUpperCase()} (change in Strategy sub-tab)`;
+    }
+
     function injectSubTabs() {
         if (typeof document === 'undefined') return false;
         const slot = document.getElementById('tv-dock-slot-paper');
@@ -302,6 +362,7 @@
         const existing = tabsBar.querySelectorAll('.tv-pst-subtab');
         if (!stratName) {
             existing.forEach((e) => e.remove());
+            tabsBar.querySelector('#tv-pst-mode-badge')?.remove();
             if (_activeSub) { _activeSub = ''; hidePane(); }
             return false;
         }
@@ -329,6 +390,7 @@
                 nat.addEventListener('click', () => { _activeSub = ''; hidePane(); });
             });
         }
+        syncModeBadge(stratName);
         return true;
     }
 
