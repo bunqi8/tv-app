@@ -214,9 +214,11 @@
         opts.runMode = rm;
         const selId = getSelectedAccountId(name);
         const store = getStore();
-        if (selId !== SANDBOX_ID && String(selId).startsWith('paper_') && store && typeof store.saveConfig === 'function') {
-            const curCfg = (typeof store.getConfigSync === 'function' ? store.getConfigSync(selId) : null) || {};
-            await store.saveConfig(selId, { ...curCfg, enabled: rm !== 'backtest', runMode: rm });
+        const cfgId = selId === SANDBOX_ID ? (getTempPaper()?.getTempAccountId?.(name) || '') : String(selId || '');
+        if (cfgId.startsWith('paper_') && store && typeof store.saveConfig === 'function') {
+            const curCfg = (typeof store.getConfigSync === 'function' ? store.getConfigSync(cfgId) : null) || {};
+            const isTemp = cfgId.startsWith('paper_temp_');
+            await store.saveConfig(cfgId, { ...curCfg, indicatorName: curCfg.indicatorName || name, ruleMode: curCfg.ruleMode || 'hook', enabled: rm !== 'backtest', runMode: rm, fixedLots: curCfg.fixedLots || opts.fixedLots || 0.01, chainMode: opts.allowConcurrentChains ? 'concurrent' : 'sequential', warmupBars: isTemp ? 0 : (curCfg.warmupBars ?? 0) });
         }
         syncControlsUI(name);
         return rm;
@@ -410,7 +412,7 @@
         if (buf && buf.timerId) clearTimeout(buf.timerId);
         if (buf && buf.cachedTimerId) clearTimeout(buf.cachedTimerId);
         const selId = _accountModeByStrat.get(k) || SANDBOX_ID;
-        if (selId === SANDBOX_ID) getTempPaper()?.removeTempAccount?.(buf.name);
+        if (selId === SANDBOX_ID) { getTempPaper()?.removeTempAccount?.(buf.name); const tid = getTempPaper()?.getTempAccountId?.(buf.name); if (tid) getStore()?.deleteConfig?.(tid); }
         else if (notifyDetached) root.FyersAPI?.showToast?.(`${buf.name} detached from chart — Saved Paper account & history kept`, 'info', 4000);
         _signalBuffers.delete(k);
         _accountModeByStrat.delete(k);

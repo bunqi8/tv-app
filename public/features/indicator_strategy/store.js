@@ -80,7 +80,8 @@
         const cfg = M ? M.normalizeConfig({ ...rawCfg, updatedAt: Date.now() }) : { ...rawCfg, updatedAt: Date.now() };
         const rec = { accountId: String(accountId), ...cfg, ruleHash: M ? M.computeRuleHash(cfg) : '' };
         _memConfigs.set(rec.accountId, rec);
-        const db = await openDb();
+        const isTemp = rec.accountId.startsWith('paper_temp_');
+        const db = isTemp ? null : await openDb();
         if (db) {
             await new Promise((resolve) => {
                 try {
@@ -103,7 +104,7 @@
         if (!accountId) return false;
         const id = String(accountId);
         _memConfigs.delete(id);
-        const db = await openDb();
+        const db = id.startsWith('paper_temp_') ? null : await openDb();
         if (db) {
             await new Promise((resolve) => {
                 try {

@@ -78,6 +78,7 @@
             @media (max-width:680px) { .tv-pst-cards { grid-template-columns:repeat(2,1fr); } }
         `;
         document.head.appendChild(st);
+        root.TVStrategyBridgeUI?.injectStyles?.();
     }
 
     function getInspectedAccountId() {
@@ -244,9 +245,30 @@
                 <button type="button" class="tv-pst-btn" id="tv-pst-close-test" style="color:#dc2626;border-color:rgba(239,68,68,0.4);">✕ Close Test</button>
             </div>
         `;
+        const modeMsg = mode === 'live'
+            ? (isReplayActive
+                ? '<b>Paper Live paused</b> — Bar Replay is active. Exit Replay or switch to <b>Paper Replay</b>.'
+                : `<b>Listening to live candle closes</b> → executes simulated trades into <b>${isTemp ? 'Temp Paper' : 'Saved Paper'}</b> only.${chartStudy ? '' : ' Click <b>Plot on Chart</b> to stream hook signals.'}`)
+            : (mode === 'replay'
+                ? (isReplayActive
+                    ? '<b>Replay active</b> — simulated signals on each Bar Replay candle execute into this Paper account only.'
+                    : '<b>Waiting for Bar Replay</b> — live ticks are ignored. Click <b>Open Bar Replay</b> to start stepping bars.')
+                : '<b>Historical Backtest only</b> — live &amp; replay ticks are ignored. Run All Cached populates Chains, History &amp; Analytics.');
+        const statusStrip = document.createElement('div');
+        statusStrip.className = `tvss-mode-strip ${mode}`;
+        statusStrip.innerHTML = `
+            <span>${modeMsg}</span>
+            <span class="tv-pst-grp">
+                <span class="tv-pst-pill">${chartStudy ? 'Chart: Plotted' : 'Chart: Hidden'}</span>
+                <span class="tv-pst-pill">${isReplayActive ? 'Replay: Active' : 'Replay: Off'}</span>
+                <span class="tv-pst-pill">${isTemp ? 'Account: Temp' : 'Account: Saved'}</span>
+                <span class="tv-pst-pill" style="color:#047857;">Broker: Blocked</span>
+            </span>
+        `;
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
         pane.appendChild(modeBar);
+        pane.appendChild(statusStrip);
         pane.appendChild(bodyWrap);
         if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br);
 

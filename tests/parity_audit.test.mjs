@@ -240,3 +240,21 @@ test('strategy execution is strictly Paper-only across all modes with zero broke
         globalThis.TVIndicatorStrategyMath = prevMath;
     }
 });
+
+test('Backtest/Paper Live/Paper Replay are mutually exclusive, Temp Paper configs stay ephemeral, and Strategy tab uses full-width grid', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = path.resolve('public/features/indicator_strategy');
+    const runnerSrc = fs.readFileSync(path.join(dir, 'runner.js'), 'utf8');
+    const storeSrc = fs.readFileSync(path.join(dir, 'store.js'), 'utf8');
+    const bridgeUiSrc = fs.readFileSync(path.join(dir, 'bridge_ui.js'), 'utf8');
+    const settingsSrc = fs.readFileSync(path.join(dir, 'strategy_settings.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.join(dir, 'paper_strategy_tabs.js'), 'utf8');
+
+    assert.ok(runnerSrc.includes("if (rm === 'live' && inReplay) continue;"), 'live mode must pause during Bar Replay');
+    assert.ok(runnerSrc.includes("if (rm === 'replay' && !inReplay) continue;"), 'replay mode must ignore live non-replay ticks');
+    assert.ok(storeSrc.includes("rec.accountId.startsWith('paper_temp_')"), 'paper_temp_* runtime configs must stay in-memory only');
+    assert.ok(bridgeUiSrc.includes('grid-template-columns:repeat(auto-fit,minmax(275px,1fr))') && !bridgeUiSrc.includes('max-width:760px'), 'Strategy settings must fill full width');
+    assert.ok(!settingsSrc.includes('tvss-open-paper'), 'must not render duplicate Open in Paper button inside Paper');
+    assert.ok(pstSrc.includes('tvss-mode-strip') && pstSrc.includes('TVStrategyBridgeUI?.injectStyles'), 'Strategy tab must show live mode strip and ensure styles');
+});

@@ -214,6 +214,7 @@
             if (String(cfg.indicatorName || '').trim().toLowerCase() !== normName) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
+            if (rm === 'live' && inReplay) continue;
             if (rm === 'replay' && !inReplay) continue;
             if (cfg.execTiming === 'bar_close' && !isClosed) continue;
             const rt = syncRuntimeFromPaper(cfg.accountId, symbol);
@@ -250,6 +251,7 @@
             if (!isPaperOnlyAccount(cfg.accountId)) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
+            if (rm === 'live' && inReplay) continue;
             if (rm === 'replay' && !inReplay) continue;
             if (activePaperId && String(cfg.accountId) !== String(activePaperId)) continue;
             if (cfg.execTiming === 'bar_close' && !closed) continue;

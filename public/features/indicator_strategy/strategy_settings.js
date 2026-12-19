@@ -39,50 +39,65 @@
         const locked = Boolean(buf && (buf.locked || buf.standalone));
         const curMode = opts.allowConcurrentChains ? 'concurrent' : 'sequential';
 
+        const sim = root.StrategyEngine?.resultsByStrategy?.get?.(name) || null;
+        const win = sim?.dateWindow || null;
+        const spanTxt = win?.startMs > 0 ? `${new Date(win.startMs).toISOString().slice(0, 10)} → ${new Date(win.endMs).toISOString().slice(0, 10)}${win.barsCount ? ` · ${win.barsCount.toLocaleString()}b` : ''}` : 'No bars yet';
+        const curRange = String(opts.rangePreset || 'default');
+        const rangeBtns = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
+            const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
+            return `<button type="button" class="tvss-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
+        }).join('');
+        const totTrades = sim ? ((sim.closedChains?.length || 0) + (sim.openChains?.length || 0)) : 0;
+        const wr = sim?.metrics?.winRatePct != null ? `${Number(sim.metrics.winRatePct).toFixed(1)}%` : '—';
+        const pf = sim?.metrics?.profitFactor != null ? Number(sim.metrics.profitFactor).toFixed(2) : '—';
+
         const inputsHtml = scriptInputs.length ? `
-            <div class="tvss-card">
-                <div class="tvss-title">Script Parameters <span class="tvss-sub">${esc(name)}</span></div>
-                <div class="tvss-grid">
-                    ${scriptInputs.map((inp, i) => {
-                        const val = (opts.inputs && opts.inputs[i] !== undefined) ? opts.inputs[i] : inp.defval;
-                        const step = inp.type === 'integer' ? '1' : 'any';
-                        return `<label class="tvss-field"><span>${esc(inp.name || inp.id)}</span><input type="number" step="${step}" data-sinp-idx="${i}" value="${esc(val)}" /></label>`;
-                    }).join('')}
-                </div>
-            </div>` : '';
+            <div class="tvss-grid">
+                ${scriptInputs.map((inp, i) => {
+                    const val = (opts.inputs && opts.inputs[i] !== undefined) ? opts.inputs[i] : inp.defval;
+                    const step = inp.type === 'integer' ? '1' : 'any';
+                    return `<label class="tvss-field"><span>${esc(inp.name || inp.id)}</span><input type="number" step="${step}" data-sinp-idx="${i}" value="${esc(val)}" /></label>`;
+                }).join('')}
+            </div>` : `<div class="tvss-hint">No configurable inputs exposed by this script.</div>`;
 
         body.innerHTML = `
             <div class="tvss-wrap">
                 <div class="tvss-card">
-                    <div class="tvss-title">Execution Mode</div>
+                    <div class="tvss-title"><span>Execution &amp; Range</span><span class="tvss-sub">${esc(spanTxt)}</span></div>
                     <div class="tvss-seg">
-                        <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain at a time)</button>
-                        <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel chains)</button>
+                        <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
+                        <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
+                    </div>
+                    <div class="tvss-ranges">${rangeBtns}<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button></div>
+                    <div class="tvss-kpis">
+                        <div class="tvss-kpi"><div class="kl">Chains</div><div class="kv">${sim ? `${sim.closedChains?.length || 0}${(sim.openChains?.length || 0) ? `+${sim.openChains.length}` : ''}` : '—'}</div></div>
+                        <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
+                        <div class="tvss-kpi"><div class="kl">Profit Factor</div><div class="kv">${pf}</div></div>
                     </div>
                 </div>
 
                 <div class="tvss-card">
-                    <div class="tvss-title">Capital, Size &amp; Costs</div>
+                    <div class="tvss-title"><span>Capital, Size &amp; Costs</span><span class="tvss-sub">${totTrades} total</span></div>
                     <div class="tvss-grid">
                         <label class="tvss-field"><span>Initial Capital</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(opts.initialCapital || 100000)}" /></label>
                         <label class="tvss-field"><span>Fixed Lots</span><input id="tvss-lots" type="number" min="0.0001" step="0.01" value="${Number(opts.fixedLots || 0.01)}" /></label>
                         <label class="tvss-field"><span>Commission / Lot</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${Number(opts.commissionPerLot || 0)}" /></label>
                     </div>
+                    <div class="tvss-actions" style="margin-top:auto;">
+                        <button type="button" id="tvss-apply" class="tvss-btn primary">Apply &amp; Re-run</button>
+                        <button type="button" id="tvss-reset" class="tvss-btn">Reset Defaults</button>
+                    </div>
                 </div>
 
-                ${inputsHtml}
-
                 <div class="tvss-card">
-                    <div class="tvss-title">Target &amp; Actions</div>
-                    <div class="tvss-actions">
-                        <button type="button" id="tvss-apply" class="tvss-btn primary">Apply &amp; Re-run</button>
-                        <button type="button" id="tvss-lock" class="tvss-btn">${locked ? '\u{1F512} Locked to ' + esc((buf?.targetSym || '').split(':').pop()) : '\u{21BB} Following Active Chart'}</button>
-                        <button type="button" id="tvss-reset" class="tvss-btn">Reset Defaults</button>
-                        ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
-                        <button type="button" id="tvss-open-paper" class="tvss-btn">Open in Paper ↗</button>
+                    <div class="tvss-title"><span>Script Parameters &amp; Actions</span><span class="tvss-sub">${esc(name)}</span></div>
+                    ${inputsHtml}
+                    <div class="tvss-actions" style="margin-top:auto;">
+                        <button type="button" id="tvss-lock" class="tvss-btn">${locked ? '\u{1F512} Locked: ' + esc((buf?.targetSym || '').split(':').pop()) : '\u{21BB} Follow Chart'}</button>
                         <button type="button" id="tvss-parity" class="tvss-btn">Parity Audit</button>
+                        ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
                     </div>
-                    <div class="tvss-hint" id="tvss-status">Changes update Strategy Tester &amp; Temp Paper immediately (zero chart flicker).</div>
+                    <div class="tvss-hint" id="tvss-status">Updates Paper account &amp; Chains live (zero broker orders).</div>
                 </div>
             </div>
         `;
@@ -155,14 +170,28 @@
             render(body, bridge);
             root.FyersAPI?.showToast?.('Strategy settings reset to defaults', 'info', 2200);
         };
+        body.querySelectorAll('.tvss-rbtn[data-rp]').forEach((btn) => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                opts.rangePreset = btn.getAttribute('data-rp') || 'default';
+                if (opts.rangePreset !== 'custom') opts.isLiveEnd = true;
+                bridge.recalculate(name);
+                render(body, bridge);
+            };
+        });
+        body.querySelector('#tvss-rerun-all')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const stEl = body.querySelector('#tvss-status');
+            if (stEl) stEl.textContent = 'Running All Cached bars…';
+            bridge.runAllCachedForStrategy(name, { force: true }).then(() => {
+                if (stEl) stEl.textContent = 'All Cached backtest complete.';
+                render(body, bridge);
+            });
+        });
         body.querySelector('#tvss-save-paper')?.addEventListener('click', (e) => {
             e.stopPropagation();
             bridge.saveSandboxAsPaperAccount(name);
         });
-        body.querySelector('#tvss-open-paper').onclick = (e) => {
-            e.stopPropagation();
-            bridge.openInPaper?.(name);
-        };
         body.querySelector('#tvss-parity').onclick = (e) => {
             e.stopPropagation();
             bridge.openParityAudit?.(name);
