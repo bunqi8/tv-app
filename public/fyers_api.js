@@ -354,8 +354,22 @@ class FyersEngine {
             displayName: payload.display_name || payload.name || payload.fullName || null,
             appId: payload.app_id || payload.client_id || payload.aud || null,
             exp: payload.exp ? Number(payload.exp) : null,
-            iat: payload.iat ? Number(payload.iat) : null
+            iat: payload.iat ? Number(payload.iat) : null,
+            tokenId: payload.athash || payload.at_hash || payload.token_id || payload.tokenId || null
         };
+    }
+
+    hasWebuiHistoryAuth() {
+        return (this.getAccounts() || []).some((a) => a && ((a.webuiAccessToken && !this.isWebuiExpired(a)) || (a.webuiRefreshToken && !this.isRefreshExpired(a))));
+    }
+
+    async _ensureBarHistoryHooks() {
+        if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
+        try {
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc12', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih21', { immediate: true })));
+        } catch (_) {}
     }
 
     getInitials(name, fallbackId) {
@@ -425,7 +439,8 @@ class FyersEngine {
     isWebuiExpired(account) {
         if (!account) return true;
         if (!account.webuiExpiresAt) return false;
-        return account.webuiExpiresAt <= Math.floor(Date.now() / 1000);
+        const expSec = Number(account.webuiExpiresAt) > 1e12 ? Math.floor(Number(account.webuiExpiresAt) / 1000) : Number(account.webuiExpiresAt);
+        return expSec <= Math.floor(Date.now() / 1000);
     }
 
     getAccounts() {
@@ -1476,6 +1491,17 @@ class FyersEngine {
         } catch (_) {}
     }
 
+    formatAccountLabel(accOrId = null) {
+        let acc = (accOrId && typeof accOrId === 'object') ? accOrId : null;
+        if (!acc && accOrId != null) acc = this.getAccounts().find(a => String(a.id) === String(accOrId) || String(a.fyId) === String(accOrId)) || null;
+        if (!acc) acc = this.getActiveAccount();
+        if (!acc) return 'FYERS';
+        const name = String(acc.displayName || acc.name || '').trim();
+        const fid = String(acc.fyId || acc.fy_id || '').trim();
+        if (name && fid && name !== fid && !name.includes(fid)) return `${name} (${fid})`;
+        return fid || name || String(acc.id || 'FYERS');
+    }
+
     async refreshAccountToken(accountId = null, isManual = false, customPin = null, opts = {}) {
         if (this._isRefreshing) {
             const msg = "Token refresh already in progress...";
@@ -1496,14 +1522,16 @@ class FyersEngine {
                 return { success: false, error: err };
             }
 
+            const accLbl = this.formatAccountLabel(account);
+
             if (!account.webuiRefreshToken) {
-                const err = `Account "${account.displayName}" has no WebUI Refresh Token. Refresh token is required to generate new access tokens.`;
+                const err = `${accLbl}: No WebUI Refresh Token stored.`;
                 if (isManual) this.showToast(err, 'warning');
                 return { success: false, error: err };
             }
 
             if (this.isRefreshExpired(account)) {
-                const err = `WebUI Refresh Token for "${account.displayName}" has expired. Please replace it with a fresh refresh token.`;
+                const err = `${accLbl}: WebUI Refresh Token has expired. Please replace it with a fresh refresh token.`;
                 this.showToast(err, 'error');
                 return { success: false, error: err };
             }
@@ -1511,20 +1539,20 @@ class FyersEngine {
             // Load or fetch private engine
             const engineRes = await this.loadPrivateEngine(false);
             if (!engineRes.success) {
-                const err = `Cannot refresh token: ${engineRes.error}`;
+                const err = `${accLbl}: Cannot refresh token: ${engineRes.error}`;
                 if (isManual) this.showToast(err, 'error');
                 return { success: false, error: err };
             }
 
             const engine = window.FyersPrivateEngine;
             if (!engine || typeof engine.refreshToken !== 'function') {
-                const err = "Private engine refreshToken() method is not defined.";
+                const err = `${accLbl}: Private engine refreshToken() method is not defined.`;
                 if (isManual) this.showToast(err, 'error');
                 return { success: false, error: err };
             }
 
             if (isManual) {
-                this.showToast(`Requesting fresh access token for ${account.displayName}...`, 'info', 2000);
+                this.showToast(`Requesting fresh access token for ${accLbl}...`, 'info', 2000);
             }
 
             // Decrypt ALL credentials and tokens in memory before passing to engine
@@ -1593,7 +1621,7 @@ class FyersEngine {
 
             if (!res || !res.success) {
                 const err = (res && res.error) ? res.error : "Private engine failed to refresh tokens.";
-                if (isManual) this.showToast(`Token refresh failed: ${err}`, 'error');
+                if (isManual) this.showToast(`${accLbl}: Token refresh failed: ${err}`, 'error');
                 return { success: false, error: err };
             }
 
@@ -1681,10 +1709,10 @@ class FyersEngine {
                 this._setAutoRenewGuard(account.id, { lastToastKey: toastKey });
                 if (res.apiAccessToken) {
                     const expStr = this.formatExpiry(account.apiExpiresAt);
-                    this.showToast(`⚡ All tokens refreshed for ${account.displayName || account.fyId}! Valid ${expStr}.`, 'success', 5000);
+                    this.showToast(`⚡ All tokens refreshed for ${accLbl}! Valid ${expStr}.`, 'success', 5000);
                 } else {
                     const webExpStr = account.webuiExpiresAt ? this.formatExpiry(account.webuiExpiresAt) : 'Active';
-                    this.showToast(`⚡ WebUI session refreshed for ${account.displayName || account.fyId}! WebUI token valid ${webExpStr}.`, 'success', 5000);
+                    this.showToast(`⚡ WebUI session refreshed for ${accLbl}! WebUI token valid ${webExpStr}.`, 'success', 5000);
                 }
             } else {
                 console.log(`[FyersEngine] Background refresh completed silently for ${account.displayName || account.fyId} (apiExp=${newApiExp}, webuiExp=${newWebuiExp}, expAdvanced=${expAdvanced}).`);
@@ -1859,20 +1887,31 @@ class FyersEngine {
         // Collapse repeated exchange prefixes e.g. MCX:MCX:FOO or NSE:MCX:FOO -> MCX:FOO
         s = s.replace(/^(?:NSE|BSE|MCX):+(?=(?:NSE|BSE|MCX):)/i, '');
         s = s.replace(/^(?:NSE|BSE|MCX):+/i, (m) => `${m.split(':')[0]}:`);
+        s = s.replace(/^((?:NSE:)?)(BANKNIFTY-INDEX)$/i, '$1NIFTYBANK-INDEX');
+        if (!s.includes(':') && (/-INDEX$/i.test(s) || /(?:FUT|\d+(?:CE|PE))$/.test(s))) s = (/^(?:SENSEX|BANKEX|BSE\d*)(?:\d|-INDEX|$)/i.test(s) ? 'BSE:' : /^(?:GOLD(?:M|GUINEA|PETAL|TEN)?|SILVER(?:M|MIC)?|CRUDEOILM?|NATURALGAS|NATGASMINI|COPPER|ZINC(?:MINI)?|LEAD(?:MINI)?|ALUM(?:INIUM|INI)|NICKEL)\d/i.test(s) ? 'MCX:' : 'NSE:') + s;
+        else if (/^NSE:(?:GOLD(?:M|GUINEA|PETAL|TEN)?|SILVER(?:M|MIC)?|CRUDEOILM?|NATURALGAS|NATGASMINI|COPPER|ZINC(?:MINI)?|LEAD(?:MINI)?|ALUM(?:INIUM|INI)|NICKEL)\d.*(?:FUT|\d+(?:CE|PE))$/i.test(s)) s = 'MCX:' + s.slice(4);
         return s;
     }
 
-    isSymbolHistoryInvalid(s){const n=this.normalizeSymbol(s);return(n&&this._invalidSymbols?.get(n))||null;}
-    _markSymbolInvalid(s,d,st){const m=String(d?.message||`HTTP ${st||422}`);if(!s||(Number(d?.code)!==-300&&!/invalid symbol/i.test(m)))return false;this._invalidSymbols||=new Map();if(!this._invalidSymbols.has(s)){this._invalidSymbols.set(s,{invalid:true,code:Number(d?.code||-300),at:Date.now(),msg:`${m} (expired contract — historical options API not configured)`});console.warn(`[FyersEngine] Skipping repeat history calls for ${s}: ${m}`);}return true;}
+    isSymbolHistoryInvalid(s) {
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.checkInvalidSymbol) return Boolean(window.FyersIndusHistory.checkInvalidSymbol(this, s) || window.FyersIndusHistory.isKnownExpiredFno?.(s));
+        const n = this.normalizeSymbol(s); return (n && this._invalidSymbols?.get(n)) || null;
+    }
+    _markSymbolInvalid(s, d, st, o) {
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.markInvalidSymbol) return window.FyersIndusHistory.markInvalidSymbol(this, s, d, st, o);
+        const m = String(d?.message || `HTTP ${st || 422}`); if (!s || (Number(d?.code) !== -300 && !/invalid symbol|expired/i.test(m))) return false;
+        this._invalidSymbols ||= new Map(); this._invalidSymbols.set(s, { invalid: true, msg: m }); return true;
+    }
     async getHistory(symbol, resolution, from, to) {
+        if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getHistory(symbol, resolution, from, to); }
         symbol = this.normalizeSymbol(symbol);
-        if (!symbol || this._invalidSymbols?.has(symbol)) return [];
-        const mx=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400;
+        if (!symbol || this._invalidSymbols?.has(symbol) || /^\d*(S|T)$/i.test(String(resolution || ''))) return [];
+        const mx=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,fmtIst=s=>new Date((s+19800)*1000).toISOString().split('T')[0];
         if(to-from>mx)from=to-mx;
         const cacheKey=`${symbol}_${resolution}_${from}_${to}`,db=await this.dbPromise;
         const cached=await new Promise(r=>{const q=db.transaction('history','readonly').objectStore('history').get(cacheKey);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null);});
         if(cached&&Date.now()-cached.timestamp<60000)return cached.data;
-        const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${new Date(from*1000).toISOString().split('T')[0]}&range_to=${new Date(to*1000).toISOString().split('T')[0]}`;
+        const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${fmtIst(from)}&range_to=${fmtIst(to)}`;
         const saveBars=c=>{const b=c.map(x=>({time:x[0]*1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));db.transaction('history','readwrite').objectStore('history').put({cacheKey,data:b,timestamp:Date.now()});return b;};
         try {
             const res = await fetch(url, { headers: { 'Authorization': this.token } });
@@ -1902,16 +1941,16 @@ class FyersEngine {
 
 
     async getDeepHistory(symbol, resolution, from, to) {
+        if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getDeepHistory(symbol, resolution, from, to); }
         if (!this.token) return { data: [], isEnd: false };
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };
-        const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
-        let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'';
+        if (/^\d*(S|T)$/i.test(String(resolution || '')) || this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
+        const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(/^\d*(D|W|M)$/i.test(String(resolution||''))?360:/^\d*(S|T)$/i.test(String(resolution||''))?28:90)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
+        let currentTo=to,fetchStartMin=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
         while (!inv && currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
-            if (currentTo - currentFrom < maxRangeSec) {
-                currentFrom = currentTo - maxRangeSec;
-            }
+            if (currentFrom < fetchStartMin) fetchStartMin = currentFrom;
             
             const ranges = await new Promise(r => {
                 const tx = db.transaction('deep_history_ranges', 'readonly');
@@ -1931,23 +1970,27 @@ class FyersEngine {
             }
             
             if (!isCovered) {
-                const datef = new Date(currentFrom * 1000).toISOString().split('T')[0];
-                const datet = new Date((currentTo + 19800) * 1000).toISOString().split('T')[0];
+                const fmtIst=s=>new Date((s+19800)*1000).toISOString().split('T')[0],todayIst=fmtIst(Math.floor(Date.now()/1000)),datef=fmtIst(currentFrom),datetRaw=fmtIst(currentTo),datet=datetRaw>todayIst?todayIst:datetRaw;
                 const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
                 let chunkFetchedOk = false;
+                let chunkHttp200 = false;
                 let fetchedBars = [];
                 for (let attempt = 0; attempt < 3; attempt++) {
                     try {
-                        const res = await fetch(url, { headers: { 'Authorization': this.token } });
+                        const res = await fetch(url, { headers: { 'Authorization': this.token }, _tvFrSilent: String(resolution || '').toUpperCase().includes('S') });
                         const data = await res.json().catch(() => null);
-                        if (res.ok && data?.s === 'ok' && data.candles) {
+                        if (res.status === 200 && data?.s === 'ok' && data.candles) {
                             fetchedBars = data.candles.map(c => ({ id: `${symbol_res}_${c[0] * 1000}`, symbol_res, time: c[0] * 1000, open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] }));
                             chunkFetchedOk = true;
+                            chunkHttp200 = true;
+                            allHttp200 = true;
                             break;
                         }
-                        if (data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
-                            chunkIsEnd = true;
+                        if (res.status === 200 && data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
+                            if ((currentTo - currentFrom) >= maxRangeSec * 0.5) chunkIsEnd = true;
                             chunkFetchedOk = true;
+                            chunkHttp200 = true;
+                            allHttp200 = true;
                             break;
                         }
                         if (res.status === 401 || /token|expired|unauthori/i.test(data?.message || '')) {
@@ -1958,6 +2001,11 @@ class FyersEngine {
                             break;
                         }
                         lastErrorMsg = data?.message || `HTTP ${res.status || 0}`;
+                        if (Number(data?.code) === -50 || /seconds resolution is not available/i.test(JSON.stringify(data || ''))) {
+                            this._unsupportedDataResolutions ||= new Set();
+                            this._unsupportedDataResolutions.add(String(resolution || '').toUpperCase());
+                            globalIsEnd = true; chunkIsEnd = true; chunkFetchedOk = true; chunkHttp200 = false; allHttp200 = false; break;
+                        }
                         if (this._markSymbolInvalid(symbol, data, res.status)) {
                             lastErrorMsg = this._invalidSymbols.get(symbol)?.msg || lastErrorMsg;
                             globalIsEnd = true;
@@ -1976,21 +2024,23 @@ class FyersEngine {
                         console.error("Fyers deep history error:", e);
                     }
                 }
-                if (!chunkFetchedOk) { hadError = true; break; }
-                if (fetchedBars.length === 0 && !chunkIsEnd && (currentTo - currentFrom) >= (maxRangeSec - 86400)) chunkIsEnd = true;
-                const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
-                if (fetchedBars.length > 0) {
-                    const barStore = tx.objectStore('deep_history_bars');
-                    fetchedBars.forEach(b => barStore.put(b));
+                if (!chunkFetchedOk) { hadError = true; allHttp200 = false; break; }
+                if (chunkHttp200) {
+                    if (fetchedBars.length === 0 && !chunkIsEnd && (currentTo - currentFrom) >= (maxRangeSec - 86400)) chunkIsEnd = true;
+                    const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
+                    if (fetchedBars.length > 0) {
+                        const barStore = tx.objectStore('deep_history_bars');
+                        fetchedBars.forEach(b => barStore.put(b));
+                    }
+                    const merged = [];
+                    for (const r of [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }].sort((a, b) => a.start - b.start)) {
+                        const prev = merged[merged.length - 1];
+                        if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
+                        else merged.push({ ...r });
+                    }
+                    tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
+                    await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
                 }
-                const merged = [];
-                for (const r of [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }].sort((a, b) => a.start - b.start)) {
-                    const prev = merged[merged.length - 1];
-                    if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
-                    else merged.push({ ...r });
-                }
-                tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
-                await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
             }
             
             if (chunkIsEnd) {
@@ -2001,20 +2051,22 @@ class FyersEngine {
             currentTo = currentFrom;
         }
         
-        const resultBars = await new Promise(resolve => {
+        const allFetched = [];
+        await new Promise(resolve => {
             const tx = db.transaction('deep_history_bars', 'readonly');
             const index = tx.objectStore('deep_history_bars').index('symbol_res');
             const req = index.getAll(IDBKeyRange.only(symbol_res));
             req.onsuccess = () => {
                 const all = req.result || [];
-                const filtered = all.filter(b => b.time >= from * 1000 && b.time <= to * 1000);
-                filtered.sort((a, b) => a.time - b.time);
-                resolve(filtered);
+                const rangeLo = Math.min(from, fetchStartMin) * 1000;
+                const filtered = all.filter(b => b.time >= rangeLo && b.time <= to * 1000).sort((a, b) => a.time - b.time);
+                for (const b of filtered) allFetched.push(b);
+                resolve();
             };
-            req.onerror = () => resolve([]);
+            req.onerror = () => resolve();
         });
-        
-        return { data: resultBars, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg };
+        const resultBars = allFetched.filter(b => b.time >= from * 1000 && b.time <= to * 1000);
+        return { data: resultBars, fullData: allFetched, fetchedFromSec: fetchStartMin, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg, verifiedHttp200: !hadError && allHttp200 };
     }
 
     
@@ -2421,7 +2473,7 @@ class FyersEngine {
 
     async subscribeWsSymbol(symbol) {
         symbol = this.normalizeSymbol(symbol);
-        if (!symbol) return;
+        if (!symbol || this.isSymbolHistoryInvalid(symbol)) return;
         if (!this.isWsConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
             this.pendingHsmSubQueue.add(symbol);
             if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
@@ -2632,6 +2684,7 @@ class FyersEngine {
             const now = Date.now();
             let symbolsToPoll = [];
             for (let symbol of symbols) {
+                if (this.isSymbolHistoryInvalid(symbol)) continue;
                 const segKey = this.getSegmentKey(symbol);
                 const state = this.segmentState.get(segKey) || "ACTIVE";
                 if (state === "ACTIVE") symbolsToPoll.push(symbol);
@@ -2696,6 +2749,8 @@ class FyersEngine {
                                         chp: Math.round(chp * 100) / 100
                                     };
                                     this._dispatchLiveTick(tick);
+                                } else if (item && item.s === 'error' && item.n) {
+                                    this._markSymbolInvalid(item.n, item.v || item, 422);
                                 }
                             });
                         }

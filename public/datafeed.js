@@ -683,6 +683,13 @@ function getBarLimitCacheKey(symbolInfo, resolution) {
 
     return `${clean}_${resolution}`;
 }
+function getChartBarScale(feedRes) {
+    let chartRes = '';
+    try { chartRes = window.tvWidget?.activeChart?.()?.resolution?.() || ''; } catch (_) {}
+    const secOf = (r) => { const s = String(r || '1').toUpperCase().trim(); return s.includes('D') ? 86400 : s.includes('W') ? 604800 : s.includes('M') ? 2592000 : s.endsWith('S') ? Math.max(1, parseInt(s, 10) || 5) : s.endsWith('T') ? 1 : Math.max(60, (parseInt(s, 10) || 1) * 60); };
+    const ratio = chartRes ? Math.max(1, Math.min(240, Math.round(secOf(chartRes) / secOf(feedRes)))) : 1;
+    return { ratio, chartRes: chartRes || feedRes };
+}
 
 function isMcxSymbolInfo(symbolInfo) {
     if (!symbolInfo) return false;
@@ -780,46 +787,23 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         let hitLimit = false;
 
         if (!_inReplayCut && window.BarLimitManager && symbolInfo) {
-            const maxBarsLimit = window.BarLimitManager.getLimit();
-            const genKey = getBarLimitCacheKey(symbolInfo, resolution);
-            const currentLoaded = window.BarLimitManager.getBarCount(genKey);
-            const remaining = maxBarsLimit - currentLoaded;
+            const maxBarsLimit = window.BarLimitManager.getLimit(), genKey = getBarLimitCacheKey(symbolInfo, resolution);
+            const { ratio, chartRes } = getChartBarScale(resolution), limitKey = getBarLimitCacheKey(symbolInfo, chartRes);
+            const currentLoaded = window.BarLimitManager.getBarCount(limitKey), remaining = Math.max(0, maxBarsLimit - currentLoaded) * ratio;
+            if (remaining <= 0) { window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null); cb([], { noData: true }); return; }
+            if (returnBars.length >= remaining) { returnBars = returnBars.slice(returnBars.length - remaining); window.BarLimitManager.setBarCount(limitKey, maxBarsLimit); hitLimit = true; }
+            else { window.BarLimitManager.incrementBarCount(limitKey, Math.max(1, Math.round(returnBars.length / ratio))); }
 
-            if (remaining <= 0) {
-                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
-                cb([], { noData: true });
-                return;
-            }
-
-            if (returnBars.length >= remaining) {
-                returnBars = returnBars.slice(returnBars.length - remaining);
-                window.BarLimitManager.setBarCount(genKey, maxBarsLimit);
-                hitLimit = true;
-            } else {
-                window.BarLimitManager.incrementBarCount(genKey, returnBars.length);
-            }
-
-            // Sync with global _barsCache
             if (!window._barsCache) window._barsCache = {};
-            const curCache = window._barsCache[genKey] || [];
             const bMap = new Map();
-            for (const b of curCache) bMap.set(b.time, b);
+            for (const b of (window._barsCache[genKey] || [])) bMap.set(b.time, b);
             for (const b of returnBars) bMap.set(b.time, b);
             window._barsCache[genKey] = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
             pruneBarsCache(genKey);
 
-            if (returnBars.length > 0) {
-                const oldestSec = Math.floor(returnBars[0].time / 1000);
-                window.BarLimitManager.setOldestBar(genKey, oldestSec);
-            }
-
-            if (hitLimit) {
-                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
-                cb(returnBars, { noData: true });
-                return;
-            }
+            const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+            if (oldestSec) window.BarLimitManager.setOldestBar(limitKey, oldestSec);
+            if (hitLimit) { window.BarLimitManager.onLimitBoundaryReached(limitKey, oldestSec); cb(returnBars, { noData: true }); return; }
         }
 
         cb(returnBars, { noData: false });
@@ -1222,6 +1206,8 @@ const Datafeed = {
                         }
                     } catch (_) {}
                 }
+                const extraFno = window.FyersIndusHistory?.getSearchFallbackSymbols?.(query, exchange, symbolType);
+                if (Array.isArray(extraFno) && extraFno.length) results.push(...extraFno);
             }
         } catch(e) {
             console.error("Search error", e);
@@ -1287,7 +1273,7 @@ const Datafeed = {
         let session = '0915-1530'; // Standard NSE/BSE trading hours
         
         let isLive = false;
-        let actualName = symbolName;
+        let actualName = String(symbolName || '').replace(/^FYERS:/i, '').trim();
         if (symbolName.includes('|LIVE')) {
             isLive = true;
             actualName = symbolName.split('|')[0];
@@ -1420,13 +1406,13 @@ const Datafeed = {
                     has_intraday: true,
                     visible_plots_set: 'ohlcv',
                     has_empty_bars: false,
-                    has_daily: true,
-                    has_weekly_and_monthly: true,
+                    has_daily: true, daily_multipliers: ['1'],
+                    has_weekly_and_monthly: false,
                     supported_resolutions: ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'],
-                    intraday_multipliers: ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240'],
+                    intraday_multipliers: ['1'],
                     has_ticks: true,
                     has_seconds: true,
-                    seconds_multipliers: ['1', '5', '10', '15', '30', '45'],
+                    seconds_multipliers: ['1', '5'],
                     volume_precision: 2,
                     data_status: 'streaming',
                     earliest_time: earliestSec,
@@ -1502,16 +1488,16 @@ const Datafeed = {
             pricescale: 100,
             has_intraday: true,
             has_empty_bars: false,
-            has_daily: true,
+            has_daily: true, daily_multipliers: ['1'],
             has_weekly_and_monthly: false,
-            supported_resolutions: configurationData.supported_resolutions,
-            intraday_multipliers: ['1', '5', '60'],
+            supported_resolutions: configurationData.supported_resolutions.filter(r => r !== '1S' && !r.endsWith('T')),
+            intraday_multipliers: ['1'],
             has_seconds: true,
             seconds_multipliers: ['5'],
             volume_precision: 0,
             data_status: 'streaming',
         };
-        setTimeout(() => onSymbolResolvedCallback(symbolInfo));
+        setTimeout(() => onSymbolResolvedCallback(window.FyersUiSpecs?.resolveTvIndianSymbolInfo ? window.FyersUiSpecs.resolveTvIndianSymbolInfo(symbolInfo) : symbolInfo));
     },
 
     // ==================================================================
@@ -1830,13 +1816,16 @@ const Datafeed = {
         // Ensure global bars cache is initialized
         if (!window._barsCache) window._barsCache = {};
 
+        let staleCachedBars = null;
         // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
         if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length >= 15) {
             let cachedBars = window._barsCache[generalCacheKey];
             const maxAllowedTime = Date.now() + 300000;
             cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
-            if (cachedBars.length > maxBarsLimit) {
-                cachedBars = cachedBars.slice(cachedBars.length - maxBarsLimit);
+            const { ratio: fRatio, chartRes: fChartRes } = getChartBarScale(resolution);
+            const fCap = maxBarsLimit * fRatio;
+            if (cachedBars.length > fCap) {
+                cachedBars = cachedBars.slice(cachedBars.length - fCap);
             }
             window._barsCache[generalCacheKey] = cachedBars;
 
@@ -1869,11 +1858,14 @@ const Datafeed = {
             if (hasCacheGap) {
                 console.log(`[datafeed] Detected data gap inside cached bars for ${generalCacheKey}. Purging stale cache for fresh Parquet+Live stitch.`);
                 delete window._barsCache[generalCacheKey];
-            } else if (isFresh) {
+            } else {
+                staleCachedBars = cachedBars;
+                if (isFresh) {
                 if (window.BarLimitManager) {
-                    window.BarLimitManager.setBarCount(generalCacheKey, cachedBars.length);
+                    const fLimitKey = getBarLimitCacheKey(symbolInfo, fChartRes);
+                    window.BarLimitManager.setBarCount(fLimitKey, Math.max(1, Math.round(cachedBars.length / fRatio)));
                     if (cachedBars.length > 0) {
-                        window.BarLimitManager.setOldestBar(generalCacheKey, Math.floor(cachedBars[0].time / 1000));
+                        window.BarLimitManager.setOldestBar(fLimitKey, Math.floor(cachedBars[0].time / 1000));
                     }
                 }
 
@@ -1884,36 +1876,38 @@ const Datafeed = {
                 const unifiedKey = `${cleanSym}_${resolution}`;
                 if (!window._tvLastBar) window._tvLastBar = {};
                 const last = cachedBars[cachedBars.length - 1];
-                if (last) {
-                    const lastBarObj = {
-                        time: last.time,
-                        open: Number(last.open),
-                        high: Number(last.high),
-                        low: Number(last.low),
-                        close: Number(last.close),
-                        volume: Number(last.volume)
-                    };
-                    window._tvLastBar[cacheKey] = lastBarObj;
-                    window._tvLastBar[unifiedKey] = lastBarObj;
-                    if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
-                    window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
-                    window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
-                }
+                    if (last) {
+                        const lastBarObj = {
+                            time: last.time,
+                            open: Number(last.open),
+                            high: Number(last.high),
+                            low: Number(last.low),
+                            close: Number(last.close),
+                            volume: Number(last.volume)
+                        };
+                        window._tvLastBar[cacheKey] = lastBarObj;
+                        window._tvLastBar[unifiedKey] = lastBarObj;
+                        if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
+                        window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
+                        window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
+                    }
 
-                console.log(`[datafeed] Fast cache hit for fresh ${generalCacheKey}: returning ${cachedBars.length} bars directly.`);
-                setTimeout(() => {
-                    onHistoryCallback(cachedBars, { noData: false });
-                }, 0);
-                return;
+                    console.log(`[datafeed] Fast cache hit for fresh ${generalCacheKey}: returning ${cachedBars.length} bars directly.`);
+                    setTimeout(() => {
+                        onHistoryCallback(cachedBars, { noData: false });
+                    }, 0);
+                    return;
+                }
             }
         }
 
-        // If not firstDataRequest, check if current symbol/resolution has already reached maxBarsLimit
+        // If not firstDataRequest, check if chart symbol/resolution has reached maxBarsLimit
         if (!firstDataRequest && !_rByp && window.BarLimitManager) {
-            const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
+            const limitKey = getBarLimitCacheKey(symbolInfo, getChartBarScale(resolution).chartRes);
+            const currentLoaded = window.BarLimitManager.getBarCount(limitKey);
             if (currentLoaded >= maxBarsLimit) {
-                console.warn(`[datafeed] Hardcore bar limit reached for ${generalCacheKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
-                window.BarLimitManager.onLimitBoundaryReached(generalCacheKey);
+                console.warn(`[datafeed] Hardcore bar limit reached for ${limitKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
+                window.BarLimitManager.onLimitBoundaryReached(limitKey);
                 onHistoryCallback([], { noData: true });
                 return;
             }
@@ -1937,9 +1931,9 @@ const Datafeed = {
                 return;
             }
 
-            // Ensure MT5 accounts are loaded before resolving target account (bounded fast-boot wait)
+            // Ensure MT5 accounts and initial bridge endpoints are settled before resolving target account
             if (window.MT5API && typeof window.MT5API.whenAccountsReady === 'function') {
-                await window.MT5API.whenAccountsReady(firstDataRequest ? 1500 : 2500);
+                await window.MT5API.whenAccountsReady(firstDataRequest ? 2200 : 2500);
             }
 
             const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
@@ -2018,11 +2012,12 @@ const Datafeed = {
                 return;
             }
 
+            const mt5EpOnline = Boolean(window.MT5API && (window.MT5API.endpoints || []).some(e => e && e.enabled && e.status === 'online'));
             if (targetAcc && !targetAcc.is_connected && parquetBars.length === 0) {
                 if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
                     window.MT5UI.showChartConnectingBanner(targetAcc);
                 }
-                if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
+                if (mt5EpOnline && window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
                     window.MT5API.startAccountConnectingWatcher(targetAcc.id);
                 }
             }
@@ -2030,13 +2025,16 @@ const Datafeed = {
             const accId = targetAcc ? targetAcc.id : 'offline';
             const cacheKey = `MT5_${accId}_${cleanSym}_${resolution}`;
 
-            // Retrieve cached inception start time for this symbol (guarantees we know if data has ended)
-            const earliestTimeMs = (window._symbolEarliestTime && window._symbolEarliestTime[cleanSym])
+            // Retrieve cached inception start time scoped by MT5 broker server (no cross-server leakage)
+            const mt5Earliest = window.TVMt5BarCache?.getEarliest?.(targetAcc, cleanSym, accId) || null;
+            const earliestTimeMs = (mt5Earliest && mt5Earliest.earliestTimeMs)
+                || (window._symbolEarliestTime && !targetAcc?.server && window._symbolEarliestTime[cleanSym])
                 || (earliestParquetSec ? earliestParquetSec * 1000 : null)
                 || (symbolInfo.earliest_time_ms)
                 || (1086912000 * 1000);
             const earliestTimeSec = Math.floor(earliestTimeMs / 1000);
-            const earliestDateStr = (window._symbolEarliestDate && window._symbolEarliestDate[cleanSym])
+            const earliestDateStr = (mt5Earliest && mt5Earliest.earliestDate)
+                || (window._symbolEarliestDate && !targetAcc?.server && window._symbolEarliestDate[cleanSym])
                 || (symbolInfo.earliest_date)
                 || '2004-06-11';
 
@@ -2166,35 +2164,46 @@ const Datafeed = {
                     });
                 }
 
-                // If fetchBars returned empty on firstDataRequest and didn't already burn the fast-boot budget, try one quick retry before handing off to background sync watcher
-                if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest) {
+                // If fetchBars returned empty on firstDataRequest while bridge is online, try one quick retry
+                if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest && mt5EpOnline) {
                     const bootWaitElapsed = (typeof firstBarReqStartMs === 'number') ? (Date.now() - firstBarReqStartMs) : 0;
                     if (bootWaitElapsed < 3500) {
                         await new Promise(r => setTimeout(r, 400));
                         mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, Math.min(400, countBack || 400), accId, { fastBoot: true });
                     }
-                } else if ((!mt5Bars || mt5Bars.length === 0) && window.MT5API && window.MT5API.wasDisconnected) {
+                } else if ((!mt5Bars || mt5Bars.length === 0) && mt5EpOnline && window.MT5API && window.MT5API.wasDisconnected) {
                     await new Promise(r => setTimeout(r, 350));
                     mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, countBack || 500, accId);
                 }
 
-                // If still empty on firstDataRequest, show clear feedback & start background auto-healing watcher
+                // If still empty on firstDataRequest, preserve cached chart bars cleanly if available while auto-recovering
                 if (firstDataRequest && (!mt5Bars || mt5Bars.length === 0)) {
-                    console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest. Reporting synchronizing state & starting self-healer.`);
-
-                    if (targetAcc && !targetAcc.is_connected) {
-                        if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
-                            window.MT5UI.showChartConnectingBanner(targetAcc);
+                    if (staleCachedBars && staleCachedBars.length >= 15) {
+                        mt5Bars = staleCachedBars;
+                    } else {
+                        console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest (${(mt5EpOnline || window.MT5API?.isConnected) ? 'syncing' : 'bridge offline'}).`);
+                        window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
+                        if (targetAcc && !targetAcc.is_connected) {
+                            window.MT5UI?.showChartConnectingBanner?.(targetAcc);
+                            if (mt5EpOnline || window.MT5API?.isConnected) window.MT5API?.startAccountConnectingWatcher?.(targetAcc.id);
+                        } else if ((mt5EpOnline || window.MT5API?.isConnected) && window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
+                            window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
                         }
-                        if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
-                            window.MT5API.startAccountConnectingWatcher(targetAcc.id);
+                        if (typeof onErrorCallback === 'function') {
+                            onErrorCallback(mt5EpOnline ? 'Syncing broker history — chart will auto-render shortly' : 'MT5 bridge offline — auto-reconnecting in background');
+                            return;
                         }
-                    } else if (window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
-                        window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
+                        onHistoryCallback([], { noData: false });
+                        return;
                     }
+                }
 
+                // Check authoritative bridge outcome BEFORE weekend lookback or nextTime pagination hops (stops error/422 spam loops!)
+                const mt5Out = (!mt5Bars || mt5Bars.length === 0) ? (window.TVMt5BarCache?.getLastOutcome?.(targetAcc, cleanSym, resolution, accId) || null) : null;
+                if (mt5Out && (mt5Out.status === 'error' || mt5Out.status === 'syncing')) {
+                    window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
                     if (typeof onErrorCallback === 'function') {
-                        onErrorCallback('Syncing broker history — chart will auto-render shortly');
+                        onErrorCallback(mt5Out.error || (mt5Out.status === 'syncing' ? 'Syncing broker history — auto-retrying' : 'MT5 history temporarily unavailable — auto-healing'));
                         return;
                     }
                     onHistoryCallback([], { noData: false });
@@ -2206,6 +2215,16 @@ const Datafeed = {
                     const weekendLookback = 4 * 86400; // 4 days prior
                     const bridgeFrom = Math.max(earliestTimeSec, rawFrom - weekendLookback);
                     mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, bridgeFrom, rawTo, countBack || 500, accId);
+                    const retryOut = (!mt5Bars || mt5Bars.length === 0) ? (window.TVMt5BarCache?.getLastOutcome?.(targetAcc, cleanSym, resolution, accId) || null) : null;
+                    if (retryOut && (retryOut.status === 'error' || retryOut.status === 'syncing')) {
+                        window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
+                        if (typeof onErrorCallback === 'function') {
+                            onErrorCallback(retryOut.error || 'MT5 history temporarily unavailable — auto-healing');
+                            return;
+                        }
+                        onHistoryCallback([], { noData: false });
+                        return;
+                    }
                 }
 
                 if (mt5Bars && mt5Bars.length > 0) {
@@ -2234,67 +2253,38 @@ const Datafeed = {
                         let hitLimit = false;
 
                         if (!_isReplaying && window.BarLimitManager) {
+                            const { ratio, chartRes } = getChartBarScale(resolution), limitKey = getBarLimitCacheKey(symbolInfo, chartRes);
                             if (firstDataRequest) {
-                                if (returnBars.length > maxBarsLimit) {
-                                    returnBars = returnBars.slice(returnBars.length - maxBarsLimit);
-                                    hitLimit = true;
-                                }
+                                const cap = maxBarsLimit * ratio;
+                                if (returnBars.length > cap) { returnBars = returnBars.slice(returnBars.length - cap); hitLimit = true; }
                             } else {
-                                const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
-                                const remaining = maxBarsLimit - currentLoaded;
-                                if (remaining <= 0) {
-                                    const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                                    window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
-                                    onHistoryCallback([], { noData: true });
-                                    return;
-                                }
-                                if (returnBars.length >= remaining) {
-                                    returnBars = returnBars.slice(returnBars.length - remaining);
-                                    hitLimit = true;
-                                }
+                                const remaining = Math.max(0, maxBarsLimit - window.BarLimitManager.getBarCount(limitKey)) * ratio;
+                                if (remaining <= 0) { window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null); onHistoryCallback([], { noData: true }); return; }
+                                if (returnBars.length >= remaining) { returnBars = returnBars.slice(returnBars.length - remaining); hitLimit = true; }
                             }
-
-                            // Accumulate into window._barsCache[generalCacheKey]
-                            const curCache = window._barsCache[generalCacheKey] || [];
+                            if (!window._barsCache) window._barsCache = {};
                             const bMap = new Map();
-                            for (const b of curCache) bMap.set(b.time, b);
+                            for (const b of (window._barsCache[generalCacheKey] || [])) bMap.set(b.time, b);
                             for (const b of returnBars) bMap.set(b.time, b);
                             const merged = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
                             window._barsCache[generalCacheKey] = merged;
                             pruneBarsCache(generalCacheKey);
-
-                            window.BarLimitManager.setBarCount(generalCacheKey, merged.length);
-                            if (merged.length > 0) {
-                                const oldestSec = Math.floor(merged[0].time / 1000);
-                                window.BarLimitManager.setOldestBar(generalCacheKey, oldestSec);
-                            }
+                            window.BarLimitManager.setBarCount(limitKey, Math.max(1, Math.round(merged.length / ratio)));
+                            if (merged.length > 0) window.BarLimitManager.setOldestBar(limitKey, Math.floor(merged[0].time / 1000));
                         }
 
-                        // Only update _tvLastBar if this is the initial load or a newer bar.
-                        // NEVER overwrite active forming candle with older historical chunks when scrolling back!
                         if (!window._tvLastBar) window._tvLastBar = {};
-                        const last = returnBars[returnBars.length - 1];
-                        const currLast = window._tvLastBar[cacheKey];
+                        const last = returnBars[returnBars.length - 1], currLast = window._tvLastBar[cacheKey];
                         if (firstDataRequest || !currLast || last.time >= currLast.time) {
-                            const lastBarObj = {
-                                time: last.time,
-                                open: Number(last.open),
-                                high: Number(last.high),
-                                low: Number(last.low),
-                                close: Number(last.close),
-                                volume: Number(last.volume)
-                            };
+                            const lastBarObj = { time: last.time, open: Number(last.open), high: Number(last.high), low: Number(last.low), close: Number(last.close), volume: Number(last.volume) };
                             window._tvLastBar[cacheKey] = lastBarObj;
-                            const unifiedKey = `${cleanSym}_${resolution}`;
-                            window._tvLastBar[unifiedKey] = lastBarObj;
                             if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                             window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
-                            window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
                         }
 
                         if (hitLimit && window.BarLimitManager) {
-                            const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
-                            window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
+                            const limitKey = getBarLimitCacheKey(symbolInfo, getChartBarScale(resolution).chartRes);
+                            window.BarLimitManager.onLimitBoundaryReached(limitKey, returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null);
                             onHistoryCallback(returnBars, { noData: true });
                             return;
                         }
@@ -2336,6 +2326,7 @@ const Datafeed = {
                 console.warn('[datafeed] MT5 fetchBars error:', err);
                 if (_rpErr(err)) return;
                 if (firstDataRequest && typeof onErrorCallback === 'function') {
+                    window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
                     onErrorCallback(err.message || 'MT5 server reconnecting');
                 } else if (rawTo > earliestTimeSec) {
                     const fallbackNextTime = Math.max(earliestTimeSec, rawTo - 86400);
@@ -2350,7 +2341,9 @@ const Datafeed = {
         if (symbolInfo.isLive && window.FyersAPI && /^(NSE|BSE|MCX)$/.test(symbolInfo.exchange)) {
             try {
                 const fApi = window.FyersAPI;
-                let fb = (_rByp && fApi.getDeepHistory) ? await fApi.getDeepHistory(symbolInfo.name, resolution, rawFrom, rawTo) : await fApi.getHistory(symbolInfo.name, resolution, rawFrom, rawTo);
+                const liveFySym = /^(NSE|BSE|MCX):/i.test(symbolInfo.name) ? symbolInfo.name : `${symbolInfo.exchange}:${symbolInfo.name}`;
+                const normLiveSym = fApi.normalizeSymbol ? fApi.normalizeSymbol(liveFySym) : liveFySym;
+                let fb = (_rByp && fApi.getDeepHistory) ? await fApi.getDeepHistory(normLiveSym, resolution, rawFrom, rawTo) : await fApi.getHistory(normLiveSym, resolution, rawFrom, rawTo);
                 if (fb?.hadError && !(fb.data?.length) && _rpErr(fb.errorMsg)) return;
                 const barsOut = alignFyersDwmTime(Array.isArray(fb) ? fb : (fb?.data || []), resolution);
                 if (!_rByp && !_isReplaying && barsOut.length > 0) window.WatchlistUI?.onLivePrice?.(symbolInfo.name, barsOut[barsOut.length - 1].close, barsOut[barsOut.length - 1].open);
@@ -2368,7 +2361,8 @@ const Datafeed = {
                 const rawNm = String(nm || '').trim();
                 const hasEx = /^(NSE|BSE|MCX):/i.test(rawNm);
                 let out = hasEx ? rawNm : (exch ? `${exch}:${rawNm}` : rawNm);
-                return out.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
+                out = out.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
+                return window.FyersAPI?.normalizeSymbol ? window.FyersAPI.normalizeSymbol(out) : out;
             };
             let fyersSymbol = cleanFyersSym(symbolInfo.exchange, symbolInfo.name);
             if (symbolInfo.type === 'futures') {
@@ -2400,8 +2394,16 @@ const Datafeed = {
                 }
             }
 
+            // Instant hot RAM cache check BEFORE Parquet tree lookups or network fetches
+            const isIndianHot = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
+            const fastHot = (isIndianHot && window.TVBarCache?.readCachedHot && !symbolInfo.name.startsWith('MT5:'))
+                ? window.TVBarCache.readCachedHot('FYERS', fyersSymbol, resolution, rawFrom, rawTo, { nowSec: Math.floor(Date.now() / 1000), liveTailSec: 120, marketClosed: Boolean(window.getMarketStatus?.(symbolInfo.name)?.isOpen === false) })
+                : null;
+            if (fastHot?.hit && fastHot.bars.length > 0) {
+                const hotFiltered = alignFyersDwmTime(fastHot.bars, resolution).filter(b => _isReplaying ? (b.time <= rawTo * 1000) : (b.time < rawTo * 1000));
+                if (hotFiltered.length > 0) return safeHistoryCallback(hotFiltered, onHistoryCallback, resolution, symbolInfo);
+            }
             // 3. Query DuckDB Parquet Data: resolve local files FIRST (does not need window.db);
-            // avoid stalling 10s on DuckDB when zero Parquet files exist or Fyers live token is ready.
             if (Datafeed.resolveParquetFiles) {
                 let fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
                 if (fileUrls.length === 0 && !(window.FyersAPI && window.FyersAPI.token) && window.SyncManager) {
@@ -2498,21 +2500,24 @@ const Datafeed = {
                                     return alignFyersDwmTime(Array.isArray(r) ? r : (r.data || []), resolution);
                                 } catch (e) { hadGapErr = true; if (isL) leftGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
                             };
-                            if (rawFrom < ep && window.FyersAPI?.token) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
-                            if (rawTo > lp && window.FyersAPI?.token) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
+                            const sameIstDayEdge = (aSec, bSec) => Math.abs(bSec - aSec) < 39600 && new Date((aSec + 19800) * 1000).toISOString().slice(0, 10) === new Date((bSec + 19800) * 1000).toISOString().slice(0, 10);
+                            const needLeftGap = rawFrom < ep && !sameIstDayEdge(rawFrom, ep) && !window.TVBarCache?.readCachedHot?.('FYERS', fyersSymbol, resolution, rawFrom, ep)?.hit;
+                            const needRightGap = rawTo > lp && !sameIstDayEdge(lp, rawTo);
+                            if (needLeftGap && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
+                            if (needRightGap && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
                         }
                         if (hadGapErr && ((_rByp && (leftGapErr || !finalBars.some(b => b && b.time >= rawFrom * 1000))) || !_rByp) && _rpErr(gapErrMsg, finalBars.length)) return;
                     }
                 }
             }
-            let isEnd = false, deepHadError = false, deepErrMsg = '';
+            let isEnd = false, deepHadError = false, deepErrMsg = '', deepNextBarSec = 0;
             const isIndianSymbol = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
             const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API?.isMt5Symbol(symbolInfo.name));
-            if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI?.token) {
-                const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
-                const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
+            const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
+            const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
+            if (!duckdbHit && isIndianSymbol && isNotMt5 && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.() || window.TVBarCache?.hasCachedSymbol?.('FYERS', fyersSymbol, fetchRes))) {
                 const res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);
-                isEnd = Boolean(res?.isEnd); deepHadError = Boolean(res?.hadError); deepErrMsg = res?.errorMsg || '';
+                isEnd = Boolean(res?.isEnd); deepHadError = Boolean(res?.hadError); deepErrMsg = res?.errorMsg || ''; deepNextBarSec = Number(res?.nextBarTimeSec || 0);
                 finalBars = alignFyersDwmTime(Array.isArray(res) ? res : (res.data || []), fetchRes);
                 if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
             }
@@ -2572,23 +2577,25 @@ const Datafeed = {
                 }
             }
 
-            // 6. No data at all — determine whether to halt or continue pagination
-            if (isEnd) {
-                return onHistoryCallback([], { noData: true });
+            // 6. No data at all — halt immediately on isEnd or upstream error (never loop nextTime=-86400 on 422!)
+            if (isEnd || deepHadError) {
+                return (deepNextBarSec > 0 && deepNextBarSec < rawFrom)
+                    ? onHistoryCallback([], { noData: true, nextTime: deepNextBarSec * 1000 })
+                    : onHistoryCallback([], { noData: true });
             }
             
             // Calculate absolute earliest time from Parquet metadata
             const absoluteEarliest = await Datafeed.getEarliestParquetTime(symbolInfo);
-            const fyersOffline = !window.FyersAPI || !window.FyersAPI.token;
+            const fyersOffline = !window.FyersAPI || (!window.FyersAPI.token && !window.FyersAPI.hasWebuiHistoryAuth?.());
             
             if (fyersOffline && absoluteEarliest !== Infinity && rawFrom < absoluteEarliest) {
                 DFLog.info('getBars', `Broker offline & past Parquet inception (${new Date(absoluteEarliest * 1000).toISOString()}). Halting.`);
                 return onHistoryCallback([], { noData: true });
             }
             
-            // Tell TV to look one day earlier (in milliseconds as per TV docs)
-            DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date((rawFrom - 86400) * 1000).toISOString()}`);
-            return onHistoryCallback([], { noData: true, nextTime: (rawFrom - 86400) * 1000 });
+            const nextJumpSec = (deepNextBarSec > 0 && deepNextBarSec < rawFrom) ? deepNextBarSec : (rawFrom - 86400);
+            DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date(nextJumpSec * 1000).toISOString()}`);
+            return onHistoryCallback([], { noData: true, nextTime: nextJumpSec * 1000 });
 
         } catch (error) {
             if (conn) { try { await conn.close(); } catch (_) {} }
@@ -2687,17 +2694,13 @@ const Datafeed = {
                 delete window._tvLastBar[unifiedKey];
                 delete window._tvLastBar[cacheKey];
             }
+            const scopedGenKey = getBarLimitCacheKey(symbolInfo, resolution);
             if (!lastBar && window._barsCache) {
-                for (const k in window._barsCache) {
-                    if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
-                        const bList = window._barsCache[k];
-                        if (bList && bList.length > 0) {
-                            const cand = bList[bList.length - 1];
-                            if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
-                                lastBar = { ...cand };
-                                break;
-                            }
-                        }
+                const exactCache = window._barsCache[cacheKey] || window._barsCache[scopedGenKey];
+                if (exactCache && exactCache.length > 0) {
+                    const cand = exactCache[exactCache.length - 1];
+                    if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                        lastBar = { ...cand };
                     }
                 }
             }
@@ -2711,9 +2714,10 @@ const Datafeed = {
             let lastGapAttemptSig = '';
             const mt5Cb = async (tick) => {
                 if (!tick || window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
-                // Only process ticks for this exact symbol
+                // Only accept ticks belonging to this exact symbol (and account when specified)
                 const tickSym = (tick.symbol || '').split(':').pop().toUpperCase().trim();
                 if (tickSym && tickSym !== cleanSym) return;
+                if (accId && tick.account_id && String(tick.account_id) !== String(accId)) return;
 
                 const price = Number(tick.last && tick.last > 0 ? tick.last : tick.bid);
                 if (!price || isNaN(price)) return;
@@ -2745,18 +2749,13 @@ const Datafeed = {
                     delete window._tvLastBar[cacheKey];
                 }
                 if (!lastBar && window._barsCache) {
-                    for (const k in window._barsCache) {
-                        if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
-                            const bList = window._barsCache[k];
-                            if (bList && bList.length > 0) {
-                                const cand = bList[bList.length - 1];
-                                if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
-                                    lastBar = { ...cand };
-                                    window._tvLastBar[unifiedKey] = lastBar;
-                                    window._tvLastBar[cacheKey] = lastBar;
-                                    break;
-                                }
-                            }
+                    const exactCache = window._barsCache[cacheKey] || window._barsCache[scopedGenKey];
+                    if (exactCache && exactCache.length > 0) {
+                        const cand = exactCache[exactCache.length - 1];
+                        if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                            lastBar = { ...cand };
+                            window._tvLastBar[unifiedKey] = lastBar;
+                            window._tvLastBar[cacheKey] = lastBar;
                         }
                     }
                 }
@@ -2799,6 +2798,7 @@ const Datafeed = {
                 const brokerCandleTime = (isMatchingCandle && tick.candle && tick.candle.time) ? alignTime(Number(tick.candle.time)) : null;
 
                 if (!lastBar) {
+                    if (window.TVMt5TunnelGuard?.shouldDeferEmptySeriesTick?.(window.MT5API, symbolInfo, resolution)) return;
                     lastBar = {
                         time: brokerCandleTime || barTime,
                         open: (isMatchingCandle && tick.candle && tick.candle.open) ? Number(tick.candle.open) : price,
@@ -2894,7 +2894,7 @@ const Datafeed = {
                                 const gapBars = await window.MT5API.fetchBars(cleanSym, resolution, gapFromSec, gapToSec, missedCount, accId);
                                 if (Array.isArray(gapBars) && gapBars.length > 0) {
                                     const validGapBars = gapBars
-                                        .filter(b => b.time > minReplayTime && b.time < targetBarTime && !isNaN(b.close))
+                                        .filter(b => b.time > minReplayTime && b.time <= targetBarTime && !isNaN(b.close))
                                         .sort((a, b) => a.time - b.time);
                                     for (const gb of validGapBars) {
                                         mt5Dispatcher.dispatch(gb, true);
@@ -2908,6 +2908,7 @@ const Datafeed = {
                                     }
                                     if (validGapBars.length > 0) {
                                         console.log(`[datafeed] ✓ Sequentially replayed ${validGapBars.length} gap candles for ${cleanSym}.`);
+                                        if (validGapBars[validGapBars.length - 1].time === targetBarTime) abortLiveJumpForReset = true;
                                     }
                                 } else if (pendingTailStitch || gapDelta > (30 * tfMs)) {
                                     // Avoid stretching a live bar across un-fetched offline Parquet gap; schedule full reset
@@ -2945,11 +2946,13 @@ const Datafeed = {
 
                 const prevBar = { ...lastBar };
 
-                // Update active forming candle (STRICTLY preserves lastBar.time so TradingView never gets time violation)
+                // Update active forming candle authoritatively from broker OHLC (prevents stale/off-price wick spikes)
                 if (isMatchingCandle && tick.candle && brokerCandleTime === lastBar.time) {
                     lastBar.open = Number(tick.candle.open) || lastBar.open;
-                    lastBar.high = Math.max(lastBar.high, Number(tick.candle.high), price);
-                    lastBar.low = Math.min(lastBar.low, Number(tick.candle.low), price);
+                    const cHigh = Number(tick.candle.high);
+                    const cLow = Number(tick.candle.low);
+                    lastBar.high = Number.isFinite(cHigh) && cHigh > 0 ? Math.max(cHigh, Number(tick.candle.close) || price) : Math.max(lastBar.high, price);
+                    lastBar.low = Number.isFinite(cLow) && cLow > 0 ? Math.min(cLow, Number(tick.candle.close) || price) : Math.min(lastBar.low, price);
                     lastBar.close = (tick.candle.close !== undefined && tick.candle.close !== null) ? Number(tick.candle.close) : price;
                     lastBar.volume = Number(tick.candle.volume) || (lastBar.volume || 0) + 1;
                 } else {

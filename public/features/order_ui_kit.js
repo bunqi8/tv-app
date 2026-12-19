@@ -52,6 +52,18 @@
         return raw.replace(/width="\d+"/, `width="${sizePx}"`).replace(/height="\d+"/, `height="${sizePx}"`);
     }
 
+    function renderReduceOnlyPillHtml({ active = false, disabled = false, dividerColor = '#2a2e39', mutedColor = '#787b86' } = {}) {
+        const title = disabled
+            ? 'Reduce-Only applies to Limit/Stop pending orders'
+            : (active ? 'Reduce-Only ON: closes opposing position only, never adds exposure' : 'Reduce-Only OFF: click to mark pending order as Reduce-Only');
+        return `<button id="tv-pend-inline-ro" type="button" class="tv-seg-btn" ${disabled ? 'disabled' : ''} title="${title}" style="height:19px;padding:0 6px;border:1px solid ${active ? '#0284c7' : dividerColor};border-radius:4px;background:${active ? 'rgba(14,165,233,0.22)' : 'transparent'};color:${active ? '#0284c7' : mutedColor};font-size:9.5px;font-weight:800;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.45' : '1'};display:inline-flex;align-items:center;">RO</button>`;
+    }
+
+    function renderTicketReduceOnlyHtml(checked, theme) {
+        const on = Boolean(checked);
+        return `<label title="Reduce-Only: pending order only closes opposing position and never adds exposure" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;padding:6px 9px;border-radius:6px;border:1px solid ${on ? '#0284c7' : theme.border};background:${on ? 'rgba(14,165,233,0.12)' : 'transparent'};cursor:pointer;font-size:12px;font-weight:600;color:${on ? '#0284c7' : theme.text};"><span>Reduce-Only <span style="font-size:10px;opacity:0.75;">(Pending)</span></span><input type="checkbox" id="tv-ticket-reduce-only-check" ${on ? 'checked' : ''} style="accent-color:#0284c7;width:14px;height:14px;cursor:pointer;" /></label>`;
+    }
+
     function ensureSharedStyles() {
         if (typeof document === 'undefined' || !document.head) return;
         const prev = document.getElementById('tv-order-ui-kit-styles');
@@ -129,6 +141,8 @@
         COLORS,
         ICONS,
         svgSized,
+        renderReduceOnlyPillHtml,
+        renderTicketReduceOnlyHtml,
         ensureSharedStyles,
     };
 })(window);

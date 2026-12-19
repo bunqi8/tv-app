@@ -22,8 +22,8 @@
             this.accounts = [];
             this.activeAccountId = null;
             this._notifiedEventsKey = 'mt5_notified_order_events_v1';
-            this._pendingCloseChecks = new Map();
-            this._intentionalCloseTickets = new Set();
+            this._pendingCloseChecks = new Map(); this._intentionalCloseTickets = new Set();
+            this._intentionalOpenTickets = new Set(); this._suppressOpenNotifUntil = 0; this._suppressCloseNotifUntil = 0;
             this._accountPositionsMap = new Map();
             this._notifiedOrderEvents = this._loadNotifiedOrderEvents();
             this._stealthEventsCacheKey = 'mt5_stealth_events_cache_v1';
@@ -216,18 +216,18 @@
         }
 
         whenAccountsReady(timeoutMs = 6000) {
-            if (this.accounts && this.accounts.length > 0) {
-                return Promise.resolve(this.accounts);
+            const hasEnabled = (this.endpoints || []).some(e => e && e.enabled && e.status !== 'unauthorized' && (e.gistId || !this._isPlaceholderEndpointUrl(e.url)));
+            const hasOnline = (this.endpoints || []).some(e => e && e.enabled && e.status === 'online');
+            if (!hasEnabled || (this.accounts && this.accounts.length > 0 && (hasOnline || this._initialSyncCompleted))) {
+                return Promise.resolve(this.accounts || []);
             }
-            if (!this._accountsReadyPromise) {
-                this._accountsReadyPromise = new Promise((resolve) => {
-                    this._resolveAccountsReady = resolve;
-                    setTimeout(() => {
-                        resolve(this.accounts || []);
-                    }, timeoutMs);
-                });
-            }
-            return this._accountsReadyPromise;
+            return new Promise((resolve) => {
+                let done = false;
+                const finish = () => { if (!done) { done = true; clearTimeout(tid); resolve(this.accounts || []); } };
+                const tid = setTimeout(finish, timeoutMs);
+                (this._accountsReadyWaiters || (this._accountsReadyWaiters = [])).push(finish);
+                Promise.resolve(this._bootGistGatePromise).then(() => this._activeSyncPromise).then(finish, finish);
+            });
         }
 
         // Backward compatibility getters/setters for legacy single-endpoint callers
@@ -517,10 +517,10 @@
 
                 if (!targetBlob) throw new Error('No encrypted vault payload found in Gist');
 
+                const tg = window.TVMt5TunnelGuard; if (tg?.shouldSkipGistDecrypt?.(ep, Boolean(testEndpoint))) return { success: false, error: ep.error, skipped: true };
                 const vaultData = await this.decryptE2EVault(targetBlob, ep.apiKey);
-                if (!vaultData || vaultData.error) {
-                    throw new Error('Failed to decrypt Gist vault. Check the bridge API key.');
-                }
+                if (!vaultData || vaultData.error) throw tg?.makeDecryptErr?.(ep) || new Error('Failed to decrypt Gist vault.');
+                tg?.clearAuthBlockOnUpdate?.(ep);
 
                 const decryptedUrl = vaultData.endpoint_url || vaultData.url || (typeof vaultData === 'string' ? vaultData : '');
                 if (!decryptedUrl || !decryptedUrl.startsWith('http')) {
@@ -531,23 +531,25 @@
                 const changed = clean !== ep.url;
                 if (changed) {
                     console.log(`[MT5API] 🔄 Auto-Discovery: Updated ${ep.name} endpoint URL from Gist.`);
+                    window.TVMt5TunnelGuard?.invalidateDnsCache(clean);
                     ep.url = clean;
                     ep._lastUrlChangedAt = Date.now();
+                    ep._wsDnsVerified = false;
                 }
-                if (vaultData.shield_token && vaultData.shield_token !== ep.shieldToken) {
-                    ep.shieldToken = vaultData.shield_token;
-                }
+                const shieldChanged = Boolean(vaultData.shield_token && vaultData.shield_token !== ep.shieldToken);
+                if (shieldChanged) ep.shieldToken = vaultData.shield_token;
                 if (vaultData.shield_date) ep.shieldDate = vaultData.shield_date;
                 if (vaultData.autoHealedKey && vaultData.autoHealedKey !== ep.apiKey) {
                     console.log(`[MT5API] Auto-healed bridge ${ep.name} API key OCR typos.`);
                     ep.apiKey = vaultData.autoHealedKey;
                 }
-                if (changed || (vaultData.shield_token && vaultData.shield_token !== ep.shieldToken)) {
+                if (changed || shieldChanged) {
                     ep.status = 'unknown';
                     ep.ping = 0;
                     ep._reconnectAttempts = 0;
                     ep._gistErrBackoff = 3000;
                     ep._lastGistAutoCheck = 0;
+                    this._resetEndpointBackoff?.(ep);
                     this.saveConfig();
                     this.reconnectWebSocket(ep.id);
                     if (testEndpoint) {
@@ -557,7 +559,7 @@
                 ep._gistErrBackoff = 3000;
                 return { success: true, url: clean, changed };
             } catch (err) {
-                console.warn(`[MT5API] Gist sync failed for ${ep.name}:`, err);
+                if (!err?._tgLogged) console.warn(`[MT5API] Gist sync failed for ${ep.name}:`, err);
                 return { success: false, error: err.message };
             } finally {
                 ep._isGistSyncing = false;
@@ -713,20 +715,19 @@
             return shield;
         }
 
+        _authTok(ep, raw) {
+            const k = this._getCleanSecret(raw !== undefined ? raw : (ep ? ep.apiKey : (this.apiKey || '')));
+            if (!k || k === 'none') return '';
+            const s = window.TVMt5AuthSigner;
+            return (s && s.getAuthToken) ? s.getAuthToken(k, ep?.id || 'default') : k;
+        }
         getReqHeaders(endpointObj) {
             const ep = endpointObj || this.getActiveEndpoint();
             const h = { 'Content-Type': 'application/json' };
-            let key = this._getCleanSecret(ep ? ep.apiKey : (this.apiKey || ''));
-            if (key && key !== 'none') {
-                h['Authorization'] = `Bearer ${key}`;
-                h['X-Bridge-Key'] = key;
-            }
-
-            // Origin-Level Zero-Trust Shield Token
+            const tok = this._authTok(ep);
+            if (tok) h['Authorization'] = `Bearer ${tok}`;
             const shield = this._getDecryptedShieldToken(ep);
-            if (shield) {
-                h['X-Shield-Token'] = shield;
-            }
+            if (shield) h['X-Shield-Token'] = shield;
             return h;
         }
 
@@ -1035,6 +1036,10 @@
         async testSingleEndpoint(endpointId, retry = false, opts = {}) {
             const ep = this.endpoints.find(e => e.id === endpointId);
             if (!ep) return { success: false, error: 'Endpoint not found' };
+            if (typeof window !== 'undefined' && window.TVMt5TunnelGuard?.testSingleEndpointSmart) {
+                const pre = await window.TVMt5TunnelGuard.testSingleEndpointSmart(this, endpointId, retry, opts);
+                if (pre) return pre;
+            }
 
             const isFreshQuickTunnel = Boolean(
                 opts.waitForTunnel ||
@@ -1077,53 +1082,30 @@
             }
 
             if (lastErr) {
-                // If offline and bridge has Gist configured, attempt Auto-Discovery recovery
                 if (ep.gistId && !retry) {
                     try {
                         const sync = await this.syncEndpointFromGist(endpointId);
-                        if (sync.success && sync.changed) {
-                            return this.testSingleEndpoint(endpointId, true, { waitForTunnel: true });
-                        }
+                        if (sync.success && sync.changed) return this.testSingleEndpoint(endpointId, true, { waitForTunnel: true });
                     } catch (_) {}
                 }
-                ep.status = 'offline';
-                ep.error = lastErr.message;
-                this.saveConfig();
+                ep.status = 'offline'; ep.error = lastErr.message; this.saveConfig();
                 return { success: false, error: lastErr.message };
             }
 
             try {
-                ep.ping = ping;
-                ep.status = 'online';
-                ep.error = null;
-
-                // Validate API key and sync accounts for this endpoint
+                ep.ping = ping; ep.status = 'online'; ep.error = null; ep._offlineReason = null; this._resetEndpointBackoff(ep);
                 try {
-                    const accRes = await fetch(`${ep.url}/api/accounts`, {
-                        headers: this.getReqHeaders(ep),
-                        signal: AbortSignal.timeout(6000)
-                    });
+                    const accRes = await fetch(`${ep.url}/api/accounts`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(6000) });
                     if (accRes.status === 401 || accRes.status === 403) {
-                        ep.error = 'Invalid API Key (HTTP 401 Unauthorized)';
-                        this.saveConfig();
-                        return {
-                            success: false,
-                            error: 'Authentication Failed (HTTP 401): The Bridge API Key is incorrect. Please click Edit and enter the strong API Key.'
-                        };
+                        ep.error = 'Invalid API Key (HTTP 401 Unauthorized)'; this.saveConfig();
+                        return { success: false, error: 'Authentication Failed (HTTP 401): The Bridge API Key is incorrect. Please click Edit and enter the strong API Key.' };
                     }
-                    if (accRes.ok) {
-                        await this.syncAccounts(true);
-                    }
-                } catch (authErr) {
-                    console.warn('[MT5API] Could not sync accounts during test:', authErr);
-                }
-
+                    if (accRes.ok) await this.syncAccounts(true);
+                } catch (authErr) { console.warn('[MT5API] Could not sync accounts during test:', authErr); }
                 this.saveConfig();
                 return { success: true, ping, data };
             } catch (err) {
-                ep.status = 'offline';
-                ep.error = err.message;
-                this.saveConfig();
+                ep.status = 'offline'; ep.error = err.message; this.saveConfig();
                 return { success: false, error: err.message };
             }
         }
@@ -1461,33 +1443,22 @@
             const bootPipeline = this.ensureSecretsDecrypted().then(async () => {
                 const enabledEps = (this.endpoints || []).filter(e => e && e.enabled);
                 const hasCachedUrl = enabledEps.some(e => e.url && !this._isPlaceholderEndpointUrl(e.url));
+                const hasQuickGist = enabledEps.some(e => e.gistId && this.getEndpointGistToken(e.id) && String(e.url || '').includes('.trycloudflare.com'));
                 const hasGistConfigured = enabledEps.some(e => e.gistId && this.getEndpointGistToken(e.id));
-                if (hasCachedUrl) {
+                const runGistCheck = () => this.syncAllEndpointsFromGist(false).then(res => {
+                    if (res && res.updated > 0) {
+                        console.log(`[MT5API] 🚀 Startup Gist auto-discovery updated ${res.updated} bridge URL(s).`);
+                        if (this._bootGistGateSettled) { this.syncAccounts(true); this.ensureWebSocket(); }
+                    }
+                    return res;
+                }).catch(err => { console.warn('[MT5API] Startup Gist auto-discovery check:', err); return null; });
+                if (hasCachedUrl && !hasQuickGist) {
                     this._bootGistGateSettled = true;
                     this.syncAccounts();
                     this.ensureWebSocket();
-                }
-                if (hasGistConfigured) {
-                    const runGistCheck = () => this.syncAllEndpointsFromGist(false).then(res => {
-                        if (res && res.updated > 0) {
-                            console.log(`[MT5API] 🚀 Startup Gist auto-discovery updated ${res.updated} bridge URL(s).`);
-                            if (this._bootGistGateSettled) {
-                                this.syncAccounts(true);
-                                this.ensureWebSocket();
-                            }
-                        }
-                        return res;
-                    }).catch(err => {
-                        console.warn('[MT5API] Startup Gist auto-discovery check:', err);
-                        return null;
-                    });
-                    if (hasCachedUrl) {
-                        this._afterChartReady(() => { runGistCheck(); });
-                    } else {
-                        await Promise.race([runGistCheck(), new Promise(r => setTimeout(r, 1500))]);
-                    }
-                }
-                if (!hasCachedUrl) {
+                    if (hasGistConfigured) this._afterChartReady(() => { runGistCheck(); });
+                } else {
+                    if (hasGistConfigured) await Promise.race([runGistCheck(), new Promise(r => setTimeout(r, hasCachedUrl ? 1100 : 1500))]);
                     this._bootGistGateSettled = true;
                     this.syncAccounts();
                     this.ensureWebSocket();
@@ -1498,19 +1469,19 @@
             });
 
             if (this.syncTimer) clearInterval(this.syncTimer);
-            // Adaptive poll: retry every 3s while bridge is still offline, 15s when WebSocket is down afterward
             this._lastFastSyncAt = 0;
             this.syncTimer = setInterval(() => {
                 if (!this._bootGistGateSettled) return;
-                const hasOfflineEp = (this.endpoints || []).some(e => e && e.enabled && e.status !== 'unauthorized' && e.status !== 'online');
-                const anyWsClosed = (this.endpoints || []).some(e => e && e.enabled && e.status !== 'unauthorized' && (!this.wsSockets.get(e.id) || this.wsSockets.get(e.id).readyState !== WebSocket.OPEN));
+                const eps = (this.endpoints || []).filter(e => e && e.enabled && e.status !== 'unauthorized');
+                const offlineEps = eps.filter(e => e.status !== 'online');
+                const hasOfflineGist = offlineEps.some(e => e.gistId);
+                const hasProbeableOffline = offlineEps.some(e => this._canProbeEndpoint(e, false));
+                const anyWsClosed = eps.some(e => e.status === 'online' && (!this.wsSockets.get(e.id) || this.wsSockets.get(e.id).readyState !== WebSocket.OPEN));
                 const now = Date.now();
-                if (hasOfflineEp) {
-                    this._lastFastSyncAt = now;
-                    this.syncAccounts();
-                } else if (anyWsClosed && (now - (this._lastFastSyncAt || 0) >= 15000)) {
-                    this._lastFastSyncAt = now;
-                    this.syncAccounts();
+                if (hasOfflineGist && typeof window !== 'undefined' && window.TVMt5TunnelGuard?.fastRecoverEndpoints) {
+                    this._lastFastSyncAt = now; window.TVMt5TunnelGuard.fastRecoverEndpoints(this, { manual: false });
+                } else if (hasProbeableOffline || (anyWsClosed && (now - (this._lastFastSyncAt || 0) >= 15000))) {
+                    this._lastFastSyncAt = now; this.syncAccounts();
                 }
             }, 3000);
         }
@@ -1538,8 +1509,7 @@
                 for (const ep of viableEndpoints) {
                     const sock = this.wsSockets.get(ep.id);
                     if (!sock) {
-                        // Socket missing: auto-create
-                        this.ensureWebSocket();
+                        if (!ep._reconnectTimer && this._canProbeEndpoint(ep, false)) this.ensureWebSocket();
                         continue;
                     }
 
@@ -1602,7 +1572,7 @@
                         }
                         this.wsSockets.delete(ep.id);
                         if (this.ws === sock) this.ws = null;
-                        this.ensureWebSocket();
+                        if (this._canProbeEndpoint(ep, false)) this.ensureWebSocket();
                     }
                 }
 
@@ -1628,6 +1598,7 @@
                 let needReconnect = false;
                 (this.endpoints || []).forEach(ep => {
                     if (!ep || !ep.enabled || ep.status === 'unauthorized') return;
+                    this._resetEndpointBackoff(ep);
                     const sock = this.wsSockets.get(ep.id);
                     if (!sock || sock.readyState === WebSocket.CLOSING || sock.readyState === WebSocket.CLOSED) {
                         needReconnect = true;
@@ -1668,8 +1639,9 @@
         async triggerSelfHealingTickRecovery() {
             if (!this.endpoints || this.endpoints.length === 0 || !this.tickListeners || this.tickListeners.size === 0) return;
             const now = Date.now();
-            if (this._isRecoveringTicks || (now - (this._lastTickRecoveryAttempt || 0) < 3000)) return;
+            if (this._isRecoveringTicks || this._fallbackTickInFlight || (now - (this._lastTickReceivedTime || 0) < 1800)) return;
             this._isRecoveringTicks = true;
+            this._lastTickReceivedTime = this._lastTickReceivedTime || 0;
             this._lastTickRecoveryAttempt = now;
 
             try {
@@ -1692,10 +1664,10 @@
                     if (!targetAcc) targetAcc = this.getActiveAccount();
                     const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
                     if (!ep || !ep.url || !ep.enabled || ep.status !== 'online') continue;
-
+                    if (window.TVMt5BarCache?.shouldSkipHttpTickPoll?.(this, ep, target, targetAcc?.id, now)) continue;
                     const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
                     const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
-                    const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
+                    const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(4500) });
                     if (res.ok) {
                         const data = await res.json();
                         if (data && data.success) {
@@ -1709,6 +1681,59 @@
             } finally {
                 this._isRecoveringTicks = false;
             }
+        }
+
+        _resetEndpointBackoff(ep) {
+            if (!ep) return;
+            ep._failCount = 0; ep._nextRetryAt = 0; ep._wsDnsVerified = false; ep._wsDnsCheckedAt = 0;
+            if (typeof window !== 'undefined') window.TVMt5TunnelGuard?.invalidateDnsCache(ep.url);
+        }
+        async _checkQuickTunnelDns(ep, force = false) {
+            const url = String(ep && ep.url || '');
+            if (!url.includes('.trycloudflare.com') || typeof window === 'undefined') return { ok: true };
+            if (!window.TVMt5TunnelGuard && typeof window.TVLazyLoadFeature === 'function') {
+                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg4', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
+            }
+            return window.TVMt5TunnelGuard ? window.TVMt5TunnelGuard.checkQuickTunnelDns(url, { force }) : { ok: true };
+        }
+        async _tryGistRecoverAccounts(ep) {
+            const now = Date.now(), backoffMs = ep._gistErrBackoff || 3000;
+            if (!ep.gistId || (ep._lastGistAutoCheck && (now - ep._lastGistAutoCheck <= backoffMs))) return null;
+            ep._lastGistAutoCheck = now; ep._gistErrBackoff = Math.min(15000, Math.round(backoffMs * 1.5));
+            try {
+                const syncRes = await this.syncEndpointFromGist(ep.id, false);
+                if (syncRes && syncRes.success && syncRes.changed) {
+                    console.log(`[MT5API] ✨ Discovered rotated tunnel URL for '${ep.name}'. Retrying accounts fetch...`);
+                    const retryStart = performance.now();
+                    const retryRes = await fetch(`${ep.url}/api/accounts`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(8000) });
+                    if (retryRes.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; return { ep, data: null, error: ep.error }; }
+                    if (retryRes.ok) {
+                        const retryData = await retryRes.json();
+                        ep.ping = Math.round(performance.now() - retryStart);
+                        ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
+                        ep.hasAccounts = Array.isArray(retryData.accounts) && retryData.accounts.length > 0;
+                        return { ep, data: retryData };
+                    }
+                }
+            } catch (autoErr) { console.warn(`[MT5API] Gist auto-heal failed for '${ep.name}':`, autoErr.message); }
+            return null;
+        }
+        _noteEndpointFailure(ep, errMsg = '') {
+            if (!ep) return;
+            ep._failCount = Math.min(8, Number(ep._failCount || 0) + 1);
+            const steps = [3000, 6000, 10000, 15000, 22000, 30000];
+            let delay = steps[Math.min(ep._failCount - 1, steps.length - 1)];
+            if (typeof document !== 'undefined' && document.hidden) delay = Math.min(45000, delay * 2);
+            ep._nextRetryAt = Date.now() + delay;
+            if (ep.status !== 'unauthorized') { ep.status = 'offline'; ep.error = errMsg; }
+        }
+        _canProbeEndpoint(ep, force = false) {
+            return Boolean(ep && ep.enabled && ep.status !== 'unauthorized' && (force || !ep._nextRetryAt || Date.now() >= ep._nextRetryAt));
+        }
+        _canFetchResource(ep, accId = null, opts = {}) {
+            const g = typeof window !== 'undefined' ? window.TVMt5TunnelGuard : null;
+            if (g && g.canFetchEndpointResource) return g.canFetchEndpointResource(this, ep, accId, opts);
+            return Boolean(ep && ep.enabled && ep.url && ep.status === 'online');
         }
 
         _fetchAccountsWithHedge(ep, totalTimeoutMs = 9500, hedgeAfterMs = 2800) {
@@ -1778,11 +1803,12 @@
                 };
 
                 launchAttempt();
-                if (hedgeAfterMs > 0 && hedgeAfterMs < totalTimeoutMs - 500) {
+                const effHedge = (ep && ep.status === 'online' && !(ep._failCount > 0)) ? hedgeAfterMs : 0;
+                if (effHedge > 0 && effHedge < totalTimeoutMs - 500) {
                     hedgeTimer = setTimeout(() => {
                         hedgeTimer = null;
                         if (!settled) launchAttempt();
-                    }, hedgeAfterMs);
+                    }, effHedge);
                 }
                 maxTimer = setTimeout(() => {
                     finishFail(lastErr || new Error('signal timed out'));
@@ -1804,6 +1830,7 @@
                 : (Array.isArray(acc.orders) ? acc.orders : []);
             return {
                 ...acc,
+                async_bridge: acc.async_bridge ?? (oldAcc ? oldAcc.async_bridge : null) ?? null,
                 endpointId: ep.id,
                 endpointName: ep.name,
                 endpointUrl: ep.url,
@@ -1822,14 +1849,10 @@
             };
         }
 
-        async syncAccounts(force = false) {
-            if (this._activeSyncPromise) {
-                return this._activeSyncPromise;
-            }
-            this._activeSyncPromise = this._runSyncAccounts(force).finally(() => {
-                this._activeSyncPromise = null;
-            });
-            return this._activeSyncPromise;
+        async syncAccounts(force = false, opts = {}) {
+            if (this._activeSyncPromise) return this._activeSyncPromise;
+            if (!opts?.bypassCooldown && this._lastSyncAccountsOkAt && (Date.now() - this._lastSyncAccountsOkAt) < (force ? 1200 : 4000) && this.accounts?.length) return;
+            return (this._activeSyncPromise = this._runSyncAccounts(force).finally(() => { this._activeSyncPromise = null; }));
         }
 
         async _runSyncAccounts(force = false) {
@@ -1843,88 +1866,38 @@
             }
 
             const fetchPromises = enabledEndpoints.map(async (ep) => {
-                // If endpoint already failed with 401 Unauthorized, do not hammer it on background intervals unless forced by user action!
-                if (!force && ep.status === 'unauthorized') {
-                    return { ep, data: null, error: ep.error };
-                }
-
-                const wsSock = this.wsSockets ? this.wsSockets.get(ep.id) : null;
-                const wsHealthy = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN && (Date.now() - (wsSock._lastActivityTime || wsSock._connectedAt || 0)) < 10000);
-                // Hedge at 2.8s (fires fresh parallel stream if cold Cloudflare edge stalls); hard cap at 9.5s
-                const reqTimeoutMs = 9500;
-
-                try {
-                    const { res, start } = await this._fetchAccountsWithHedge(ep, reqTimeoutMs, 2800);
-                    if (res.status === 401) {
-                        ep.status = 'unauthorized';
-                        ep.error = '401 Unauthorized: Invalid or missing API key';
-                        console.warn(`[MT5API] ⚠️ Bridge '${ep.name}' rejected API key (401 Unauthorized). Background syncing paused for this bridge until key is updated.`);
+                if (!force && ep.status === 'unauthorized') return { ep, data: null, error: ep.error };
+                if (!this._canProbeEndpoint(ep, force)) return { ep, data: null, error: ep.error };
+                if (!force && ep.status !== 'online' && String(ep.url || '').includes('.trycloudflare.com')) {
+                    const dns = await this._checkQuickTunnelDns(ep, false);
+                    if (dns && dns.nxdomain) {
+                        const recovered = await this._tryGistRecoverAccounts(ep);
+                        if (recovered) return recovered;
+                        this._noteEndpointFailure(ep, 'Quick Tunnel DNS offline (NXDOMAIN)');
                         return { ep, data: null, error: ep.error };
                     }
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                }
+                const wsSock = this.wsSockets ? this.wsSockets.get(ep.id) : null;
+                const wsHealthy = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN && (Date.now() - (wsSock._lastActivityTime || wsSock._connectedAt || 0)) < 10000);
+                try {
+                    const { res, start } = await this._fetchAccountsWithHedge(ep, 9500, 2800);
+                    if (res.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; console.warn(`[MT5API] ⚠️ Bridge '${ep.name}' rejected API key (401 Unauthorized).`); return { ep, data: null, error: ep.error }; }
+                    if (!res.ok) throw window.TVMt5TunnelGuard?.makeHttpErr?.(ep, res.status) || new Error(`HTTP ${res.status}`);
                     const data = await res.json();
-                    ep.ping = Math.round(performance.now() - start);
-                    ep.status = 'online';
-                    ep.error = null;
-                    ep._gistErrBackoff = 3000;
+                    ep.ping = Math.round(performance.now() - start); ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
                     ep.hasAccounts = Array.isArray(data.accounts) && data.accounts.length > 0;
                     return { ep, data };
                 } catch (err) {
-                    // If the live WebSocket for this endpoint is open and streaming within 10s, don't flip offline on a slow HTTP poll
                     if (wsHealthy) {
-                        ep.status = 'online';
+                        ep.status = 'online'; this._resetEndpointBackoff(ep);
                         const cachedForEp = (this.accounts || []).filter(a => a.endpointId === ep.id);
-                        if (cachedForEp.length > 0) {
-                            return { ep, data: { accounts: cachedForEp, active_account_id: this.activeAccountId }, preservedWs: true };
-                        }
+                        if (cachedForEp.length > 0) return { ep, data: { accounts: cachedForEp, active_account_id: this.activeAccountId }, preservedWs: true };
                     }
-
-                    // AUTO-HEAL: If endpoint has Gist configured and fetch failed (e.g. rotated tunnel URL),
-                    // automatically check Gist for the newly generated URL with tight bounded backoff (3s..15s)
-                    const now = Date.now();
-                    const backoffMs = ep._gistErrBackoff || 3000;
-                    if (ep.gistId && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > backoffMs))) {
-                        ep._lastGistAutoCheck = now;
-                        ep._gistErrBackoff = Math.min(15000, Math.round(backoffMs * 1.5));
-                        try {
-                            console.log(`[MT5API] 🔍 Endpoint '${ep.name}' unreachable (${err.message}). Auto-checking Gist for rotated tunnel URL...`);
-                            const syncRes = await this.syncEndpointFromGist(ep.id, false);
-                            if (syncRes && syncRes.success) {
-                                if (syncRes.changed) {
-                                    console.log(`[MT5API] ✨ Discovered rotated tunnel URL for '${ep.name}'. Retrying accounts fetch...`);
-                                }
-                                const retryStart = performance.now();
-                                try {
-                                    const retryRes = await fetch(`${ep.url}/api/accounts`, {
-                                        headers: this.getReqHeaders(ep),
-                                        signal: AbortSignal.timeout(8000)
-                                    });
-                                    if (retryRes.status === 401) {
-                                        ep.status = 'unauthorized';
-                                        ep.error = '401 Unauthorized: Invalid or missing API key';
-                                        return { ep, data: null, error: ep.error };
-                                    }
-                                    if (retryRes.ok) {
-                                        const retryData = await retryRes.json();
-                                        ep.ping = Math.round(performance.now() - retryStart);
-                                        ep.status = 'online';
-                                        ep.error = null;
-                                        ep._gistErrBackoff = 3000;
-                                        ep.hasAccounts = Array.isArray(retryData.accounts) && retryData.accounts.length > 0;
-                                        return { ep, data: retryData };
-                                    }
-                                } catch (_) {}
-                            }
-                        } catch (autoErr) {
-                            console.warn(`[MT5API] Gist auto-heal failed for '${ep.name}':`, autoErr.message);
-                        }
-                    }
-
-                    if (ep.status !== 'unauthorized') {
-                        ep.status = 'offline';
-                        ep.error = err.message;
-                    }
-                    if (force) console.warn(`[MT5API] Endpoint '${ep.name}' sync error:`, err.message);
+                    if (typeof window !== 'undefined') window.TVMt5TunnelGuard?.invalidateDnsCache(ep.url);
+                    const recovered = await this._tryGistRecoverAccounts(ep);
+                    if (recovered) return recovered;
+                    this._noteEndpointFailure(ep, err.message);
+                    if (force && !err?._tgLogged) console.warn(`[MT5API] Endpoint '${ep.name}' sync error:`, err.message);
                     return { ep, data: null, error: err.message };
                 }
             });
@@ -2031,6 +2004,12 @@
             const wasPreviouslyConnected = this.isConnected;
             this.accounts = allAccounts;
             this.isConnected = anyOnline;
+            if (anyOnline) this._lastSyncAccountsOkAt = Date.now();
+            this._initialSyncCompleted = true;
+            if (Array.isArray(this._accountsReadyWaiters)) {
+                const waiters = this._accountsReadyWaiters.splice(0);
+                waiters.forEach(fn => { try { fn(this.accounts); } catch (_) {} });
+            }
             if (typeof this._resolveAccountsReady === 'function') {
                 this._resolveAccountsReady(this.accounts);
                 this._resolveAccountsReady = null;
@@ -2067,20 +2046,19 @@
             if ((!wasPreviouslyConnected && anyOnline) || (curConnectedCount > prevConnectedCount)) {
                 const onlineBridges = enabledEndpoints.filter(e => e.status === 'online').length;
                 console.log(`[MT5API] ✓ Bridge Fleet Connected (${onlineBridges} bridge online, ${curConnectedCount} accounts active)! Auto-syncing live chart & quotes...`);
+                this._lastChartResetAt = 0;
                 this.ensureWebSocket();
-                this.refreshActiveChart();
+                this.refreshActiveChart(false, { bypassCooldown: true });
+            } else if (anyOnline && curConnectedCount > 0 && typeof window !== 'undefined' && window.TVMt5TunnelGuard && !window.TVMt5TunnelGuard.hasRenderedChartBars()) {
+                window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, {});
             }
 
-            // Chart-First: defer full symbol catalog, multi-account preload & trading state syncs until chart ready
+            const jr = (!wasPreviouslyConnected && anyOnline) || (curConnectedCount > prevConnectedCount);
             this._afterChartReady(() => {
+                const t = Date.now();
                 if (!this._allSymbols && !this._loadingSymbolsPromise && anyOnline) this.loadAllSymbolsCache();
-                this.preloadAllAccountsData();
-                this.checkAndAutoHealLocalVaults().catch(() => {});
-                if (this.activeAccountId) {
-                    this.fetchPositions(this.activeAccountId);
-                    this.fetchOrders(this.activeAccountId).catch(() => {});
-                    this.fetchDynamicSlRules(this.activeAccountId).catch(() => {});
-                }
+                if (jr || !this._lastPreloadAt || (t - this._lastPreloadAt) > 15000) { this._lastPreloadAt = t; this.preloadAllAccountsData(); this.checkAndAutoHealLocalVaults().catch(() => {}); }
+                if (this.activeAccountId && (jr || !this._lastPostSyncStateAt || (t - this._lastPostSyncStateAt) > 10000)) { this._lastPostSyncStateAt = t; this.fetchPositions(this.activeAccountId); this.fetchOrders(this.activeAccountId).catch(() => {}); this.fetchDynamicSlRules(this.activeAccountId).catch(() => {}); }
             });
 
             // Sync positions immediately from matched active account cache before network fetch resolves
@@ -2120,75 +2098,44 @@
             }
         }
 
-        async refreshActiveChart(forceReset = false) {
-            if (typeof window !== 'undefined' && (window.__tvChartReady === false || window.TVBarReplay?.isActive?.())) return;
-            let chart = null;
-            let currentSymbol = null;
+        async refreshActiveChart(forceReset = false, opts = {}) {
+            if (typeof window !== 'undefined' && window.TVBarReplay?.isActive?.()) return;
+            let chart = null, currentSymbol = null;
             if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
-                try {
-                    chart = window.tvWidget.activeChart();
-                    if (chart && typeof chart.symbol === 'function') {
-                        currentSymbol = chart.symbol();
-                    }
-                } catch (_) {}
+                try { chart = window.tvWidget.activeChart(); currentSymbol = chart && typeof chart.symbol === 'function' ? chart.symbol() : null; } catch (_) {}
             }
-
-            if (!chart || !currentSymbol || !this._isChartModelReady(chart)) return;
-
-            const cleanTicker = currentSymbol.split(':').pop().toUpperCase().trim();
-            const activeAcc = this.getActiveAccount();
-            const brokerExchange = this.getCleanBrokerExchange(activeAcc);
-            const isMt5 = this.isMt5Symbol(cleanTicker) || currentSymbol.startsWith('MT5:') || (brokerExchange && currentSymbol.includes(brokerExchange));
-
-            if (!isMt5) {
+            if ((typeof window !== 'undefined' && window.__tvChartReady === false) || !chart || !currentSymbol || !this._isChartModelReady(chart)) {
+                if ((this.isConnected || forceReset || (opts && opts.bypassCooldown)) && !this._deferredChartRefreshQueued) {
+                    this._deferredChartRefreshQueued = true;
+                    this._afterChartReady(() => { this._deferredChartRefreshQueued = false; this.refreshActiveChart(forceReset, opts); }, 4000);
+                }
                 return;
             }
-
+            const cleanTicker = currentSymbol.split(':').pop().toUpperCase().trim();
+            const activeAcc = this.getActiveAccount(), brokerExchange = this.getCleanBrokerExchange(activeAcc);
+            const isMt5 = this.isMt5Symbol(cleanTicker) || currentSymbol.startsWith('MT5:') || (brokerExchange && currentSymbol.includes(brokerExchange));
+            if (!isMt5) return;
             this.ensureWebSocket();
-
-            // Check whether bars are ALREADY rendered on the live chart canvas.
-            // Never wipe a rendered chart white with resetData()/resetCache() during auto-heal or tab wake;
-            // let live WebSocket ticks + silent gap backfill update candles in-place without losing UI state.
             let chartHasRenderedBars = false;
             try {
-                const ms = chart._chartWidget?.model?.()?.mainSeries?.();
-                const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
-                if (bars && typeof bars.size === 'function' && bars.size() > 0) {
-                    chartHasRenderedBars = true;
-                }
+                const bars = chart._chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+                if (bars && typeof bars.size === 'function' && bars.size() > 0) chartHasRenderedBars = true;
             } catch (_) {}
             let curRes = this.activeResolution || '1';
-            try {
-                if (typeof chart.resolution === 'function') {
-                    const r = chart.resolution();
-                    if (r) curRes = r;
-                }
-            } catch (_) {}
-            const unifiedKey = `${cleanTicker}_${curRes}`;
-            const altUnifiedKey = `${cleanTicker}_${this.activeResolution || curRes}`;
-            const hasBar = chartHasRenderedBars || !!(window._tvLastBar && (window._tvLastBar[unifiedKey] || window._tvLastBar[altUnifiedKey]));
-            const pendingStitch = Boolean(
-                window._tvPendingTailStitch && (
-                    window._tvPendingTailStitch[unifiedKey] ||
-                    window._tvPendingTailStitch[altUnifiedKey] ||
-                    Object.keys(window._tvPendingTailStitch).some(k => k.endsWith(`_${cleanTicker}_${curRes}`) && window._tvPendingTailStitch[k])
-                )
-            );
+            try { const r = typeof chart.resolution === 'function' && chart.resolution(); if (r) curRes = r; } catch (_) {}
+            const unifiedKey = `${cleanTicker}_${curRes}`, altUnifiedKey = `${cleanTicker}_${this.activeResolution || curRes}`;
             const lastBarObj = window._tvLastBar && (window._tvLastBar[unifiedKey] || window._tvLastBar[altUnifiedKey]);
+            const hasBar = chartHasRenderedBars || !!lastBarObj;
+            const pendingStitch = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[unifiedKey] || window._tvPendingTailStitch[altUnifiedKey] || Object.keys(window._tvPendingTailStitch).some(k => k.endsWith(`_${cleanTicker}_${curRes}`) && window._tvPendingTailStitch[k])));
             const isSeverelyStaleBar = Boolean(hasBar && lastBarObj && lastBarObj.time && ((Date.now() - Number(lastBarObj.time)) > 3600 * 1000));
-
-            if (!hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
-                const nowMs = Date.now();
-                if (this._lastChartResetAt && (nowMs - this._lastChartResetAt) < 5000) {
-                    return;
-                }
-                this._lastChartResetAt = nowMs;
+            if (!chartHasRenderedBars || !hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
+                const nowMs = Date.now(), bypass = Boolean(opts && opts.bypassCooldown);
+                if (!bypass && this._lastChartResetAt && (nowMs - this._lastChartResetAt) < 5000) return;
+                if (this.isConnected || chartHasRenderedBars) this._lastChartResetAt = nowMs;
                 if (window._tvPendingTailStitch) {
                     delete window._tvPendingTailStitch[unifiedKey];
                     delete window._tvPendingTailStitch[altUnifiedKey];
-                    for (const k of Object.keys(window._tvPendingTailStitch)) {
-                        if (k.endsWith(`_${cleanTicker}_${curRes}`)) delete window._tvPendingTailStitch[k];
-                    }
+                    for (const k of Object.keys(window._tvPendingTailStitch)) if (k.endsWith(`_${cleanTicker}_${curRes}`)) delete window._tvPendingTailStitch[k];
                 }
                 if (!chartHasRenderedBars) {
                     console.log(`[MT5API] 🔄 Recovering empty/error chart for ${currentSymbol} cleanly via series re-mount...`);
@@ -2196,19 +2143,13 @@
                 } else {
                     console.log(`[MT5API] 🔄 ${pendingStitch ? 'Stitching offline Parquet tail with live MT5' : 'Refreshing stale chart'} for ${currentSymbol} via resetData()...`);
                     try {
-                        if (typeof chart.resetData === 'function') {
-                            chart.resetData();
-                        } else if (typeof chart.setSymbol === 'function' && this._isChartModelReady(chart)) {
-                            Promise.resolve(chart.setSymbol(currentSymbol)).catch(() => {});
-                        }
+                        if (typeof chart.resetData === 'function') chart.resetData();
+                        else if (typeof chart.setSymbol === 'function' && this._isChartModelReady(chart)) Promise.resolve(chart.setSymbol(currentSymbol)).catch(() => {});
                     } catch (_) {}
                 }
             } else {
-                // Silent in-place wake: ensure live tick stream is active (datafeed.js backfills any missed gap bars silently)
                 this.triggerSelfHealingTickRecovery();
-                if (this.activeAccountId) {
-                    this.fetchPositions(this.activeAccountId).catch(() => {});
-                }
+                if (this.activeAccountId) this.fetchPositions(this.activeAccountId).catch(() => {});
             }
         }
 
@@ -2285,6 +2226,13 @@
                 } catch (_) { return false; }
             };
 
+            if (!hasBarsRendered() && typeof window !== 'undefined' && window._tvLastBar) {
+                const clean = String(curSym).split(':').pop().toUpperCase().trim();
+                delete window._tvLastBar[`${clean}_${curRes}`];
+                for (const k of Object.keys(window._tvLastBar)) {
+                    if (k.endsWith(`_${clean}_${curRes}`)) delete window._tvLastBar[k];
+                }
+            }
             try {
                 if (typeof window.tvWidget.resetCache === 'function') window.tvWidget.resetCache();
             } catch (_) {}
@@ -2408,9 +2356,12 @@
             const maxAttempts = 18; // 18 * 2.5s = 45s max
             this._accountConnectingWatcherTimer = setInterval(async () => {
                 attempts++;
-                try {
-                    await this.syncAccounts(true);
-                } catch (_) {}
+                const watchEp = this.getEndpointForAccount(targetId);
+                if (watchEp && watchEp.status === 'offline') {
+                    clearInterval(this._accountConnectingWatcherTimer); this._accountConnectingWatcherTimer = null;
+                    return;
+                }
+                try { await this.syncAccounts(false); } catch (_) {}
 
                 acc = findAcc();
                 const isNowConnected = Boolean(acc && acc.is_connected);
@@ -2702,7 +2653,8 @@
 
                         if (window.MT5UI && typeof window.MT5UI.showFloatingSwitchToast === 'function') {
                             const toastTitle = isStagedOffline ? 'Offline Password Verified' : 'Auto-Healed Account';
-                            const toastMsg = `Account #${targetLogin} broker verified & secured in Bridge DPAPI`;
+                            const accLbl = this.formatAccountLabel(matchingAcc || vaultEntry, targetLogin);
+                            const toastMsg = `${accLbl} broker verified & secured in Bridge DPAPI`;
                             window.MT5UI.showFloatingSwitchToast(toastTitle, toastMsg, 100, true);
                         }
                         this.notifyAccountListeners();
@@ -3283,91 +3235,73 @@
             };
         }
 
-        async fetchOrderHistory(accountId = null) {
+        async _readArchiveRecord(accountId = null) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync) {
+                return window.TVMt5HistorySync.readArchiveRecord(this, accountId);
+            }
+            if (!window.TVAccountArchiveDB || typeof window.TVAccountArchiveDB.getRecords !== 'function') return null;
+            const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
+            return targetId ? await window.TVAccountArchiveDB.getRecords('mt5', targetId).catch(() => null) : null;
+        }
+
+        getCachedOrderHistorySync(accountId = null) {
+            const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
+            return (targetId && this._idbHistoryMemCache && this._idbHistoryMemCache.get(String(targetId))) || [];
+        }
+
+        async warmHistoryFromIdb(accountId = null) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync) {
+                return window.TVMt5HistorySync.warmHistoryFromIdb(this, accountId);
+            }
+            return this.getCachedOrderHistorySync(accountId);
+        }
+
+        async fetchOrderHistory(accountId = null, opts = {}) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync && typeof window.TVMt5HistorySync.fetchOrderHistory === 'function') {
+                return window.TVMt5HistorySync.fetchOrderHistory(this, accountId, opts);
+            }
+            // Compact fallback when standalone (e.g. unit sandboxes before lazy features mount)
             const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
             let cachedHistory = [];
             let liveHistory = [];
-
-            try {
-                const cached = localStorage.getItem(`mt5_history_cache_${targetId}`);
-                if (cached) {
-                    const parsed = JSON.parse(cached);
-                    if (Array.isArray(parsed)) cachedHistory = parsed;
-                }
-            } catch (_) {}
-            if (!cachedHistory.length && targetId && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.getRecords === 'function') {
+            const idbRec = await this._readArchiveRecord(targetId);
+            if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
+            if (!cachedHistory.length) {
                 try {
-                    const idbRec = await window.TVAccountArchiveDB.getRecords('mt5', targetId);
-                    if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
+                    const parsed = JSON.parse(localStorage.getItem(`mt5_history_cache_${targetId}`) || 'null');
+                    if (Array.isArray(parsed)) cachedHistory = parsed;
                 } catch (_) {}
             }
-
             if (this._historyEndpointSupported !== false) {
-                try {
-                    const ep = this.getEndpointForAccount(targetId);
-                    if (ep) {
-                        // 1. Try WebSocket RPC first
-                        try {
-                            const wsRes = await this.wsRequest(ep.id, {
-                                action: 'get_history',
-                                account_id: targetId ? String(targetId) : null,
-                                days: 3650,
-                                limit: 1000
-                            }, 4000);
-                            if (wsRes && wsRes.history && Array.isArray(wsRes.history) && wsRes.history.length > 0) {
-                                liveHistory = wsRes.history;
-                                this._historyEndpointSupported = true;
-                                try {
-                                    localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify(liveHistory));
-                                } catch (_) {}
-                            }
-                        } catch (_) {}
-
-                        // 2. HTTP REST fallback (when WS failed or returned empty, regardless of offline cache)
-                        if (liveHistory.length === 0 && ep.url) {
-                            const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=1000` : '?days=3650&limit=1000';
-                            const res = await fetch(`${ep.url}/api/history${accParam}`, {
-                                headers: this.getReqHeaders(ep)
-                            });
-                            if (res.ok) {
-                                const data = await res.json();
-                                if (data.history && data.history.length > 0) {
-                                    liveHistory = data.history;
-                                    this._historyEndpointSupported = true;
-                                    try {
-                                        localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify(liveHistory));
-                                    } catch (_) {}
-                                }
-                            } else if (res.status === 404) {
-                                this._historyEndpointSupported = false;
-                            }
-                        }
+                const ep = this.getEndpointForAccount(targetId);
+                if (ep) {
+                    const saveCompactCache = (rows) => {
+                        try { localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify((rows || []).slice(0, 300))); } catch (_) {}
+                    };
+                    try {
+                        const wsRes = await this.wsRequest(ep.id, { action: 'get_history', account_id: targetId ? String(targetId) : null, days: 3650, limit: 0 }, 18000);
+                        if (wsRes && Array.isArray(wsRes.history) && wsRes.history.length > 0) { liveHistory = wsRes.history; this._historyEndpointSupported = true; saveCompactCache(liveHistory); }
+                    } catch (_) {}
+                    if (liveHistory.length === 0 && ep.url) {
+                        const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=0` : '?days=3650&limit=0';
+                        const res = await fetch(`${ep.url}/api/history${accParam}`, { headers: this.getReqHeaders(ep), signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined }).catch(() => null);
+                        if (res && res.ok) {
+                            const data = await res.json();
+                            if (data.history && data.history.length > 0) { liveHistory = data.history; this._historyEndpointSupported = true; saveCompactCache(liveHistory); }
+                        } else if (res && res.status === 404) { this._historyEndpointSupported = false; }
                     }
-                } catch (e) {}
-            }
-
-            const remoteHistory = liveHistory.length > 0 ? liveHistory : cachedHistory;
-
-            const localHistory = this.getStoredTradeHistory(targetId);
-            const combinedMap = new Map();
-            remoteHistory.forEach(h => combinedMap.set(String(h.ticket), h));
-            localHistory.forEach(h => {
-                if (!combinedMap.has(String(h.ticket))) {
-                    combinedMap.set(String(h.ticket), h);
                 }
-            });
-
-            const merged = Array.from(combinedMap.values());
-            merged.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+            }
+            const combinedMap = new Map();
+            (liveHistory.length > 0 ? liveHistory : cachedHistory).forEach(h => { if (h) combinedMap.set(String(h.ticket), h); });
+            this.getStoredTradeHistory(targetId).forEach(h => { if (h && !combinedMap.has(String(h.ticket))) combinedMap.set(String(h.ticket), h); });
+            const merged = Array.from(combinedMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
             if (targetId && merged.length > 0 && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.saveAccountSnapshot === 'function') {
                 const tAcc = (this.accounts || []).find(a => String(a.id) === String(targetId) || String(a.login) === String(targetId));
                 window.TVAccountArchiveDB.saveAccountSnapshot('mt5', {
-                    accountId: targetId,
-                    canonId: (tAcc && tAcc.login) ? `${tAcc.login}_${tAcc.server || ''}` : targetId,
-                    login: tAcc ? String(tAcc.login || '') : '',
-                    label: tAcc ? (tAcc.nickname || tAcc.broker || `MT5 #${tAcc.login || targetId}`) : `MT5 #${targetId}`,
-                    server: tAcc ? String(tAcc.server || '') : '',
-                    currency: tAcc ? String(tAcc.currency || 'USD') : 'USD',
+                    accountId: targetId, canonId: (tAcc && tAcc.login) ? `${tAcc.login}_${tAcc.server || ''}` : targetId,
+                    login: tAcc ? String(tAcc.login || '') : '', label: tAcc ? (tAcc.nickname || tAcc.broker || `MT5 #${tAcc.login || targetId}`) : `MT5 #${targetId}`,
+                    server: tAcc ? String(tAcc.server || '') : '', currency: tAcc ? String(tAcc.currency || 'USD') : 'USD',
                     summary: tAcc ? { balance: Number(tAcc.balance || 0), equity: Number(tAcc.equity || tAcc.balance || 0) } : {}
                 }, { history: merged }).catch(() => {});
             }
@@ -4401,16 +4335,24 @@
                     } catch (_) {}
                 }
 
-                // Preserve account history, ledger & P&L summary in IndexedDB before removing active account/vault
+                // Preserve complete account history, ledger & P&L summary in IndexedDB before removing active account/vault
                 if (targetAcc && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.archiveAccount === 'function') {
-                    let cachedDeals = this.getStoredTradeHistory(targetAcc.id);
+                    let cachedDeals = [];
                     try {
-                        const rawM = localStorage.getItem(`mt5_history_cache_${targetAcc.id}`);
-                        const pM = rawM ? JSON.parse(rawM) : [];
-                        if (Array.isArray(pM) && pM.length > cachedDeals.length) cachedDeals = pM;
+                        const idbPrev = await this._readArchiveRecord(targetAcc.id);
+                        if (idbPrev && Array.isArray(idbPrev.history) && idbPrev.history.length > 0) cachedDeals = idbPrev.history;
                     } catch (_) {}
                     const bpHist = (window.TVBrokerPanel && window.TVBrokerPanel.historyCache && window.TVBrokerPanel.historyCache.get(String(targetAcc.id))) || null;
-                    if (bpHist && Array.isArray(bpHist.rows) && bpHist.rows.length > cachedDeals.length) cachedDeals = bpHist.rows;
+                    const bpRows = Array.isArray(bpHist) ? bpHist : (bpHist && Array.isArray(bpHist.rows) ? bpHist.rows : []);
+                    if (bpRows.length > cachedDeals.length) cachedDeals = bpRows;
+                    if (cachedDeals.length === 0) {
+                        try {
+                            const fetched = await this.fetchOrderHistory(targetAcc.id).catch(() => []);
+                            if (Array.isArray(fetched) && fetched.length > 0) cachedDeals = fetched;
+                        } catch (_) {}
+                    }
+                    const localHist = this.getStoredTradeHistory(targetAcc.id);
+                    if (localHist.length > cachedDeals.length) cachedDeals = localHist;
                     await window.TVAccountArchiveDB.archiveAccount('mt5', {
                         accountId: String(targetAcc.id),
                         canonId: targetLogin ? `${targetLogin}_${targetAcc.server || ''}` : String(targetAcc.id),
@@ -4421,7 +4363,7 @@
                         summary: {
                             balance: Number(targetAcc.balance || 0),
                             equity: Number(targetAcc.equity || targetAcc.balance || 0),
-                            netPnl: cachedDeals.reduce((s, d) => s + Number(d.profit || 0) + Number(d.swap || 0) + Number(d.commission || 0), 0)
+                            netPnl: cachedDeals.reduce((s, d) => s + Number(d.profit || 0) + Number(d.swap || 0) + Number(d.commission || 0) + Number(d.fee || 0), 0)
                         }
                     }, { history: cachedDeals }).catch(() => {});
                 }
@@ -4476,7 +4418,7 @@
                     } catch (_) {}
 
                     // 2. HTTP REST fallback
-                    if (!ep.url) return this.getMockSymbols();
+                    if (!this._canFetchResource(ep, acc ? acc.id : null, { requireConnectedAccount: false })) return this.getMockSymbols();
                     const accParam = acc ? `?account_id=${encodeURIComponent(acc.id)}` : '';
                     const fetchSyms = (base) => fetch(`${String(base).replace(/\/+$/, '')}/api/symbols${accParam}`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(8000) });
                     let res = await fetchSyms(ep.url);
@@ -4487,7 +4429,7 @@
                             res = await fetchSyms(sync.url);
                         }
                     }
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) throw window.TVMt5TunnelGuard?.makeHttpErr?.(ep, res.status) || new Error(`HTTP ${res.status}`);
                     const data = await res.json();
                     const list = Array.isArray(data.symbols) ? data.symbols : [];
                     if (list.length === 0) {
@@ -4558,7 +4500,7 @@
                     } catch (_) {}
 
                     // HTTP fallback
-                    if (ep.url) {
+                    if (this._canFetchResource(ep, accId)) {
                         const res = await fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(accId)}`, {
                             headers: this.getReqHeaders(ep),
                             signal: AbortSignal.timeout(25000)
@@ -4794,8 +4736,8 @@
                     }
                 } catch (_) {}
 
-                // 2. HTTP REST fallback
-                if (!quotes && ep.url) {
+                // 2. HTTP REST fallback (skip dead/unauthorized endpoints so background polling doesn't flood network errors)
+                if (!quotes && ep.url && ep.status !== 'offline' && ep.status !== 'unauthorized') {
                     const accParam = acc ? `&account_id=${encodeURIComponent(acc.id)}` : '';
                     const url = `${ep.url}/api/quotes?symbols=${encodeURIComponent(symParam)}${accParam}`;
                     const res = await fetch(url, { headers: this.getReqHeaders(ep) });
@@ -4832,16 +4774,24 @@
         async fetchBars(symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
             const isFastBoot = Boolean(opts && opts.fastBoot);
             const cleanSym = (symbol || 'EURUSD').split(':').pop();
-            const acc = accountId 
+            let acc = accountId
                 ? (this.accounts.find(a => String(a.id) === String(accountId)) || this.getActiveAccount())
                 : this.getActiveAccount();
+            let targetAccId = acc ? acc.id : null;
+            let ep = this.getEndpointForAccount(targetAccId);
+            if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false, allowUnknown: isFastBoot })) {
+                const syncWait = (this._bootGistGatePromise && !this._bootGistGateSettled)
+                    ? Promise.resolve(this._bootGistGatePromise).then(() => this._activeSyncPromise)
+                    : this._activeSyncPromise;
+                if (syncWait) await Promise.race([syncWait, new Promise(r => setTimeout(r, isFastBoot ? 2200 : 3000))]).catch(() => {});
+                acc = accountId ? (this.accounts.find(a => String(a.id) === String(accountId)) || this.getActiveAccount()) : this.getActiveAccount();
+                targetAccId = acc ? acc.id : null;
+                ep = this.getEndpointForAccount(targetAccId);
+                if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false, allowUnknown: isFastBoot })) return [];
+            }
             if (!acc) return [];
-            const targetAccId = acc ? acc.id : null;
-            const ep = this.getEndpointForAccount(targetAccId);
-            if (!ep || !ep.enabled || ep.status === 'unauthorized') return [];
             const wsSock = this.wsSockets && this.wsSockets.get(ep.id);
             const wsOpen = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN);
-            if (ep.status === 'offline' && !wsOpen) return [];
 
             // 1. Try WebSocket RPC first
             if (ep && wsOpen) {
@@ -4859,17 +4809,10 @@
                         account_id: targetAccId
                     }, wsTimeout);
 
-                    if (wsRes && wsRes.success && Array.isArray(wsRes.bars)) {
+                    if (wsRes && Array.isArray(wsRes.bars) && (wsRes.success || wsRes.status === 'syncing' || wsRes.status === 'error')) {
                         ep.status = 'online';
-                        if (wsRes.earliest_time_ms) {
-                            if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                            window._symbolEarliestTime[cleanSym] = wsRes.earliest_time_ms;
-                        }
-                        if (wsRes.earliest_date) {
-                            if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                            window._symbolEarliestDate[cleanSym] = wsRes.earliest_date;
-                        }
-                        return wsRes.bars;
+                        window.TVMt5BarCache?.recordMeta?.(acc, cleanSym, resolution, wsRes, 'ws', targetAccId);
+                        if (wsRes.success) return wsRes.bars;
                     }
                 } catch (_) {}
             }
@@ -4904,16 +4847,19 @@
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 ep.status = 'online';
-                if (data.earliest_time_ms) {
-                    if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                    window._symbolEarliestTime[cleanSym] = data.earliest_time_ms;
-                }
-                if (data.earliest_date) {
-                    if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                    window._symbolEarliestDate[cleanSym] = data.earliest_date;
-                }
+                window.TVMt5BarCache?.recordMeta?.(acc, cleanSym, resolution, data, 'http', targetAccId);
                 return data.bars || [];
             } catch (e) {
+                if (ep && ep.gistId && !this._isPlaceholderEndpointUrl(ep.url) && (!navigator || navigator.onLine !== false)) {
+                    try {
+                        const sync = await Promise.race([this.syncEndpointFromGist(ep.id, false).catch(() => null), new Promise(r => setTimeout(() => r(null), 2200))]);
+                        if (sync && sync.changed && sync.url) {
+                            this.ensureWebSocket();
+                            const r2 = await fetch(`${String(sync.url).replace(/\/+$/, '')}${pathAndQuery}`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(isFastBoot ? 4500 : 8000) });
+                            if (r2.ok) { const d2 = await r2.json(); ep.status = 'online'; return d2.bars || []; }
+                        }
+                    } catch (_) {}
+                }
                 console.warn('[MT5API] fetchBars failed, using fallback:', e);
                 return [];
             }
@@ -4923,7 +4869,7 @@
             if (window.MT5_HF_SYNC_ENABLED !== true) return { success: false, disabled: true };
             try {
                 const ep = this.getActiveEndpoint();
-                if (!ep || !ep.url) return;
+                if (!this._canFetchResource(ep, null, { requireConnectedAccount: false })) return;
                 const cleanSym = String(symbol || '').split(':').pop().toUpperCase().trim();
                 const headers = this.getReqHeaders(ep);
                 await fetch(`${ep.url}/api/hf/sync`, {
@@ -5217,7 +5163,7 @@
                             action: 'subscribe',
                             symbol: this.activeSymbol,
                             resolution: this.activeResolution || '1',
-                            token: this._getCleanSecret(targetEp.apiKey),
+                            token: this._authTok(targetEp),
                             account_id: targetAcc ? targetAcc.id : null
                         }));
                     } catch (_) {}
@@ -5231,7 +5177,7 @@
                                 action: 'subscribe',
                                 symbol: this.activeSymbol,
                                 resolution: this.activeResolution || '1',
-                                token: this._getCleanSecret(ep ? ep.apiKey : ''),
+                                token: this._authTok(ep),
                                 account_id: targetAcc ? targetAcc.id : null
                             }));
                         } catch (_) {}
@@ -5336,10 +5282,10 @@
             if (this._fallbackTickTimer) return;
             this._fallbackTickTimer = setInterval(async () => {
                 if (!this.endpoints || this.endpoints.length === 0 || !this.tickListeners || this.tickListeners.size === 0) return;
-
-                if (Date.now() - (this._lastTickReceivedTime || 0) < 1800) {
-                    return;
-                }
+                if (this._fallbackTickInFlight) return;
+                const nowMs = Date.now();
+                if (nowMs - (this._lastTickReceivedTime || 0) < 3500) return;
+                if (this._lastHttpTickPollAt && (nowMs - this._lastHttpTickPollAt) < 3500) return;
 
                 // Group active listeners by unique symbol and accountId so every open chart gets ticks
                 const targets = new Map();
@@ -5352,29 +5298,39 @@
                     }
                 });
 
-                for (const target of targets.values()) {
-                    try {
-                        let targetAcc = null;
-                        if (target.accountId && this.accounts) {
-                            targetAcc = this.accounts.find(a => String(a.id) === String(target.accountId));
-                        }
-                        if (!targetAcc) targetAcc = this.getActiveAccount();
-                        const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
-                        if (!ep || !ep.url || !ep.enabled || ep.status === 'unauthorized') continue;
-
-                        const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
-                        const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
-                        const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
-                        if (res.ok) {
-                            const data = await res.json();
-                            if (data && data.success) {
-                                ep.status = 'online';
-                                this._lastTickReceivedTime = Date.now();
-                                const tickMsg = { type: 'tick', endpointId: ep ? ep.id : null, ...data };
-                                this._dispatchTickToListeners(tickMsg, ep ? ep.id : null);
+                this._fallbackTickInFlight = true;
+                try {
+                    for (const target of targets.values()) {
+                        try {
+                            let targetAcc = null;
+                            if (target.accountId && this.accounts) {
+                                targetAcc = this.accounts.find(a => String(a.id) === String(target.accountId));
                             }
-                        }
-                    } catch (_) {}
+                            if (!targetAcc) targetAcc = this.getActiveAccount();
+                            const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
+                            if (!this._canFetchResource(ep, targetAcc ? targetAcc.id : null, { requireConnectedAccount: false })) continue;
+                            if (window.TVMt5BarCache?.shouldSkipHttpTickPoll?.(this, ep, target, targetAcc?.id)) continue;
+                            this._lastHttpTickPollAt = Date.now();
+                            const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
+                            const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
+                            try {
+                                const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(4500) });
+                                if (res.ok) {
+                                    ep._tickFailCount = 0;
+                                    const data = await res.json();
+                                    if (data && data.success) { ep.status = 'online'; this._lastTickReceivedTime = Date.now(); this._dispatchTickToListeners({ type: 'tick', endpointId: ep ? ep.id : null, ...data }, ep ? ep.id : null); }
+                                } else if (res.status >= 500 || res.status === 404) {
+                                    ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                                    if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, `HTTP ${res.status}`); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
+                                }
+                            } catch (_) {
+                                ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                                if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, 'Tick poll unreachable'); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
+                            }
+                        } catch (_) {}
+                    }
+                } finally {
+                    this._fallbackTickInFlight = false;
                 }
             }, 1000);
         }
@@ -5417,9 +5373,24 @@
 
         _openEndpointWebSocket(ep, opts = {}) {
             if (!ep || !ep.enabled || ep.status === 'unauthorized' || this._isPlaceholderEndpointUrl(ep.url)) return;
+            if (!opts.force && !opts.replaceConnecting && !opts.makeBeforeBreak && (ep._reconnectTimer || (ep._nextRetryAt && Date.now() < ep._nextRetryAt))) return;
             const existing = this.wsSockets.get(ep.id);
-            if (existing && existing.readyState === WebSocket.OPEN) return;
+            if (!opts.makeBeforeBreak && existing && existing.readyState === WebSocket.OPEN) return;
             if (existing && existing.readyState === WebSocket.CONNECTING && !opts.replaceConnecting) return;
+            if (!opts.force && !opts.makeBeforeBreak && ep.status !== 'online' && String(ep.url || '').includes('.trycloudflare.com')) {
+                if (!ep._wsDnsVerified || (Date.now() - (ep._wsDnsCheckedAt || 0) > 12000)) {
+                    if (!ep._wsDnsChecking) {
+                        ep._wsDnsChecking = true;
+                        this._checkQuickTunnelDns(ep, false).then((dns) => {
+                            ep._wsDnsChecking = false;
+                            if (dns && dns.nxdomain) { this._noteEndpointFailure(ep, 'Quick Tunnel DNS offline (NXDOMAIN)'); return; }
+                            ep._wsDnsVerified = true; ep._wsDnsCheckedAt = Date.now();
+                            if (ep.enabled) this._openEndpointWebSocket(ep, opts);
+                        }).catch(() => { ep._wsDnsChecking = false; });
+                    }
+                    return;
+                }
+            }
 
             try {
                 const wsProto = ep.url.startsWith('https') ? 'wss:' : 'ws:';
@@ -5432,16 +5403,14 @@
                     wsUrl += (wsUrl.includes('?') ? '&' : '?') + `shield_token=${encodeURIComponent(shield)}`;
                 }
 
-                const rawKey = this._getCleanSecret(ep.apiKey);
+                const rawKey = this._authTok(ep);
 
                 const socket = new WebSocket(wsUrl);
                 socket._createdAt = Date.now();
-                // Preserve existing CONNECTING socket until either wins in onopen (prevents premature close console error)
-                if (!existing || existing.readyState !== WebSocket.CONNECTING) {
+                // Preserve existing OPEN/CONNECTING socket until new socket wins in onopen (make-before-break)
+                if (!existing || (existing.readyState !== WebSocket.CONNECTING && existing.readyState !== WebSocket.OPEN)) {
                     this.wsSockets.set(ep.id, socket);
-                    if (ep.id === this.activeEndpointId || !this.ws) {
-                        this.ws = socket;
-                    }
+                    if (ep.id === this.activeEndpointId || !this.ws) this.ws = socket;
                 }
 
                 let pingTimer = null;
@@ -5456,7 +5425,7 @@
                 socket.onopen = () => {
                     if (socket.readyState !== WebSocket.OPEN) return;
                     const curBest = this.wsSockets.get(ep.id);
-                    if (curBest && curBest !== socket && curBest.readyState === WebSocket.OPEN) {
+                    if (curBest && curBest !== socket && curBest.readyState === WebSocket.OPEN && !opts.makeBeforeBreak) {
                         try { socket.close(); } catch (_) {}
                         return;
                     }
@@ -5464,9 +5433,14 @@
                     if (ep.id === this.activeEndpointId || !this.ws || this.ws === curBest) {
                         this.ws = socket;
                     }
+                    if (curBest && curBest !== socket && opts.makeBeforeBreak) {
+                        const closeOld = () => { try { curBest.onclose = null; curBest.onerror = null; if (curBest._pingTimer) { clearInterval(curBest._pingTimer); curBest._pingTimer = null; } curBest.close(); } catch (_) {} };
+                        const hasPending = this._wsPendingRequests && Array.from(this._wsPendingRequests.values()).some(p => p && p.epId === ep.id);
+                        if (hasPending) setTimeout(closeOld, 2500); else closeOld();
+                    }
                     socket._connectedAt = Date.now();
                     socket._lastActivityTime = Date.now();
-                        const activeToken = this._getCleanSecret(ep.apiKey) || rawKey;
+                        const activeToken = this._authTok(ep) || rawKey;
 
                         // 1. Re-subscribe all active chart / quote listeners currently registered
                         let reSubscribedCount = 0;
@@ -5529,6 +5503,9 @@
                         if (wasEpOffline || !this.isConnected) {
                             this.syncAccounts(true).catch(() => {});
                         }
+                        if (typeof window !== 'undefined' && window.TVMt5TunnelGuard && !window.TVMt5TunnelGuard.hasRenderedChartBars()) {
+                            window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, { bypassCooldown: true });
+                        }
 
                         // Send instant ping and schedule continuous 2.5s live ping heartbeat
                         sendLivePing();
@@ -5551,9 +5528,13 @@
                                 }
                             }
 
-                            // Intercept and resolve WebSocket RPC responses
                             if (msg.req_id && this._wsPendingRequests && this._wsPendingRequests.has(msg.req_id)) {
                                 const pending = this._wsPendingRequests.get(msg.req_id);
+                                if (msg.type === 'order_close_all_progress' || msg.type === 'order_place_batch_progress' || msg.type === 'order_modify_batch_progress') {
+                                    pending.resetTimer?.();
+                                    try { pending.onProgress?.(msg); } catch (_) {}
+                                    return;
+                                }
                                 clearTimeout(pending.timer);
                                 this._wsPendingRequests.delete(msg.req_id);
                                 pending.resolve(msg);
@@ -5562,8 +5543,7 @@
 
                             if (msg.type === 'pong' && msg.t) {
                                 const livePing = Math.round(performance.now() - Number(msg.t));
-                                ep.ping = livePing;
-                                ep.status = 'online';
+                                ep.ping = livePing; ep.status = 'online'; this._resetEndpointBackoff(ep);
                                 if (ep.id === this.activeEndpointId) {
                                     this.pingMs = livePing;
                                 }
@@ -5572,7 +5552,7 @@
                                 msg.endpointId = ep.id;
                                 this._dispatchTickToListeners(msg, ep.id);
                             } else if (msg.type === 'positions') {
-                                ep.status = 'online';
+                                ep.status = 'online'; this._resetEndpointBackoff(ep);
                                 const newPositions = Array.isArray(msg.positions) ? msg.positions : [];
                                 // Reliably update positions strictly for accounts serviced by this WebSocket endpoint
                                 const epAccounts = (this.accounts || []).filter(acc => !acc.endpointId || acc.endpointId === ep.id || acc.endpointUrl === ep.url);
@@ -5649,11 +5629,17 @@
                                     window.dispatchEvent(new CustomEvent('mt5_alert_event', { detail: msg }));
                                 }
                             } else if (msg.type === 'tunnel_migration' && msg.new_url) {
-                                console.log(`[MT5API] 🚀 In-band tunnel migration event received for ${ep.name}.`);
-                                ep.url = String(msg.new_url).trim().replace(/\/+$/, '');
-                                this.saveConfig();
-                                this.reconnectWebSocket(ep.id);
-                                this.testSingleEndpoint(ep.id);
+                                const g = typeof window !== 'undefined' ? window.TVMt5TunnelGuard : null;
+                                const rawMig = String(msg.new_url).trim().replace(/\/+$/, '');
+                                const safeUrl = g ? g.validateMigrationUrl(rawMig, ep.url) : (rawMig.startsWith('https://') && !rawMig.includes('..') && !/[\s"'<>\\]/.test(rawMig) ? rawMig : null);
+                                if (safeUrl && safeUrl !== ep.url) {
+                                    console.log(`[MT5API] 🚀 Validated make-before-break tunnel migration for ${ep.name}.`);
+                                    if (g) g.invalidateDnsCache(safeUrl);
+                                    ep.url = safeUrl; ep._lastUrlChangedAt = Date.now(); ep._reconnectAttempts = 0;
+                                    this._resetEndpointBackoff(ep); this.saveConfig();
+                                    this._openEndpointWebSocket(ep, { replaceConnecting: true, force: true, makeBeforeBreak: true });
+                                    this.syncAccounts(true);
+                                }
                             }
                         } catch (_) {}
                     };
@@ -5692,22 +5678,23 @@
                         }
 
                         ep._reconnectAttempts = (ep._reconnectAttempts || 0) + 1;
-                        // Tight quick-tunnel backoff: 1s, 1.5s, 2.2s, 3.4s, 5s, 7.6s, 11.4s, max 15s
-                        const delayMs = Math.min(15000, Math.round(1000 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 7))));
+                        if (!socket._connectedAt || ep.status !== 'online') this._noteEndpointFailure(ep, ep.error || 'WebSocket disconnected');
+                        const baseDelay = Math.min(15000, Math.round(1500 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 6))));
+                        const delayMs = Math.max(baseDelay, Math.max(0, (ep._nextRetryAt || 0) - Date.now()));
 
                         ep._reconnectTimer = setTimeout(() => {
                             ep._reconnectTimer = null;
                             if (!ep.enabled) return;
 
                             const now = Date.now();
-                            const gistInterval = Math.min(20000, Math.round(3500 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 5))));
+                            const gistInterval = Math.min(60000, Math.round(15000 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 4))));
                             const pastBootGrace = Boolean(window.__tvChartReady || (now - (this._bootedAt || 0)) > 12000);
 
                             if (ep.gistId && (!ep.url || pastBootGrace) && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > gistInterval))) {
                                 ep._lastGistAutoCheck = now;
                                 this.syncEndpointFromGist(ep.id, false).then((syncRes) => {
                                     if (!syncRes || !syncRes.changed) {
-                                        this.syncAccounts(true);
+                                        this.syncAccounts(false);
                                         if (ep.enabled) this.ensureWebSocket();
                                     }
                                 }).catch(() => {
@@ -5798,47 +5785,23 @@
             return Boolean(finalSock && finalSock.readyState === WebSocket.OPEN);
         }
 
-        // --- WebSocket Request-Response (RPC) Protocol ---
-        wsRequest(endpointId, payload, timeoutMs = 4000) {
+        wsRequest(endpointId, payload, timeoutMs = 4000, opts = null) {
             return new Promise((resolve, reject) => {
-                let ep = null;
-                if (endpointId) {
-                    ep = (this.endpoints || []).find(e => e.id === endpointId);
-                }
-                if (!ep) {
-                    ep = this.getActiveEndpoint();
-                }
-                if (!ep) {
-                    return reject(new Error('No active bridge endpoint configured'));
-                }
+                const ep = (endpointId ? (this.endpoints || []).find(e => e.id === endpointId) : null) || this.getActiveEndpoint();
+                if (!ep) return reject(new Error('No active bridge endpoint configured'));
                 const socket = this.wsSockets.get(ep.id);
-                if (!socket || socket.readyState !== WebSocket.OPEN) {
-                    return reject(new Error(`WebSocket not connected for ${ep.name || ep.id}`));
-                }
+                if (!socket || socket.readyState !== WebSocket.OPEN) return reject(new Error(`WebSocket not connected for ${ep.name || ep.id}`));
                 const reqId = `ws_req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-                const timer = setTimeout(() => {
-                    if (this._wsPendingRequests) {
-                        this._wsPendingRequests.delete(reqId);
-                    }
-                    reject(new Error(`WebSocket request timed out (${timeoutMs}ms)`));
-                }, timeoutMs);
-
-                if (!this._wsPendingRequests) {
-                    this._wsPendingRequests = new Map();
-                }
-                this._wsPendingRequests.set(reqId, { resolve, reject, timer, epId: ep.id });
-
-                try {
-                    socket.send(JSON.stringify({
-                        ...payload,
-                        req_id: reqId,
-                        token: this._getCleanSecret(ep.apiKey) || undefined
-                    }));
-                } catch (err) {
-                    clearTimeout(timer);
-                    this._wsPendingRequests.delete(reqId);
-                    reject(err);
-                }
+                const pending = { resolve, reject, timer: null, epId: ep.id, onProgress: opts?.onProgress || null, resetTimer: null };
+                pending.resetTimer = () => {
+                    if (pending.timer) clearTimeout(pending.timer);
+                    pending.timer = setTimeout(() => { this._wsPendingRequests?.delete(reqId); reject(new Error(`WebSocket request timed out (${timeoutMs}ms)`)); }, timeoutMs);
+                };
+                pending.resetTimer();
+                if (!this._wsPendingRequests) this._wsPendingRequests = new Map();
+                this._wsPendingRequests.set(reqId, pending);
+                try { socket.send(JSON.stringify({ ...payload, req_id: reqId, token: this._authTok(ep) || undefined })); }
+                catch (err) { clearTimeout(pending.timer); this._wsPendingRequests.delete(reqId); reject(err); }
             });
         }
 
@@ -5903,7 +5866,11 @@
         }
 
         // --- Orders & Positions Execution ---
-        async fetchPositions(accountId = null, opts = {}) {
+        fetchPositions(accountId = null, opts = {}) {
+            const g = typeof window !== 'undefined' && window.TVMt5TunnelGuard, k = `pos:${accountId || 'ALL'}`;
+            return g?.dedupeAsync ? g.dedupeAsync(this, k, 1500, Boolean(opts?._confirmCloseCheck || opts?.force), () => this._fetchPositionsInner(accountId, opts), () => accountId ? this.accounts?.find(a => String(a.id) === String(accountId))?.positions : this.positions) : this._fetchPositionsInner(accountId, opts);
+        }
+        async _fetchPositionsInner(accountId = null, opts = {}) {
             if (accountId) {
                 const ep = this.getEndpointForAccount(accountId);
                 if (!ep) return [];
@@ -5923,8 +5890,8 @@
                     }
                 } catch (_) {}
 
-                // 2. HTTP REST fallback
-                if (ep.url) {
+                // 2. HTTP REST fallback (skip when endpoint is known offline/unauthorized unless forced)
+                if (this._canFetchResource(ep, accountId, opts || {})) {
                     try {
                         const accParam = `?account_id=${encodeURIComponent(accountId)}`;
                         const res = await fetch(`${ep.url}/api/positions${accParam}`, {
@@ -5969,11 +5936,11 @@
                 } catch (_) {}
 
                 // HTTP fallback
-                if (ep.url) {
+                if (this._canFetchResource(ep)) {
                     try {
                         const res = await fetch(`${ep.url}/api/positions`, {
-                            headers: this.getReqHeaders(ep),
-                            signal: AbortSignal.timeout(4000)
+                            headers: this.getReqHeaders(ep), _tvFrSilent: true,
+                            signal: AbortSignal.timeout(9000)
                         });
                         if (res.ok) {
                             const data = await res.json();
@@ -6102,7 +6069,7 @@
             return effectiveType;
         }
 
-        async placeOrder({ symbol, type, orderType = 'market', price = 0.0, lots, sl = 0.0, tp = 0.0, comment = "TV Order", accountId = null, entryTimeframe = null, hideSl = null, hideTp = null, baseBufferPts = null, exactLimit = null }) {
+        async placeOrder({ symbol, type, orderType = 'market', price = 0.0, lots, sl = 0.0, tp = 0.0, comment = "TV Order", accountId = null, entryTimeframe = null, hideSl = null, hideTp = null, baseBufferPts = null, exactLimit = null, reduceOnly = false }) {
             try {
                 const rawArgs = arguments[0] || {};
                 if (!rawArgs.reduceOnly && !rawArgs._internalBypass && window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(symbol)) {
@@ -6150,7 +6117,8 @@
                         hide_sl: effHideSl,
                         hide_tp: effHideTp,
                         base_buffer_pts: baseBufferPts != null ? Number(baseBufferPts) : null,
-                        exact_limit: isExactLimit
+                        exact_limit: isExactLimit,
+                        reduce_only: Boolean(reduceOnly)
                     }, 15000);
                     if (wsRes && (wsRes.success !== undefined || wsRes.ticket !== undefined || wsRes.order !== undefined)) {
                         if (wsRes.success && wsRes.ticket && resolvedEntryTf) {
@@ -6195,7 +6163,8 @@
                         hide_sl: effHideSl,
                         hide_tp: effHideTp,
                         base_buffer_pts: baseBufferPts != null ? Number(baseBufferPts) : null,
-                        exact_limit: isExactLimit
+                        exact_limit: isExactLimit,
+                        reduce_only: Boolean(reduceOnly)
                     })
                 });
                 const data = await res.json();
@@ -6375,7 +6344,10 @@
             }
         }
 
-        async closePosition({ ticket, lots = null, accountId = null }) {
+        async closePosition({ ticket, lots = null, accountId = null, optimistic = false }) {
+            if (optimistic && window.TVMt5BulkClose?.closePositionFast) {
+                return await window.TVMt5BulkClose.closePositionFast(this, { ticket, lots, accountId, optimistic: true });
+            }
             try {
                 const targetAcc = accountId || this.activeAccountId;
                 const ep = this.getEndpointForAccount(targetAcc);
@@ -6443,21 +6415,27 @@
                         lots: lots ? Number(lots) : null
                     })
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => null);
+                if (!res.ok) return { success: false, status: res.status, error: (data && (data.detail || data.error)) || `HTTP ${res.status}`, transport: 'http_fallback', wsReason: wsFallbackReason, latencyMs: Date.now() - startedAt };
                 if (data && data.success) {
                     if (!lots) this._intentionalCloseTickets.add(String(ticket));
                     applyLocalClosePatch();
                 }
                 this.fetchPositions(targetAcc, { _confirmCloseCheck: true }).catch(() => {});
-                return {
-                    ...(data || { success: false }),
-                    transport: 'http_fallback',
-                    wsReason: wsFallbackReason,
-                    latencyMs: Date.now() - startedAt
-                };
-            } catch (e) {
-                return { success: false, error: e.message };
-            }
+                return { ...(data || { success: false }), transport: 'http_fallback', wsReason: wsFallbackReason, latencyMs: Date.now() - startedAt };
+            } catch (e) { return { success: false, error: e.message }; }
+        }
+        async closeAllPositions(opts = {}) {
+            if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
+            return window.TVMt5BulkClose?.closeAllPositions ? await window.TVMt5BulkClose.closeAllPositions(this, opts) : { success: false, error: 'Bulk close module unavailable', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+        }
+        async placeBatchOrders(opts = {}) {
+            if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
+            return window.TVMt5BulkClose?.placeBatchOrders ? await window.TVMt5BulkClose.placeBatchOrders(this, opts) : { success: false, error: 'Batch order module unavailable', placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+        }
+        async modifyBatchPositions(opts = {}) {
+            if (!window.TVMt5BatchModify && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_batch_modify.js');
+            return window.TVMt5BatchModify?.modifyBatchPositions ? await window.TVMt5BatchModify.modifyBatchPositions(this, opts) : { success: false, error: 'Batch modify module unavailable', modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
         }
 
         _normalizeSymbolSpec(raw) {
@@ -6599,10 +6577,13 @@
             this._persistAccountsCache();
         }
 
-        async fetchOrders(accountId = null) {
-            const targetAcc = accountId || this.activeAccountId;
+        fetchOrders(accountId = null, opts = {}) {
+            const ta = accountId || this.activeAccountId, g = typeof window !== 'undefined' && window.TVMt5TunnelGuard;
+            return g?.dedupeAsync ? g.dedupeAsync(this, `ord:${ta || 'ALL'}`, 1500, Boolean(opts?.force), () => this._fetchOrdersInner(ta), () => ta ? this.accounts?.find(a => String(a.id) === String(ta))?.orders : this.orders) : this._fetchOrdersInner(ta);
+        }
+        async _fetchOrdersInner(targetAcc = null) {
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return this.orders || [];
+            if (!this._canFetchResource(ep, targetAcc)) return this.orders || [];
 
             const applyList = (orders) => {
                 const clean = Array.isArray(orders) ? orders : [];
@@ -6645,7 +6626,7 @@
             return this.orders || [];
         }
 
-        async modifyPendingOrder({ ticket, price = null, lots = null, sl = null, tp = null, hideSl = null, hideTp = null, accountId = null }) {
+        async modifyPendingOrder({ ticket, price = null, lots = null, sl = null, tp = null, hideSl = null, hideTp = null, reduceOnly = null, accountId = null }) {
             try {
                 const targetAcc = accountId || this.activeAccountId;
                 const ep = this.getEndpointForAccount(targetAcc);
@@ -6661,6 +6642,7 @@
                 if (tp !== null && tp !== undefined && !Number.isNaN(Number(tp))) payload.tp = Number(tp);
                 if (hideSl !== null && hideSl !== undefined) payload.hide_sl = Boolean(hideSl);
                 if (hideTp !== null && hideTp !== undefined) payload.hide_tp = Boolean(hideTp);
+                if (reduceOnly !== null && reduceOnly !== undefined) payload.reduce_only = Boolean(reduceOnly);
 
                 const applyOptimisticPendingOrder = (resObj) => {
                     if (!resObj || resObj.success === false || !Array.isArray(this.orders)) return;
@@ -6672,8 +6654,8 @@
                         if (payload.lots !== undefined) next.lots = payload.lots;
                         if (payload.sl !== undefined) next.sl = payload.sl;
                         if (payload.tp !== undefined) next.tp = payload.tp;
-                        if (payload.hide_sl !== undefined) next.hide_sl = payload.hide_sl;
-                        if (payload.hide_tp !== undefined) next.hide_tp = payload.hide_tp;
+                        if (payload.hide_sl !== undefined) next.hide_sl = payload.hide_sl; if (payload.hide_tp !== undefined) next.hide_tp = payload.hide_tp;
+                        if (payload.reduce_only !== undefined) { next.reduce_only = payload.reduce_only; next.reduceOnly = payload.reduce_only; }
                         if (resObj.new_ticket || resObj.ticket) next.ticket = resObj.new_ticket || resObj.ticket;
                         this.orders[idx] = next;
                         if (typeof this.notifyOrderListeners === 'function') {
@@ -6755,7 +6737,7 @@
         }
 
         // --- Multi-Bridge Parallel Broadcast Execution ---
-        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, hideSl = null, hideTp = null, exactLimit = null, entryTimeframe = null }) {
+        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, hideSl = null, hideTp = null, exactLimit = null, reduceOnly = false, entryTimeframe = null }) {
             try {
                 const activeAccountIds = (accountIds || []).filter(id => !this.isAccountPaused(id));
                 if (activeAccountIds.length === 0) {
@@ -6814,6 +6796,7 @@
                             hide_sl: effHideSl,
                             hide_tp: effHideTp,
                             exact_limit: isExactLimit,
+                            reduce_only: Boolean(reduceOnly),
                             entry_timeframe: resolvedEntryTf || null
                         }, 6000);
                         if (wsRes && (wsRes.success !== undefined || wsRes.results)) {
@@ -6838,6 +6821,7 @@
                                     hide_sl: effHideSl,
                                     hide_tp: effHideTp,
                                     exact_limit: isExactLimit,
+                                    reduce_only: Boolean(reduceOnly),
                                     entry_timeframe: resolvedEntryTf || null
                                 })
                             });
@@ -7058,7 +7042,7 @@
         async fetchDynamicSlRules(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return { success: false, rules: [] };
+            if (!this._canFetchResource(ep, targetAcc, { requireConnectedAccount: false })) return { success: false, rules: [] };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -7511,7 +7495,7 @@
                 }
             } catch (_) {}
 
-            if (!ep.url) return { success: false, logs: this.getStealthLogs(ticket) };
+            if (!this._canFetchResource(ep, accountId)) return { success: false, logs: this.getStealthLogs(ticket) };
             try {
                 const qs = new URLSearchParams();
                 if (accountId) qs.set('account_id', String(accountId));
@@ -7530,7 +7514,7 @@
         async fetchStealthTargets(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return { success: false, targets: [] };
+            if (!this._canFetchResource(ep, targetAcc)) return { success: false, targets: [] };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -7875,7 +7859,7 @@
         async fetchCopierLinks(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc) || (this.endpoints || []).find(e => e.enabled && e.url);
-            if (!ep) return { success: false, links: {} };
+            if (!this._canFetchResource(ep, targetAcc)) return { success: false, links: {} };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -8064,10 +8048,8 @@
         }
 
         async fetchFleetMirrorSnapshot(opts = {}) {
-            const activeEp = this.getEndpointForAccount(this.activeAccountId) || (this.endpoints || []).find(e => e.enabled && e.url);
-            const eps = (this.endpoints || []).filter(e => e.enabled && (e.url || (this.wsSockets && this.wsSockets.has(e.id))));
-            const targets = eps.length > 0 ? eps : (activeEp ? [activeEp] : []);
-            if (targets.length === 0) return { success: false, error: 'No endpoints configured' };
+            const targets = (this.endpoints || []).filter(e => this._canFetchResource(e, null, { allowConnectingWs: true, requireConnectedAccount: false, force: Boolean(opts && opts.force) }));
+            if (targets.length === 0) return { success: false, error: 'Bridge offline or no endpoints configured' };
 
             const results = await Promise.all(targets.map(async (ep) => {
                 try {
@@ -8206,6 +8188,18 @@
             });
         }
 
+        formatAccountLabel(accOrId, fallbackLogin = '') {
+            let acc = (accOrId && typeof accOrId === 'object') ? accOrId : null;
+            if (!acc && accOrId != null) {
+                const key = String(accOrId).replace(/^mt5_/, '');
+                acc = (this.accounts || []).find(a => String(a.id) === String(accOrId) || String(a.login) === key);
+            }
+            const login = String((acc && acc.login) || fallbackLogin || (typeof accOrId === 'string' || typeof accOrId === 'number' ? accOrId : '') || '').replace(/^mt5_/, '');
+            const nick = String((acc && (acc.nickname || acc.label || acc.broker)) || '').trim();
+            if (nick && login && nick !== login && nick !== `#${login}` && !nick.includes(`#${login}`)) return `${nick} (#${login})`;
+            return nick || (login ? `#${login}` : 'MT5 Account');
+        }
+
         processPositionDiff(accountId, newPositions = [], opts = {}) {
             const safeIncoming = Array.isArray(newPositions) ? newPositions : [];
             const cleanId = String(accountId || '').replace(/^mt5_/, '');
@@ -8215,7 +8209,7 @@
             }
             const targetId = acc ? String(acc.id) : String(accountId || 'default');
             const accKey = this._getCanonicalAccountKey(acc, targetId);
-            const accName = acc ? (acc.nickname || `Account #${acc.login || targetId}`) : `Account #${accountId || ''}`;
+            const accName = this.formatAccountLabel(acc || accountId, targetId);
 
             if (!this._accountPositionsMap) this._accountPositionsMap = new Map();
             let prevPositions = this._accountPositionsMap.get(targetId);
@@ -8260,22 +8254,14 @@
                 }
 
                 if (!prevPositions.has(ticketKey)) {
-                    // Position Opened! Suppress duplicate toast if already notified for this ticket (across restarts/tabs)
+                    const isIntentionalOpen = this._intentionalOpenTickets && this._intentionalOpenTickets.has(ticketKey);
+                    const isBatchSuppressedOpen = Number(this._suppressOpenNotifUntil || 0) > Date.now();
+                    if (isIntentionalOpen) this._intentionalOpenTickets.delete(ticketKey);
                     if (!this._hasOrderEventFired(accKey, ticketKey, 'opened')) {
                         this._recordOrderEvent(accKey, ticketKey, 'opened');
-                        this.notifyNotificationListeners({
-                            type: 'opened',
-                            action: 'Position Opened',
-                            ticket: p.ticket,
-                            symbol: p.symbol,
-                            side: p.type,
-                            lots: p.lots != null ? p.lots : p.volume,
-                            price: p.open_price != null ? p.open_price : p.price_open,
-                            sl: p.sl,
-                            tp: p.tp,
-                            accountName: accName,
-                            time: Date.now()
-                        });
+                        if (!isIntentionalOpen && !isBatchSuppressedOpen) {
+                            this.notifyNotificationListeners({ type: 'opened', action: 'Position Opened', ticket: p.ticket, symbol: p.symbol, side: p.type, lots: p.lots != null ? p.lots : p.volume, price: p.open_price != null ? p.open_price : p.price_open, sl: p.sl, tp: p.tp, accountId: targetId, accountName: accName, time: Date.now() });
+                        }
                     }
                 } else {
                     // Check for SL/TP modification
@@ -8317,17 +8303,9 @@
                         if (pendingState && pendingState.missingTickets) pendingState.missingTickets.delete(ticketKey);
                         if (!this._hasOrderEventFired(accKey, ticketKey, 'closed')) {
                             this._recordOrderEvent(accKey, ticketKey, 'closed');
-                            this.notifyNotificationListeners({
-                                type: 'closed',
-                                action: 'Position Closed',
-                                ticket: oldP.ticket,
-                                symbol: oldP.symbol,
-                                side: oldP.type,
-                                lots: oldP.lots != null ? oldP.lots : oldP.volume,
-                                profit: oldP.profit,
-                                accountName: accName,
-                                time: Date.now()
-                            });
+                            if (!(Number(this._suppressCloseNotifUntil || 0) > Date.now())) {
+                                this.notifyNotificationListeners({ type: 'closed', action: 'Position Closed', ticket: oldP.ticket, symbol: oldP.symbol, side: oldP.type, lots: oldP.lots != null ? oldP.lots : oldP.volume, price: oldP.current_price != null ? oldP.current_price : oldP.price_current, profit: oldP.profit, accountId: targetId, accountName: accName, time: Date.now() });
+                            }
                         }
                     } else {
                         // Hold line & defer closure notification briefly until direct RPC confirms absence (prevents blip vanish/spam)

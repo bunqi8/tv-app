@@ -444,6 +444,20 @@
                     background: var(--tv-dock-sep, rgba(100, 116, 139, 0.28));
                     pointer-events: none;
                 }
+                @media (min-width: 721px) {
+                    .tv-dock-tab-group[data-dock-group="paper"] {
+                        margin-left: auto;
+                    }
+                    .tv-dock-tab-group[data-dock-group="paper"]:not(.has-next-visible-tab) {
+                        margin-right: 4px;
+                    }
+                    .tv-dock-tab-group.is-before-paper {
+                        margin-right: 0;
+                    }
+                    .tv-dock-tab-group.is-before-paper::after {
+                        display: none;
+                    }
+                }
                 @keyframes tvDockQuickReveal {
                     from { opacity: 0; transform: translateX(-3px); }
                     to { opacity: 1; transform: translateX(0); }
@@ -1612,12 +1626,15 @@
             }
             const visIds = visible.map((t) => t.id);
             const lastVisId = visIds[visIds.length - 1] || null;
+            const paperIdx = visIds.indexOf('paper');
+            const lastLeftId = paperIdx > 0 ? visIds[paperIdx - 1] : null;
             for (const id of this.tabOrder) {
                 this._patchTabButton(id);
                 const refs = this.tabEls.get(id);
                 const tab = this.tabs.get(id);
                 if (refs && refs.groupEl) {
                     refs.groupEl.classList.toggle('has-next-visible-tab', Boolean(tab && tab.visible && id !== lastVisId));
+                    refs.groupEl.classList.toggle('is-before-paper', Boolean(tab && tab.visible && id === lastLeftId));
                 }
             }
             this._renderQuickJumps();
@@ -2029,9 +2046,10 @@
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);
                 if (!hub) return;
-                hub.style.bottom = `${hubBottom}px`;
-                hub.style.left = (isSideDocked && ui.dockSide === 'left') ? `${sideWidth + 12}px` : '12px';
-                hub.style.right = (isSideDocked && ui.dockSide === 'right') ? `${sideWidth + 12}px` : '12px';
+                const mobPad = (window.innerWidth || 1200) <= 720 ? 8 : 12;
+                hub.style.bottom = `calc(${hubBottom}px + env(safe-area-inset-bottom, 0px))`;
+                hub.style.left = (isSideDocked && ui.dockSide === 'left') ? `${sideWidth + mobPad}px` : `${mobPad}px`;
+                hub.style.right = (isSideDocked && ui.dockSide === 'right') ? `${sideWidth + mobPad}px` : `${mobPad}px`;
                 hub.style.width = 'auto';
             });
 

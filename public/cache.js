@@ -63,8 +63,12 @@ const SyncManager = {
         });
     },
     
-    async syncCsvExpiries(baseTickers) {
+    async syncCsvExpiries(baseTickers, force = false) {
+        const now = Date.now(), csvTtl = 6 * 3600 * 1000;
+        const cached = !force ? await this.getAllCsvExpiries().catch(() => []) : [];
+        const freshSet = new Set(cached.filter((r) => r && (now - Number(r.lastUpdated || 0)) < csvTtl).map((r) => r.baseTicker));
         for (const bt of baseTickers) {
+            if (!force && freshSet.has(bt)) continue;
             try {
                 const url = `https://huggingface.co/datasets/deep776/FYERS_${bt}/resolve/main/${bt}/${bt}_expiries.csv`;
                 const res = await fetch(url, typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(8000) } : undefined);
@@ -409,8 +413,15 @@ const SyncManager = {
         }
     },
 
-    async syncRoot() {
+    async syncRoot(force = false) {
+        const SYNC_TTL_MS = 30 * 60 * 1000, SYNC_KEY = 'tv_hf_root_sync_ts_v1';
         if (this._isRootSyncing) return;
+        if (!force && typeof localStorage !== 'undefined') {
+            try {
+                const last = Number(localStorage.getItem(SYNC_KEY) || 0);
+                if (last > 0 && (Date.now() - last) < SYNC_TTL_MS) return;
+            } catch (_) {}
+        }
         this._isRootSyncing = true;
         try {
             console.debug("[SyncManager] Fetching root HF datasets...");
@@ -431,8 +442,8 @@ const SyncManager = {
                 }
             }
             
-            // Kick off CSV sync in background for all base tickers
-            this.syncCsvExpiries(baseTickers).catch(e => console.error("CSV sync failed", e));
+            // Kick off CSV sync in background (6h TTL per ticker)
+            this.syncCsvExpiries(baseTickers, force).catch(e => console.error("CSV sync failed", e));
             
             // Query trackers across all HF datasets (including MCX commodities, which provide _tracker.csv)
             const trackerTickers = baseTickers;
@@ -508,6 +519,9 @@ const SyncManager = {
                 }
             }
             
+            if (typeof localStorage !== 'undefined') {
+                try { localStorage.setItem(SYNC_KEY, String(Date.now())); } catch (_) {}
+            }
             if (outdated.length > 0) {
                 console.log(`[SyncManager] Found ${outdated.length} outdated folders. Starting prioritized sync...`);
                 
@@ -629,10 +643,10 @@ SyncManager._syncPromise = null;
     }
 })();
 
-// Poll every 60 seconds to detect new backend uploads (golden period rollover)
+// Check every 30 minutes only while visible (zero 60s HF 307/304 poll storm)
 setInterval(() => {
-    SyncManager.syncRoot();
-}, 60000);
+    if (typeof document === 'undefined' || !document.hidden) SyncManager.syncRoot(false);
+}, 30 * 60 * 1000);
 
 // Schedule 7-day LRU garbage collection (startup + hourly)
 setTimeout(() => {

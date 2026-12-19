@@ -5,7 +5,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -111,9 +111,16 @@ export async function startStaticServer({ publicDir, frontendDir = '', port = 0 
   };
 }
 
-export async function resolvePlaywright() {
+export async function resolvePlaywright({ repoRoot = '' } = {}) {
+  const wsParent = repoRoot ? path.dirname(path.resolve(repoRoot)) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  const toolsDir = path.join(wsParent, '.tools', 'playwright');
+  const toolsBrowsers = path.join(toolsDir, 'browsers');
+  if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync(toolsBrowsers)) {
+    process.env.PLAYWRIGHT_BROWSERS_PATH = toolsBrowsers;
+  }
   const candidates = [
     process.env.PLAYWRIGHT_MODULE || '',
+    path.join(toolsDir, 'node_modules/playwright/index.mjs'),
     '/tmp/pw-ci/node_modules/playwright/index.mjs',
     'playwright',
     'playwright-core',

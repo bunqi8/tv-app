@@ -1685,8 +1685,9 @@
         };
     };
 
+    engine._isBuyType = (t) => (typeof t === 'number' ? t === 0 : !/SELL|SHORT|^1$/i.test(String(t ?? 'BUY').trim()));
     engine._computePositionPnL = function (pos, priceNow, spec) {
-        const diff = pos.type === 'BUY' ? (priceNow - pos.open_price) : (pos.open_price - priceNow);
+        const diff = this._isBuyType(pos && pos.type) ? (priceNow - pos.open_price) : (pos.open_price - priceNow);
         const clean = cleanSym(pos.symbol);
         let raw = diff * Number(pos.lots || 0) * Number(spec.contractSize || 1);
         // Normalize USD conversion for quote-currency non-USD FX pairs (e.g., USDJPY, USDCAD)
@@ -2029,7 +2030,7 @@
                 nextPositions.push(pos);
                 continue;
             }
-            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
+            const curPx = this._isBuyType(pos.type) ? adjBid : adjAsk;
             const pnl = this._computePositionPnL(pos, curPx, spec);
             if (pos.current_price !== curPx || pos.profit !== pnl.profit) {
                 pos.current_price = curPx;
@@ -2096,9 +2097,10 @@
             const stealthTpOn = Boolean(stRule && stRule.hide_tp && Number(stRule.tp) > 0);
             const stealthSlOn = Boolean(stRule && stRule.hide_sl && Number(stRule.sl) > 0);
             const dynSlPx = Number((dynRuleHit && dynRuleHit.trigger_price) || 0);
-            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
+            const isBuyPos = this._isBuyType(pos.type);
+            const curPx = isBuyPos ? adjBid : adjAsk;
             if (effTp > 0) {
-                const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
+                const tpHit = isBuyPos ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
                     const tpReason = stealthTpOn ? 'Stealth TP' : 'Take Profit';
                     const tpOrderType = stealthTpOn ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)';
@@ -2115,7 +2117,7 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: isBuyPos ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason, exitMeta });
                     } else {
                         const tpPnl = this._computePositionPnL(pos, execTpPx, spec);
                         pos.profit = tpPnl.profit;
@@ -2128,7 +2130,7 @@
                 }
             }
             if (effSl > 0) {
-                const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
+                const slHit = isBuyPos ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
                     const slReason = stealthSlOn ? 'Stealth SL' : 'Stop Loss';
                     const slOrderType = stealthSlOn ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)';
@@ -2146,7 +2148,7 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: isBuyPos ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason, exitMeta });
                     } else {
                         const slPnl = this._computePositionPnL(pos, execSlPx, spec);
                         pos.profit = slPnl.profit;
@@ -2464,11 +2466,12 @@
             const mt5Online = Boolean(mt5Acc && (mt5Acc.connected || mt5Acc.is_connected || window.MT5API.isConnected));
             if (mt5Online) {
                 try {
-                    const maxSpanForTicks = String(tf).toUpperCase() === '1T' ? 86400 * 3 : (toSec - fromSec + 60);
-                    if ((toSec - fromSec) <= maxSpanForTicks || String(tf).toUpperCase() !== '1T') {
+                    const isTickTf = String(tf).toUpperCase() === '1T';
+                    const maxSpanForTicks = isTickTf ? 3600 : (toSec - fromSec + 60);
+                    if ((toSec - fromSec) <= maxSpanForTicks || !isTickTf) {
                         const bars = await Promise.race([
-                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, String(tf).toUpperCase() === '1T' ? 20000 : 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
-                            new Promise(r => setTimeout(() => r([]), String(tf).toUpperCase() === '1T' ? 5000 : 4500))
+                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
+                            new Promise(r => setTimeout(() => r([]), isTickTf ? 4000 : 4500))
                         ]);
                         const f = filterBars(bars);
                         if (f.length > 0) return f;
@@ -2862,7 +2865,7 @@
             });
         }
         if (typeof window.TVLazyLoadFeature === 'function') {
-            try { window.TVLazyLoadFeature('features/fyers_account_stream.js'); } catch (_) {}
+            try { Promise.all([window.TVLazyLoadFeature('features/fyers_history_reconcile.js'), window.TVLazyLoadFeature('features/fyers_symbol_spec.js')]).then(() => window.TVLazyLoadFeature('features/fyers_account_stream.js')).catch(() => {}); } catch (_) {}
         }
         // Lightweight synchronous fallback matching Fyers official rates when FyersAccountStream hasn't mounted yet
         const symU = prefSym.toUpperCase();
@@ -6451,7 +6454,12 @@
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
-                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
+                if (params.reduceOnly) {
+                    const oppSide = sideU === 'BUY' ? 'SELL' : 'BUY';
+                    const oppLots = (hot.positions || []).filter(p => cleanSym(p.symbol) === cSym && String(p.type || '').toUpperCase() === oppSide).reduce((s, p) => s + (Number(p.lots) || 0), 0);
+                    if (oppLots <= 1e-8) return { success: false, code: 'REDUCE_ONLY_NO_OPPOSING_POSITION', error: `Reduce-Only requires an open ${oppSide} position on ${cSym}.` };
+                }
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf, _reduceOnly: Boolean(params.reduceOnly) });
                 applyStealthOnPlace(pos.ticket, cSym, isHybridMode);
                 recordPlacedReplay(pos.ticket);
                 this._persistHot(hot.scopeKey, 'place');
@@ -6880,13 +6888,26 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, reduceOnly, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
         const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
         const cSym = cleanSym(ord.symbol);
+        if (reduceOnly !== undefined && reduceOnly !== null) {
+            const wantRo = Boolean(reduceOnly);
+            if (wantRo) {
+                const oppSide = String(ord.type || '').toUpperCase() === 'BUY' ? 'SELL' : 'BUY';
+                const oppLots = (hot.positions || [])
+                    .filter(p => cleanSym(p.symbol) === cSym && String(p.type || '').toUpperCase() === oppSide)
+                    .reduce((accSum, p) => accSum + (Number(p.lots) || 0), 0);
+                if (oppLots <= 1e-8) {
+                    return { success: false, code: 'REDUCE_ONLY_NO_OPPOSING_POSITION', error: `Reduce-Only requires an open ${oppSide} position on ${cSym}.` };
+                }
+            }
+            ord.reduceOnly = wantRo;
+        }
         const { ts } = this._nowIso(_replayExecTs || null);
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
         this._ensureSymBaseCheckpoint?.(hot, cSym);
@@ -8846,6 +8867,9 @@
                 </div>
             `;
             this.bindPopoverEvents(pop);
+            if (window.TVAccountSwitcherUI && typeof window.TVAccountSwitcherUI.enhance === 'function') {
+                window.TVAccountSwitcherUI.enhance(pop);
+            }
 
             const openFyersInNewTab = (fyAccId) => {
                 const chosen = fList.find(x => x && String(x.id) === String(fyAccId));

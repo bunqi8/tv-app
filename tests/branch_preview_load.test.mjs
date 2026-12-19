@@ -78,3 +78,17 @@ test('build_status starts fetchPreviews concurrently and guards Checking... with
     assert.match(src, /stuckGuard/, 'refresh must include a stuck Checking watchdog timeout');
     assert.match(src, /AbortSignal\.timeout\(7000\)/, 'GitHub status fetches must have AbortSignal.timeout');
 });
+
+test('build_status keeps ticking on visible tabs (even with DevTools focus), polls free build_info.json, and uses 25s deploy TTL', () => {
+    const src = fs.readFileSync(new URL('../public/build_status.js', import.meta.url), 'utf8');
+    const fnMatch = src.match(/_isWindowFocusedAndVisible\(\)\s*\{[\s\S]*?\n        \}/);
+    assert.ok(fnMatch, '_isWindowFocusedAndVisible defined');
+    const sbHidden = { document: { hidden: true, visibilityState: 'hidden', hasFocus: () => false } };
+    const sbVisBlur = { document: { hidden: false, visibilityState: 'visible', hasFocus: () => false } };
+    assert.equal(vm.runInNewContext(`({ ${fnMatch[0]} })._isWindowFocusedAndVisible()`, sbHidden), false);
+    assert.equal(vm.runInNewContext(`({ ${fnMatch[0]} })._isWindowFocusedAndVisible()`, sbVisBlur), true);
+    assert.match(src, /checkRemote:\s*false,\s*force:\s*false/, 'must poll free static build_info.json on visible tabs even when focusedSec=0');
+    assert.match(src, /force:\s*Boolean\(isProg && needRemote\)/, 'must bypass stale cache on 30s tick while deploy is in progress');
+    const bsSrc = fs.readFileSync(new URL('../public/features/branch_switcher.js', import.meta.url), 'utf8');
+    assert.match(bsSrc, /isProg \? 25000 : 45000/, 'branch_switcher must shrink shared cache TTL during active deploys');
+});

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "TV Fyers Indus Browser Helper",
+  "version": "1.0.2",
+  "description": "Adds CORS headers locally in-browser strictly for api-t1.fyers.in/indus/* and /gk/* requests from your TradingView frontend.",
+  "permissions": [
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "https://api-t1.fyers.in/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "fyers_indus_cors",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  }
+}

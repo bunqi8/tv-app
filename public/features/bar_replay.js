@@ -36,6 +36,8 @@
         calcStepHoldIntervalMs,
         escHtml,
         cleanSymName,
+        inferIndianExchange,
+        fullSymName,
         resolutionToSec,
         resolutionLabel,
         bucketStartMs,
@@ -361,7 +363,7 @@
                     if (chart && typeof chart.onSymbolChanged === 'function' && !chart._tvRpSymPrefsBound) {
                         chart._tvRpSymPrefsBound = true;
                         chart.onSymbolChanged().subscribe(null, () => {
-                            try { this.symbol = String(chart.symbol() || this.symbol || ''); } catch (_) {}
+                            try { this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol || ''); } catch (_) {}
                             setTimeout(() => this._applySavedReplayPrefsForContext(false), 30);
                         });
                     }
@@ -660,7 +662,7 @@
                         window.PaperTrading.selectTabAccount(pAcc.id, true);
                     }
                 }
-                this.symbol = curSym;
+                this.symbol = this._resolveTrackedSymbol(curSym, null, saved.symbol);
                 if (saved.updateInterval) this.updateInterval = String(saved.updateInterval);
                 if (saved.paceMode === 'bar_pace' || saved.paceMode === 'live_tick' || saved.paceMode === 'off') {
                     this._paceMode = saved.paceMode;
@@ -780,7 +782,7 @@
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
                     if (self.active) {
                         if (self._exitReleaseTimer) { clearTimeout(self._exitReleaseTimer); self._exitReleaseTimer = null; }
-                        const newSym = String(symbolInfo?.name || self.symbol || '');
+                        const newSym = self._resolveTrackedSymbol(symbolInfo?.name || self.symbol || '', symbolInfo);
                         if (newSym && cleanSymName(newSym) !== cleanSymName(self.symbol)) {
                             self.symbol = newSym;
                             self._applySavedReplayPrefsForContext(false, newSym);
@@ -1384,7 +1386,7 @@
             if (doc) this._bindKeyboardShortcuts(doc);
             if (chart) {
                 try {
-                    this.symbol = String(chart.symbol() || this.symbol || 'XAUUSD');
+                    this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol || 'XAUUSD');
                     this.chartRes = String(chart.resolution() || this.chartRes || '60');
                 } catch (_) {}
             }
@@ -1533,7 +1535,8 @@
             const cur = (this._preloadedAllRes === targetRes && Array.isArray(this._preloadedAllChartBars))
                 ? this._preloadedAllChartBars
                 : (this._capturedBarsByRes?.get(targetRes) || []);
-            const merged = this._normalizeBarList(cur.concat(incoming));
+            const rawMerged = this._normalizeBarList(cur.concat(incoming));
+            const merged = rawMerged.length > 20000 ? rawMerged.slice(-20000) : rawMerged;
             this._preloadedAllChartBars = merged;
             this._preloadedAllRes = targetRes;
             if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
@@ -1614,17 +1617,21 @@
             let hadError = false;
             let errorMsg = '';
 
-            if (isIndian && window.FyersAPI?.token && typeof window.FyersAPI.getDeepHistory === 'function') {
+            if (isIndian && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
                 try {
-                    const fySym = sym.includes(':') ? sym : (window.FyersAPI.normalizeSymbol?.(sym) || sym);
+                    const fySym = this._canonicalFyersSym(sym);
                     const invInfo = window.FyersAPI.isSymbolHistoryInvalid?.(fySym);
                     if (invInfo?.invalid) {
                         return { bars: [], hadError: true, invalidSymbol: true, errorMsg: invInfo.msg };
                     }
-                    const r = await Promise.race([
-                        window.FyersAPI.getDeepHistory(fySym, res, fSec, tSec),
+                    const reqRes = (/^\d*(S|T)$/i.test(res) && fSec < (Math.floor(Date.now() / 1000) - 29 * 86400)) ? '1' : res;
+                    let r = await Promise.race([
+                        window.FyersAPI.getDeepHistory(fySym, reqRes, fSec, tSec),
                         new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))
                     ]);
+                    if (reqRes !== '1' && /^\d*(S|T)$/i.test(reqRes) && r?.hadError && /invalid input|seconds/i.test(String(r?.errorMsg || ''))) {
+                        r = await Promise.race([window.FyersAPI.getDeepHistory(fySym, '1', fSec, tSec), new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))]);
+                    }
                     bars = this._normalizeBarList(Array.isArray(r) ? r : (r?.data || []));
                     hadError = Boolean(r?.hadError);
                     errorMsg = String(r?.errorMsg || '');
@@ -1634,7 +1641,7 @@
                 }
             } else if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
                 const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
-                const symInfo = (sub && sub.symbolInfo) || { name: sym || clean, ticker: sym || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                const symInfo = (sub && sub.symbolInfo) ? this._sanitizeSymInfo(sub.symbolInfo, clean) : this._buildReplaySymInfo(clean);
                 try {
                     window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
                     const out = await Promise.race([
@@ -1765,7 +1772,7 @@
             };
 
             try {
-                this.symbol = String(chart.symbol() || this.symbol);
+                this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol);
                 this.chartRes = String(chart.resolution() || this.chartRes);
                 if (typeof chart.crossHairMoved === 'function') {
                     const sub = chart.crossHairMoved();
@@ -2030,13 +2037,25 @@
             if (prevDelivered && Number(prevDelivered.time || 0) > deliveredTimeMs) {
                 return;
             }
+            let modeOff = 0;
             if (stepMs > 0 && stepMs < 86400000) {
-                this._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
+                modeOff = this._computeSafeAnchorOffsetMs(bars, resolution, stepMs, anchorTimeMs);
+                this._anchorOffsetByRes.set(key, modeOff);
+            }
+            const bucketedLastTime = (stepMs > 0 && stepMs < 86400000) ? bucketStartMs(deliveredTimeMs, resolution, modeOff) : deliveredTimeMs;
+            let aggOpen = Number(last.open), aggHigh = Number(last.high), aggLow = Number(last.low), aggClose = Number(last.close), aggVol = Number(last.volume || 1);
+            if (stepMs > 0 && stepMs < 86400000 && bucketedLastTime !== deliveredTimeMs) {
+                let firstSet = false;
+                for (let bi = Math.max(0, bars.length - 240); bi < bars.length; bi++) {
+                    const b = bars[bi]; if (!b) continue;
+                    const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                    if (bucketStartMs(bt, resolution, modeOff) !== bucketedLastTime) continue;
+                    if (!firstSet) { aggOpen = Number(b.open); aggHigh = Number(b.high); aggLow = Number(b.low); aggClose = Number(b.close); aggVol = Number(b.volume || 0); firstSet = true; }
+                    else { aggHigh = Math.max(aggHigh, Number(b.high)); aggLow = Math.min(aggLow, Number(b.low)); aggClose = Number(b.close); aggVol += Number(b.volume || 0); }
+                }
             }
             this._lastDeliveredBarByRes.set(key, {
-                time: deliveredTimeMs, open: Number(last.open),
-                high: Number(last.high), low: Number(last.low),
-                close: Number(last.close), volume: Number(last.volume || 1)
+                time: bucketedLastTime, open: aggOpen, high: aggHigh, low: aggLow, close: aggClose, volume: aggVol || 1, _lastSrcMs: deliveredTimeMs
             });
             if (this.active && String(resolution || '') === String(this.chartRes || '')) {
                 try {
@@ -2420,7 +2439,7 @@
             const { chart } = this._getChartAndIframe();
             if (chart) {
                 try {
-                    this.symbol = String(chart.symbol() || this.symbol);
+                    this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol);
                     this.chartRes = String(chart.resolution() || this.chartRes);
                 } catch (_) {}
             }
@@ -2511,7 +2530,7 @@
             try {
                 const s = typeof chart.symbol === 'function' ? String(chart.symbol() || '') : '';
                 const r = typeof chart.resolution === 'function' ? String(chart.resolution() || '') : '';
-                if (s) this.symbol = s;
+                if (s) this.symbol = this._resolveTrackedSymbol(s);
                 if (r) this.chartRes = r;
             } catch (_) {}
         }
@@ -2685,7 +2704,7 @@
             let local = this._collectLocalAvailableBars();
             const nowSec = Math.floor(Date.now() / 1000);
             const barSec = Math.max(1, resolutionToSec(this.chartRes));
-            const fySym = String(this.symbol || '').includes(':') ? String(this.symbol) : (window.FyersAPI?.normalizeSymbol?.(this.symbol) || this.symbol);
+            const fySym = this._canonicalFyersSym(this.symbol);
             const fyInvalid = Boolean(window.FyersAPI?.isSymbolHistoryInvalid?.(fySym)?.invalid);
 
             if (local.bars.length < 30 && !fyInvalid) {
@@ -3004,7 +3023,7 @@
             }
             if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
                 const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
-                const symInfo = (sub && sub.symbolInfo) || { name: symStr || clean, ticker: symStr || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                const symInfo = (sub && sub.symbolInfo) ? this._sanitizeSymInfo(sub.symbolInfo, clean) : this._buildReplaySymInfo(clean);
                 try {
                     window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
                     const fetched = await Promise.race([
@@ -3260,6 +3279,10 @@
                     break;
                 }
             }
+            if (this._rawForwardCursorIdx >= 1000 && this._rawForwardBars.length > 1000) {
+                this._rawForwardBars = this._rawForwardBars.slice(this._rawForwardCursorIdx);
+                this._rawForwardCursorIdx = 0;
+            }
             return added;
         }
 
@@ -3377,15 +3400,35 @@
                             ? rawBars.filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs).sort((a, b) => Number(a.time) - Number(b.time))
                             : [];
                         if (relevant.length > 0) {
+                            let finalRel = relevant;
+                            const firstRelSec = Math.floor(Number(relevant[0].time) / 1000);
+                            const gapFromSec = Math.floor(Number(startSec || 0));
+                            const maxSafeJumpSec = chartStep >= 86400 ? (chartStep * 5) : (20 * 3600);
+                            if (gapFromSec > 0 && firstRelSec > gapFromSec + maxSafeJumpSec) {
+                                const gf = await this._fillReplayGapIfNeeded(clean, gapFromSec, firstRelSec, this.sourceRes || this.chartRes);
+                                if (gf && gf.bars.length > 0) {
+                                    const seenT = new Set(gf.bars.map(b => Number(b.time)));
+                                    finalRel = gf.bars.concat(relevant.filter(b => !seenT.has(Number(b.time)))).sort((a, b) => Number(a.time) - Number(b.time));
+                                } else if (gf && gf.hadError) {
+                                    this._reportReplayDataGap(gapFromSec, firstRelSec, gf.errMsg || 'API failed to fill gap');
+                                    this._pausedOnDataGap = { fromSec: gapFromSec, toSec: firstRelSec, error: gf.errMsg || 'API failed to fill gap' };
+                                    this._lastFetchHadError = true;
+                                    this._lastFetchErrMsg = gf.errMsg || 'API failed to fill gap';
+                                    if (this.playing) this.pause();
+                                    break;
+                                } else if (gf && !gf.verifiedEmpty) {
+                                    this._reportReplayDataGap(gapFromSec, firstRelSec, 'No bars returned for gap');
+                                }
+                            }
                             this._lastFetchHadError = false;
                             this._lastFetchErrMsg = '';
-                            this._pausedOnDataGap = null;
-                            this._rawForwardBars = relevant;
+                            if (!(this._pausedOnDataGap && this._pausedOnDataGap.fromSec === gapFromSec)) this._pausedOnDataGap = null;
+                            this._rawForwardBars = finalRel;
                             this._rawForwardSourceRes = srcRes;
                             this._rawForwardTargetRes = this._getEffectiveStepTf();
                             this._rawForwardCursorIdx = 0;
                             this._rawForwardSubIdx = 0;
-                            const lastRawMs = Number(relevant[relevant.length - 1].time);
+                            const lastRawMs = Number(finalRel[finalRel.length - 1].time);
                             this._rawForwardLastSec = Math.floor((lastRawMs + srcSpanMs) / 1000);
                             this._queueFetchedToSec = Math.max(startSec + 1, this._rawForwardLastSec);
                             this._drainRawSourceToQueue(drainCap);
@@ -3414,16 +3457,60 @@
             return p;
         }
 
+        _resolveTrackedSymbol(rawSym, symInfo = null, hintSym = '') {
+            const raw = String(rawSym || '').trim();
+            if (!raw) return String(this.symbol || '');
+            const bare = cleanSymName(raw);
+            if (raw.includes(':')) {
+                const fixed = fullSymName(raw);
+                return fixed || raw;
+            }
+            if (symInfo && typeof symInfo === 'object') {
+                const fromInfo = fullSymName(symInfo);
+                if (fromInfo && fromInfo.includes(':')) return fromInfo;
+            }
+            const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name || s?.symbolInfo?.ticker) === bare);
+            if (sub && sub.symbolInfo) {
+                const fromSub = fullSymName(sub.symbolInfo);
+                if (fromSub && fromSub.includes(':')) return fromSub;
+            }
+            for (const cand of [hintSym, this.symbol]) {
+                const cs = String(cand || '').trim();
+                if (cs && cs.includes(':') && cleanSymName(cs) === bare) return fullSymName(cs) || cs;
+            }
+            const inferredEx = inferIndianExchange(raw);
+            return inferredEx ? `${inferredEx}:${bare}` : raw;
+        }
+
+        _canonicalFyersSym(rawSym = this.symbol) {
+            const tracked = this._resolveTrackedSymbol(rawSym);
+            const norm = window.FyersAPI?.normalizeSymbol ? window.FyersAPI.normalizeSymbol(tracked) : '';
+            if (norm && norm.includes(':')) return norm;
+            const full = fullSymName(tracked);
+            return (full && full.includes(':')) ? full : (norm || tracked);
+        }
+
+        _sanitizeSymInfo(info, cleanFallback = '') {
+            if (!info || typeof info !== 'object') return this._buildReplaySymInfo(cleanFallback);
+            const raw = String(info.ticker || info.full_name || info.name || cleanFallback || '').trim();
+            const bare = cleanSymName(raw || cleanFallback);
+            const ex = inferIndianExchange(raw || bare, String(info.exchange || '').trim().toUpperCase());
+            if (!ex || ex === String(info.exchange || '').trim().toUpperCase()) return info;
+            return { ...info, exchange: ex, ticker: `${ex}:${bare}`, full_name: `${ex}:${bare}` };
+        }
+
         _buildReplaySymInfo(clean) {
-            const sub = Array.from(this.subscribers.values())[0];
-            if (sub && sub.symbolInfo && sub.symbolInfo.exchange) return sub.symbolInfo;
-            const rawSym = String((sub && sub.symbolInfo && sub.symbolInfo.name) || this.symbol || clean || '').trim();
+            const bare = cleanSymName(clean || this.symbol);
+            const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name || s?.symbolInfo?.ticker) === bare) || Array.from(this.subscribers.values())[0];
+            if (sub && sub.symbolInfo && sub.symbolInfo.exchange && (!bare || cleanSymName(sub.symbolInfo.name || sub.symbolInfo.ticker) === bare)) {
+                return this._sanitizeSymInfo(sub.symbolInfo, bare);
+            }
+            const rawSym = this._resolveTrackedSymbol(String(this.symbol || clean || '').trim(), sub?.symbolInfo);
             const prefix = rawSym.includes(':') ? rawSym.split(':')[0].toUpperCase() : '';
             const isInd = Boolean(window.__tvIsIndianSymbol?.(rawSym) || window.TradingEngine?.getMarketType?.(rawSym) === 'indian');
-            const exch = (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS')
-                ? prefix
-                : (isInd ? 'NSE' : (prefix || ''));
-            return { name: rawSym || clean, ticker: rawSym || clean, exchange: exch };
+            const exch = inferIndianExchange(rawSym, (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS') ? prefix : (isInd ? 'NSE' : (prefix || '')));
+            const full = exch ? `${exch}:${bare || cleanSymName(rawSym)}` : (rawSym || clean);
+            return { name: full, ticker: full, full_name: full, exchange: exch };
         }
 
         async _fetchDatafeedBarsWithRetry(symInfo, tf, winFrom, winTo, countBack = 800) {
@@ -3461,6 +3548,54 @@
             }
         }
 
+        async _fillReplayGapIfNeeded(clean, gapFromSec, gapToSec, resHint = '1') {
+            const gF = Math.max(0, Math.floor(Number(gapFromSec || 0)));
+            const gT = Math.max(gF + 1, Math.floor(Number(gapToSec || 0)));
+            if (gT <= gF + 60) return { bars: [], hadError: false, verifiedEmpty: true };
+            this._gapFillAttempted = this._gapFillAttempted || new Map();
+            const gKey = `${clean}|${resHint}|${Math.floor(gF / 3600)}|${Math.floor(gT / 3600)}`;
+            const prev = this._gapFillAttempted.get(gKey);
+            if (prev && (Date.now() - prev.at) < 120000) return prev.result;
+            const symUp = String(this.symbol || '').toUpperCase();
+            const isInd = (window.TradingEngine?.getMarketType?.(this.symbol) === 'indian') || clean.includes('NIFTY') || /^(NSE|BSE|MCX|NFO|BFO|CDS):/.test(symUp);
+            const tf = (/^\d*(S|T)$/i.test(String(resHint)) && gF < (Math.floor(Date.now() / 1000) - 29 * 86400)) ? '1' : String(resHint || '1');
+            let result = { bars: [], hadError: false, errMsg: '', verifiedEmpty: false };
+            try {
+                if (isInd && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
+                    const fySym = this._canonicalFyersSym(this.symbol || clean);
+                    const r = await Promise.race([
+                        window.FyersAPI.getDeepHistory(fySym, tf, gF, gT),
+                        new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'Gap-fill timeout' }), 9000))
+                    ]);
+                    const rawList = Array.isArray(r) ? r : (r?.data || []);
+                    const filtered = this._normalizeBarList(rawList).filter(b => b.time > gF * 1000 && b.time < gT * 1000);
+                    result = { bars: filtered, hadError: Boolean(r?.hadError), errMsg: String(r?.errorMsg || ''), verifiedEmpty: Boolean(!r?.hadError && filtered.length === 0) };
+                } else if (!isInd && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+                    const acc = window.MT5API.getActiveAccount?.();
+                    const safeTf = (String(tf).toUpperCase().endsWith('T') && (gT - gF) > 3600) ? '1' : tf;
+                    const rawList = await window.MT5API.fetchBars(clean, safeTf, gF, gT, 5000, acc?.id || null);
+                    const filtered = this._normalizeBarList(rawList || []).filter(b => b.time > gF * 1000 && b.time < gT * 1000);
+                    result = { bars: filtered, hadError: false, errMsg: '', verifiedEmpty: filtered.length === 0 };
+                }
+            } catch (e) {
+                result = { bars: [], hadError: true, errMsg: String(e?.message || e || 'Gap-fill error'), verifiedEmpty: false };
+            }
+            this._gapFillAttempted.set(gKey, { at: Date.now(), result });
+            return result;
+        }
+
+        _reportReplayDataGap(fromSec, toSec, reason = '') {
+            const key = `${cleanSymName(this.symbol)}|${Math.floor(fromSec / 3600)}|${Math.floor(toSec / 3600)}`;
+            this._reportedGapKeys = this._reportedGapKeys || new Map();
+            const now = Date.now();
+            if (now - (this._reportedGapKeys.get(key) || 0) < 30000) return;
+            this._reportedGapKeys.set(key, now);
+            const spanDays = ((toSec - fromSec) / 86400).toFixed(1);
+            const msg = `Replay data gap (${spanDays}d): ${fmtIstClock(fromSec * 1000)} → ${fmtIstClock(toSec * 1000)}${reason ? ` (${reason})` : ''} — paused so gap is visible.`;
+            console.warn('[TVBarReplay]', msg);
+            try { window.FyersAPI?.showToast?.(msg, 'warning', 9000); } catch (_) {}
+        }
+
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
             this._lastFetchHadError = false;
             this._lastFetchErrMsg = '';
@@ -3478,9 +3613,11 @@
             if (isAtChartTf) {
                 candidateTfs = [String(this.chartRes)];
             } else if (isIndian) {
-                // Fyers: smallest real TF is always 5S (when available) falling back to 1m ('1')
-                const finePref = effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)];
-                candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
+                // Fyers: 5S/15S only exist for ~30d; skip straight to 1m for older replay dates (zero wasted Invalid input calls)
+                const secTooOld = fromSec < (Math.floor(Date.now() / 1000) - 29 * 86400);
+                const finePref = secTooOld ? ['1', String(this.chartRes)] : (effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)]);
+                candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T') && (!secTooOld || !/^\d*S$/i.test(String(tf))))));
+                if (!candidateTfs.length) candidateTfs = ['1'];
             } else {
                 // MT5: smallest real TF is Ticks ('1T') when available, else 1m ('1')
                 const finePref = effSec < 60
@@ -3489,10 +3626,11 @@
                 candidateTfs = Array.from(new Set(finePref));
             }
 
+            const maxPreloadJumpSec = chartSec >= 86400 ? (chartSec * 5) : (20 * 3600);
             if (isAtChartTf && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const srcSpanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + srcSpanMs) > fromSec * 1000);
-                if (rem.length > 0) {
+                if (rem.length > 0 && (Math.floor(Number(rem[0].time) / 1000) - fromSec) <= maxPreloadJumpSec) {
                     this.sourceRes = String(this.chartRes);
                     return rem;
                 }
@@ -3578,6 +3716,7 @@
                         }
                     }
                     if (hadError) {
+                        if (/^\d*(S|T)$/i.test(String(tf || '')) && /invalid input|seconds/i.test(String(errMsg || ''))) continue;
                         this._lastFetchHadError = true;
                         this._lastFetchErrMsg = errMsg || firstErrMsg || 'History fetch error';
                         return [];
@@ -3585,12 +3724,26 @@
                 }
             }
 
-            // 4. Fallback to captured future chart bars when API didn't error OR when Fyers regular history says invalid/expired symbol (-300)
+            // 4. Fallback to captured future chart bars ONLY if contiguous (or after proactive gap fill attempt)
             const symHistoryInvalid = Boolean(isIndian && window.FyersAPI?.isSymbolHistoryInvalid?.(this.symbol)?.invalid);
             if ((!this._lastFetchHadError && !firstErrMsg || symHistoryInvalid) && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const spanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
+                    const firstRemSec = Math.floor(Number(rem[0].time) / 1000);
+                    if (firstRemSec > fromSec + maxPreloadJumpSec && !symHistoryInvalid) {
+                        const gf = await this._fillReplayGapIfNeeded(clean, fromSec, firstRemSec, this.chartRes || '1');
+                        if (gf && gf.bars.length > 0) {
+                            this._lastFetchHadError = false; this._lastFetchErrMsg = ''; this.sourceRes = String(this.chartRes);
+                            const seenT = new Set(gf.bars.map(b => Number(b.time)));
+                            return gf.bars.concat(rem.filter(b => !seenT.has(Number(b.time)))).sort((a, b) => Number(a.time) - Number(b.time));
+                        }
+                        if (gf && gf.hadError) {
+                            this._reportReplayDataGap(fromSec, firstRemSec, gf.errMsg || 'API failed to fill gap');
+                            this._lastFetchHadError = true; this._lastFetchErrMsg = gf.errMsg || 'Gap-fill failed';
+                            return [];
+                        }
+                    }
                     this._lastFetchHadError = false;
                     this._lastFetchErrMsg = '';
                     this.sourceRes = String(this.chartRes);
@@ -3712,27 +3865,49 @@
             else this.play();
         }
 
+        _computeSafeAnchorOffsetMs(bars, res, stepMs, fallbackMs = 0) {
+            const times = [];
+            if (Array.isArray(bars)) {
+                for (let i = Math.max(0, bars.length - 80); i < bars.length; i++) {
+                    const raw = bars[i] && (Array.isArray(bars[i].value) ? bars[i].value[0] : bars[i].time);
+                    const n = Number(raw || 0);
+                    if (n > 0) times.push(n > 1e12 ? n : n * 1000);
+                }
+            }
+            const isInd = Boolean(window.__tvIsIndianSymbol?.(this.symbol) || /^(NSE|BSE|MCX|NFO|BFO|CDS):/i.test(String(this.symbol || '')));
+            const defaultOff = (isInd && stepMs >= 3600000) ? (900000 % stepMs) : 0; // NSE opens 09:15 IST
+            if (times.length >= 3) {
+                const diffs = [];
+                for (let i = 1; i < times.length; i++) { const d = times[i] - times[i - 1]; if (d > 0) diffs.push(d); }
+                diffs.sort((a, b) => a - b);
+                const medDiff = diffs.length ? diffs[Math.floor(diffs.length / 2)] : stepMs;
+                if (medDiff < stepMs * 0.8) return defaultOff; // Base-TF finer bars (e.g. 1m inside 5m chart)
+                const counts = new Map();
+                for (const t of times) { const o = ((t % stepMs) + stepMs) % stepMs; counts.set(o, (counts.get(o) || 0) + 1); }
+                let bestO = defaultOff, bestC = -1;
+                for (const [o, c] of counts.entries()) { if (c > bestC) { bestC = c; bestO = o; } }
+                return bestO;
+            }
+            return fallbackMs > 0 && stepMs < 3600000 ? defaultOff : (fallbackMs > 0 ? (((fallbackMs % stepMs) + stepMs) % stepMs) : defaultOff);
+        }
+
         _getAnchorOffsetMs(cleanSym, res) {
             const key = `${cleanSym}_${res}`;
-            if (this._anchorOffsetByRes && this._anchorOffsetByRes.has(key)) {
-                return this._anchorOffsetByRes.get(key);
-            }
+            if (this._anchorOffsetByRes && this._anchorOffsetByRes.has(key)) return this._anchorOffsetByRes.get(key);
             const stepMs = resolutionToSec(res) * 1000;
             if (stepMs > 0 && stepMs < 86400000) {
                 try {
-                    const ui = window.TradeUIInstance;
-                    const { chart } = this._getChartAndIframe();
+                    const ui = window.TradeUIInstance, { chart } = this._getChartAndIframe();
                     const bl = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart)?.barsList : null;
                     if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
-                        const tRaw = Number(bl._items[bl._end - 1]?.value?.[0] || 0);
-                        if (tRaw > 0) {
-                            const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
-                            const off = ((tMs % stepMs) + stepMs) % stepMs;
-                            this._anchorOffsetByRes.set(key, off);
-                            return off;
-                        }
+                        const slice = bl._items.slice(Math.max(bl._start, bl._end - 80), bl._end);
+                        const off = this._computeSafeAnchorOffsetMs(slice, res, stepMs, 0);
+                        this._anchorOffsetByRes.set(key, off);
+                        return off;
                     }
                 } catch (_) {}
+                const isInd = Boolean(window.__tvIsIndianSymbol?.(this.symbol) || /^(NSE|BSE|MCX|NFO|BFO|CDS):/i.test(String(this.symbol || '')));
+                if (isInd && stepMs >= 3600000) return 900000 % stepMs;
             }
             return 0;
         }
@@ -4268,13 +4443,15 @@
                 const bucketChanged = Boolean(prev && prev.time !== bTime);
                 let outBar;
                 if (prev && prev.time === bTime) {
+                    if (prev._lastSrcMs && barMs <= prev._lastSrcMs) continue;
                     outBar = {
                         time: bTime,
                         open: prev.open,
                         high: Math.max(prev.high, Number(srcBar.high)),
                         low: Math.min(prev.low, Number(srcBar.low)),
                         close: Number(srcBar.close),
-                        volume: Number(prev.volume || 0) + Number(srcBar.volume || 0)
+                        volume: Number(prev.volume || 0) + Number(srcBar.volume || 0),
+                        _lastSrcMs: barMs
                     };
                 } else {
                     outBar = {
@@ -4283,7 +4460,8 @@
                         high: Number(srcBar.high),
                         low: Number(srcBar.low),
                         close: Number(srcBar.close),
-                        volume: Number(srcBar.volume || 1)
+                        volume: Number(srcBar.volume || 1),
+                        _lastSrcMs: barMs
                     };
                 }
                 if (bucketChanged && prev) {

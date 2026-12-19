@@ -354,6 +354,11 @@ class FyersUI {
         this.viewMode = 'list';
         this.replaceAccountId = null;
         modal.style.display = 'flex';
+        if (!window.TVBrokerUIKit && typeof window.TVLazyLoadFeature === 'function') {
+            window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk1', { immediate: true })
+                .then(() => { if (modal.style.display !== 'none') this.renderModal(); })
+                .catch(() => {});
+        }
         this.renderModal();
     }
 
@@ -361,6 +366,14 @@ class FyersUI {
         const modal = document.getElementById(this.modalId);
         if (!modal) return;
         const theme = this.getTheme();
+        const kit = window.TVBrokerUIKit;
+        const SVG = (kit && kit.SVG) || { users: '', bolt: '', refresh: '', edit: '', trash: '', key: '', globe: '', lock: '', plus: '+', close: '✕', eye: '' };
+        const cssText = kit ? kit.buildFyersCss(theme) : `
+            .tv-bm-shell{background:${theme.bg};color:${theme.text};border:1px solid ${theme.border};border-radius:12px;width:640px;max-width:95vw;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;}
+            .tv-bm-btn{height:28px;padding:0 10px;border-radius:6px;border:1px solid ${theme.border};background:transparent;color:${theme.text};cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;}
+            .tv-bm-btn-primary{background:rgba(41,98,255,0.12);color:${theme.primary};border-color:rgba(41,98,255,0.3);}
+            .tv-bm-btn-solid{background:${theme.primary};color:#fff;border-color:${theme.primary};}
+        `;
 
         const accounts = window.FyersAPI ? window.FyersAPI.getAccounts() : [];
         const activeAccount = window.FyersAPI ? window.FyersAPI.getActiveAccount() : null;
@@ -379,136 +392,50 @@ class FyersUI {
         let contentHtml = '';
         if (this.activeTab === 'accounts') {
             if (this.viewMode === 'list') {
-                contentHtml = this.getListViewHtml(theme, accounts, activeAccount);
+                contentHtml = this.getListViewHtml(theme, accounts, activeAccount, SVG);
             } else {
-                contentHtml = this.getFormViewHtml(theme, accounts);
+                contentHtml = this.getFormViewHtml(theme, accounts, SVG);
             }
         } else {
-            contentHtml = this.getEngineViewHtml(theme);
+            contentHtml = this.getEngineViewHtml(theme, SVG);
+        }
+
+        let styleInline = '';
+        if (typeof document !== 'undefined' && document.head) {
+            let st = document.getElementById('tv-bm-head-style');
+            if (!st) { st = document.createElement('style'); st.id = 'tv-bm-head-style'; document.head.appendChild(st); }
+            if (st.textContent !== cssText) st.textContent = cssText;
+        } else {
+            styleInline = `<style>${cssText}</style>`;
         }
 
         modal.innerHTML = `
-            <div style="
-                background: ${theme.bg}; 
-                color: ${theme.text}; 
-                border: 1px solid ${theme.border};
-                border-radius: 12px; 
-                width: 640px; 
-                max-width: 95vw; 
-                max-height: 90vh; 
-                display: flex; 
-                flex-direction: column; 
-                box-shadow: 0 20px 45px rgba(0,0,0,0.35); 
-                box-sizing: border-box;
-                overflow: hidden;
-            ">
-                <!-- Header -->
-                <div style="
-                    display: flex; 
-                    align-items: center; 
-                    justify-content: space-between; 
-                    padding: 14px clamp(12px, 3vw, 20px) 12px clamp(12px, 3vw, 20px); 
-                    background: ${theme.cardBg};
-                ">
-                    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                        <span style="
-                            width: 32px; 
-                            height: 32px; 
-                            border-radius: 8px; 
-                            background: ${theme.primary}; 
-                            color: #fff; 
-                            display: flex; 
-                            align-items: center; 
-                            justify-content: center; 
-                            font-weight: bold; 
-                            font-size: 14px;
-                            flex-shrink: 0;
-                        ">FY</span>
-                        <div style="min-width: 0;">
-                            <h3 style="margin: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Broker & Token Manager</h3>
-                            <div style="font-size: 11px; color: ${theme.textMuted}; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                Fyers API v3 Session & Auto-Refresh Manager
-                            </div>
+            ${styleInline}
+            <div class="tv-bm-shell">
+                <div class="tv-bm-header">
+                    <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                        <span style="width:28px;height:28px;border-radius:7px;background:${theme.primary};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex-shrink:0;">FY</span>
+                        <div style="min-width:0;">
+                            <h3 style="margin:0;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Fyers Broker</h3>
+                            <div style="font-size:11px;color:${theme.textMuted};margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">API v3 Session & Token Manager</div>
                         </div>
                     </div>
-                    <button id="bm-btn-close" style="
-                        background: transparent; 
-                        border: none; 
-                        color: ${theme.textMuted}; 
-                        font-size: 20px; 
-                        cursor: pointer; 
-                        line-height: 1; 
-                        padding: 4px 8px; 
-                        border-radius: 4px;
-                        flex-shrink: 0;
-                    " title="Close">✕</button>
+                    <button id="bm-btn-close" type="button" class="tv-bm-btn-close" title="Close" aria-label="Close Fyers Broker">${SVG.close || '✕'}</button>
                 </div>
 
-                <!-- Tabs Navigation -->
-                <div style="
-                    display: flex; 
-                    gap: 6px; 
-                    padding: 0 clamp(12px, 3vw, 20px); 
-                    border-bottom: 1px solid ${theme.border}; 
-                    background: ${theme.cardBg};
-                    overflow-x: auto;
-                    scrollbar-width: none;
-                ">
-                    <button id="bm-tab-accounts" type="button" style="
-                        background: transparent; 
-                        border: none; 
-                        border-bottom: 2px solid ${this.activeTab === 'accounts' ? theme.primary : 'transparent'}; 
-                        color: ${this.activeTab === 'accounts' ? (theme.isDark ? '#ffffff' : '#131722') : theme.textMuted}; 
-                        padding: 10px 14px; 
-                        font-size: 13px; 
-                        font-weight: 600; 
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
-                        white-space: nowrap;
-                        flex-shrink: 0;
-                        transition: all 0.2s;
-                    ">
-                        <span>👥</span> Broker Accounts
-                        <span style="
-                            background: ${this.activeTab === 'accounts' ? theme.primary : (theme.isDark ? '#2a2e39' : '#e0e3eb')};
-                            color: ${this.activeTab === 'accounts' ? '#ffffff' : theme.textMuted};
-                            font-size: 11px;
-                            padding: 1px 6px;
-                            border-radius: 10px;
-                            font-weight: 700;
-                        ">${accounts.length}</span>
+                <div class="tv-bm-tabs" role="tablist">
+                    <button id="bm-tab-accounts" type="button" class="tv-bm-tab ${this.activeTab === 'accounts' ? 'is-active' : ''}">
+                        ${SVG.users}
+                        <span>Accounts (${accounts.length})</span>
                     </button>
-                    <button id="bm-tab-engine" type="button" style="
-                        background: transparent; 
-                        border: none; 
-                        border-bottom: 2px solid ${this.activeTab === 'engine' ? theme.primary : 'transparent'}; 
-                        color: ${this.activeTab === 'engine' ? (theme.isDark ? '#ffffff' : '#131722') : theme.textMuted}; 
-                        padding: 10px 14px; 
-                        font-size: 13px; 
-                        font-weight: 600; 
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
-                        white-space: nowrap;
-                        flex-shrink: 0;
-                        transition: all 0.2s;
-                    ">
-                        <span>⚡</span> Auto-Refresh & Engine
-                        <span style="
-                            width: 7.5px; 
-                            height: 7.5px; 
-                            border-radius: 50%; 
-                            background: ${engineDotColor}; 
-                            display: inline-block;
-                        "></span>
+                    <button id="bm-tab-engine" type="button" class="tv-bm-tab ${this.activeTab === 'engine' ? 'is-active' : ''}">
+                        ${SVG.bolt}
+                        <span>Auto-Refresh Engine</span>
+                        <span style="width:6.5px;height:6.5px;border-radius:50%;background:${engineDotColor};display:inline-block;"></span>
                     </button>
                 </div>
 
-                <!-- Body (Scrollable) -->
-                <div style="padding: clamp(14px, 3vw, 20px); overflow-y: auto; flex: 1;">
+                <div class="tv-bm-body">
                     ${contentHtml}
                 </div>
             </div>
@@ -553,43 +480,23 @@ class FyersUI {
         }
     }
 
-    getListViewHtml(theme, accounts, activeAccount) {
+    getListViewHtml(theme, accounts, activeAccount, SVG = {}) {
         const isEngineReady = Boolean(window.FyersAPI && typeof window.FyersAPI.isPrivateEngineReady === 'function' && window.FyersAPI.isPrivateEngineReady());
         let cardsHtml = '';
 
         if (accounts.length === 0) {
             cardsHtml = `
-            <div style="
-                text-align: center; 
-                padding: 40px 20px; 
-                border: 2px dashed ${theme.border}; 
-                border-radius: 12px; 
-                margin-bottom: 16px;
-                background: ${theme.isDark ? 'rgba(255,255,255,0.01)' : 'rgba(0,0,0,0.01)'};
-            ">
-                <div style="font-size: 34px; margin-bottom: 10px;">🔑</div>
-                <div style="font-weight: 700; font-size: 15px; margin-bottom: 6px;">No Broker Accounts Added</div>
-                <div style="font-size: 13px; color: ${theme.textMuted}; max-width: 440px; margin: 0 auto 20px; line-height: 1.5;">
-                    Add your Fyers App ID and API Access Token to stream live quotes, depth, and option chains. WebUI Refresh Token is optional but enables automatic background renewal.
+            <div style="text-align:center;padding:34px 18px;border:1px dashed ${theme.border};border-radius:10px;margin-bottom:12px;">
+                <div style="color:${theme.primary};margin-bottom:8px;">${SVG.key || ''}</div>
+                <div style="font-weight:700;font-size:14px;margin-bottom:5px;">No Broker Accounts Added</div>
+                <div style="font-size:12px;color:${theme.textMuted};max-width:420px;margin:0 auto 16px;line-height:1.45;">
+                    Add your Fyers App ID and API Access Token to stream live quotes, depth, and option chains.
                 </div>
-                <button id="bm-btn-add-first" class="bm-btn-add-trigger" type="button" style="
-                    background: ${theme.primary}; 
-                    color: #fff; 
-                    border: none; 
-                    padding: 9px 18px; 
-                    border-radius: 6px; 
-                    font-weight: 600; 
-                    font-size: 13.5px; 
-                    cursor: pointer;
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 6px;
-                    box-shadow: 0 2px 8px rgba(41,98,255,0.25);
-                ">+ Add Your First Account</button>
+                <button id="bm-btn-add-first" class="bm-btn-add-trigger tv-bm-btn tv-bm-btn-primary" type="button" style="height:32px;padding:0 14px;">${SVG.plus || '+'} <span>Add First Account</span></button>
                 ${!isEngineReady ? `
-                    <div style="margin-top: 14px; font-size: 11.5px; color: ${theme.textMuted}; display: flex; align-items: center; justify-content: center; gap: 5px;">
-                        <span>⚡</span> Want 1-click browser session sync? 
-                        <a href="#" id="bm-link-setup-engine-empty" style="color: ${theme.primary}; font-weight: 600; text-decoration: underline;">Configure Auto-Refresh Engine</a>
+                    <div style="margin-top:12px;font-size:11px;color:${theme.textMuted};display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;">
+                        <span>${SVG.bolt || ''}</span> Want 1-click browser session sync?
+                        <a href="#" id="bm-link-setup-engine-empty" style="color:${theme.primary};font-weight:600;text-decoration:underline;">Configure Engine</a>
                     </div>
                 ` : ''}
             </div>
@@ -599,307 +506,77 @@ class FyersUI {
                 const isActive = activeAccount && activeAccount.id === acc.id;
                 const isApiExp = window.FyersAPI.isAccountExpired(acc);
                 const isRefExp = window.FyersAPI.isRefreshExpired(acc);
-                
                 const initials = acc.initials || window.FyersAPI.getInitials(acc.displayName, acc.fyId) || 'FY';
-                
-                let dotColor = '#089981';
-                let statusBg = 'rgba(8, 153, 129, 0.12)';
-                let statusColor = '#089981';
 
+                let dotColor = '#089981';
                 if (isApiExp) {
-                    if (!isRefExp && acc.webuiRefreshToken) {
-                        dotColor = '#ff9800';
-                        statusBg = 'rgba(255, 152, 0, 0.12)';
-                        statusColor = '#ff9800';
-                    } else {
-                        dotColor = '#f23645';
-                        statusBg = 'rgba(242, 54, 69, 0.12)';
-                        statusColor = '#f23645';
-                    }
+                    dotColor = (!isRefExp && acc.webuiRefreshToken) ? '#ff9800' : '#f23645';
                 }
 
                 const apiExpStr = window.FyersAPI.formatExpiry(acc.apiExpiresAt);
                 const refExpStr = acc.refreshExpiresAt ? window.FyersAPI.formatExpiry(acc.refreshExpiresAt) : null;
                 const webuiExpStr = acc.webuiExpiresAt ? window.FyersAPI.formatExpiry(acc.webuiExpiresAt) : null;
                 const isWebuiExp = window.FyersAPI.isWebuiExpired ? window.FyersAPI.isWebuiExpired(acc) : false;
-                const hasRenewalCreds = Boolean(acc.pin && acc.secretKey);
 
                 return `
-                <div style="
-                    background: ${theme.cardBg}; 
-                    border: 1px solid ${isActive ? 'rgba(41, 98, 255, 0.45)' : theme.cardBorder}; 
-                    border-radius: 10px; 
-                    padding: 16px; 
-                    margin-bottom: 14px; 
-                    position: relative;
-                    box-shadow: ${isActive ? '0 4px 14px rgba(41, 98, 255, 0.08)' : '0 1px 3px rgba(0,0,0,0.04)'};
-                ">
-                    <!-- Top Row: Avatar, User Info & Single-Line Unified Action Bar -->
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px;">
-                        <!-- Left: Avatar + Details -->
-                        <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
-                            <!-- Circular Avatar with Status Dot -->
-                            <div style="position: relative; width: 36px; height: 36px; flex-shrink: 0;">
-                                <div style="
-                                    width: 36px; 
-                                    height: 36px; 
-                                    border-radius: 50%; 
-                                    background: linear-gradient(135deg, ${theme.primary}, #1546d4); 
-                                    color: #fff; 
-                                    font-weight: 700; 
-                                    font-size: 13px; 
-                                    display: flex; 
-                                    align-items: center; 
-                                    justify-content: center;
-                                    letter-spacing: 0.5px;
-                                    box-shadow: 0 2px 5px rgba(41,98,255,0.25);
-                                ">${initials}</div>
-                                <span style="
-                                    position: absolute; 
-                                    bottom: -1px; 
-                                    right: -1px; 
-                                    width: 9px; 
-                                    height: 9px; 
-                                    border-radius: 50%; 
-                                    background: ${dotColor}; 
-                                    box-shadow: 0 0 0 2px ${theme.cardBg};
-                                "></span>
+                <div class="tv-bm-card ${isActive ? 'is-active' : ''}">
+                    <div class="tv-bm-acc-top">
+                        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 220px;">
+                            <div style="position:relative;width:32px;height:32px;flex-shrink:0;">
+                                <div style="width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,${theme.primary},#1546d4);color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;">${initials}</div>
+                                <span style="position:absolute;bottom:-1px;right:-1px;width:8px;height:8px;border-radius:50%;background:${dotColor};box-shadow:0 0 0 2px ${theme.bg};"></span>
                             </div>
-
-                            <div style="min-width: 0;">
-                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                    <span style="font-weight: 700; font-size: 15px; color: ${theme.text};">${acc.displayName || 'Fyers User'}</span>
-                                    <span style="
-                                        font-size: 11px; 
-                                        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; 
-                                        background: rgba(41,98,255,0.08); 
-                                        color: #2962FF; 
-                                        padding: 2px 6px; 
-                                        border-radius: 4px; 
-                                        font-weight: 600;
-                                        border: 1px solid rgba(41,98,255,0.2);
-                                    ">${acc.fyId || 'N/A'}</span>
-                                    ${isActive ? `
-                                        <span style="
-                                            display: inline-flex; 
-                                            align-items: center; 
-                                            gap: 4px; 
-                                            font-size: 10.5px; 
-                                            font-weight: 700; 
-                                            padding: 2px 7px; 
-                                            border-radius: 10px;
-                                            background: rgba(8, 153, 129, 0.12); 
-                                            color: #089981;
-                                            border: 1px solid rgba(8, 153, 129, 0.25);
-                                        ">ACTIVE</span>
-                                    ` : ''}
+                            <div style="min-width:0;">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <span style="font-weight:700;font-size:13.5px;color:${theme.text};">${acc.displayName || 'Fyers User'}</span>
+                                    <span style="font-size:10.5px;font-family:ui-monospace,monospace;color:${theme.primary};font-weight:600;">${acc.fyId || 'N/A'}</span>
+                                    ${isActive ? `<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:10px;background:rgba(8,153,129,0.12);color:#089981;border:1px solid rgba(8,153,129,0.25);">ACTIVE</span>` : ''}
                                 </div>
-                                <div style="font-size: 11.5px; color: ${theme.textMuted}; margin-top: 3px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                    <span>App ID: <strong style="font-family: ui-monospace, monospace; color: ${theme.text}; font-size: 11px; background: ${theme.isDark ? '#232733' : '#eaedf2'}; padding: 1px 5px; border-radius: 3px; font-weight: 500;">${acc.appId || 'None (WebUI Session)'}</strong></span>
-                                    <span style="color: ${theme.border};">•</span>
-                                    ${(acc.webuiRefreshToken && acc.pin && acc.appId && acc.secretKey) ? `
-                                        <span style="font-size: 11px; color: #089981; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
-                                            <span>🔒</span> Full Auto-Renew (API & WebUI)
-                                        </span>
-                                    ` : (acc.webuiRefreshToken && acc.pin) ? `
-                                        <span style="font-size: 11px; color: #089981; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
-                                            <span>⚡</span> Auto-Renew (WebUI Only)
-                                        </span>
-                                    ` : (acc.webuiRefreshToken && !acc.pin) ? `
-                                        <span style="font-size: 11px; color: #ff9800; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
-                                            <span>⏸️</span> Auto-Renew Paused (Manual PIN)
-                                        </span>
-                                    ` : `
-                                        <span style="font-size: 11px; color: ${theme.textMuted};">Direct Token</span>
-                                    `}
+                                <div style="font-size:11px;color:${theme.textMuted};margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <span style="font-family:ui-monospace,monospace;">${acc.appId || 'WebUI Session'}</span>
+                                    <span style="opacity:0.4;">·</span>
+                                    ${(acc.webuiRefreshToken && acc.pin && acc.appId && acc.secretKey)
+                                        ? `<span style="color:#089981;font-weight:600;display:inline-flex;align-items:center;gap:3px;">${SVG.lock || ''} Full Auto-Renew</span>`
+                                        : (acc.webuiRefreshToken && acc.pin)
+                                            ? `<span style="color:#089981;font-weight:600;display:inline-flex;align-items:center;gap:3px;">${SVG.bolt || ''} Auto-Renew (WebUI)</span>`
+                                            : (acc.webuiRefreshToken && !acc.pin)
+                                                ? `<span style="color:#ff9800;font-weight:600;">Auto-Renew Paused</span>`
+                                                : `<span>Direct Token</span>`}
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Right: Action Buttons (Strictly Single-Line, Unified 30px Height) -->
-                        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-                            ${acc.webuiRefreshToken ? `
-                                <button class="bm-btn-refresh-token" data-id="${acc.id}" title="Refresh access token now using private engine" type="button" style="
-                                    height: 30px; 
-                                    padding: 0 12px; 
-                                    background: rgba(41, 98, 255, 0.1); 
-                                    color: #2962FF; 
-                                    border: 1px solid rgba(41, 98, 255, 0.35); 
-                                    border-radius: 6px; 
-                                    font-size: 12px; 
-                                    font-weight: 600; 
-                                    cursor: pointer;
-                                    display: inline-flex;
-                                    align-items: center;
-                                    gap: 5px;
-                                    white-space: nowrap;
-                                    box-sizing: border-box;
-                                ">
-                                    <span style="font-size: 12px;">⚡</span> Refresh
-                                </button>
-                            ` : ''}
-                            ${!isActive ? `
-                                <button class="bm-btn-activate" data-id="${acc.id}" title="Set as primary active broker account" type="button" style="
-                                    height: 30px; 
-                                    padding: 0 10px; 
-                                    background: transparent; 
-                                    color: #2962FF; 
-                                    border: 1px solid #2962FF; 
-                                    border-radius: 6px; 
-                                    font-size: 12px; 
-                                    font-weight: 600; 
-                                    cursor: pointer;
-                                    display: inline-flex;
-                                    align-items: center;
-                                    white-space: nowrap;
-                                    box-sizing: border-box;
-                                ">Set Active</button>
-                            ` : ''}
-                            <button class="bm-btn-replace" data-id="${acc.id}" title="Edit or replace credentials for this account" type="button" style="
-                                height: 30px; 
-                                padding: 0 11px; 
-                                background: ${theme.isDark ? '#262a35' : '#eaedf2'}; 
-                                color: ${theme.text}; 
-                                border: 1px solid ${theme.isDark ? '#363c4a' : '#d2d6df'}; 
-                                border-radius: 6px; 
-                                font-size: 12px; 
-                                font-weight: 500; 
-                                cursor: pointer;
-                                display: inline-flex;
-                                align-items: center;
-                                gap: 5px;
-                                white-space: nowrap;
-                                box-sizing: border-box;
-                            ">
-                                <span style="font-size: 12px;">✏️</span> Edit
-                            </button>
-                            <button class="bm-btn-delete" data-id="${acc.id}" title="Delete Account" type="button" style="
-                                width: 30px; 
-                                height: 30px; 
-                                padding: 0; 
-                                background: transparent; 
-                                color: #f23645; 
-                                border: 1px solid rgba(242, 54, 69, 0.25); 
-                                border-radius: 6px; 
-                                font-size: 13px; 
-                                cursor: pointer;
-                                display: inline-flex;
-                                align-items: center;
-                                justify-content: center;
-                                box-sizing: border-box;
-                            ">🗑</button>
+                        <div class="tv-bm-acc-actions">
+                            ${acc.webuiRefreshToken ? `<button class="bm-btn-refresh-token tv-bm-btn tv-bm-btn-primary" data-id="${acc.id}" title="Refresh access token now" type="button">${SVG.refresh || ''}<span>Refresh</span></button>` : ''}
+                            ${!isActive ? `<button class="bm-btn-activate tv-bm-btn tv-bm-btn-primary" data-id="${acc.id}" title="Set as primary active account" type="button"><span>Set Active</span></button>` : ''}
+                            <button class="bm-btn-replace tv-bm-btn" data-id="${acc.id}" title="Edit credentials" type="button">${SVG.edit || ''}<span>Edit</span></button>
+                            <button class="bm-btn-delete tv-bm-btn tv-bm-btn-danger" data-id="${acc.id}" title="Delete Account" type="button">${SVG.trash || '✕'}</button>
                         </div>
                     </div>
 
-                    <!-- Token Credentials Panel (Sleek Modern Inset Card) -->
-                    <div style="
-                        background: ${theme.isDark ? '#141720' : '#ffffff'}; 
-                        border: 1px solid ${theme.isDark ? '#242836' : '#e6e9ef'}; 
-                        border-radius: 8px; 
-                        overflow: hidden;
-                        font-size: 12px;
-                    ">
-                        <!-- API Access Token Row -->
-                        <div style="
-                            display: flex; 
-                            justify-content: space-between; 
-                            align-items: center; 
-                            padding: 8px 14px; 
-                            border-bottom: 1px solid ${theme.isDark ? '#1e222e' : '#f0f2f6'};
-                        ">
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <span style="font-size: 13px;">🔑</span>
-                                <span style="font-weight: 600; color: ${theme.text};">API Access Token</span>
-                            </div>
+                    <div class="tv-bm-token-list">
+                        <div class="tv-bm-token-row">
+                            <div style="display:flex;align-items:center;gap:6px;color:${theme.text};font-weight:600;">${SVG.key || ''}<span>API Access Token</span></div>
                             <div>
-                                ${acc.apiAccessToken ? `
-                                    <span style="
-                                        display: inline-flex; 
-                                        align-items: center; 
-                                        gap: 5px; 
-                                        font-size: 11px; 
-                                        padding: 3px 8px; 
-                                        border-radius: 6px; 
-                                        background: ${isApiExp ? 'rgba(242,54,69,0.08)' : 'rgba(8,153,129,0.08)'}; 
-                                        color: ${isApiExp ? '#f23645' : '#089981'}; 
-                                        font-weight: 500;
-                                        border: 1px solid ${isApiExp ? 'rgba(242,54,69,0.22)' : 'rgba(8,153,129,0.22)'};
-                                    ">
-                                        <span style="width: 6px; height: 6px; border-radius: 50%; background: ${isApiExp ? '#f23645' : '#089981'};"></span>
-                                        ${apiExpStr}
-                                    </span>
-                                ` : `
-                                    <span style="font-size: 11px; color: ${theme.textMuted};">— Not configured</span>
-                                `}
+                                ${acc.apiAccessToken
+                                    ? `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:${isApiExp ? '#f23645' : '#089981'};font-weight:600;"><span style="width:6px;height:6px;border-radius:50%;background:${isApiExp ? '#f23645' : '#089981'};"></span>${apiExpStr}</span>`
+                                    : `<span style="font-size:11px;color:${theme.textMuted};">Not configured</span>`}
                             </div>
                         </div>
-
-                        <!-- WebUI Refresh Token Row -->
-                        <div style="
-                            display: flex; 
-                            justify-content: space-between; 
-                            align-items: center; 
-                            padding: 8px 14px; 
-                            border-bottom: 1px solid ${theme.isDark ? '#1e222e' : '#f0f2f6'};
-                        ">
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <span style="font-size: 13px;">🔄</span>
-                                <span style="font-weight: 600; color: ${theme.text};">WebUI Refresh Token</span>
-                            </div>
+                        <div class="tv-bm-token-row">
+                            <div style="display:flex;align-items:center;gap:6px;color:${theme.text};font-weight:600;">${SVG.refresh || ''}<span>WebUI Refresh Token</span></div>
                             <div>
-                                ${acc.webuiRefreshToken ? `
-                                    <span style="
-                                        display: inline-flex; 
-                                        align-items: center; 
-                                        gap: 5px; 
-                                        font-size: 11px; 
-                                        padding: 3px 8px; 
-                                        border-radius: 6px; 
-                                        background: ${isRefExp ? 'rgba(242,54,69,0.08)' : 'rgba(8,153,129,0.08)'}; 
-                                        color: ${isRefExp ? '#f23645' : '#089981'}; 
-                                        font-weight: 500;
-                                        border: 1px solid ${isRefExp ? 'rgba(242,54,69,0.22)' : 'rgba(8,153,129,0.22)'};
-                                    ">
-                                        <span style="width: 6px; height: 6px; border-radius: 50%; background: ${isRefExp ? '#f23645' : '#089981'};"></span>
-                                        ${refExpStr || 'Configured'}
-                                    </span>
-                                ` : `
-                                    <span style="font-size: 11px; color: ${theme.textMuted};">— Not provided (Manual renewal)</span>
-                                `}
+                                ${acc.webuiRefreshToken
+                                    ? `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:${isRefExp ? '#f23645' : '#089981'};font-weight:600;"><span style="width:6px;height:6px;border-radius:50%;background:${isRefExp ? '#f23645' : '#089981'};"></span>${refExpStr || 'Configured'}</span>`
+                                    : `<span style="font-size:11px;color:${theme.textMuted};">Not provided</span>`}
                             </div>
                         </div>
-
-                        <!-- WebUI Access Token Row -->
-                        <div style="
-                            display: flex; 
-                            justify-content: space-between; 
-                            align-items: center; 
-                            padding: 8px 14px;
-                        ">
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <span style="font-size: 13px;">🌐</span>
-                                <span style="font-weight: 600; color: ${theme.text};">WebUI Access Token</span>
-                            </div>
+                        <div class="tv-bm-token-row">
+                            <div style="display:flex;align-items:center;gap:6px;color:${theme.text};font-weight:600;">${SVG.globe || ''}<span>WebUI Access Token</span></div>
                             <div>
-                                ${acc.webuiAccessToken ? `
-                                    <span style="
-                                        display: inline-flex; 
-                                        align-items: center; 
-                                        gap: 5px; 
-                                        font-size: 11px; 
-                                        padding: 3px 8px; 
-                                        border-radius: 6px; 
-                                        background: ${isWebuiExp ? 'rgba(242,54,69,0.08)' : 'rgba(8,153,129,0.08)'}; 
-                                        color: ${isWebuiExp ? '#f23645' : '#089981'}; 
-                                        font-weight: 500;
-                                        border: 1px solid ${isWebuiExp ? 'rgba(242,54,69,0.22)' : 'rgba(8,153,129,0.22)'};
-                                    ">
-                                        <span style="width: 6px; height: 6px; border-radius: 50%; background: ${isWebuiExp ? '#f23645' : '#089981'};"></span>
-                                        ${webuiExpStr || 'Configured (Active)'}
-                                    </span>
-                                ` : `
-                                    <span style="font-size: 11px; color: ${theme.textMuted};">— Not provided</span>
-                                `}
+                                ${acc.webuiAccessToken
+                                    ? `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:${isWebuiExp ? '#f23645' : '#089981'};font-weight:600;"><span style="width:6px;height:6px;border-radius:50%;background:${isWebuiExp ? '#f23645' : '#089981'};"></span>${webuiExpStr || 'Configured (Active)'}</span>`
+                                    : `<span style="font-size:11px;color:${theme.textMuted};">Not provided</span>`}
                             </div>
                         </div>
                     </div>
@@ -909,76 +586,24 @@ class FyersUI {
         }
 
         return `
-            <!-- Top Controls Bar -->
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 8px; flex-wrap: wrap;">
-                <span style="font-size: 13px; color: ${theme.textMuted}; font-weight: 500;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;color:${theme.textMuted};font-weight:600;">
                     ${accounts.length} Registered Account${accounts.length === 1 ? '' : 's'}
                 </span>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    ${isEngineReady ? `
-                    <button id="bm-btn-open-extractor-direct" type="button" style="
-                        background: rgba(41, 98, 255, 0.08); 
-                        color: ${theme.primary}; 
-                        border: 1px solid rgba(41, 98, 255, 0.25); 
-                        padding: 7px 12px; 
-                        border-radius: 6px; 
-                        font-size: 12.5px; 
-                        font-weight: 600; 
-                        cursor: pointer; 
-                        display: inline-flex; 
-                        align-items: center; 
-                        gap: 6px;
-                    ">
-                        <span>⚡</span> 1-Click Browser Import
-                    </button>
-                    ` : ''}
-                    <button id="bm-btn-add-account" class="bm-btn-add-trigger" type="button" style="
-                        background: ${theme.primary}; 
-                        color: #fff; 
-                        border: none; 
-                        padding: 7px 14px; 
-                        border-radius: 6px; 
-                        font-size: 13px; 
-                        font-weight: 600; 
-                        cursor: pointer; 
-                        display: inline-flex; 
-                        align-items: center; 
-                        gap: 6px;
-                        box-shadow: 0 2px 6px rgba(41,98,255,0.25);
-                    ">
-                        <span>+</span> Add Broker Account
-                    </button>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${isEngineReady ? `<button id="bm-btn-open-extractor-direct" type="button" class="tv-bm-btn">${SVG.bolt || ''}<span>1-Click Import</span></button>` : ''}
+                    <button id="bm-btn-add-account" class="bm-btn-add-trigger tv-bm-btn tv-bm-btn-primary" type="button">${SVG.plus || '+'}<span>Add Account</span></button>
                 </div>
             </div>
-
-            <!-- Accounts List -->
-            <div>
-                ${cardsHtml}
-            </div>
-
-            <!-- Privacy & Write-Only Notice Footer -->
-            <div style="
-                margin-top: 16px; 
-                padding: 11px 14px; 
-                background: ${theme.cardBg}; 
-                border-radius: 8px; 
-                border: 1px solid ${theme.border}; 
-                font-size: 11.5px; 
-                color: ${theme.textMuted}; 
-                display: flex; 
-                align-items: flex-start; 
-                gap: 9px;
-                line-height: 1.45;
-            ">
-                <span style="font-size: 14px; line-height: 1.2;">🔒</span>
-                <div>
-                    <strong style="color: ${theme.text};">Hardware-Grade Security:</strong> All tokens and credentials (API Access Token, WebUI Refresh Token, WebUI Access Token, PIN, and Secret Key) are encrypted client-side using <strong>AES-256 GCM</strong> before saving. No plaintext credentials exist in browser storage.
-                </div>
+            <div>${cardsHtml}</div>
+            <div style="margin-top:12px;padding:10px 12px;background:${theme.cardBg};border-radius:8px;border:1px solid ${theme.border};font-size:11px;color:${theme.textMuted};display:flex;align-items:flex-start;gap:8px;line-height:1.45;">
+                <span style="color:#089981;margin-top:1px;flex-shrink:0;">${SVG.lock || ''}</span>
+                <div><strong style="color:${theme.text};">Client-Side AES-256 GCM:</strong> All tokens, PINs, and secrets are encrypted in your browser vault before storage.</div>
             </div>
         `;
     }
 
-    getFormViewHtml(theme, accounts) {
+    getFormViewHtml(theme, accounts, SVG = {}) {
         const isReplace = this.viewMode === 'replace' && Boolean(this.replaceAccountId);
         const existing = isReplace ? accounts.find(a => a.id === this.replaceAccountId) : null;
         const isEngineReady = Boolean(window.FyersAPI && typeof window.FyersAPI.isPrivateEngineReady === 'function' && window.FyersAPI.isPrivateEngineReady());
@@ -1001,19 +626,7 @@ class FyersUI {
 
         return `
             <div style="margin-bottom: 16px;">
-                <button id="bm-btn-back" type="button" style="
-                    background: transparent; 
-                    border: none; 
-                    color: ${theme.primary}; 
-                    font-size: 13px; 
-                    font-weight: 600; 
-                    cursor: pointer; 
-                    padding: 0; 
-                    margin-bottom: 12px;
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                ">← Back to Accounts</button>
+                <button id="bm-btn-back" type="button" class="tv-bm-btn" style="margin-bottom:12px;">← Back to Accounts</button>
 
                 <h4 style="margin: 0 0 6px 0; font-size: 16px; font-weight: 700; color: ${theme.text};">${title}</h4>
                 <div style="font-size: 12px; color: ${theme.textMuted}; margin-bottom: 16px; line-height: 1.4;">
@@ -1047,22 +660,7 @@ class FyersUI {
                             To extract session tokens directly from trade.fyers.in with 1-click and enable automatic renewals, configure your GitHub PAT in the <strong>Auto-Refresh & Engine</strong> tab.
                         </div>
                     </div>
-                    <button id="bm-btn-goto-engine-from-form" type="button" style="
-                        background: rgba(41, 98, 255, 0.12);
-                        color: #2962FF;
-                        border: 1px solid rgba(41, 98, 255, 0.35);
-                        padding: 6px 14px;
-                        border-radius: 6px;
-                        font-size: 12px;
-                        font-weight: 600;
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 5px;
-                        white-space: nowrap;
-                    ">
-                        <span>⚙️</span> Setup Engine
-                    </button>
+                    <button id="bm-btn-goto-engine-from-form" type="button" class="tv-bm-btn tv-bm-btn-primary">${SVG.settings || ''}<span>Setup Engine</span></button>
                 </div>
                 ` : `
                 <!-- 1-Click Browser Extractor Card -->
@@ -1085,21 +683,7 @@ class FyersUI {
                                 Extract & sync tokens from an open <a href="https://trade.fyers.in" target="_blank" style="color: ${theme.primary}; text-decoration: none; font-weight: 600;">trade.fyers.in</a> tab with 0 manual copying.
                             </div>
                         </div>
-                        <button id="bm-btn-toggle-extractor" type="button" style="
-                            background: ${this._extractorOpen ? 'rgba(41, 98, 255, 0.15)' : theme.primary};
-                            color: ${this._extractorOpen ? theme.primary : '#ffffff'};
-                            border: 1px solid ${this._extractorOpen ? 'rgba(41, 98, 255, 0.35)' : 'transparent'};
-                            padding: 6px 12px;
-                            border-radius: 6px;
-                            font-size: 12px;
-                            font-weight: 600;
-                            cursor: pointer;
-                            display: inline-flex;
-                            align-items: center;
-                            gap: 5px;
-                        ">
-                            <span>${this._extractorOpen ? '▲ Hide Assistant' : '⚡ Open Zero-Touch Assistant'}</span>
-                        </button>
+                        <button id="bm-btn-toggle-extractor" type="button" class="tv-bm-btn ${this._extractorOpen ? '' : 'tv-bm-btn-primary'}">${SVG.bolt || ''}<span>${this._extractorOpen ? 'Hide Assistant' : 'Open Assistant'}</span></button>
                     </div>
 
                     <!-- Collapsible Extractor Panel -->
@@ -1534,30 +1118,9 @@ class FyersUI {
                 "></div>
 
                 <!-- Bottom Action Buttons -->
-                <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
-                    <button id="bm-btn-cancel-form" type="button" style="
-                        background: ${theme.isDark ? '#262a35' : '#eaedf2'}; 
-                        color: ${theme.text}; 
-                        border: 1px solid ${theme.isDark ? '#363c4a' : '#d2d6df'}; 
-                        padding: 8px 16px; 
-                        border-radius: 6px; 
-                        font-size: 13px; 
-                        font-weight: 500; 
-                        cursor: pointer;
-                        box-sizing: border-box;
-                    ">Cancel</button>
-                    <button id="bm-btn-save-account" type="button" style="
-                        background: ${theme.primary}; 
-                        color: #fff; 
-                        border: none; 
-                        padding: 8px 20px; 
-                        border-radius: 6px; 
-                        font-size: 13px; 
-                        font-weight: 600; 
-                        cursor: pointer;
-                        box-shadow: 0 2px 6px rgba(41,98,255,0.25);
-                        box-sizing: border-box;
-                    ">Save & Connect</button>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+                    <button id="bm-btn-cancel-form" type="button" class="tv-bm-btn" style="height:32px;padding:0 14px;">Cancel</button>
+                    <button id="bm-btn-save-account" type="button" class="tv-bm-btn tv-bm-btn-solid" style="height:32px;padding:0 16px;">Save & Connect</button>
                 </div>
             </div>
         `;
@@ -2422,7 +1985,7 @@ class FyersUI {
         `;
     }
 
-    getEngineViewHtml(theme) {
+    getEngineViewHtml(theme, SVG = {}) {
         const cfg = window.FyersAPI ? window.FyersAPI.getEngineConfig() : {
             repo: 'bunqi8/broker-private',
             filePath: 'fyers_auth.js',
@@ -2493,22 +2056,7 @@ class FyersUI {
                             </div>
                         </div>
 
-                        <button id="bm-btn-test-engine" type="button" title="Check repository and reload cached engine" style="
-                            background: ${theme.isDark ? '#2a2e39' : '#e0e3eb'}; 
-                            color: ${theme.text}; 
-                            border: 1px solid ${theme.border}; 
-                            padding: 6px 12px; 
-                            border-radius: 6px; 
-                            font-size: 11.5px; 
-                            font-weight: 600; 
-                            cursor: pointer;
-                            display: inline-flex;
-                            align-items: center;
-                            gap: 5px;
-                            white-space: nowrap;
-                            flex-shrink: 0;
-                            margin-left: auto;
-                        "><span>🔄</span> Reload Script</button>
+                        <button id="bm-btn-test-engine" type="button" class="tv-bm-btn" style="margin-left:auto;" title="Check repository and reload cached engine">${SVG.refresh || ''}<span>Reload Script</span></button>
                     </div>
 
                     <!-- Quick Metrics Grid -->
@@ -2560,27 +2108,8 @@ class FyersUI {
                             </span>
                         </div>
                         <div style="position: relative; display: flex; align-items: center;">
-                            <input type="password" id="bm-input-engine-pat" placeholder="${isPatConfigured ? 'ghp_•••••••••••••••• (Saved - leave empty to keep)' : 'Paste GitHub PAT (ghp_... or github_pat_...)'}" style="
-                                width: 100%; 
-                                padding: 9px 38px 9px 12px; 
-                                background: ${theme.inputBg}; 
-                                color: ${theme.inputText}; 
-                                border: 1px solid ${theme.inputBorder}; 
-                                border-radius: 6px; 
-                                font-size: 13px; 
-                                font-family: monospace;
-                                box-sizing: border-box;
-                            ">
-                            <button id="bm-btn-toggle-pat" type="button" title="Show/Hide PAT" style="
-                                position: absolute; 
-                                right: 8px; 
-                                background: transparent; 
-                                border: none; 
-                                color: ${theme.textMuted}; 
-                                cursor: pointer; 
-                                font-size: 14px; 
-                                padding: 4px;
-                            ">👁️</button>
+                            <input type="password" id="bm-input-engine-pat" class="tv-bm-input" placeholder="${isPatConfigured ? 'ghp_•••••••••••••••• (Saved - leave empty to keep)' : 'Paste GitHub PAT (ghp_... or github_pat_...)'}" style="padding-right:36px;font-family:monospace;">
+                            <button id="bm-btn-toggle-pat" type="button" title="Show/Hide PAT" style="position:absolute;right:6px;background:transparent;border:none;color:${theme.textMuted};cursor:pointer;display:inline-flex;padding:4px;">${SVG.eye || '👁'}</button>
                         </div>
                         <div style="font-size: 11px; color: ${theme.textMuted}; margin-top: 4px; line-height: 1.4;">
                             ${isPatConfigured 
@@ -2597,16 +2126,7 @@ class FyersUI {
                             <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px;">
                                 GitHub Repository <span style="color: ${theme.error};">*</span>
                             </label>
-                            <input type="text" id="bm-input-engine-repo" value="${cfg.repo || 'bunqi8/broker-private'}" placeholder="e.g. bunqi8/broker-private" style="
-                                width: 100%; 
-                                padding: 9px 12px; 
-                                background: ${theme.inputBg}; 
-                                color: ${theme.inputText}; 
-                                border: 1px solid ${theme.inputBorder}; 
-                                border-radius: 6px; 
-                                font-size: 13px; 
-                                box-sizing: border-box;
-                            ">
+                            <input type="text" id="bm-input-engine-repo" class="tv-bm-input" value="${cfg.repo || 'bunqi8/broker-private'}" placeholder="e.g. bunqi8/broker-private">
                             <div style="font-size: 11px; color: ${theme.textMuted}; margin-top: 3px;">
                                 Repository owner/name.
                             </div>
@@ -2616,20 +2136,29 @@ class FyersUI {
                             <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px;">
                                 Script File Path <span style="color: ${theme.error};">*</span>
                             </label>
-                            <input type="text" id="bm-input-engine-file" value="${cfg.filePath || 'fyers_auth.js'}" placeholder="e.g. fyers_auth.js" style="
-                                width: 100%; 
-                                padding: 9px 12px; 
-                                background: ${theme.inputBg}; 
-                                color: ${theme.inputText}; 
-                                border: 1px solid ${theme.inputBorder}; 
-                                border-radius: 6px; 
-                                font-size: 13px; 
-                                box-sizing: border-box;
-                            ">
+                            <input type="text" id="bm-input-engine-file" class="tv-bm-input" value="${cfg.filePath || 'fyers_auth.js'}" placeholder="e.g. fyers_auth.js">
                             <div style="font-size: 11px; color: ${theme.textMuted}; margin-top: 3px;">
                                 Default: <code>fyers_auth.js</code>.
                             </div>
                         </div>
+                    </div>
+
+                    <!-- Indus WebUI / 5S CORS Relay (Zero Extension) -->
+                    <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px 14px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+                            <label style="font-size: 12px; font-weight: 600;">Indus WebUI / 5S CORS Relay URL <span style="color:${theme.textMuted};font-weight:400;">(No Extension)</span></label>
+                            <span style="font-size:11px;font-weight:600;color:${(window.MT5API?.isConnected || localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? theme.success : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? theme.primary : theme.textMuted)};">
+                                ${(window.MT5API?.isConnected) ? '🟢 Own Bridge Primary (+ Worker Fallback)' : ((localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? '🟢 Worker Relay Active' : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? '🔵 Extension Mode' : '⚪ Official CORS-Open APIs Only'))}
+                            </span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;">
+                            <input type="text" id="bm-input-indus-relay" class="tv-bm-input" value="${(localStorage.getItem('tv_fyers_cors_proxy_url') || '').replace(/"/g, '&quot;')}" placeholder="https://your-relay.workers.dev (optional)" style="font-family:monospace;font-size:11.5px;">
+                            <input type="password" id="bm-input-relay-key" class="tv-bm-input" value="${(localStorage.getItem('tv_fyers_cors_relay_key') || '').replace(/"/g, '&quot;')}" placeholder="Optional X-Relay-Key" style="font-family:monospace;font-size:11.5px;">
+                        </div>
+                        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:${theme.textMuted};cursor:pointer;">
+                            <input type="checkbox" id="bm-check-indus-ext" ${localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? 'checked' : ''} style="accent-color:${theme.primary};cursor:pointer;">
+                            <span>Enable direct browser extension mode (leave OFF unless using a desktop header extension — keeps DevTools 0 CORS errors)</span>
+                        </label>
                     </div>
 
                     <!-- Auto-Refresh Toggle -->
@@ -2664,37 +2193,9 @@ class FyersUI {
 
                 <!-- Action Buttons & Status Notification Container -->
                 <div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; flex-wrap: wrap;">
-                        <button id="bm-btn-manual-refresh" type="button" style="
-                            background: rgba(41, 98, 255, 0.1); 
-                            color: ${theme.primary}; 
-                            border: 1px solid rgba(41, 98, 255, 0.35); 
-                            padding: 9px 14px; 
-                            border-radius: 6px; 
-                            font-size: 12.5px; 
-                            font-weight: 600; 
-                            cursor: pointer;
-                            display: inline-flex;
-                            align-items: center;
-                            gap: 6px;
-                            flex: 1 1 200px;
-                            justify-content: center;
-                            white-space: nowrap;
-                        ">⚡ Refresh Active Token</button>
-
-                        <button id="bm-btn-save-engine" type="button" style="
-                            background: ${theme.primary}; 
-                            color: #ffffff; 
-                            border: none; 
-                            padding: 9px 18px; 
-                            border-radius: 6px; 
-                            font-size: 12.5px; 
-                            font-weight: 600; 
-                            cursor: pointer;
-                            flex: 1 1 180px;
-                            justify-content: center;
-                            white-space: nowrap;
-                        ">💾 Save Engine Settings</button>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap;">
+                        <button id="bm-btn-manual-refresh" type="button" class="tv-bm-btn tv-bm-btn-primary" style="height:34px;flex:1 1 180px;">${SVG.refresh || ''}<span>Refresh Active Token</span></button>
+                        <button id="bm-btn-save-engine" type="button" class="tv-bm-btn tv-bm-btn-solid" style="height:34px;flex:1 1 180px;"><span>Save Engine Settings</span></button>
                     </div>
 
                     <div id="bm-engine-status-msg" style="margin-top: 12px; display: none;"></div>
@@ -2763,6 +2264,9 @@ window.FyersPrivateEngine = {
         const inputRepo = modal.querySelector('#bm-input-engine-repo');
         const inputFile = modal.querySelector('#bm-input-engine-file');
         const checkAuto = modal.querySelector('#bm-check-auto-refresh');
+        const inputRelay = modal.querySelector('#bm-input-indus-relay');
+        const inputRelayKey = modal.querySelector('#bm-input-relay-key');
+        const checkRelayExt = modal.querySelector('#bm-check-indus-ext');
         const btnTogglePat = modal.querySelector('#bm-btn-toggle-pat');
         const btnSave = modal.querySelector('#bm-btn-save-engine');
         const btnTest = modal.querySelector('#bm-btn-test-engine');
@@ -2814,6 +2318,17 @@ window.FyersPrivateEngine = {
                 }
 
                 if (window.FyersAPI) {
+                    try {
+                        const rUrl = inputRelay ? inputRelay.value.trim().replace(/\/+$/, '') : '';
+                        if (rUrl) localStorage.setItem('tv_fyers_cors_proxy_url', rUrl);
+                        else localStorage.removeItem('tv_fyers_cors_proxy_url');
+                        const rKey = inputRelayKey ? inputRelayKey.value.trim() : '';
+                        if (rKey) localStorage.setItem('tv_fyers_cors_relay_key', rKey);
+                        else localStorage.removeItem('tv_fyers_cors_relay_key');
+                        if (checkRelayExt && checkRelayExt.checked) localStorage.setItem('tv_fyers_cors_ext_enabled', '1');
+                        else localStorage.removeItem('tv_fyers_cors_ext_enabled');
+                        window.FyersIndusHistory?.resetCorsState?.();
+                    } catch (_) {}
                     window.FyersAPI.saveEngineConfig({
                         githubPat,
                         repo,

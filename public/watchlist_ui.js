@@ -359,6 +359,8 @@
                 const mapped = window.MT5API._symbolMap.get(clean) || window.MT5API._symbolMap.get(clean.replace(/\..*$/, ''));
                 if (mapped && mapped.description) return mapped.description;
             }
+            const fSpec = window.FyersSymbolSpec && typeof window.FyersSymbolSpec.getCachedOnly === 'function' ? window.FyersSymbolSpec.getCachedOnly(symbol) : null;
+            if (fSpec && (fSpec.description || fSpec.show_name)) return fSpec.description || fSpec.show_name;
             const POPULAR_DESCS = {
                 'XAUUSD': 'Gold Spot / US Dollar',
                 'XAGUSD': 'Silver Spot / US Dollar',
@@ -476,13 +478,16 @@
             }
 
             // 2. Fyers / Indian Stock Market Check
+            const isFyersConnected = window.FyersAPI && (window.FyersAPI.isConnected || !!window.FyersAPI.token);
+            if (window.FyersUiSpecs && typeof window.FyersUiSpecs.buildWatchlistIndianAvailability === 'function') {
+                const richIndian = window.FyersUiSpecs.buildWatchlistIndianAvailability(sym, { isFyersConnected, isChartActive, fallbackDesc: this.getSymbolDescription(cleanSym) });
+                if (richIndian) return richIndian;
+            }
             const isIndian = cleanSym.includes('NIFTY') || cleanSym.includes('SENSEX') || 
                              cleanSym.includes('BANKEX') || cleanSym.includes('MIDCP') || 
                              cleanSym.includes('FINNIFTY') || cleanSym.includes('MCX') || 
                              cleanSym.includes('CRUDE') || cleanSym.includes('GOLDM') || 
                              cleanSym.includes('SILVERM') || cleanSym.includes('NATURALGAS');
-
-            const isFyersConnected = window.FyersAPI && (window.FyersAPI.isConnected || !!window.FyersAPI.token);
 
             if (isIndian) {
                 let indianExchange = 'NSE';

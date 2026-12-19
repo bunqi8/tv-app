@@ -1,0 +1,18 @@
+/**
+ * Ordered & Parallel Sub-Module Loader for Hover Price Scale & Chart Bridge (`features/hover_price_scale/*`)
+ */
+(function (window) {
+    'use strict';
+    if (window.__tvHoverScaleBootLoad) return;
+    const load = (path) => window.TVLazyLoadFeature(path, { immediate: true });
+    window.__tvHoverScaleBootLoad = load('features/tv_chart_bridge.js?v=20261218tcb1')
+        .then(() => Promise.all([
+            load('features/hover_price_scale/order_tracer.js?v=20261218ot1'),
+            load('features/hover_price_scale/confirm_card_css.js?v=20261218css1'),
+            load('features/hover_price_scale/canvas_card_shapes.js?v=20261218ccs1'),
+            load('features/hover_price_scale/price_scale_zoom.js?v=20261218psz1'),
+            load('features/hover_price_scale/universal_pill.js?v=20261218uop1'),
+            load('features/hover_price_scale/crosshair_quick_rail.js?v=20261218qr2')
+        ]))
+        .then(() => load('features/hover_price_scale.js?v=20261218hps1'));
+})(window);

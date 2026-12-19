@@ -807,6 +807,16 @@
             return fyObj[endpoint];
         }
 
+        _countCachedRowsForFy(fyKey, epName) {
+            const R = global.TVFyersHistoryReconcile;
+            return R ? R.countCachedRowsForFy(this.state, fyKey, epName) : 0;
+        }
+
+        _reconcileManifestRowCounts() {
+            const R = global.TVFyersHistoryReconcile;
+            return R ? R.reconcileManifestRowCounts(this.state, this._historySyncMeta) : false;
+        }
+
         _computeSyncHealth() {
             const man = (this._historySyncMeta && this._historySyncMeta.syncManifest) || {};
             const fyKeys = Object.keys(man).sort().reverse();
@@ -1008,6 +1018,7 @@
                 }
                 if (Array.isArray(snapRec.trades) && !this.state.trades.length) {
                     this.state.trades = snapRec.trades;
+                    if (global.TVFyersHistoryReconcile) global.TVFyersHistoryReconcile.reconcileTradesWithPositions(this.state.trades, this.state.positions);
                     restored = true;
                 }
                 if (snapRec.lastUpdatedMs && !this.state.lastUpdatedMs) {
@@ -1097,6 +1108,7 @@
                     this.state.historyMeta.priorFyLoaded = true;
                     this.state.historyMeta.fullHistoryComplete = fullDone;
                 }
+                this._reconcileManifestRowCounts();
                 this._computeSyncHealth();
             }
 
@@ -1389,7 +1401,7 @@
             const updatedAtMs = parseOmsTimestampMs(orderDateTime) || Date.now();
             const qty = Number(t.tradedQty || 0);
             const price = Number(t.tradePrice || 0);
-            return {
+            const out = {
                 id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
                 ticket: String(t.tradeNumber || t.orderNumber || ''),
                 order: String(t.orderNumber || ''),
@@ -1422,6 +1434,7 @@
                 isExecutionFill: true,
                 readOnly: true
             };
+            return global.TVFyersHistoryReconcile ? global.TVFyersHistoryReconcile.normalizeTradebookUnits(out, this.state && this.state.positions) : out;
         }
 
         normalizeHolding(raw) {
@@ -1918,7 +1931,8 @@
             return data;
         }
 
-        async fetchFunds() {
+        async fetchFunds(opts = {}) {
+            return this._dedupeGet('funds', 1800, async () => {
             const data = await this._apiGet('/funds');
             if (data && data.s === 'ok' && Array.isArray(data.fund_limit)) {
                 this.state.funds = this.normalizeFunds(data);
@@ -1926,13 +1940,23 @@
                 this._emit('fyers_funds_updated', { funds: this.state.funds });
             }
             return data;
+            }, opts);
         }
 
-        async fetchPositions() {
+        _dedupeGet(key, ttlMs, fn, opts) {
+            this._getInFlight = this._getInFlight || new Map(); this._getLastAt = this._getLastAt || new Map();
+            if (!opts?.force && this._getInFlight.has(key)) return this._getInFlight.get(key);
+            if (!opts?.force && (Date.now() - (this._getLastAt.get(key) || 0)) < ttlMs) return Promise.resolve({ s: 'ok', cached: true });
+            const p = Promise.resolve().then(fn).finally(() => { this._getInFlight.delete(key); this._getLastAt.set(key, Date.now()); });
+            this._getInFlight.set(key, p); return p;
+        }
+        async fetchPositions(opts = {}) {
+            return this._dedupeGet('positions', 1800, async () => {
             const data = await this._apiGet('/positions');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.netPositions) ? data.netPositions : [];
                 this.state.positions = rawList.map((p, i) => this.normalizePosition(p, i));
+                if (global.TVFyersHistoryReconcile && this.state.trades.length) global.TVFyersHistoryReconcile.reconcileTradesWithPositions(this.state.trades, this.state.positions);
                 this.state.positionsOverall = data.overall || {
                     count_total: this.state.positions.length,
                     count_open: this.state.positions.filter((p) => p.netQty !== 0).length,
@@ -1945,9 +1969,11 @@
                 this._emit('fyers_positions_updated', { positions: this.state.positions, overall: this.state.positionsOverall });
             }
             return data;
+            }, opts);
         }
 
-        async fetchOrders() {
+        async fetchOrders(opts = {}) {
+            return this._dedupeGet('orders', 1800, async () => {
             const data = await this._apiGet('/orders');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.orderBook) ? data.orderBook : [];
@@ -1960,9 +1986,11 @@
                 this._emit('fyers_orders_updated', { orders: this.state.orders, allOrders: this.state.allOrders });
             }
             return data;
+            }, opts);
         }
 
-        async fetchTradebook() {
+        async fetchTradebook(opts = {}) {
+            return this._dedupeGet('tradebook', 1800, async () => {
             const data = await this._apiGet('/tradebook');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.tradeBook) ? data.tradeBook : [];
@@ -1973,6 +2001,7 @@
                 this._emit('fyers_trades_updated', { trades: this.state.trades });
             }
             return data;
+            }, opts);
         }
 
         async fetchHoldings(opts = {}) {
@@ -2420,7 +2449,7 @@
                     for (let yr = curFyStart - 1; yr >= Math.max(2016, curFyStart - 10); yr--) {
                         const b = fyBoundsForStartYear(yr);
                         if (opts.onlyFailed && !existingMan[b.fyKey]) {
-                            break;
+                            continue;
                         }
                         const trC = this._getManifestCell(b.fyKey, 'trades');
                         const orC = this._getManifestCell(b.fyKey, 'orders');
@@ -2436,7 +2465,7 @@
                             leC && leC.status === 'verified' && Number(leC.rowCount || 0) === 0 &&
                             Number(fyCounts[b.fyKey] || 0) === 0) {
                             cachedEmptyStreak++;
-                            if (cachedEmptyStreak >= 2) break;
+                            if (cachedEmptyStreak >= 2 && !opts.onlyFailed) break;
                             continue;
                         }
                         cachedEmptyStreak = 0;
@@ -2700,7 +2729,7 @@
                             const noTradesInFy = !trC || (trC.status === 'verified' && Number(trC.rowCount || 0) === 0);
                             if (allEmptyReports && noTradesInFy) {
                                 emptyReportStreak++;
-                                if (emptyReportStreak >= 2 && !opts.forceFull) break;
+                                if (emptyReportStreak >= 2 && !opts.forceFull && !opts.onlyFailed) break;
                             } else if (reC || chC || leC) {
                                 emptyReportStreak = 0;
                             }
@@ -2901,14 +2930,24 @@
                     epRows += len;
                     totalRows += len;
                     if (len < pageSize) {
+                        const fyB = fyBoundsFromKey(fyKeyNorm);
+                        const existingCell = epName === 'trades' ? existingTradesCell : existingOrdersCell;
+                        const isIncrementalSlice = Boolean(fromDate && fyB && fyB.fromDate && fromDate > fyB.fromDate);
+                        const cachedFyCount = this._countCachedRowsForFy(fyKeyNorm, epName);
+                        const resolvedRowCount = isIncrementalSlice
+                            ? Math.max(epRows, cachedFyCount, Number((existingCell && existingCell.rowCount) || 0))
+                            : Math.max(epRows, cachedFyCount);
+                        const resolvedFromDate = (isIncrementalSlice && existingCell && existingCell.fromDate)
+                            ? existingCell.fromDate
+                            : (fromDate || (fyB && fyB.fromDate) || '');
                         this._setManifestCell(fyKeyNorm, epName, {
                             status: 'verified',
                             httpStatus: lastHttpStatus || 200,
                             verifiedAt: Date.now(),
                             lastAttemptAt: Date.now(),
                             pagesFetched: page,
-                            rowCount: epRows,
-                            fromDate,
+                            rowCount: resolvedRowCount,
+                            fromDate: resolvedFromDate,
                             toDate,
                             error: ''
                         });
@@ -3030,10 +3069,8 @@
                     let curOk = false;
 
                     if (isAlreadyFull && !opts.onlyFailed) {
-                        const incDate = sm.lastIncrementalDate || todayIst;
-                        const rawFrom = (incDate === todayIst)
-                            ? (shiftIstDateStr(todayIst, -1) || todayIst)
-                            : incDate;
+                        const incAnchor = (sm.lastIncrementalDate && sm.lastIncrementalDate <= todayIst) ? sm.lastIncrementalDate : todayIst;
+                        const rawFrom = shiftIstDateStr(incAnchor, -2) || incAnchor;
                         const fromInc = (rawFrom && rawFrom >= fyStartFloor) ? rawFrom : fyStartFloor;
                         const incRes = await this._paginateHistoryWindow({
                             fromDate: fromInc,
@@ -3052,6 +3089,8 @@
                         }
                         if (curOk) {
                             this._commitHistoryArrays('all');
+                            this._reconcileManifestRowCounts();
+                            fyCounts[fyNow] = this._countCachedRowsForFy(fyNow, 'trades') + this._countCachedRowsForFy(fyNow, 'orders');
                             this._historySyncMeta = {
                                 ...this._historySyncMeta,
                                 manifestVersion: HISTORY_MANIFEST_VERSION,
@@ -3095,10 +3134,12 @@
                     const curNeedWork = opts.forceFull || !trCurC || trCurC.status !== 'verified' || !orCurC || orCurC.status !== 'verified' || !opts.onlyFailed;
                     if (curNeedWork) {
                         const curTrDone = !opts.forceFull && trCurC && trCurC.status === 'verified' && orCurC && orCurC.status === 'verified';
-                        const curFromInc = curTrDone && sm.lastIncrementalDate
-                            ? (sm.lastIncrementalDate >= fyStartFloor ? sm.lastIncrementalDate : fyStartFloor)
-                            : '';
-                        const curToInc = curTrDone ? todayIst : '';
+                        const incAnchor = (sm.lastIncrementalDate && sm.lastIncrementalDate <= todayIst) ? sm.lastIncrementalDate : todayIst;
+                        const curRawFrom = curTrDone && sm.lastIncrementalDate
+                            ? (shiftIstDateStr(incAnchor, -2) || incAnchor)
+                            : fyStartFloor;
+                        const curFromInc = (curRawFrom && curRawFrom >= fyStartFloor) ? curRawFrom : fyStartFloor;
+                        const curToInc = todayIst;
                         const curWin = await this._paginateHistoryWindow({
                             fromDate: curFromInc,
                             toDate: curToInc,
@@ -3113,7 +3154,8 @@
                         curOk = curWin.complete;
                         if (curWin.complete) {
                             this._commitHistoryArrays('all');
-                            fyCounts[fyNow] = Number(fyCounts[fyNow] || 0) + curWin.rowCount;
+                            this._reconcileManifestRowCounts();
+                            fyCounts[fyNow] = this._countCachedRowsForFy(fyNow, 'trades') + this._countCachedRowsForFy(fyNow, 'orders');
                             this._historySyncMeta = {
                                 ...this._historySyncMeta,
                                 manifestVersion: HISTORY_MANIFEST_VERSION,
@@ -3148,6 +3190,16 @@
                         const fyCandidates = [];
                         for (let yr = curFyStart - 1; yr >= minYear; yr--) fyCandidates.push(yr);
                         const totalBackfillFys = Math.max(1, fyCandidates.length);
+                        const hasRemainingManifestWork = (fromIdx) => {
+                            if (!opts.onlyFailed) return false;
+                            for (let j = fromIdx + 1; j < fyCandidates.length; j++) {
+                                const bRem = fyBoundsForStartYear(fyCandidates[j]);
+                                const tRem = this._getManifestCell(bRem.fyKey, 'trades');
+                                const oRem = this._getManifestCell(bRem.fyKey, 'orders');
+                                if ((tRem && tRem.status !== 'verified') || (oRem && oRem.status !== 'verified')) return true;
+                            }
+                            return false;
+                        };
                         for (let cIdx = 0; cIdx < fyCandidates.length; cIdx++) {
                             const yr = fyCandidates[cIdx];
                             if (this._getCacheKey() !== accountKey || this._historySyncUserPaused) { allBackfillOk = false; break; }
@@ -3158,7 +3210,7 @@
                             if (bothPrevVerified && !opts.forceFull) {
                                 const cachedCnt = Number(fyCounts[b.fyKey] || (trPrev.rowCount || 0) + (orPrev.rowCount || 0));
                                 emptyStreak = cachedCnt === 0 ? (emptyStreak + 1) : 0;
-                                if (emptyStreak >= 2) break;
+                                if (emptyStreak >= 2 && !hasRemainingManifestWork(cIdx)) break;
                                 continue;
                             }
                             const fyBasePct = 26 + Math.round((cIdx / totalBackfillFys) * 38);
@@ -3212,7 +3264,7 @@
                                 });
                             } else {
                                 emptyStreak++;
-                                if (emptyStreak >= 2) break;
+                                if (emptyStreak >= 2 && !hasRemainingManifestWork(cIdx)) break;
                             }
                         }
                     }
@@ -3652,6 +3704,13 @@
             }
         }
 
+        buildUnifiedExecutionHistory(positions = [], trades = [], historyTrades = []) {
+            const R = global.TVFyersHistoryReconcile;
+            return R
+                ? R.buildUnifiedExecutionHistory(positions, trades, historyTrades, cleanSymKey)
+                : [...(historyTrades || []), ...(trades || [])];
+        }
+
         _recomputePositionsOverall() {
             this.state.positionsOverall = {
                 count_total: this.state.positions.length,
@@ -4068,6 +4127,7 @@
                 resumeHistorySync: () => this.resumeHistorySync(),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
                 getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
+                buildUnifiedExecutionHistory: (positions, trades, historyTrades) => this.buildUnifiedExecutionHistory(positions, trades, historyTrades),
                 getRateLimitStats: () => this.rateLimiter.getStats(),
                 getRatePlan: () => this.rateLimiter.getPlan(),
                 setRatePlan: (plan) => {
@@ -4533,7 +4593,7 @@
                     },
                     getActiveAccount: () => (this.api ? this.api.getActiveAccount() : null),
                     getAccountSummary: () => this.getReadOnlyAccountSummary(),
-                    getPositions: async () => (this.getReadOnlySnapshot().positions || []),
+                    getPositions: async () => (this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0),
                     getOrders: async () => (this.getReadOnlySnapshot().orders || []),
                     getHistory: async () => {
                         const s = this.getReadOnlySnapshot();
@@ -4555,7 +4615,7 @@
                         this._listeners.add((_d, evName) => {
                             if (evName === 'fyers_positions_updated' || evName === 'fyers_account_snapshot_updated' || evName === 'fyers_quote_m2m_updated') {
                                 if (global.TradingEngine.getActiveBrokerKey() === 'fyers') {
-                                    cb(this.getReadOnlySnapshot().positions || []);
+                                    cb((this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0));
                                 }
                             }
                         });
@@ -4565,7 +4625,7 @@
                 ['fyers_positions_updated', 'fyers_orders_updated', 'fyers_account_snapshot_updated'].forEach((ev) => {
                     global.addEventListener(ev, () => {
                         if (global.TradingEngine && global.TradingEngine.getActiveBrokerKey() === 'fyers') {
-                            global.TradingEngine.notifyPositionListeners(this.getReadOnlySnapshot().positions || []);
+                            global.TradingEngine.notifyPositionListeners((this.getReadOnlySnapshot().positions || []).filter((p) => p && Math.abs(Number(p.netQty ?? p.lots ?? p.qty ?? 0)) > 0));
                         }
                     });
                 });

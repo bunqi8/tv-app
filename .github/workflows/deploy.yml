@@ -20,16 +20,25 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Restore Secret Guard Incremental Cache
+        uses: actions/cache@v4
+        with:
+          path: .git/tv_security_*_cache.json
+          key: tv-sec-guard-${{ hashFiles('scripts/secret_guard.py') }}-${{ github.run_id }}
+          restore-keys: |
+            tv-sec-guard-${{ hashFiles('scripts/secret_guard.py') }}-
+
       - name: Run Secret & Zero-Credential Guard
         run: |
-          python3 scripts/secret_guard.py --all
-          python3 scripts/secret_guard.py --history
+          python3 scripts/secret_guard.py --all --cache .git/tv_security_cache.json
+          python3 scripts/secret_guard.py --history --cache .git/tv_security_history_cache.json
 
       - name: Run Chart-First Performance Guard
         run: python3 scripts/perf_guard.py --all
@@ -141,7 +150,7 @@ jobs:
           PY
 
       - name: Scan Final Assembled Deploy Site
-        run: python3 scripts/secret_guard.py --dir ./_deploy_site --force-rescan
+        run: python3 scripts/secret_guard.py --dir ./_deploy_site --cache .git/tv_security_deploy_cache.json
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
@@ -153,6 +162,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     needs: build
     steps:
       - name: Deploy to GitHub Pages

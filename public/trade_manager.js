@@ -123,6 +123,7 @@
                             hideSl: params.hideSl,
                             hideTp: params.hideTp,
                             exactLimit: params.exactLimit,
+                            reduceOnly: Boolean(params.reduceOnly),
                             entryTimeframe: params.entryTimeframe || window.MT5API.activeResolution || null
                         });
                     }
@@ -155,6 +156,18 @@
                 closePosition: async (params) => {
                     if (!window.MT5API) return { success: false };
                     return await window.MT5API.closePosition(params);
+                },
+                closeAllPositions: async (params) => {
+                    if (!window.MT5API) return { success: false, closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+                    return await window.MT5API.closeAllPositions(params);
+                },
+                placeBatchOrders: async (params) => {
+                    if (!window.MT5API) return { success: false, placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+                    return await window.MT5API.placeBatchOrders(params);
+                },
+                modifyBatchPositions: async (params) => {
+                    if (!window.MT5API) return { success: false, modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
+                    return await window.MT5API.modifyBatchPositions(params);
                 },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
@@ -441,6 +454,67 @@
             return await adapter.closePosition(params);
         }
 
+        async closeAllPositions(params = {}) {
+            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey() !== 'paper') {
+                return { success: false, error: 'Bar Replay active — live close disabled.', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+            }
+            const adapter = this.getActiveAdapter();
+            if (!adapter) return { success: false, error: 'No active broker adapter.', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+            if (typeof adapter.closeAllPositions === 'function') {
+                return await adapter.closeAllPositions(params);
+            }
+            const posList = Array.isArray(params.tickets)
+                ? params.tickets.map(t => ({ ticket: t, account_id: params.accountId }))
+                : ((await this.getPositions()) || []).filter(p => !Array.isArray(params.symbols) || !params.symbols.length || params.symbols.map(s => String(s).split(':').pop().toUpperCase()).includes(String(p.symbol || '').split(':').pop().toUpperCase()));
+            const settled = await Promise.allSettled(posList.map(p => adapter.closePosition({ ticket: p.ticket, lots: p.lots, accountId: params.accountId || p.account_id })));
+            const closed = [];
+            const failed = [];
+            settled.forEach((r, idx) => {
+                const v = r.status === 'fulfilled' && r.value ? r.value : { success: false, ticket: posList[idx]?.ticket };
+                if (v.success !== false) closed.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, closed, failed, cancelled: [], results: [...closed, ...failed], closed_count: closed.length, failed_count: failed.length, cancelled_count: 0 };
+        }
+
+        async placeBatchOrders(params = {}) {
+            const orders = Array.isArray(params.orders) ? params.orders : [];
+            if (!orders.length) return { success: true, placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+            const adapter = this.getActiveAdapter(orders[0]?.symbol);
+            if (!adapter) return { success: false, error: 'No active broker adapter.', placed: [], failed: [], results: [], placed_count: 0, failed_count: orders.length };
+            if (typeof adapter.placeBatchOrders === 'function') {
+                return await adapter.placeBatchOrders(params);
+            }
+            const placed = [];
+            const failed = [];
+            const settled = await Promise.allSettled(orders.map((o) => this.placeOrder({ ...o, orderType: o.orderType || 'market' })));
+            settled.forEach((s, idx) => {
+                const v = (s.status === 'fulfilled' && s.value) ? s.value : { success: false, symbol: orders[idx]?.symbol };
+                if (v.success !== false) placed.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, placed, failed, results: [...placed, ...failed], placed_count: placed.length, failed_count: failed.length, transport: 'concurrent_pool' };
+        }
+
+        async modifyBatchPositions(params = {}) {
+            const mods = Array.isArray(params.modifications) ? params.modifications : [];
+            if (!mods.length) return { success: true, modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
+            const adapter = this.getActiveAdapter(params.symbol);
+            if (!adapter) return { success: false, error: 'No active broker adapter.', modified: [], failed: [], results: [], modified_count: 0, failed_count: mods.length };
+            if (typeof adapter.modifyBatchPositions === 'function') {
+                return await adapter.modifyBatchPositions(params);
+            }
+            const modified = [];
+            const failed = [];
+            const settled = await Promise.allSettled(mods.map((m) => this.modifyPosition({ ...m, accountId: params.accountId || m.accountId || m.account_id })));
+            settled.forEach((s, idx) => {
+                const v = (s.status === 'fulfilled' && s.value) ? s.value : { success: false, ticket: mods[idx]?.ticket };
+                if (v.success !== false) modified.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, modified, failed, results: [...modified, ...failed], modified_count: modified.length, failed_count: failed.length, transport: 'concurrent_pool' };
+        }
+
         async moveBreakEven(position) {
             const adapter = this.getActiveAdapter(position ? position.symbol : null);
             if (!adapter || !adapter.moveBreakEven) return { success: false };
@@ -455,18 +529,10 @@
 
         async flatten(symbol = null) {
             const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
-            const adapter = this.getActiveAdapter(targetSymbol);
-            if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
-            const positions = await adapter.getPositions();
             const cleanSym = targetSymbol ? targetSymbol.split(':').pop().toUpperCase() : null;
-            const targetPos = cleanSym ? positions.filter(p => p.symbol.split(':').pop().toUpperCase() === cleanSym) : positions;
-            let count = 0;
-            for (const pos of targetPos) {
-                await this.closePosition({ ticket: pos.ticket, symbol: pos.symbol, lots: pos.lots });
-                count++;
-            }
+            const res = await this.closeAllPositions({ symbols: cleanSym ? [cleanSym] : null });
             this.notifyPositionListeners();
-            return { success: true, count };
+            return { success: res?.success !== false, count: Number(res?.closed_count || 0), ...res };
         }
 
         async cancelAllOrders(symbol = null) {

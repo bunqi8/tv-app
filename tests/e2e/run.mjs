@@ -97,7 +97,7 @@ async function main() {
   process.once('SIGTERM', onSig);
 
   try {
-    const pw = await resolvePlaywright();
+    const pw = await resolvePlaywright({ repoRoot: REPO_ROOT });
     if (!pw) {
       console.error(
         'Playwright not found. Install locally in /tmp/pw-ci (matches CI) or set PLAYWRIGHT_MODULE / CDP_URL:\n' +

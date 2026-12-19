@@ -67,6 +67,8 @@
             this.editingEndpointId = null; // Endpoint currently open in edit mode
             this.showAddBridgeForm = false; // Toggle collapsible add bridge server drawer
             this.accumulatedOcrText = ''; // Cumulative OCR / paste text buffer
+            this.fleetSearchQuery = '';
+            this.fleetFilter = 'all';
 
             // Universe Mode: 'MAJOR' (~666 liquid universe) or 'ALL' (12,197)
             this.tickerUniverseMode = 'MAJOR';
@@ -160,8 +162,8 @@
                             const accounts = (window.MT5API && window.MT5API.accounts) ? window.MT5API.accounts : [];
                             const uniqueAccountsCount = new Set(accounts.map(a => `${String(a.login || '').trim()}::${String(a.server || '').trim().toLowerCase()}`)).size;
                             const hasEmptyPlaceholder = modal ? Boolean(modal.querySelector('.mt5-modal-body div[style*="dashed"]')) : false;
-                            // If account count changed, or if placeholder was showing and accounts arrived, do a full re-render
-                            if (renderedCards.length !== uniqueAccountsCount || (hasEmptyPlaceholder && accounts.length > 0)) {
+                            const isFiltered = Boolean(this.fleetSearchQuery || (this.fleetFilter && this.fleetFilter !== 'all'));
+                            if (!isFiltered && (renderedCards.length !== uniqueAccountsCount || (hasEmptyPlaceholder && accounts.length > 0))) {
                                 this.renderModal();
                             } else {
                                 this.updateFleetCardsInPlace();
@@ -169,7 +171,9 @@
                         } else if (this.viewMode === 'details') {
                             this.updateLiveDetailsFinancials();
                         } else if (this.viewMode === 'bridges' || this.viewMode === 'routing') {
-                            this.renderModal();
+                            const modal = document.getElementById(this.modalId);
+                            const busy = Boolean(this.editingEndpointId || this.showAddBridgeForm || (modal && modal.querySelector('input:focus, textarea:focus, button:hover')));
+                            if (!busy) this.renderModal();
                         }
                     }
                 });
@@ -502,11 +506,14 @@
             if (modal) {
                 const badge = modal.querySelector(`.mt5-ping-badge[data-id="${epId}"]`);
                 if (badge) {
-                    badge.innerText = `🟢 Online (${pingMs}ms)`;
                     badge.style.color = '#089981';
                     badge.style.background = 'rgba(8,153,129,0.12)';
-                    badge.style.border = '1px solid rgba(8,153,129,0.25)';
-                    badge.style.padding = '1px 6px';
+                    badge.style.borderColor = 'rgba(8,153,129,0.3)';
+                    if (badge.classList.contains('tv-fm-chip')) {
+                        badge.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#089981;box-shadow:0 0 6px #089981;"></span><span>Online (${pingMs}ms)</span>`;
+                    } else {
+                        badge.innerText = `🟢 Online (${pingMs}ms)`;
+                    }
                 }
             }
             const activeEp = window.MT5API ? window.MT5API.getActiveEndpoint() : null;
@@ -621,8 +628,7 @@
                 modal.style.cssText = `
                     position: fixed;
                     top: 0; left: 0; right: 0; bottom: 0;
-                    background: rgba(0, 0, 0, 0.65);
-                    backdrop-filter: blur(4px);
+                    background: rgba(11, 15, 25, 0.72);
                     display: flex;
                     align-items: center;
                     justify-content: center;
@@ -636,6 +642,9 @@
             }
 
             modal.style.display = 'flex';
+            if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm8', { immediate: true }).catch(() => {});
+            }
             this.renderModal();
 
             // Background status sync for Parquet engine
@@ -645,18 +654,16 @@
                 }).catch(() => {});
             }
 
-            // Auto-heal on open: if any bridge is offline/unknown or 0 accounts, proactively trigger auto-discovery and account sync!
+            // Auto-heal on open via DoH-aware fast recovery without blind dead-tunnel probes
             if (window.MT5API) {
                 const endpoints = window.MT5API.getEndpoints() || [];
                 const hasOffline = endpoints.some(e => e.enabled && (e.status === 'offline' || e.status === 'unknown'));
                 const hasNoAccounts = (window.MT5API.accounts || []).length === 0;
-
                 if (hasOffline || hasNoAccounts) {
-                    window.MT5API.syncAllEndpointsFromGist(false).then(() => {
-                        return window.MT5API.syncAccounts(true);
-                    }).then(() => {
-                        if (this.isOpen) this.renderModal();
-                    }).catch(() => {});
+                    const recPromise = window.TVMt5TunnelGuard?.fastRecoverEndpoints
+                        ? window.TVMt5TunnelGuard.fastRecoverEndpoints(window.MT5API, { manual: false })
+                        : window.MT5API.syncAllEndpointsFromGist(false).then(() => window.MT5API.syncAccounts(false));
+                    recPromise.then(() => { if (this.isOpen) this.renderModal(); }).catch(() => {});
                 }
             }
         }
@@ -687,9 +694,17 @@
             const activeAcc = window.MT5API ? window.MT5API.getActiveAccount() : null;
             const endpoints = window.MT5API ? window.MT5API.getEndpoints() : [];
             const isConn = window.MT5API ? window.MT5API.isConnected : false;
-            const discoveryAuthors = (window.MT5ParquetIndex && typeof window.MT5ParquetIndex.getDiscoveryAuthors === 'function') 
-                ? window.MT5ParquetIndex.getDiscoveryAuthors() 
+            const discoveryAuthors = (window.MT5ParquetIndex && typeof window.MT5ParquetIndex.getDiscoveryAuthors === 'function')
+                ? window.MT5ParquetIndex.getDiscoveryAuthors()
                 : [];
+
+            if (window.TVMt5FleetUI && typeof window.TVMt5FleetUI.isReady === 'function' && window.TVMt5FleetUI.isReady()) {
+                modal.innerHTML = window.TVMt5FleetUI.buildModalHtml(this, theme, accounts, activeAcc, endpoints, discoveryAuthors);
+                this.bindEvents(modal);
+                window.TVMt5FleetUI.bindFleetEnhancements(this, modal);
+                this._restoreModalScroll(modal, scrollMap);
+                return;
+            }
 
             modal.innerHTML = `
                 <style>
@@ -856,8 +871,11 @@
             `;
 
             this.bindEvents(modal);
+            this._restoreModalScroll(modal, scrollMap);
+        }
 
-            // Restore scroll positions smoothly
+        _restoreModalScroll(modal, scrollMap) {
+            if (!modal || !scrollMap) return;
             if (scrollMap.has('modal-body')) {
                 const newBody = modal.querySelector('.mt5-modal-body');
                 if (newBody) newBody.scrollTop = scrollMap.get('modal-body');
@@ -875,6 +893,10 @@
                     if (el) el.scrollTop = top;
                 }
             });
+        }
+
+        _renderLegacySubViewHtml(theme, accounts, activeAcc) {
+            return this.getFleetHtml(theme, accounts, activeAcc);
         }
 
         getFleetHtml(theme, accounts, activeAcc) {
@@ -1628,6 +1650,8 @@
                         await new Promise((resolve, reject) => {
                             const s = document.createElement('script');
                             s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+                            s.integrity = 'sha384-hStSInNIZ8ljtOVrmrgf7zdHMapaLBWoSnPTtF0nzsybp4+LuhDz6sHuEVpWIX8o';
+                            s.crossOrigin = 'anonymous';
                             s.onload = resolve;
                             s.onerror = () => reject(new Error('Failed to load jsQR'));
                             document.head.appendChild(s);
@@ -1669,9 +1693,7 @@
                 overlay.style.left = '0';
                 overlay.style.width = '100vw';
                 overlay.style.height = '100vh';
-                overlay.style.background = 'rgba(0, 0, 0, 0.75)';
-                overlay.style.backdropFilter = 'blur(6px)';
-                overlay.style.webkitBackdropFilter = 'blur(6px)';
+                overlay.style.background = 'rgba(11, 15, 25, 0.80)';
                 overlay.style.display = 'flex';
                 overlay.style.alignItems = 'center';
                 overlay.style.justifyContent = 'center';
@@ -1932,7 +1954,7 @@
                                     const editKey = editCard.querySelector('.mt5-in-edit-key');
                                     if (editKey && res.apiKey) editKey.value = res.apiKey;
                                     const editGistId = editCard.querySelector('.mt5-in-edit-gist-id');
-                                    if (editGistId && res.gistId) editGistId.value = res.gistId;
+                                    if (editGistId && res.gistId) { editGistId.value = res.gistId; editGistId.setAttribute('data-raw', res.gistId); }
                                     const editGistToken = editCard.querySelector('.mt5-in-edit-gist-token');
                                     if (editGistToken && res.pat) editGistToken.value = res.pat;
                                     const editUrl = editCard.querySelector('.mt5-in-edit-url');
@@ -1947,6 +1969,7 @@
                                 gistToken: res.pat || '',
                             });
                             if (targetEp) {
+                                window.TVMt5TunnelGuard?.clearAuthBlockOnUpdate?.(targetEp);
                                 console.log(`[SmartPaste] Synchronized 3 QR credentials into saved bridge '${targetEp.name}'. Discovering fresh endpoint from GitHub Gist...`);
                             }
 
@@ -2253,6 +2276,8 @@
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(255,152,0,0.15); color: #ff9800; border: 1px solid rgba(255,152,0,0.4); font-weight: 600;" title="${ep.error || '401 Unauthorized: Invalid API Key. Click Edit to update key.'}">🔑 401 Key Invalid</span>`;
                 } else if (isOnline) {
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(8,153,129,0.12); color: #089981; border: 1px solid rgba(8,153,129,0.25); font-weight: 600;">🟢 Online (${ep.ping || 0}ms)</span>`;
+                } else if (isOffline && ep._offlineReason === 'tunnel_dns_nxdomain') {
+                    statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(255,152,0,0.14); color: #ff9800; border: 1px solid rgba(255,152,0,0.35); font-weight: 600;" title="${ep.error || 'Quick Tunnel DNS propagating — auto-recovery active'}">🟡 DNS Auto-Recover</span>`;
                 } else if (isOffline) {
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(242,54,69,0.12); color: #f23645; border: 1px solid rgba(242,54,69,0.25); font-weight: 600;" title="${ep.error || 'Connection failed'}">🔴 Offline</span>`;
                 } else {
@@ -3616,7 +3641,16 @@
                 });
                 modal.querySelectorAll(qDot).forEach(el => {
                     const isPaused = window.MT5API ? window.MT5API.isAccountPaused(accId) : false;
-                    el.textContent = isPaused ? '⚪' : (anyConnected ? '🟢' : '🟡');
+                    const innerDot = el.querySelector('span');
+                    const col = isPaused ? theme.textMuted : (anyConnected ? theme.success : theme.warning);
+                    if (innerDot) {
+                        innerDot.style.background = col;
+                        el.style.color = col;
+                    } else if (el.style.borderRadius === '50%') {
+                        el.style.background = col;
+                    } else {
+                        el.textContent = isPaused ? '⚪' : (anyConnected ? '🟢' : '🟡');
+                    }
                 });
             });
 
@@ -3813,24 +3847,16 @@
                 const accountName = notif.accountName ? ` · ${notif.accountName}` : '';
                 const tktTag = notif.ticket ? ` (#${notif.ticket})` : '';
                 const uiInst = window.TradeUIInstance;
-                if (type === 'closed' && uiInst && Number(uiInst._suppressMt5CloseNotifUntil || 0) > Date.now()) {
-                    return;
-                }
+                if (type === 'closed' && ((uiInst && Number(uiInst._suppressMt5CloseNotifUntil || 0) > Date.now()) || (this.api && Number(this.api._suppressCloseNotifUntil || 0) > Date.now()))) return;
+                if (type === 'opened' && ((uiInst && Number(uiInst._suppressMt5OpenNotifUntil || 0) > Date.now()) || (this.api && Number(this.api._suppressOpenNotifUntil || 0) > Date.now()))) return;
 
                 const ticketGroup = notif.ticket ? `trade:${notif.ticket}` : '';
                 if (type === 'opened' && ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)) {
-                    // Merge into the execution bar for this same ticket instead of showing a duplicate "Position Opened" row
                     const accLabel = notif.accountName || 'MetaTrader 5';
-                    window.TVNotify.show({
-                        groupKey: ticketGroup,
-                        replaceMessage: true,
-                        type: 'success',
-                        icon: '✓',
-                        durationMs: 5500,
-                        message: `[${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}`
-                    });
+                    window.TVNotify.show({ groupKey: ticketGroup, replaceMessage: true, type: 'success', icon: '✓', durationMs: 5500, message: `[${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}` });
                     return;
                 }
+                if (window.TVExecNotify && typeof window.TVExecNotify.handleMt5UiNotif === 'function' && window.TVExecNotify.handleMt5UiNotif(this, notif)) return;
 
                 let icon = '🔔';
                 let noticeType = 'info';
@@ -3863,17 +3889,18 @@
                     batchTitle = 'Orders Modified';
                     mergeItem = `${symbol} SL:${notif.newSl || 'None'} TP:${notif.newTp || 'None'}`;
                 }
-                const groupKey = ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)
-                    ? ticketGroup
-                    : `mt5_batch:${type}`;
+                const hasTicketGroup = Boolean(ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup));
+                const groupKey = hasTicketGroup ? ticketGroup : `mt5_batch:${type}`;
+                const isSingleTicketUpgrade = Boolean(hasTicketGroup && (type === 'closed' || type === 'opened'));
                 window.TVNotify.show({
                     type: noticeType,
                     priority,
                     icon,
                     message: summary,
                     groupKey,
-                    batchTitle,
-                    mergeItem
+                    replaceMessage: isSingleTicketUpgrade,
+                    batchTitle: isSingleTicketUpgrade ? '' : batchTitle,
+                    mergeItem: isSingleTicketUpgrade ? '' : mergeItem
                 });
                 return;
             }
@@ -3885,12 +3912,12 @@
                 container.style.cssText = `
                     position: fixed;
                     top: 65px;
-                    right: 20px;
-                    z-index: 9999999;
+                    right: 12px;
+                    z-index: 100055;
                     display: flex;
                     flex-direction: column;
                     gap: 8px;
-                    max-width: 380px;
+                    max-width: min(380px, calc(100vw - 24px));
                     pointer-events: none;
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 `;
@@ -6151,13 +6178,15 @@
                                     feedbackEl.style.color = '#10b981';
                                     feedbackEl.textContent = '✓ Broker verified! Password permanently saved to Bridge DPAPI and Local Vault.';
                                 }
-                                this.showFloatingSwitchToast('Password Verified', `Account #${login} secured with broker & saved to Bridge DPAPI`, 100, true);
+                                const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                                this.showFloatingSwitchToast('Password Verified', `${accLbl} secured with broker & saved to Bridge DPAPI`, 100, true);
                             } else if (res.staged_offline) {
                                 if (feedbackEl) {
                                     feedbackEl.style.color = '#ff9800';
                                     feedbackEl.textContent = '⚠️ Bridge offline. Password staged offline in Browser Vault. Will auto-verify once bridge connects.';
                                 }
-                                this.showFloatingSwitchToast('Staged Offline', `Account #${login} staged in Browser Vault (awaiting bridge connection)`, 100, true);
+                                const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                                this.showFloatingSwitchToast('Staged Offline', `${accLbl} staged in Browser Vault (awaiting bridge connection)`, 100, true);
                             }
                             setTimeout(() => {
                                 if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
@@ -6197,10 +6226,11 @@
                     try {
                         const res = await window.MT5API.verifyAndSaveLocalPassword(login, server, cleanPass);
                         if (res && res.success) {
+                            const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
                             if (res.verified) {
-                                this.showFloatingSwitchToast('Broker Verified & Saved', `Account #${login} verified with broker & secured in Browser Vault + Bridge DPAPI!`, 100, true);
+                                this.showFloatingSwitchToast('Broker Verified & Saved', `${accLbl} verified with broker & secured in Browser Vault + Bridge DPAPI!`, 100, true);
                             } else if (res.staged_offline) {
-                                this.showFloatingSwitchToast('Staged Offline', `Account #${login} saved to Browser Vault (Unverified). Will verify once bridge connects.`, 100, true);
+                                this.showFloatingSwitchToast('Staged Offline', `${accLbl} saved to Browser Vault (Unverified). Will verify once bridge connects.`, 100, true);
                             }
                             if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
                         } else {
@@ -6238,7 +6268,8 @@
                     try {
                         const res = await window.MT5API.verifyAndSaveLocalPassword(login, server, pass.trim());
                         if (res && res.verified) {
-                            this.showFloatingSwitchToast('Auto-Heal Success', `Account #${login} verified with broker & vaulted in Bridge DPAPI!`, 100, true);
+                            const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                            this.showFloatingSwitchToast('Auto-Heal Success', `${accLbl} verified with broker & vaulted in Bridge DPAPI!`, 100, true);
                             setTimeout(() => {
                                 if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
                             }, 500);
@@ -6471,12 +6502,13 @@
                     const res = await window.MT5API.setAutoTrading(id, !curOn);
                     btn.disabled = false;
                     btn.style.opacity = '1';
+                    const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(id, id) : `#${id}`;
                     if (res && res.success) {
                         if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
-                            window.FyersAPI.showToast(`MT5 Algo Trading ${res.trade_allowed ? 'ENABLED' : 'DISABLED'}`, res.trade_allowed ? 'success' : 'info');
+                            window.FyersAPI.showToast(`${accLbl} · MT5 Algo Trading ${res.trade_allowed ? 'ENABLED' : 'DISABLED'}`, res.trade_allowed ? 'success' : 'info');
                         }
                     } else if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
-                        window.FyersAPI.showToast(`Algo Trading toggle failed: ${(res && res.error) || 'Unknown error'}`, 'error');
+                        window.FyersAPI.showToast(`${accLbl} · Algo Trading toggle failed: ${(res && res.error) || 'Unknown error'}`, 'error');
                     }
                     this.renderModal();
                 };
@@ -6488,7 +6520,7 @@
                     const id = e.currentTarget.getAttribute('data-id');
                     if (id && window.MT5API) {
                         const targetAcc = window.MT5API.accounts.find(a => String(a.id) === String(id));
-                        const accName = targetAcc ? targetAcc.nickname : id;
+                        const accName = window.MT5API.formatAccountLabel ? window.MT5API.formatAccountLabel(targetAcc || id, id) : (targetAcc ? targetAcc.nickname : id);
 
                         // 0ms instant switch!
                         await window.MT5API.setActiveAccount(id);
@@ -6766,7 +6798,8 @@
                         this.viewMode = 'list';
                         this.renderModal();
                         const syncNote = res.syncedFromBridge ? ` (Synced from ${res.syncedFromBridge})` : '';
-                        this.showFloatingSwitchToast('🔗 Bridge Routing Updated', `Allowed bridges updated for ${this.routingAccount.nickname || this.routingAccount.login}${syncNote}!`, 100, true);
+                        const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(this.routingAccount, this.routingAccount.login) : (this.routingAccount.nickname || this.routingAccount.login);
+                        this.showFloatingSwitchToast('🔗 Bridge Routing Updated', `Allowed bridges updated for ${accLbl}${syncNote}!`, 100, true);
                     } else {
                         btnSaveRouting.disabled = false;
                         btnSaveRouting.innerText = 'Save Bridge Routing';
@@ -6927,7 +6960,7 @@
 
             // Universal modal paste listener (Ctrl+V anywhere in modal)
             const onModalPaste = async (e) => {
-                if (!modal.querySelector('#mt5-in-new-url')) return;
+                if (!modal.querySelector('#mt5-in-new-url') && !modal.querySelector('.mt5-ep-edit-container')) return;
 
                 const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
                 const isFormInput = activeTag === 'input' || activeTag === 'textarea';
@@ -6972,6 +7005,8 @@
                     }
                 }
             };
+            if (modal._tvPasteHandler) modal.removeEventListener('paste', modal._tvPasteHandler);
+            modal._tvPasteHandler = onModalPaste;
             modal.addEventListener('paste', onModalPaste);
 
             if (btnSmartPaste) {
@@ -7400,6 +7435,9 @@
                                 await window.MT5API.syncEndpointFromGist(res.endpoint.id, true);
                             }
                             await window.MT5API.testSingleEndpoint(res.endpoint.id);
+                            if (res.updatedExisting && window.TVNotify?.show) {
+                                window.TVNotify.show({ type: 'success', message: `Updated existing bridge "${res.endpoint.name}" in place (hosted accounts preserved).`, durationMs: 4200 });
+                            }
                             this.renderModal();
                         } else {
                             alert(res.error || 'Failed to add endpoint');
@@ -7437,11 +7475,9 @@
                     btn.innerText = 'Pinging...';
                     if (id && window.MT5API) {
                         const res = await window.MT5API.testSingleEndpoint(id);
-                        if (res.success) {
-                            alert(`✓ Bridge Online! Ping latency: ${res.ping}ms`);
-                        } else {
-                            alert(`✕ Connection Failed: ${res.error}`);
-                        }
+                        const msg = res.success ? `✓ Bridge Online! Ping latency: ${res.ping}ms` : `✕ Connection Check: ${res.error}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-ping', type: res.success ? 'success' : (res.nxdomain ? 'warning' : 'error'), durationMs: 4500, message: msg });
+                        else alert(msg);
                         this.renderModal();
                     }
                 };
@@ -7458,9 +7494,14 @@
                     if (res.success) {
                         btn.innerText = 'Checking...';
                         const testRes = await window.MT5API.testSingleEndpoint(id, false, { waitForTunnel: true });
-                        alert(`✓ Gist Sync Succeeded!\nEndpoint URL: ${window.MT5API.endpoints.find(x => x.id === id)?.url || ''}\nStatus: ${testRes.success ? `Online (${testRes.ping}ms ping)` : `Offline (${testRes.error})`}`);
+                        const epUrl = window.MT5API.endpoints.find(x => x.id === id)?.url || '';
+                        const summary = `Gist Synced (${epUrl}) — ${testRes.success ? `Online (${testRes.ping}ms)` : (testRes.nxdomain ? 'Tunnel DNS propagating (auto-recovering)' : testRes.error)}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-gist', type: testRes.success ? 'success' : 'warning', durationMs: 5500, message: summary });
+                        else alert(summary);
                     } else {
-                        alert(`✕ Gist Sync Failed: ${res.reason || res.error}`);
+                        const err = `Gist Sync Failed: ${res.reason || res.error}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-gist', type: 'error', durationMs: 5000, message: err });
+                        else alert(err);
                     }
                     this.renderModal();
                 };
@@ -7570,11 +7611,9 @@
                     try {
                         const res = await fetch(`${ep.url}/api/hf/token`, {
                             method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'X-API-Key': ep.apiKey || '',
-                                'X-Shield-Token': ep.shieldToken || ''
-                            },
+                            headers: (window.MT5API && typeof window.MT5API.getReqHeaders === 'function')
+                                ? window.MT5API.getReqHeaders(ep)
+                                : { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ token })
                         });
                         const data = await res.json();
@@ -8050,16 +8089,23 @@
 
         showChartConnectingBanner(acc = null) {
             const target = acc || (window.MT5API ? window.MT5API.getActiveAccount() : null);
+            const ep = target && window.MT5API ? window.MT5API.getEndpointForAccount(target.id) : null;
+            const bridgeDown = Boolean(window.MT5API && !(window.MT5API.endpoints || []).some(e => e && e.enabled && e.status === 'online'));
             const login = target ? (target.login || target.id || '') : '';
             const server = target ? (target.server || target.broker_name || 'MT5 Broker') : 'MT5 Broker';
             const nick = target ? (target.nickname || `Account #${login}`) : 'Account';
+            const bannerMsg = bridgeDown
+                ? (ep && ep._offlineReason === 'tunnel_dns_nxdomain'
+                    ? `Bridge Tunnel DNS propagating — auto-recovering in background (cached chart active)`
+                    : `MT5 Bridge offline — auto-reconnecting in background (cached chart active)`)
+                : `Connecting to ${nick} (#${login} · ${server}) — downloading candles…`;
             if (window.TVNotify) {
                 window.TVNotify.show({
                     id: 'mt5-chart-conn',
                     type: 'warning',
                     icon: '⏳',
-                    durationMs: 0,
-                    message: `Connecting to ${nick} (#${login} · ${server}) — downloading candles…`
+                    durationMs: bridgeDown ? 6000 : 0,
+                    message: bannerMsg
                 });
                 return;
             }

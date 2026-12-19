@@ -590,6 +590,9 @@
         const chargeMix = { brokerage: 0, stt: 0, otherTax: 0, gst: 0, total: 0 };
         const equityPoints = [];
 
+        const dayPmCache = new Map();
+        const offsetMs = tzMode === 'ist' ? 19800000 : (tzMode === 'server' ? (Number(serverOffSec || 0) * 1000) : 0);
+
         for (const it of chron) {
             totalNet += it.net;
             totalGross += it.gross;
@@ -630,9 +633,23 @@
             if (runEq < minEq) minEq = runEq;
             const dd = peakEq - runEq;
             if (dd > maxDd) maxDd = dd;
-            equityPoints.push({ tMs: it.tMs, eq: runEq, peak: peakEq, dd, sym: it.row.symbol });
+            equityPoints.push({
+                tMs: it.tMs,
+                eq: runEq,
+                peak: peakEq,
+                dd,
+                sym: it.row.symbol,
+                type: sideU,
+                lots: Number(it.row.lots || 0),
+                net: it.net
+            });
 
-            const pm = getPeriodMeta(it.tMs, granularity, tzMode, serverOffSec);
+            const dayInt = Math.floor((it.tMs + offsetMs) / 86400000);
+            let pm = dayPmCache.get(dayInt);
+            if (!pm) {
+                pm = getPeriodMeta(it.tMs, granularity, tzMode, serverOffSec);
+                dayPmCache.set(dayInt, pm);
+            }
             let b = periodMap.get(pm.key);
             if (!b) {
                 b = {
@@ -999,7 +1016,7 @@
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <strong style="font-size:13.5px;">${escHtml(item.symbol || '—')}</strong>
                         ${item.productType ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(item.productType)}</span>` : ''}
-                        <span class="tv-bp-pill" style="background:${item.type === 'BUY' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${item.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(item.type)} ${fmtNum(item.lots, qtyDec)}</span>
+                        <span class="tv-bp-pill" style="background:${item.type === 'BUY' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${item.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(item.type)} ${escHtml(window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline(item, snap && snap.positions, qtyDec, isFyers) : fmtNum(item.lots, qtyDec))}</span>
                         <span style="font-size:12px;font-weight:700;color:${netCol};">Net ${fmtSigned(net, sym)}</span>
                         <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
                     </div>
@@ -1046,7 +1063,7 @@
                                         <tr>
                                             <td data-col="ord" style="padding:5px 8px;border-bottom:1px solid ${theme.border};"><strong>#${escHtml(og.oid)}</strong>${og.fills.length > 1 ? ` <span style="color:${theme.muted};">(${og.fills.length} fills)</span>` : ''}</td>
                                             <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${og.side === 'BUY' ? '#089981' : '#f23645'};">${escHtml(ordTypeLbl)}</td>
-                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(og.qty, qtyDec)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: og, totalQtyOverride: og.qty, positions: snap && snap.positions, qtyDec, theme, isFyers }) : fmtNum(og.qty, qtyDec)}</td>
                                             <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.avgPx, pxDec)}</td>
                                             <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.val, 2)}</td>
                                             <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;" title="${escHtml(brkTip)}">${og.effectiveCharge > 0 ? `-${sym}${fmtNum(og.effectiveCharge, 2)}` : '—'}</td>
@@ -1084,7 +1101,7 @@
                                         <tr class="tv-bp-detail-leg-row" data-leg-idx="${lIdx}" style="cursor:pointer;" title="Point chart to Fill #${lIdx + 1} while displaying full campaign flow">
                                             <td data-col="fill" style="padding:5px 8px;border-bottom:1px solid ${theme.border};">#${escHtml(lg.tradeNumber || lg.ticket || (lIdx + 1))}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
                                             <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${lSide === 'BUY' ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
-                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyCell({ item: lg, totalQtyOverride: lQty, positions: snap && snap.positions, qtyDec, theme, isFyers }) : fmtNum(lQty, qtyDec)}</td>
                                             <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lPx, pxDec)}</td>
                                             <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lVal, 2)}</td>
                                             <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">${lFee > 0 ? `-${sym}${fmtNum(lFee, 2)}` : '—'}</td>
@@ -1248,6 +1265,8 @@
         return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     }
 
+    let _pnlRenderMemo = null;
+
     function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle, isFullscreen = false }) {
         ensurePnlStyles();
         const sym = snap ? (snap.currencySym || '₹') : '₹';
@@ -1257,6 +1276,7 @@
         const gran = (state && state.granularity) || 'day';
         const tzMode = (state && state.tzMode) || 'ist';
         const serverOffSec = (state && state.serverOffSec) || 0;
+        const eqMode = (state && state.equityMode) === 'time' ? 'time' : 'sequence';
         const selPeriodKey = (state && state.selectedPeriodKey) || '';
         const inspectTrade = (state && state.inspectedTrade) || null;
         const mobSec = (state && state.mobSection) || 'all';
@@ -1264,22 +1284,54 @@
         const chartH = isMobViewport ? 116 : (isFullscreen ? 210 : 152);
         const tblMaxH = isMobViewport ? 240 : (isFullscreen ? 340 : 250);
 
+        const rowsArr = Array.isArray(rows) ? rows : [];
+        const fFrom = (state && state.fromDate) || '';
+        const fTo = (state && state.toDate) || '';
+        const memoSymKey = `${(state && state.symbolFilter) || ''}|${(state && Array.isArray(state.selectedSymbols) ? state.selectedSymbols.join(',') : '')}|${fFrom}|${fTo}`;
+        const m = _pnlRenderMemo;
         let skippedOpen = 0;
         let skippedPrior = 0;
         let skippedExpFut = 0;
-        for (const r of (rows || [])) {
-            if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
-            if (r.isOpenInventory) skippedOpen++;
-            else if (r.isPriorWindowExit) skippedPrior++;
-            else if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) skippedExpFut++;
-        }
+        let cleanItems;
+        let agg;
+        let allSortedDesc;
 
-        const cleanItems = normalizeRowsForAnalytics(brokerKey, rows);
-        const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+        if (m && m.brokerKey === brokerKey && m.rowsLen === rowsArr.length && m.firstRef === rowsArr[0] && m.lastRef === rowsArr[rowsArr.length - 1] && m.gran === gran && m.tzMode === tzMode && m.serverOffSec === serverOffSec && m.symKey === memoSymKey) {
+            skippedOpen = m.skippedOpen;
+            skippedPrior = m.skippedPrior;
+            skippedExpFut = m.skippedExpFut;
+            cleanItems = m.cleanItems;
+            agg = m.agg;
+            allSortedDesc = m.allSortedDesc;
+        } else {
+            for (const r of rowsArr) {
+                if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
+                if (r.isOpenInventory) skippedOpen++;
+                else if (r.isPriorWindowExit) skippedPrior++;
+                else if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) skippedExpFut++;
+            }
+            cleanItems = normalizeRowsForAnalytics(brokerKey, rowsArr);
+            agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+            allSortedDesc = cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+            _pnlRenderMemo = {
+                brokerKey,
+                rowsLen: rowsArr.length,
+                firstRef: rowsArr[0],
+                lastRef: rowsArr[rowsArr.length - 1],
+                gran,
+                tzMode,
+                serverOffSec,
+                symKey: memoSymKey,
+                skippedOpen,
+                skippedPrior,
+                skippedExpFut,
+                cleanItems,
+                agg,
+                allSortedDesc,
+            };
+        }
         const selPeriod = selPeriodKey ? agg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
-        const shownTrades = selPeriod
-            ? selPeriod.trades
-            : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+        const shownTrades = selPeriod ? selPeriod.trades : allSortedDesc;
 
         // Symbol-wise aggregation (across currently selected period or all filtered)
         const symMap = new Map();
@@ -1304,8 +1356,6 @@
 
         // FYERS Official Statement Reconciliation (from /realised-pnl-history, /charges-history, /ledger-history)
         let fyersOfficialHtml = '';
-        const fFrom = (state && state.fromDate) || '';
-        const fTo = (state && state.toDate) || '';
         const csvBtnLabel = selPeriod
             ? '⬇ Export Period P&amp;L CSV'
             : ((fFrom || fTo) ? '⬇ Export Range P&amp;L CSV' : '⬇ Export Full P&amp;L CSV');
@@ -1557,9 +1607,17 @@
                         <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">Cumulative Equity Curve (Net)</strong>
-                                <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">Peak <strong style="color:#089981;">${escHtml(fmtSigned(agg.peakEq, sym, 0))}</strong> · Cur <strong style="color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</strong></span>
+                                <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <span style="display:inline-flex;border:1px solid ${theme.border};border-radius:5px;overflow:hidden;background:${theme.bg};" role="group" aria-label="Equity X-axis Scale">
+                                        <button type="button" class="tv-bp-btn tv-bp-pnl-eq-mode" data-eq-mode="sequence" title="Space points evenly by closed trade index" style="height:20px;min-block-size:20px;padding:0 7px;border:none;border-radius:0;font-size:10px;${eqMode === 'sequence' ? `background:${theme.accent};color:#fff;font-weight:700;` : `background:transparent;color:${theme.muted};`}">Seq</button>
+                                        <button type="button" class="tv-bp-btn tv-bp-pnl-eq-mode" data-eq-mode="time" title="Space points proportionally by timestamp (Time Scale)" style="height:20px;min-block-size:20px;padding:0 7px;border:none;border-radius:0;font-size:10px;${eqMode === 'time' ? `background:${theme.accent};color:#fff;font-weight:700;` : `background:transparent;color:${theme.muted};`}">Time</button>
+                                    </span>
+                                    <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">Peak <strong style="color:#089981;">${escHtml(fmtSigned(agg.peakEq, sym, 0))}</strong> · Cur <strong style="color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</strong></span>
+                                </span>
                             </div>
-                            ${renderEquitySvg(agg.equityPoints, sym, theme, chartH)}
+                            ${(typeof window !== 'undefined' && window.TVEquityCurveInteractive && typeof window.TVEquityCurveInteractive.renderHtml === 'function')
+                                ? window.TVEquityCurveInteractive.renderHtml({ equityPoints: agg.equityPoints, sym, theme, chartH, mode: eqMode, tzMode, serverOffSec, instanceKey: brokerKey })
+                                : renderEquitySvg(agg.equityPoints, sym, theme, chartH)}
                         </div>
                     </div>
 
@@ -1602,7 +1660,7 @@
 
                         <div class="tv-pnl-card tv-pnl-sec-trades" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
+                                <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length.toLocaleString()}</strong>
                                 <span style="font-size:10.5px;color:${theme.muted};">Click row for full breakdown</span>
                             </div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
@@ -1616,7 +1674,9 @@
                                         <th style="${thStyle};text-align:right;">Explore</th>
                                     </tr></thead>
                                     <tbody>
-                                        ${shownTrades.length ? shownTrades.slice(0, 100).map((t, tIdx) => {
+                                        ${(() => {
+                                            const kit = typeof window !== 'undefined' ? window.TVBrokerUIKit : null, pg = kit?.paginate ? kit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100) : { rows: shownTrades.slice(0, Number(state?.tradesLimit) || 100), start: 0 };
+                                            return pg.rows.length ? pg.rows.map((t, tIdx) => { const absIdx = pg.start + tIdx;
                                             const net = Number(t.profit || 0);
                                             const gross = Number(t.gross_profit != null ? t.gross_profit : net);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
@@ -1625,24 +1685,26 @@
                                             const fillCnt = Array.isArray(t.legs) && t.legs.length ? `${t.legs.length}f` : '';
                                             const metaParts = [`Gross ${fmtSigned(gross, sym)}`, tDur, fillCnt].filter(Boolean).join(' · ');
                                             return `
-                                                <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
+                                                <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${absIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
                                                     <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
-                                                    <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}</td>
+                                                    <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatSideQtyCell(t, snap && snap.positions, qtyDec, theme, isFyers) : `${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}`}</td>
                                                     <td data-col="px" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
                                                     <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
                                                     <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
                                                     <td data-col="act" style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                                         <span class="tv-pnl-mob-trade-meta" style="color:${theme.muted};">${escHtml(metaParts)}</span>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-replay" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:rgba(124,58,237,0.10);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};" title="Replay trade live on chart">▶</button>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-replay" data-pnl-idx="${absIdx}" style="height:22px;padding:0 6px;background:rgba(124,58,237,0.10);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};" title="Replay trade live on chart">▶</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${absIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${absIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>
                                                 </tr>
                                             `;
-                                        }).join('') : `<tr><td colspan="6" style="padding:18px 10px;text-align:center;color:${theme.muted};font-size:11.5px;">${symChipHtml ? `No closed P&amp;L trades match "${escHtml(activeSymLabel)}". ` : 'No closed trades found for this filter.'} ${symChipHtml}</td></tr>`}
+                                        }).join('') : `<tr><td colspan="6" style="padding:18px 10px;text-align:center;color:${theme.muted};font-size:11.5px;">${symChipHtml ? `No closed P&amp;L trades match "${escHtml(activeSymLabel)}". ` : 'No closed trades found for this filter.'} ${symChipHtml}</td></tr>`;
+                                        })()}
                                     </tbody>
                                 </table>
                             </div>
+                            ${typeof window !== 'undefined' && window.TVBrokerUIKit?.renderPaginationHtml ? window.TVBrokerUIKit.renderPaginationHtml('pnl_trades', window.TVBrokerUIKit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100), theme) : ''}
                         </div>
                     </div>
 

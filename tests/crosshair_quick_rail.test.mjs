@@ -12,12 +12,25 @@ function createHarness(opts = {}) {
     const els = new Map();
     const makeEl = (tag) => {
         const attrs = {};
+        const styleObj = {
+            display: '',
+            _css: '',
+            top: '',
+            set cssText(v) {
+                this._css = String(v || '');
+                const tm = /(?:^|;)top:([^;]+)/.exec(this._css);
+                if (tm) this.top = tm[1].trim();
+                const dm = /(?:^|;)display:([^;]+)/.exec(this._css);
+                if (dm) this.display = dm[1].trim();
+            },
+            get cssText() { return this._css; }
+        };
         const el = {
             tagName: String(tag || 'DIV').toUpperCase(),
             id: '',
             innerHTML: '',
             textContent: '',
-            style: { display: '' },
+            style: styleObj,
             classList: { contains: () => false },
             setAttribute: (k, v) => { attrs[k] = String(v); if (k === 'id') els.set(String(v), el); },
             hasAttribute: (k) => k in attrs,
@@ -79,11 +92,13 @@ function createHarness(opts = {}) {
         _getAllChartGroupEntries: () => entries,
         _getLineCanvasHitMetrics: (ad) => ad._m || null,
         _getMainChartPriceAtClientY: (_cv, cy) => 3800 - cy * 0.25,
-        _getMainChartPaneCanvas: () => cv
+        _getMainChartPaneCanvas: () => cv,
+        openDraftOrderLine: opts.disableDraft ? undefined : (() => {})
     };
     const deps = {
         getMobileViewportMetrics: () => ({ vw: win.innerWidth, vh: win.innerHeight, bottomOffset: 0, isMobileLayout: Boolean(opts.mobile), isTouchMode: Boolean(opts.mobile) }),
-        getChartPaneWidgets: () => [pw]
+        getChartPaneWidgets: () => [pw],
+        getMainSeriesPriceToY: () => (px) => (3800 - Number(px)) / 0.25
     };
     return { QR: win.TVCrosshairQuickRail, cs, pw, doc, cv, ui, deps, dispatched, win };
 }
@@ -113,15 +128,39 @@ test('syncCrosshairQuickRail hides when moving vertically from inside rail onto 
     assert.equal(h.doc.getElementById('tv-crosshair-quick-rail').style.display, 'none');
     assert.equal(h.dispatched.length, 1);
     assert.equal(h.dispatched[0].clientY, 120);
+    // Move horizontally/vertically near order card bounds -> must also hide immediately
+    assert.equal(h.QR.isYBandClearOfOrders(h.ui, h.cv.ownerDocument, 90, 20, 400, { left: 0, top: 0, width: 1000, height: 600 }, { left: 0, top: 0 }), false);
 });
 
-test('mobile shows quick rail ONLY when crosshair lines are visible (not normal scroll or drawing tool)', () => {
-    // Plain mobile state (no crosshair visible): hidden both on scroll/move and on plain empty tap
+test('mobile keeps quick rail always available, tracks price scale on scroll/tap, and hides near order boxes or drawing tool', () => {
+    // Plain mobile state (no crosshair visible): always available & anchored on chart
     const hMob = createHarness({ mobile: true, vw: 390, vh: 844, cs: { visible: false }, trackingActive: false });
-    assert.equal(hMob.QR.syncCrosshairQuickRail(hMob.ui, { clientX: 180, clientY: 220 }, hMob.cv.ownerDocument, hMob.cv, {}, hMob.deps), false);
-    assert.equal(hMob.QR.showMobileEmptyTapHud(hMob.ui, hMob.cv, 220, hMob.cv.ownerDocument, hMob.deps), false);
+    assert.equal(hMob.QR.showMobileEmptyTapHud(hMob.ui, hMob.cv, 220, hMob.cv.ownerDocument, hMob.deps), true);
+    const rail = hMob.doc.getElementById('tv-crosshair-quick-rail');
+    assert.notEqual(rail.style.display, 'none');
+    const firstAnchorPx = hMob.ui._mobQuickRailAnchorPrice;
+    const firstTop = parseFloat(rail.style.top);
+    assert.ok(firstAnchorPx > 0);
+    // No dismiss X button rendered on minimal always-available mobile rail
+    assert.equal(rail.innerHTML.includes('tv-cqr-x'), false);
 
-    // Mobile crosshair tracking active + crosshairHold (isCleanChartMode=true, isDrawingToolCleanMode=false)
+    // Price scale moves (zoom/pan simulated via priceToY shift) during scroll -> rail stays visible and moves Y cleanly
+    let shiftPx = 0;
+    hMob.deps.getMainSeriesPriceToY = () => (px) => ((3800 - Number(px)) / 0.25) + shiftPx;
+    shiftPx = 110;
+    hMob.ui._tvChartScrolling = true;
+    assert.equal(hMob.QR.syncCrosshairQuickRail(hMob.ui, null, hMob.cv.ownerDocument, hMob.cv, { mobileAuto: true }, hMob.deps), true);
+    assert.notEqual(rail.style.display, 'none');
+    assert.ok(parseFloat(rail.style.top) > firstTop + 90);
+
+    // Empty area near an order box hides rail
+    const nearOrder = createHarness({
+        mobile: true, vw: 390, vh: 844, cs: { visible: false },
+        entries: [[1001, { destroyed: false, posLine: { _m: { y: 220, cache: { top: 206, bottom: 234 } } } }]]
+    });
+    assert.equal(nearOrder.QR.syncCrosshairQuickRail(nearOrder.ui, { clientX: 180, clientY: 225 }, nearOrder.cv.ownerDocument, nearOrder.cv, { touchTap: true }, nearOrder.deps), false);
+
+    // Drawing tool active still blocks quick rail (even when already visible)
     const hTrack = createHarness({
         mobile: true, vw: 390, vh: 844,
         cs: { visible: true, y: 240, price: 3740 },
@@ -129,10 +168,46 @@ test('mobile shows quick rail ONLY when crosshair lines are visible (not normal 
         draftModes: { isCleanChartMode: () => true, isDrawingToolCleanMode: () => false }
     });
     assert.equal(hTrack.QR.syncCrosshairQuickRail(hTrack.ui, null, hTrack.cv.ownerDocument, hTrack.cv, { fromCrosshair: true, touchCrosshair: true }, hTrack.deps), true);
-    assert.notEqual(hTrack.doc.getElementById('tv-crosshair-quick-rail').style.display, 'none');
-
-    // Drawing tool active still blocks quick rail
     hTrack.win.TVDraftOrderModes.isDrawingToolCleanMode = () => true;
     assert.equal(hTrack.QR.syncCrosshairQuickRail(hTrack.ui, null, hTrack.cv.ownerDocument, hTrack.cv, { fromCrosshair: true, touchCrosshair: true }, hTrack.deps), false);
     assert.equal(hTrack.doc.getElementById('tv-crosshair-quick-rail').style.display, 'none');
+});
+
+test('computeQuickAxisActionsAtPrice only emits usable buttons', () => {
+    const hNoDraft = createHarness({ disableDraft: true });
+    assert.equal(hNoDraft.QR.computeQuickAxisActionsAtPrice(hNoDraft.ui, 3760, hNoDraft.deps).actions.length, 0);
+    assert.equal(hNoDraft.QR.syncCrosshairQuickRail(hNoDraft.ui, { clientX: 500, clientY: 260 }, hNoDraft.cv.ownerDocument, hNoDraft.cv, {}, hNoDraft.deps), false);
+
+    // Net mode: 0.01 lot BUY @ 3750 already has Dyn SL; at 3740 SL not set -> shows net_sl + draft_buy/draft_sell, omits net_dyn & unsplittable net_split
+    const hNet = createHarness({
+        positions: [{ ticket: 1, symbol: 'XAUUSD', type: 'BUY', lots: 0.01, open_price: 3750, tp: 0, sl: 0 }]
+    });
+    hNet.win.TradingEngine = { isNettingMode: () => true, isHybridMode: () => false };
+    hNet.ui._getSymbolVolumeSpec = () => ({ min_lot: 0.01, lot_step: 0.01 });
+    hNet.ui._getDynamicSlRuleForPos = () => ({ trigger_price: 3735 });
+    hNet.ui._queueDynSlConfirm = () => {};
+    hNet.ui._queueTargetConfirm = () => {};
+    const ctx = hNet.QR.computeQuickAxisActionsAtPrice(hNet.ui, 3740, hNet.deps);
+    const ids = ctx.actions.map(a => a.id);
+    assert.equal(ids.includes('net_dyn'), false);
+    assert.equal(ids.includes('net_split_sl'), false);
+    assert.equal(ids.includes('net_sl'), true);
+    assert.equal(ids.includes('draft_buy'), true);
+    assert.equal(ids.includes('draft_sell'), true);
+});
+
+test('paper_accounts and trade_ui normalize BUY/SELL types symmetrically for PnL direction', () => {
+    const paSrc = fs.readFileSync(path.join(REPO, 'public/features/paper_accounts.js'), 'utf8');
+    assert.ok(paSrc.includes('engine._isBuyType'));
+    const tuiSrc = fs.readFileSync(path.join(REPO, 'public/trade_ui.js'), 'utf8');
+    assert.ok(tuiSrc.includes('_isBuyPosition(posOrType)'));
+    const isBuyFn = new Function('posOrType', tuiSrc.match(/_isBuyPosition\(posOrType\)\s*\{([\s\S]*?)\n\s*\}/)[1]);
+    for (const buyLike of ['BUY', 'buy', 'LONG', 'POSITION_TYPE_BUY', 0, '0']) {
+        assert.equal(isBuyFn(buyLike), true, `Expected BUY for ${String(buyLike)}`);
+        assert.equal(isBuyFn({ type: buyLike }), true);
+    }
+    for (const sellLike of ['SELL', 'sell', 'SHORT', 'POSITION_TYPE_SELL', 1, '1']) {
+        assert.equal(isBuyFn(sellLike), false, `Expected SELL for ${String(sellLike)}`);
+        assert.equal(isBuyFn({ type: sellLike }), false);
+    }
 });
