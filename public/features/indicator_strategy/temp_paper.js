@@ -270,11 +270,9 @@
         if (!pt || !id) return false;
         if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, false);
         try {
-            if (root.TVBrokerPanel) {
-                root.TVBrokerPanel.inspectedPaperAccountId = id;
-                root.TVBrokerPanel.openTab?.('paper');
-                root.TVBrokerPanel.renderOrPatch?.('paper', true);
-            }
+            if (root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = id;
+            root.TVBottomDock?.openTab?.('paper');
+            if (root.TVBrokerPanel) root.TVBrokerPanel.renderOrPatch?.('paper', true);
         } catch (_) {}
         return true;
     }

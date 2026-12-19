@@ -2106,6 +2106,12 @@
         }
 
         syncStrategyTab({ visible, name, activate = false, detached } = {}) {
+            if (window.TVPaperStrategyTabs && typeof window.TVPaperStrategyTabs.isUnifiedMode === 'function' && window.TVPaperStrategyTabs.isUnifiedMode()) {
+                this.updateTab('strategy', { visible: false, subBadge: '' });
+                if (activate) window.TVPaperStrategyTabs.openSubTab?.('chains');
+                if (this.activeTabId === 'strategy') this.openTab('paper');
+                return;
+            }
             const st = window.StrategyTesterUI;
             const isVis = typeof visible === 'boolean' ? visible : this.hasActiveStrategy();
             const title = (name && String(name).trim()) || (st && st.currentData && st.currentData.strategyName) || 'Strategy Tester';
