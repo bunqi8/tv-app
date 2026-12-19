@@ -254,6 +254,54 @@
         });
     }
 
+    function resolveRegisteredStrategy(cfg) {
+        const reg = root.TVIndicatorStrategies;
+        if (!reg || typeof reg !== 'object' || !cfg) return null;
+        const byId = cfg.indicatorId ? reg[String(cfg.indicatorId)] : null;
+        if (byId && typeof byId.createEvaluator === 'function') return byId;
+        const byName = cfg.indicatorName ? reg[String(cfg.indicatorName).trim().toLowerCase()] : null;
+        return (byName && typeof byName.createEvaluator === 'function') ? byName : null;
+    }
+
+    async function loadCachedBarsForBacktest(sym, res, opts = {}) {
+        const bc = root.TVBarCache;
+        if (!bc || typeof bc.readBars !== 'function' || !sym) return { bars: [], broker: '', sourceRes: res };
+        const cleanBare = String(sym).split(':').pop().toUpperCase().trim();
+        const isFyers = /^(NSE|BSE|MCX):/i.test(sym) || /-(INDEX|EQ|FUT)$/i.test(cleanBare);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const lookbackSec = Math.max(7, Number(opts.lookbackDays || 180)) * 86400;
+        const candidates = [];
+        if (typeof bc.listAllCaches === 'function') {
+            const all = await bc.listAllCaches().catch(() => []);
+            for (const m of (all || [])) {
+                if (!m || !(m.barCount > 0)) continue;
+                const mBare = String(m.symbol || '').split(':').pop().toUpperCase().trim();
+                if (mBare !== cleanBare) continue;
+                const mFyers = String(m.broker || '').toUpperCase().startsWith('FYERS');
+                if (isFyers !== mFyers) continue;
+                candidates.push(m);
+            }
+        }
+        const exact = candidates.find((m) => String(m.res).toUpperCase() === String(res).toUpperCase());
+        const base1m = candidates.find((m) => String(m.res) === '1');
+        const pick = exact || (/^\d+$/.test(String(res)) ? base1m : null) || candidates[0];
+        const broker = pick ? String(pick.broker) : (isFyers ? 'FYERS' : 'MT5');
+        const readSym = pick ? String(pick.symbol) : sym;
+        const readRes = pick ? String(pick.res) : res;
+        try {
+            const rd = await bc.readBars(broker, readSym, readRes, nowSec - lookbackSec, nowSec, { touch: false });
+            let bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
+            const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
+            if (bars.length && String(readRes) === '1' && wantMin > 1) {
+                const stratAgg = root.TVIndicatorStrategies?.ema_3_30_200_test?.aggregateBars;
+                if (typeof stratAgg === 'function') bars = stratAgg(bars, wantMin);
+            }
+            return { bars, broker, sourceRes: readRes, aggTo: String(readRes) === '1' && wantMin > 1 ? String(wantMin) : '' };
+        } catch (_) {
+            return { bars: [], broker, sourceRes: readRes };
+        }
+    }
+
     async function runInstantBacktest(accountId, cfg, opts = {}) {
         const M = getMath();
         const pt = getPaper();
@@ -262,39 +310,50 @@
         const sym = String(opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '').trim();
         const res = String(opts.resolution || '5').trim();
         let bars = Array.isArray(opts.bars) ? opts.bars : [];
+        let brokerUsed = '';
+        let sourceNote = '';
 
-        if (!bars.length && root.TVBarCache && typeof root.TVBarCache.readBars === 'function' && sym) {
-            const broker = /NSE:|BSE:|MCX:/i.test(sym) ? 'FYERS' : 'MT5';
-            const nowSec = Math.floor(Date.now() / 1000);
-            try {
-                const rd = await root.TVBarCache.readBars(broker, sym, res, nowSec - 180 * 86400, nowSec, { touch: false });
-                if (rd && Array.isArray(rd.bars) && rd.bars.length) bars = rd.bars;
-            } catch (_) {}
+        if (!bars.length) {
+            const loaded = await loadCachedBarsForBacktest(sym, res, opts);
+            bars = loaded.bars;
+            brokerUsed = loaded.broker;
+            sourceNote = loaded.aggTo ? `${loaded.aggTo}m from 1m` : `${loaded.sourceRes}`;
         }
         if (!bars.length) {
-            return { error: 'No cached bars found for this symbol/timeframe. Open the chart briefly to cache bars first.' };
+            return { error: 'No cached bars found for this symbol/timeframe. Open the chart or run Cache Ticker first.' };
         }
 
-        // Default fast EMA(9)/EMA(21) plot adapter if custom plotSeriesFn isn't supplied
-        let fast = null, slow = null;
-        const plotFn = typeof opts.plotSeriesFn === 'function' ? opts.plotSeriesFn : (bar) => {
-            const c = Number(bar.close || 0);
-            fast = fast === null ? c : fast + (c - fast) * (2 / 10);
-            slow = slow === null ? c : slow + (c - slow) * (2 / 22);
-            return { plot_0: fast, plot_1: slow, ema_fast: fast, ema_slow: slow };
-        };
+        const regStrat = resolveRegisteredStrategy(cfg);
+        let plotFn = typeof opts.plotSeriesFn === 'function' ? opts.plotSeriesFn : null;
+        let usedRealStrategy = false;
+        if (!plotFn && regStrat) {
+            plotFn = regStrat.createEvaluator(opts.strategyOpts || {});
+            usedRealStrategy = true;
+        }
+        if (!plotFn) {
+            let fast = null, slow = null;
+            plotFn = (bar) => {
+                const c = Number(bar.close || 0);
+                fast = fast === null ? c : fast + (c - fast) * (2 / 10);
+                slow = slow === null ? c : slow + (c - slow) * (2 / 22);
+                return { plot_0: fast, plot_1: slow, ema_fast: fast, ema_slow: slow };
+            };
+        }
 
-        const btCfg = cfg.ruleMode === 'hook' && !opts.plotSeriesFn
+        const btCfg = (cfg.ruleMode === 'hook' && !opts.plotSeriesFn && !usedRealStrategy)
             ? { ...cfg, ruleMode: 'plot_rule', buyRule: { enabled: true, op: 'cross_over', left: 'ema_fast', right: 'ema_slow', value: 0 }, sellRule: { enabled: true, op: 'cross_under', left: 'ema_fast', right: 'ema_slow', value: 0 } }
-            : cfg;
+            : (usedRealStrategy ? { ...cfg, ruleMode: 'hook', warmupBars: Math.max(Number(cfg.warmupBars || 0), Number(regStrat.warmupBars || 0)) } : cfg);
         const result = M.runBacktestOnBars(btCfg, bars, plotFn, {
             initialBalance: acc ? Number(acc.initialBalance || acc.balance || 100000) : 100000,
             commissionPerLot: acc ? Number(acc.commissionPerLot || 0) : 0,
             slippagePts: Number(opts.slippagePts || 0),
         });
         result.symbol = sym;
+        result.broker = brokerUsed;
+        result.sourceNote = sourceNote;
+        result.strategyName = usedRealStrategy ? regStrat.name : '';
         result.barsCount = bars.length;
-        result.usedFallbackEma = Boolean(cfg.ruleMode === 'hook' && !opts.plotSeriesFn);
+        result.usedFallbackEma = Boolean(cfg.ruleMode === 'hook' && !opts.plotSeriesFn && !usedRealStrategy);
         getRuntime(accountId).lastBacktest = result;
         return result;
     }

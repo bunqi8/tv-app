@@ -158,6 +158,13 @@
             }
         } catch (_) {}
         try {
+            const reg = root.TVIndicatorStrategies && typeof root.TVIndicatorStrategies === 'object' ? root.TVIndicatorStrategies : {};
+            const regSeen = new Set();
+            for (const s of Object.values(reg)) {
+                if (!s || !s.name || regSeen.has(s.name)) continue;
+                regSeen.add(s.name);
+                push({ name: s.name, source: 'default', id: s.id || '', hasHook: true });
+            }
             const defaults = ['SuperTrend Custom', '5 EMA Crossover', 'SuperTrend Strategy (Trade Chains)'];
             for (const d of defaults) push({ name: d, source: 'default', id: '', hasHook: d.includes('Strategy') });
         } catch (_) {}

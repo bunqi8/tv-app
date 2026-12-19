@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219is2';
+    const VER = '20261219is3';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -20,6 +20,7 @@
                 root.TVLazyLoadFeature(`${BASE}store.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}runner.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}ui_panel.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}strategies/ema_3_30_200.js?v=${VER}`, { immediate: true }),
             ]);
             await root.TVIndicatorStrategyStore?.hydrate?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();

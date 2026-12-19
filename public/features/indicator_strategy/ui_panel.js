@@ -285,7 +285,8 @@
         overlay.querySelector('#tvis-bt').onclick = async () => {
             const outEl = overlay.querySelector('#tvis-bt-out');
             outEl.innerHTML = 'Running backtest over cached bars…';
-            const res = await runner.runInstantBacktest(targetId, readForm());
+            const activeRes = (() => { try { return String(root.tvWidget?.activeChart?.()?.resolution?.() || '5'); } catch (_) { return '5'; } })();
+            const res = await runner.runInstantBacktest(targetId, readForm(), { resolution: activeRes });
             if (!res || res.error) {
                 outEl.innerHTML = `<span style="color:#d97706;">${esc((res && res.error) || 'Backtest unavailable')}</span>`;
                 return;
@@ -297,7 +298,7 @@
                 <span>Win Rate: <b>${res.winRatePct}%</b></span>
                 <span>PF: <b>${res.profitFactor}</b></span>
                 <span>Max DD: <b>${res.maxDrawdownPct}%</b></span>
-                <span style="color:${mut};">${res.barsCount} bars${res.usedFallbackEma ? ' · EMA(9/21) preview' : ''}</span>
+                <span style="color:${mut};">${res.broker ? `${esc(res.broker)} · ` : ''}${res.sourceNote ? `${esc(res.sourceNote)} · ` : ''}${res.barsCount.toLocaleString()} bars${res.usedFallbackEma ? ' · EMA(9/21) preview' : (res.strategyName ? ` · ${esc(res.strategyName)}` : '')}</span>
             </div>`;
         };
         overlay.querySelector('#tvis-save').onclick = async () => {
