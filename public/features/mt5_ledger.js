@@ -136,7 +136,7 @@
             const descParts = [];
             if (rawSym !== 'BALANCE' && side !== 'BALANCE' && side !== 'CREDIT') {
                 descParts.push(`${side} ${vol > 0 ? vol.toFixed(2) : ''} ${rawSym}`.trim());
-                if (px > 0) descParts.push(`@ ${px}`);
+                if (px > 0) descParts.push(`@ ${Number(px.toFixed(6))}`);
             }
             if (c.d.comment) descParts.push(String(c.d.comment));
             entriesDesc[chron.length - 1 - i] = {
@@ -205,7 +205,9 @@
         const isAll = selTypes === null || (built.categories.length > 0 && built.categories.every((c) => selTypes.has(c.id)));
         const txMode = (state && state.txFilter) || 'all';
         const q = String((state && state.symbolFilter) || '').trim().toLowerCase();
-        const limit = Number((state && state.limit) || 200);
+        const kit = typeof global !== 'undefined' ? global.TVBrokerUIKit : null;
+        const page = Number((state && state.page) || 1);
+        const pageSize = Number((state && state.pageSize) || 100);
 
         const filtered = [];
         let filtCr = 0;
@@ -229,9 +231,12 @@
         const filtNet = r2(filtCr - filtDr);
         const cardStyle = `border:1px solid ${theme.border};background:${theme.bg};`;
         const chipBase = (on) => `height:23px;min-block-size:23px;padding:0 9px;border-radius:999px;border:1px solid ${on ? theme.accent : theme.border};background:${on ? (theme.isDark ? 'rgba(41,98,255,0.22)' : 'rgba(41,98,255,0.10)') : theme.bg};color:${on ? theme.accent : theme.muted};font-size:10.5px;font-weight:600;cursor:pointer;`;
-        const shown = filtered.slice(0, limit);
-        const pagerHtml = (typeof global !== 'undefined' && global.TVBrokerUIKit && typeof global.TVBrokerUIKit.renderTablePagerHtml === 'function')
-            ? global.TVBrokerUIKit.renderTablePagerHtml(shown.length, filtered.length, 'tv-bp-mt5-ledger-more', 'tv-bp-mt5-ledger-all', theme)
+        const pg = (kit && typeof kit.paginate === 'function')
+            ? kit.paginate(filtered, page, pageSize)
+            : { rows: filtered.slice(0, pageSize), total: filtered.length, page: 1, pageSize, totalPages: 1, start: 0, end: Math.min(filtered.length, pageSize) };
+        const shown = pg.rows;
+        const pagerHtml = (kit && typeof kit.renderPaginationHtml === 'function')
+            ? kit.renderPaginationHtml('mt5_ledger', pg, theme)
             : '';
 
         const feeParts = [`Gross ${fmtSigned(s.tradingGross, sym)}`];
@@ -274,7 +279,7 @@
                 <button type="button" class="tv-bp-btn tv-bp-mt5-ledger-tx" data-tx="all" style="${chipBase(txMode === 'all')}">Cr + Dr</button>
                 <button type="button" class="tv-bp-btn tv-bp-mt5-ledger-tx" data-tx="credit" style="${chipBase(txMode === 'credit')}">Credits Only</button>
                 <button type="button" class="tv-bp-btn tv-bp-mt5-ledger-tx" data-tx="debit" style="${chipBase(txMode === 'debit')}">Debits Only</button>
-                <span style="margin-left:auto;color:${theme.muted};font-size:10.5px;">Showing <strong>${shown.length}</strong> / ${filtered.length}</span>
+                <span style="margin-left:auto;color:${theme.muted};font-size:10.5px;">${filtered.length ? `<strong>${(pg.start + 1).toLocaleString()}–${pg.end.toLocaleString()}</strong> / ${filtered.length.toLocaleString()}` : '<strong>0</strong> / 0'}</span>
             </div>
             ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">${isNone ? 'No ledger entry types selected — click <strong>All</strong> above.' : 'No MT5 ledger entries match the active filters.'}</div>` : `
                 <table class="tv-bp-table tv-bp-ledger-table">
@@ -310,7 +315,8 @@
                 txFilter: panel.mt5LedgerTxFilter || 'all',
                 symbolFilter: panel.symbolFilter || '',
                 hasSymFilter,
-                limit: panel.mt5LedgerLimit || 200,
+                page: (panel.getPg ? panel.getPg('mt5_ledger', 100).page : (panel.mt5LedgerPage || 1)),
+                pageSize: (panel.getPg ? panel.getPg('mt5_ledger', 100).pageSize : (panel.mt5LedgerPageSize || 100)),
             },
             theme,
             thStyle,
@@ -322,14 +328,15 @@
 
     function bind(slot, panel, brokerKey, snap) {
         if (!slot || !panel) return;
+        const resetPg = () => { if (panel.setPg) panel.setPg('mt5_ledger', { page: 1 }); panel.mt5LedgerPage = 1; };
         slot.querySelectorAll('.tv-bp-mt5-ledger-tx').forEach((btn) => {
-            btn.onclick = () => { panel.mt5LedgerTxFilter = btn.getAttribute('data-tx') || 'all'; panel.mt5LedgerLimit = 200; panel.renderOrPatch(brokerKey, true); };
+            btn.onclick = () => { panel.mt5LedgerTxFilter = btn.getAttribute('data-tx') || 'all'; resetPg(); panel.renderOrPatch(brokerKey, true); };
         });
         slot.querySelectorAll('.tv-bp-mt5-ledger-cat-all').forEach((btn) => {
-            btn.onclick = () => { panel.mt5LedgerSelectedTypes = null; panel.mt5LedgerLimit = 200; panel.renderOrPatch(brokerKey, true); };
+            btn.onclick = () => { panel.mt5LedgerSelectedTypes = null; resetPg(); panel.renderOrPatch(brokerKey, true); };
         });
         slot.querySelectorAll('.tv-bp-mt5-ledger-cat-none').forEach((btn) => {
-            btn.onclick = () => { panel.mt5LedgerSelectedTypes = new Set(); panel.renderOrPatch(brokerKey, true); };
+            btn.onclick = () => { panel.mt5LedgerSelectedTypes = new Set(); resetPg(); panel.renderOrPatch(brokerKey, true); };
         });
         slot.querySelectorAll('.tv-bp-mt5-ledger-cat-btn').forEach((btn) => {
             btn.onclick = () => {
@@ -346,15 +353,9 @@
                     else panel.mt5LedgerSelectedTypes.add(cid);
                     if (allCats.length > 0 && allCats.every((c) => panel.mt5LedgerSelectedTypes.has(c))) panel.mt5LedgerSelectedTypes = null;
                 }
-                panel.mt5LedgerLimit = 200;
+                resetPg();
                 panel.renderOrPatch(brokerKey, true);
             };
-        });
-        slot.querySelectorAll('.tv-bp-mt5-ledger-more').forEach((btn) => {
-            btn.onclick = () => { panel.mt5LedgerLimit = (panel.mt5LedgerLimit || 200) + 500; panel.renderOrPatch(brokerKey, true); };
-        });
-        slot.querySelectorAll('.tv-bp-mt5-ledger-all').forEach((btn) => {
-            btn.onclick = () => { panel.mt5LedgerLimit = 1e9; panel.renderOrPatch(brokerKey, true); };
         });
     }
 

@@ -164,6 +164,93 @@
         `;
     }
 
+    const DEFAULT_PAGE_SIZES = [50, 100, 200, 500];
+
+    function paginate(items, rawPage = 1, rawPageSize = 100) {
+        const arr = Array.isArray(items) ? items : [];
+        const total = arr.length;
+        const pageSize = Math.max(10, Math.min(1000, Number(rawPageSize) || 100));
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const page = Math.max(1, Math.min(totalPages, Math.floor(Number(rawPage) || 1)));
+        const start = total ? (page - 1) * pageSize : 0;
+        const end = Math.min(total, start + pageSize);
+        return { rows: arr.slice(start, end), total, page, pageSize, totalPages, start, end };
+    }
+
+    function buildPageList(page, totalPages) {
+        if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+        const set = new Set([1, totalPages, page, page - 1, page + 1]);
+        if (page <= 3) { set.add(2); set.add(3); set.add(4); }
+        if (page >= totalPages - 2) { set.add(totalPages - 1); set.add(totalPages - 2); set.add(totalPages - 3); }
+        const nums = Array.from(set).filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+        const out = [];
+        for (let i = 0; i < nums.length; i++) {
+            if (i > 0 && nums[i] - nums[i - 1] > 1) out.push('…');
+            out.push(nums[i]);
+        }
+        return out;
+    }
+
+    function renderPaginationHtml(pgKey, pg, theme = {}, sizes = DEFAULT_PAGE_SIZES) {
+        const total = Number(pg?.total || 0);
+        const pageSize = Number(pg?.pageSize || 100);
+        if (total <= Math.min(...sizes) && Number(pg?.page || 1) === 1) return '';
+        const page = Number(pg?.page || 1), totalPages = Math.max(1, Number(pg?.totalPages || 1));
+        const from = total ? Number(pg?.start || 0) + 1 : 0, to = Number(pg?.end || 0);
+        const brd = theme.border || '#e0e3eb', bg = theme.subBg || theme.cardBg || 'transparent';
+        const txt = theme.text || '#131722', mut = theme.muted || theme.textMuted || '#787b86', acc = theme.accent || theme.primary || '#2962FF';
+        const btnCss = (on, dis) => `height:24px;min-block-size:24px;min-width:24px;padding:0 7px;border-radius:5px;border:1px solid ${on ? acc : brd};background:${on ? acc : 'transparent'};color:${on ? '#fff' : (dis ? mut : txt)};font-size:11px;font-weight:${on ? 700 : 600};cursor:${dis ? 'not-allowed' : 'pointer'};opacity:${dis ? '0.45' : '1'};font-variant-numeric:tabular-nums;`;
+        const sizeOpts = (sizes.includes(pageSize) ? sizes : [...sizes, pageSize].sort((a, b) => a - b))
+            .map((sz) => `<option value="${sz}"${sz === pageSize ? ' selected' : ''}>${sz}/pg</option>`).join('');
+        const navHtml = totalPages > 1 ? (
+            `<button type="button" class="tv-bp-pg-btn" data-pg-key="${pgKey}" data-pg-to="1"${page <= 1 ? ' disabled' : ''} style="${btnCss(false, page <= 1)}" title="First page">«</button>`
+            + `<button type="button" class="tv-bp-pg-btn" data-pg-key="${pgKey}" data-pg-to="${page - 1}"${page <= 1 ? ' disabled' : ''} style="${btnCss(false, page <= 1)}" title="Previous page">‹</button>`
+            + buildPageList(page, totalPages).map((item) => item === '…'
+                ? `<span style="color:${mut};padding:0 2px;font-size:11px;">…</span>`
+                : `<button type="button" class="tv-bp-pg-btn" data-pg-key="${pgKey}" data-pg-to="${item}" style="${btnCss(item === page, false)}">${item}</button>`
+            ).join('')
+            + `<button type="button" class="tv-bp-pg-btn" data-pg-key="${pgKey}" data-pg-to="${page + 1}"${page >= totalPages ? ' disabled' : ''} style="${btnCss(false, page >= totalPages)}" title="Next page">›</button>`
+            + `<button type="button" class="tv-bp-pg-btn" data-pg-key="${pgKey}" data-pg-to="${totalPages}"${page >= totalPages ? ' disabled' : ''} style="${btnCss(false, page >= totalPages)}" title="Last page">»</button>`
+            + (totalPages > 7 ? `<input type="number" class="tv-bp-pg-jump" data-pg-key="${pgKey}" data-pg-max="${totalPages}" min="1" max="${totalPages}" placeholder="${page}/${totalPages}" title="Jump to page (Enter)" style="width:52px;height:24px;padding:0 5px;border-radius:5px;border:1px solid ${brd};background:${theme.bg || 'transparent'};color:${txt};font-size:11px;text-align:center;font-variant-numeric:tabular-nums;" />` : '')
+        ) : '';
+        return `<div class="tv-bp-pager" data-pg-key="${pgKey}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid ${brd};background:${bg};font-size:11px;flex-wrap:wrap;">`
+            + `<span style="display:inline-flex;align-items:center;gap:8px;color:${mut};font-variant-numeric:tabular-nums;flex-wrap:wrap;">`
+            + `<span><strong style="color:${txt};">${from.toLocaleString()}–${to.toLocaleString()}</strong> of <strong style="color:${txt};">${total.toLocaleString()}</strong></span>`
+            + `<select class="tv-bp-pg-size" data-pg-key="${pgKey}" aria-label="Rows per page" style="height:24px;padding:0 4px;border-radius:5px;border:1px solid ${brd};background:${theme.bg || 'transparent'};color:${txt};font-size:11px;cursor:pointer;">${sizeOpts}</select>`
+            + `</span>`
+            + (navHtml ? `<span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">${navHtml}</span>` : '')
+            + `</div>`;
+    }
+
+    function bindPagination(root, onChange) {
+        if (!root || typeof onChange !== 'function') return;
+        root.querySelectorAll('.tv-bp-pg-btn').forEach((btn) => {
+            btn.onclick = () => {
+                if (btn.disabled) return;
+                const key = btn.getAttribute('data-pg-key') || '';
+                const to = Math.max(1, parseInt(btn.getAttribute('data-pg-to') || '1', 10) || 1);
+                onChange(key, { page: to });
+            };
+        });
+        root.querySelectorAll('.tv-bp-pg-size').forEach((sel) => {
+            sel.onchange = () => {
+                const key = sel.getAttribute('data-pg-key') || '';
+                const sz = Math.max(10, parseInt(sel.value || '100', 10) || 100);
+                onChange(key, { pageSize: sz, page: 1 });
+            };
+        });
+        root.querySelectorAll('.tv-bp-pg-jump').forEach((inp) => {
+            const go = () => {
+                const key = inp.getAttribute('data-pg-key') || '';
+                const max = Math.max(1, parseInt(inp.getAttribute('data-pg-max') || '1', 10) || 1);
+                const to = Math.max(1, Math.min(max, parseInt(inp.value || '1', 10) || 1));
+                onChange(key, { page: to });
+            };
+            inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+            inp.onchange = go;
+        });
+    }
+
     function renderTablePagerHtml(shown, total, moreCls, allCls, theme = {}) {
         const s = Number(shown || 0), t = Number(total || 0);
         if (!(t > s)) return '';
@@ -178,5 +265,5 @@
             + `</span></div>`;
     }
 
-    global.TVBrokerUIKit = { FONT_STACK, SVG, buildFyersCss, renderTablePagerHtml };
+    global.TVBrokerUIKit = { FONT_STACK, SVG, buildFyersCss, paginate, renderPaginationHtml, bindPagination, renderTablePagerHtml };
 })(typeof window !== 'undefined' ? window : globalThis);

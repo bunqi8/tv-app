@@ -422,7 +422,7 @@
         }
     }
 
-    function renderPanelTabHtml(theme, filterKind = 'all', query = '') {
+    function renderPanelTabHtml(theme, filterKind = 'all', query = '', pgState = null) {
         const q = String(query || '').trim().toUpperCase();
         const activeClose = getActiveCloseRecord();
         const filtered = _records.filter((r) => {
@@ -444,7 +444,11 @@
                 </div>
             </div>` : '';
 
-        const rowsHtml = filtered.length ? filtered.map((r) => {
+        const kit = typeof window !== 'undefined' ? window.TVBrokerUIKit : null;
+        const pg = (kit && typeof kit.paginate === 'function')
+            ? kit.paginate(filtered, pgState?.page || 1, pgState?.pageSize || 50)
+            : { rows: filtered, total: filtered.length, page: 1, pageSize: 50, totalPages: 1, start: 0, end: filtered.length };
+        const rowsHtml = pg.rows.length ? pg.rows.map((r) => {
             const isClose = r.kind === 'close';
             const net = r.financial && r.financial.actualGross != null ? _fmtSignedMoney(r.financial.actualGross, r.currencySym) : '—';
             const slip = r.financial && r.financial.slippageMoney != null ? `${_fmtSignedMoney(r.financial.slippageMoney, r.currencySym)} (${_num(r.financial.slippagePts, 0)} pts)` : '—';
@@ -487,6 +491,7 @@
                     </tr></thead>
                     <tbody>${rowsHtml}</tbody>
                 </table>
+                ${kit && typeof kit.renderPaginationHtml === 'function' ? kit.renderPaginationHtml('bulk_ledger', pg, theme) : ''}
             </div>`;
     }
 

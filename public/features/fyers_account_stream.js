@@ -1931,7 +1931,8 @@
             return data;
         }
 
-        async fetchFunds() {
+        async fetchFunds(opts = {}) {
+            return this._dedupeGet('funds', 1800, async () => {
             const data = await this._apiGet('/funds');
             if (data && data.s === 'ok' && Array.isArray(data.fund_limit)) {
                 this.state.funds = this.normalizeFunds(data);
@@ -1939,9 +1940,18 @@
                 this._emit('fyers_funds_updated', { funds: this.state.funds });
             }
             return data;
+            }, opts);
         }
 
-        async fetchPositions() {
+        _dedupeGet(key, ttlMs, fn, opts) {
+            this._getInFlight = this._getInFlight || new Map(); this._getLastAt = this._getLastAt || new Map();
+            if (!opts?.force && this._getInFlight.has(key)) return this._getInFlight.get(key);
+            if (!opts?.force && (Date.now() - (this._getLastAt.get(key) || 0)) < ttlMs) return Promise.resolve({ s: 'ok', cached: true });
+            const p = Promise.resolve().then(fn).finally(() => { this._getInFlight.delete(key); this._getLastAt.set(key, Date.now()); });
+            this._getInFlight.set(key, p); return p;
+        }
+        async fetchPositions(opts = {}) {
+            return this._dedupeGet('positions', 1800, async () => {
             const data = await this._apiGet('/positions');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.netPositions) ? data.netPositions : [];
@@ -1959,9 +1969,11 @@
                 this._emit('fyers_positions_updated', { positions: this.state.positions, overall: this.state.positionsOverall });
             }
             return data;
+            }, opts);
         }
 
-        async fetchOrders() {
+        async fetchOrders(opts = {}) {
+            return this._dedupeGet('orders', 1800, async () => {
             const data = await this._apiGet('/orders');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.orderBook) ? data.orderBook : [];
@@ -1974,9 +1986,11 @@
                 this._emit('fyers_orders_updated', { orders: this.state.orders, allOrders: this.state.allOrders });
             }
             return data;
+            }, opts);
         }
 
-        async fetchTradebook() {
+        async fetchTradebook(opts = {}) {
+            return this._dedupeGet('tradebook', 1800, async () => {
             const data = await this._apiGet('/tradebook');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.tradeBook) ? data.tradeBook : [];
@@ -1987,6 +2001,7 @@
                 this._emit('fyers_trades_updated', { trades: this.state.trades });
             }
             return data;
+            }, opts);
         }
 
         async fetchHoldings(opts = {}) {

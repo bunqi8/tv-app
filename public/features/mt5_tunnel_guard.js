@@ -458,6 +458,20 @@
         return true;
     }
 
+    function dedupeAsync(owner, key, ttlMs, skip, fn, fallbackFn) {
+        if (!owner) return Promise.resolve().then(fn);
+        const inflight = owner._tgInFlight || (owner._tgInFlight = new Map());
+        const lastAt = owner._tgLastAt || (owner._tgLastAt = new Map());
+        if (!skip && inflight.has(key)) return inflight.get(key);
+        if (!skip && ttlMs > 0 && (Date.now() - (lastAt.get(key) || 0)) < ttlMs) {
+            const fb = typeof fallbackFn === 'function' ? fallbackFn() : undefined;
+            if (fb !== undefined) return Promise.resolve(fb);
+        }
+        const p = Promise.resolve().then(fn).finally(() => { inflight.delete(key); lastAt.set(key, Date.now()); });
+        inflight.set(key, p);
+        return p;
+    }
+
     global.TVMt5TunnelGuard = {
         isQuickTunnelHost,
         extractQuickTunnelHost,
@@ -473,6 +487,7 @@
         scheduleChartAutoHeal,
         stopChartAutoHeal,
         shouldDeferEmptySeriesTick,
+        dedupeAsync,
     };
 
     if (global.MT5API && typeof window !== 'undefined') {

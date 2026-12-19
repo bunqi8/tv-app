@@ -1693,7 +1693,7 @@
             const url = String(ep && ep.url || '');
             if (!url.includes('.trycloudflare.com') || typeof window === 'undefined') return { ok: true };
             if (!window.TVMt5TunnelGuard && typeof window.TVLazyLoadFeature === 'function') {
-                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg3', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
+                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg4', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
             }
             return window.TVMt5TunnelGuard ? window.TVMt5TunnelGuard.checkQuickTunnelDns(url, { force }) : { ok: true };
         }
@@ -1850,14 +1850,10 @@
             };
         }
 
-        async syncAccounts(force = false) {
-            if (this._activeSyncPromise) {
-                return this._activeSyncPromise;
-            }
-            this._activeSyncPromise = this._runSyncAccounts(force).finally(() => {
-                this._activeSyncPromise = null;
-            });
-            return this._activeSyncPromise;
+        async syncAccounts(force = false, opts = {}) {
+            if (this._activeSyncPromise) return this._activeSyncPromise;
+            if (!opts?.bypassCooldown && this._lastSyncAccountsOkAt && (Date.now() - this._lastSyncAccountsOkAt) < (force ? 1200 : 4000) && this.accounts?.length) return;
+            return (this._activeSyncPromise = this._runSyncAccounts(force).finally(() => { this._activeSyncPromise = null; }));
         }
 
         async _runSyncAccounts(force = false) {
@@ -2009,6 +2005,7 @@
             const wasPreviouslyConnected = this.isConnected;
             this.accounts = allAccounts;
             this.isConnected = anyOnline;
+            if (anyOnline) this._lastSyncAccountsOkAt = Date.now();
             this._initialSyncCompleted = true;
             if (Array.isArray(this._accountsReadyWaiters)) {
                 const waiters = this._accountsReadyWaiters.splice(0);
@@ -2057,16 +2054,12 @@
                 window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, {});
             }
 
-            // Chart-First: defer full symbol catalog, multi-account preload & trading state syncs until chart ready
+            const jr = (!wasPreviouslyConnected && anyOnline) || (curConnectedCount > prevConnectedCount);
             this._afterChartReady(() => {
+                const t = Date.now();
                 if (!this._allSymbols && !this._loadingSymbolsPromise && anyOnline) this.loadAllSymbolsCache();
-                this.preloadAllAccountsData();
-                this.checkAndAutoHealLocalVaults().catch(() => {});
-                if (this.activeAccountId) {
-                    this.fetchPositions(this.activeAccountId);
-                    this.fetchOrders(this.activeAccountId).catch(() => {});
-                    this.fetchDynamicSlRules(this.activeAccountId).catch(() => {});
-                }
+                if (jr || !this._lastPreloadAt || (t - this._lastPreloadAt) > 15000) { this._lastPreloadAt = t; this.preloadAllAccountsData(); this.checkAndAutoHealLocalVaults().catch(() => {}); }
+                if (this.activeAccountId && (jr || !this._lastPostSyncStateAt || (t - this._lastPostSyncStateAt) > 10000)) { this._lastPostSyncStateAt = t; this.fetchPositions(this.activeAccountId); this.fetchOrders(this.activeAccountId).catch(() => {}); this.fetchDynamicSlRules(this.activeAccountId).catch(() => {}); }
             });
 
             // Sync positions immediately from matched active account cache before network fetch resolves
@@ -5886,7 +5879,11 @@
         }
 
         // --- Orders & Positions Execution ---
-        async fetchPositions(accountId = null, opts = {}) {
+        fetchPositions(accountId = null, opts = {}) {
+            const g = typeof window !== 'undefined' && window.TVMt5TunnelGuard, k = `pos:${accountId || 'ALL'}`;
+            return g?.dedupeAsync ? g.dedupeAsync(this, k, 1500, Boolean(opts?._confirmCloseCheck || opts?.force), () => this._fetchPositionsInner(accountId, opts), () => accountId ? this.accounts?.find(a => String(a.id) === String(accountId))?.positions : this.positions) : this._fetchPositionsInner(accountId, opts);
+        }
+        async _fetchPositionsInner(accountId = null, opts = {}) {
             if (accountId) {
                 const ep = this.getEndpointForAccount(accountId);
                 if (!ep) return [];
@@ -6593,8 +6590,11 @@
             this._persistAccountsCache();
         }
 
-        async fetchOrders(accountId = null) {
-            const targetAcc = accountId || this.activeAccountId;
+        fetchOrders(accountId = null, opts = {}) {
+            const ta = accountId || this.activeAccountId, g = typeof window !== 'undefined' && window.TVMt5TunnelGuard;
+            return g?.dedupeAsync ? g.dedupeAsync(this, `ord:${ta || 'ALL'}`, 1500, Boolean(opts?.force), () => this._fetchOrdersInner(ta), () => ta ? this.accounts?.find(a => String(a.id) === String(ta))?.orders : this.orders) : this._fetchOrdersInner(ta);
+        }
+        async _fetchOrdersInner(targetAcc = null) {
             const ep = this.getEndpointForAccount(targetAcc);
             if (!this._canFetchResource(ep, targetAcc)) return this.orders || [];
 

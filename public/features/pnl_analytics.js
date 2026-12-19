@@ -1654,16 +1654,13 @@
                                     </tbody>
                                 </table>
                             </div>
-                            ${(typeof window !== 'undefined' && window.TVBrokerUIKit && typeof window.TVBrokerUIKit.renderTablePagerHtml === 'function')
-                                ? window.TVBrokerUIKit.renderTablePagerHtml(Math.min(shownTrades.length, Number(state && state.tradesLimit) || 150), shownTrades.length, 'tv-bp-pnl-more', 'tv-bp-pnl-all', theme)
-                                : ''}
                         </div>
 
                         ${symPanelHtml}
 
                         <div class="tv-pnl-card tv-pnl-sec-trades" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
+                                <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length.toLocaleString()}</strong>
                                 <span style="font-size:10.5px;color:${theme.muted};">Click row for full breakdown</span>
                             </div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
@@ -1677,7 +1674,9 @@
                                         <th style="${thStyle};text-align:right;">Explore</th>
                                     </tr></thead>
                                     <tbody>
-                                        ${shownTrades.length ? shownTrades.slice(0, Number(state && state.tradesLimit) || 150).map((t, tIdx) => {
+                                        ${(() => {
+                                            const kit = typeof window !== 'undefined' ? window.TVBrokerUIKit : null, pg = kit?.paginate ? kit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100) : { rows: shownTrades.slice(0, Number(state?.tradesLimit) || 100), start: 0 };
+                                            return pg.rows.length ? pg.rows.map((t, tIdx) => { const absIdx = pg.start + tIdx;
                                             const net = Number(t.profit || 0);
                                             const gross = Number(t.gross_profit != null ? t.gross_profit : net);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
@@ -1686,7 +1685,7 @@
                                             const fillCnt = Array.isArray(t.legs) && t.legs.length ? `${t.legs.length}f` : '';
                                             const metaParts = [`Gross ${fmtSigned(gross, sym)}`, tDur, fillCnt].filter(Boolean).join(' · ');
                                             return `
-                                                <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
+                                                <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${absIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
                                                     <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
                                                     <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatSideQtyCell(t, snap && snap.positions, qtyDec, theme, isFyers) : `${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}`}</td>
                                                     <td data-col="px" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
@@ -1694,19 +1693,18 @@
                                                     <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
                                                     <td data-col="act" style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                                         <span class="tv-pnl-mob-trade-meta" style="color:${theme.muted};">${escHtml(metaParts)}</span>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-replay" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:rgba(124,58,237,0.10);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};" title="Replay trade live on chart">▶</button>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-replay" data-pnl-idx="${absIdx}" style="height:22px;padding:0 6px;background:rgba(124,58,237,0.10);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};" title="Replay trade live on chart">▶</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${absIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${absIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>
                                                 </tr>
                                             `;
-                                        }).join('') : `<tr><td colspan="6" style="padding:18px 10px;text-align:center;color:${theme.muted};font-size:11.5px;">${symChipHtml ? `No closed P&amp;L trades match "${escHtml(activeSymLabel)}". ` : 'No closed trades found for this filter.'} ${symChipHtml}</td></tr>`}
+                                        }).join('') : `<tr><td colspan="6" style="padding:18px 10px;text-align:center;color:${theme.muted};font-size:11.5px;">${symChipHtml ? `No closed P&amp;L trades match "${escHtml(activeSymLabel)}". ` : 'No closed trades found for this filter.'} ${symChipHtml}</td></tr>`;
+                                        })()}
                                     </tbody>
                                 </table>
                             </div>
-                            ${(typeof window !== 'undefined' && window.TVBrokerUIKit && typeof window.TVBrokerUIKit.renderTablePagerHtml === 'function')
-                                ? window.TVBrokerUIKit.renderTablePagerHtml(Math.min(shownTrades.length, Number(state && state.tradesLimit) || 150), shownTrades.length, 'tv-bp-pnl-more', 'tv-bp-pnl-all', theme)
-                                : ''}
+                            ${typeof window !== 'undefined' && window.TVBrokerUIKit?.renderPaginationHtml ? window.TVBrokerUIKit.renderPaginationHtml('pnl_trades', window.TVBrokerUIKit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100), theme) : ''}
                         </div>
                     </div>
 

@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function loadBrokerKit() {
+    const sb = { window: {}, globalThis: {} };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/broker_ui_kit.js'), 'utf8'), sb);
+    return sb;
+}
+
+test('TVBrokerUIKit.paginate slices accurately, clamps out-of-range pages, and handles empty arrays', () => {
+    const { TVBrokerUIKit } = loadBrokerKit();
+    const empty = TVBrokerUIKit.paginate([], 3, 100);
+    assert.equal(empty.total, 0);
+    assert.equal(empty.page, 1);
+    assert.equal(empty.totalPages, 1);
+    assert.equal(empty.rows.length, 0);
+
+    const items = Array.from({ length: 8303 }, (_, i) => i + 1);
+    const p1 = TVBrokerUIKit.paginate(items, 1, 100);
+    assert.equal(p1.rows.length, 100);
+    assert.equal(p1.rows[0], 1);
+    assert.equal(p1.rows[99], 100);
+    assert.equal(p1.totalPages, 84);
+
+    const pLast = TVBrokerUIKit.paginate(items, 999, 100);
+    assert.equal(pLast.page, 84);
+    assert.equal(pLast.rows.length, 3);
+    assert.equal(pLast.rows[0], 8301);
+    assert.equal(pLast.rows[2], 8303);
+
+    const htmlSmall = TVBrokerUIKit.renderPaginationHtml('t', TVBrokerUIKit.paginate(items.slice(0, 20), 1, 50), {});
+    assert.equal(htmlSmall, '');
+
+    const htmlBig = TVBrokerUIKit.renderPaginationHtml('mt5_ledger', p1, {});
+    assert.ok(htmlBig.includes('1–100'));
+    assert.ok(htmlBig.includes('8,303'));
+    assert.ok(htmlBig.includes('data-pg-key="mt5_ledger"'));
+    assert.ok(htmlBig.includes('tv-bp-pg-jump'));
+    assert.ok(htmlBig.includes('data-pg-to="84"'));
+});
+
+test('TVMt5Ledger paginates 8303 rows cleanly and strips float noise in price narration', () => {
+    const sb = loadBrokerKit();
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_ledger.js'), 'utf8'), sb);
+    const deals = Array.from({ length: 8303 }, (_, i) => ({
+        ticket: 1000 + i,
+        symbol: 'EURUSD',
+        type: 'SELL',
+        entry: 'OUT',
+        volume: 0.01,
+        price: 1.0683799999999999,
+        profit: -0.13,
+        swap: 0,
+        commission: 0,
+        fee: 0,
+        time: 1797600000000 + i * 1000
+    }));
+    const built = sb.TVMt5Ledger.buildMt5Ledger(deals, 12925.16);
+    assert.equal(built.entries.length, 8303);
+    assert.ok(built.entries[0].description.includes('@ 1.06838'));
+    assert.ok(!built.entries[0].description.includes('999999'));
+
+    const html = sb.TVMt5Ledger.renderHtml({
+        snap: { currencySym: '$', balance: 12925.16, history: deals },
+        state: { page: 2, pageSize: 100 },
+        theme: { border: '#ccc', bg: '#fff', subBg: '#f5f5f5', text: '#111', muted: '#666', accent: '#2962ff', pillBg: '#eee', isDark: false },
+        thStyle: '',
+        formatTime: (t) => String(t)
+    });
+    const rowCount = (html.match(/<tr>/g) || []).length - 1; // subtract thead tr
+    assert.equal(rowCount, 100);
+    assert.ok(html.includes('101–200'));
+    assert.ok(html.includes('8,303'));
+    assert.ok(!html.includes('Show All ('));
+});
+
+test('app_loader.js requests SHA-versioned URL on first fetch to avoid disk-cache double fetch', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/app_loader.js'), 'utf8');
+    assert.ok(src.includes('?v=${encodeURIComponent(sha)}'));
+    assert.ok(src.includes('b?`?_=${Date.now()}`:`?v=${encodeURIComponent(sha)}`'));
+});
+
+test('fyers_account_stream _dedupeGet and mt5_api cooldowns prevent duplicate bursts', () => {
+    const fasSrc = fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8');
+    assert.ok(fasSrc.includes('_dedupeGet(key, ttlMs, fn, opts)'));
+    assert.ok(fasSrc.includes("this._dedupeGet('positions'"));
+    assert.ok(fasSrc.includes("this._dedupeGet('orders'"));
+    assert.ok(fasSrc.includes("this._dedupeGet('funds'"));
+    assert.ok(fasSrc.includes("this._dedupeGet('tradebook'"));
+
+    const mt5Src = fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8');
+    assert.ok(mt5Src.includes('_lastSyncAccountsOkAt'));
+    assert.ok(mt5Src.includes('g.dedupeAsync(this, k, 1500'));
+    assert.ok(mt5Src.includes('g.dedupeAsync(this, `ord:'));
+    assert.ok(mt5Src.includes('_lastPostSyncStateAt'));
+
+    const tgSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_tunnel_guard.js'), 'utf8');
+    assert.ok(tgSrc.includes('function dedupeAsync('));
+});
+
+test('pnl_analytics removes stray period pager and indexes page 2+ rows by absolute index', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/features/pnl_analytics.js'), 'utf8');
+    const pagerCalls = src.match(/renderPaginationHtml\(/g) || [];
+    assert.equal(pagerCalls.length, 1);
+    assert.ok(src.includes('const absIdx = pg.start + tIdx;'));
+    assert.ok(src.includes('data-pnl-idx="${absIdx}"'));
+    assert.ok(!src.includes('renderTablePagerHtml'));
+});

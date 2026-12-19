@@ -219,7 +219,9 @@
             this.fyersSyncMatrixOnlyErrors = false;
             this.expandedMobileRows = new Set();
             this._selectInteractingUntil = 0;
-            this.tableRowLimits = new Map();
+            this.tableRowLimits = new Map(); this._tablePages = new Map();
+            this.getPg = (k, d = 100) => { const c = this._tablePages.get(k); return { page: c?.page || 1, pageSize: c?.pageSize || d }; };
+            this.setPg = (k, p = {}) => { const o = this.getPg(k, p.pageSize || 100); this._tablePages.set(k, { page: p.page != null ? Math.max(1, +p.page || 1) : o.page, pageSize: p.pageSize != null ? Math.max(10, +p.pageSize || 100) : o.pageSize }); };
             this.archivedInspect = { mt5: null, fyers: null, paper: null };
 
             this.injectStyles();
@@ -6540,8 +6542,8 @@
             const pairedColCount = 8 + (showProd ? 1 : 0) + (showSlTp ? 1 : 0) + (showSwap ? 1 : 0) + (showComm ? 1 : 0);
             const tzLabel = this.getHistoryTzLabel(snap);
             const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;min-block-size:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;"><span>Time (${escHtml(tzLabel)})</span>${BP_SVG.sync}</button>`;
-            const sliceRows = rowsList.slice(0, this.histDisplayLimit || 200);
-            const histPager = window.TVBrokerUIKit?.renderTablePagerHtml?.(sliceRows.length, rowsList.length, 'tv-bp-hist-more', 'tv-bp-hist-all', theme) || '';
+            const histPg = window.TVBrokerUIKit?.paginate?.(rowsList, this.getPg('hist', 100).page, this.getPg('hist', 100).pageSize) || { rows: rowsList.slice(0, 100) };
+            const sliceRows = histPg.rows, histPager = window.TVBrokerUIKit?.renderPaginationHtml?.('hist', histPg, theme) || '';
             this._renderedHistoryRows = sliceRows; this._renderedHistoryIsPaired = usePaired;
 
             if (usePaired) {
@@ -6910,7 +6912,7 @@
                     inspectReturnContext: (this._pnlInspectReturn && this.pnlInspectedTrade)
                         ? { label: this._pnlInspectReturn.subTab === 'orders' ? 'Back to Orders' : 'Back to History' }
                         : null,
-                    symbolFilter: this.symbolFilter || '', tradesLimit: this.pnlTradesLimit || 150,
+                    symbolFilter: this.symbolFilter || '', tradesPage: this.getPg('pnl_trades', 100).page, tradesPageSize: this.getPg('pnl_trades', 100).pageSize,
                     selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
                 },
                 formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
@@ -7096,13 +7098,17 @@
                     </div>
                 </div>
                 ${typeChipsHtml}
-                ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">${isNoneSelected ? 'No ledger entry types selected — click <strong>All</strong> or pick one or more entry types above.' : 'No ledger entries match the active Type / Date / Search filters.'}</div>` : `
+                ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">${isNoneSelected ? 'No ledger entry types selected — click <strong>All</strong> or pick one or more entry types above.' : 'No ledger entries match the active Type / Date / Search filters.'}</div>` : (() => {
+                    const flPgSt = this.getPg('fyers_ledger', 100);
+                    const flPg = window.TVBrokerUIKit?.paginate ? window.TVBrokerUIKit.paginate(filtered, flPgSt.page, flPgSt.pageSize) : { rows: filtered.slice(0, 100), total: filtered.length, page: 1, pageSize: 100, totalPages: 1, start: 0, end: Math.min(filtered.length, 100) };
+                    const flPager = window.TVBrokerUIKit?.renderPaginationHtml?.('fyers_ledger', flPg, theme) || '';
+                    return `
                     <table class="tv-bp-table tv-bp-ledger-table">
                         <thead><tr>
                             <th style="${thStyle}">Date</th><th style="${thStyle}">Voucher #</th><th style="${thStyle}">Category / Type</th><th style="${thStyle}">Narration / Description</th><th class="tv-bp-ledger-num" style="${thStyle}">Credit</th><th class="tv-bp-ledger-num" style="${thStyle}">Debit</th><th class="tv-bp-ledger-num" style="${thStyle}">Running Balance</th>
                         </tr></thead>
                         <tbody>
-                            ${filtered.slice(0, 250).map((l) => {
+                            ${flPg.rows.map((l) => {
                                 const cat = this.classifyLedgerEntry(l);
                                 const txRaw = String(l.transactionType || '').trim();
                                 return `
@@ -7121,8 +7127,8 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
-                `}
+                    </table>${flPager}`;
+                })()}
             `;
         }
 
@@ -7134,7 +7140,7 @@
                 return this.renderActivityBodyHtml(brokerKey, snap, theme, thStyle);
             }
 
-            if (activeSub === 'bulk_ledger') return (window.TVBulkOrderLedger && window.TVBulkOrderLedger.renderPanelTabHtml) ? window.TVBulkOrderLedger.renderPanelTabHtml(theme, this.bulkLedgerFilter || 'all', this.symbolFilter) : `<div style="padding:20px;text-align:center;color:${theme.muted};font-size:12px;">Loading Bulk Ledger…</div>`;
+            if (activeSub === 'bulk_ledger') return (window.TVBulkOrderLedger && window.TVBulkOrderLedger.renderPanelTabHtml) ? window.TVBulkOrderLedger.renderPanelTabHtml(theme, this.bulkLedgerFilter || 'all', this.symbolFilter, this.getPg('bulk_ledger', 50)) : `<div style="padding:20px;text-align:center;color:${theme.muted};font-size:12px;">Loading Bulk Ledger…</div>`;
 
             if (brokerKey === 'fyers' || (paperIsFyers && (activeSub === 'trades' || (activeSub === 'history' && this.fyersHistoryMode === 'orders')))) {
                 return this.renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle);
@@ -7227,8 +7233,8 @@
                 }
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id || '') : '';
                 const densePos = this.isMobDenseRows(brokerKey, positions.length);
-                const posLimit = this.tableRowLimits.get(`${brokerKey}:positions`) || 60;
-                const shownPositions = positions.length > posLimit ? positions.slice(0, posLimit) : positions;
+                const pPg = window.TVBrokerUIKit?.paginate?.(positions, this.getPg(`${brokerKey}:positions`, 50).page, this.getPg(`${brokerKey}:positions`, 50).pageSize) || { rows: positions.slice(0, 50) };
+                const shownPositions = pPg.rows, posPager = window.TVBrokerUIKit?.renderPaginationHtml?.(`${brokerKey}:positions`, pPg, theme) || '';
                 return `
                     ${otherPaperBannerHtml}
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-pos${densePos ? ' tv-bp-mob-dense' : ''}">
@@ -7298,7 +7304,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${posPager}
                 `;
             }
 
@@ -7372,8 +7378,8 @@
                     ? window.TVFleetMirror.getDiscoveryState()
                     : null;
                 const densePos = this.isMobDenseRows(brokerKey, positions.length);
-                const posLimit = this.tableRowLimits.get(`${brokerKey}:positions`) || 60;
-                const shownPositions = positions.length > posLimit ? positions.slice(0, posLimit) : positions;
+                const posPg = window.TVBrokerUIKit?.paginate?.(positions, this.getPg(`${brokerKey}:positions`, 50).page, this.getPg(`${brokerKey}:positions`, 50).pageSize) || { rows: positions.slice(0, 50) };
+                const shownPositions = posPg.rows, posPager = window.TVBrokerUIKit?.renderPaginationHtml?.(`${brokerKey}:positions`, posPg, theme) || '';
                 return `
                     ${otherPaperBannerHtml}
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-pos${densePos ? ' tv-bp-mob-dense' : ''}">
@@ -7471,15 +7477,8 @@
                                     </tr>
                                 `;
                             }).join('')}
-                            ${positions.length > shownPositions.length ? `
-                                <tr><td colspan="10" style="text-align:center;padding:8px 12px;color:${theme.muted};font-size:11px;border-bottom:1px solid ${theme.border};">
-                                    Showing ${shownPositions.length} of ${positions.length} positions ·
-                                    <button type="button" class="tv-bp-btn tv-bp-show-more-rows" data-sub="positions" style="margin-left:6px;height:22px;padding:0 8px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">+60 More</button>
-                                    <button type="button" class="tv-bp-btn tv-bp-show-all-rows" data-sub="positions" style="margin-left:4px;height:22px;padding:0 8px;background:transparent;color:${theme.accent};border-color:${theme.border};">Show All (${positions.length})</button>
-                                </td></tr>
-                            ` : ''}
                         </tbody>
-                    </table>
+                    </table>${posPager}
                 `;
             }
 
@@ -7504,8 +7503,8 @@
                     ? window.TVFleetMirror.getDiscoveryState()
                     : null;
                 const denseOrd = this.isMobDenseRows(brokerKey, orders.length);
-                const ordLimit = this.tableRowLimits.get(`${brokerKey}:orders`) || 60;
-                const shownOrders = orders.length > ordLimit ? orders.slice(0, ordLimit) : orders;
+                const ordPg = window.TVBrokerUIKit?.paginate?.(orders, this.getPg(`${brokerKey}:orders`, 50).page, this.getPg(`${brokerKey}:orders`, 50).pageSize) || { rows: orders.slice(0, 50) };
+                const shownOrders = ordPg.rows, ordPager = window.TVBrokerUIKit?.renderPaginationHtml?.(`${brokerKey}:orders`, ordPg, theme) || '';
                 return `
                     ${otherPaperBannerHtml}
                     ${ttSectionHtml}
@@ -7597,15 +7596,8 @@
                                     </tr>
                                 `;
                             }).join('')}
-                            ${orders.length > shownOrders.length ? `
-                                <tr><td colspan="9" style="text-align:center;padding:8px 12px;color:${theme.muted};font-size:11px;border-bottom:1px solid ${theme.border};">
-                                    Showing ${shownOrders.length} of ${orders.length} orders ·
-                                    <button type="button" class="tv-bp-btn tv-bp-show-more-rows" data-sub="orders" style="margin-left:6px;height:22px;padding:0 8px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">+60 More</button>
-                                    <button type="button" class="tv-bp-btn tv-bp-show-all-rows" data-sub="orders" style="margin-left:4px;height:22px;padding:0 8px;background:transparent;color:${theme.accent};border-color:${theme.border};">Show All (${orders.length})</button>
-                                </td></tr>
-                            ` : ''}
                         </tbody>
-                    </table>
+                    </table>${ordPager}
                 `;
             }
 
@@ -7807,13 +7799,15 @@
             if (!logs.length) {
                 return `<div style="padding:28px;text-align:center;color:${theme.muted};">No ${escHtml(brokerKey.toUpperCase())} ticker/account activity logged${hasActSymFilter ? ' matching filter' : ''} in this session.</div>`;
             }
+            const actPg = window.TVBrokerUIKit?.paginate?.(logs, this.getPg(`${brokerKey}:activity`, 50).page, this.getPg(`${brokerKey}:activity`, 50).pageSize) || { rows: logs.slice(0, 50) };
+            const actPager = window.TVBrokerUIKit?.renderPaginationHtml?.(`${brokerKey}:activity`, actPg, theme) || '';
             return `
                 <table class="tv-bp-table">
                     <thead><tr>
                         <th style="${thStyle}">Time</th><th style="${thStyle}">Event</th><th style="${thStyle}">Account / Broker</th><th style="${thStyle}">Details</th>
                     </tr></thead>
                     <tbody>
-                        ${logs.slice(0, 100).map((l) => `
+                        ${actPg.rows.map((l) => `
                             <tr>
                                 <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(l.time)}</td>
                                 <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(l.event)}</strong></td>
@@ -7822,7 +7816,7 @@
                             </tr>
                         `).join('')}
                     </tbody>
-                </table>
+                </table>${actPager}
             `;
         }
 
@@ -10103,13 +10097,10 @@
             if (window.TVEquityCurveInteractive && typeof window.TVEquityCurveInteractive.bind === 'function') {
                 window.TVEquityCurveInteractive.bind(slot);
             }
-            slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => { btn.onclick = () => { this.pnlGranularity = btn.getAttribute('data-gran') || 'month'; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.renderOrPatch(brokerKey, true); }; });
+            window.TVBrokerUIKit?.bindPagination?.(slot, (k, p) => { if (!k) return; this.setPg(k, p); this.renderOrPatch(brokerKey, true); });
+            slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => { btn.onclick = () => { this.pnlGranularity = btn.getAttribute('data-gran') || 'month'; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.setPg('pnl_trades', { page: 1 }); this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-bp-pnl-eq-mode').forEach((btn) => { btn.onclick = () => { this.pnlEquityMode = btn.getAttribute('data-eq-mode') === 'time' ? 'time' : 'sequence'; this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => { btn.onclick = () => { this.pnlMobSection = btn.getAttribute('data-sec') || 'all'; this.renderOrPatch(brokerKey, true); }; });
-            slot.querySelectorAll('.tv-bp-hist-more').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = (this.histDisplayLimit || 200) + 500; this.renderOrPatch(brokerKey, true); }; });
-            slot.querySelectorAll('.tv-bp-hist-all').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = 1e9; this.renderOrPatch(brokerKey, true); }; });
-            slot.querySelectorAll('.tv-bp-pnl-more').forEach((btn) => { btn.onclick = () => { this.pnlTradesLimit = (this.pnlTradesLimit || 150) + 500; this.renderOrPatch(brokerKey, true); }; });
-            slot.querySelectorAll('.tv-bp-pnl-all').forEach((btn) => { btn.onclick = () => { this.pnlTradesLimit = 1e9; this.renderOrPatch(brokerKey, true); }; });
 
             const togglePnlPeriod = (key) => {
                 if (!key) return;
@@ -10256,18 +10247,21 @@
             slot.querySelectorAll('.tv-bp-fyers-ledger-type').forEach((btn) => {
                 btn.onclick = () => {
                     this.fyersLedgerTxFilter = btn.getAttribute('data-tx-filter') || 'all';
+                    this.setPg('fyers_ledger', { page: 1 });
                     this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-ledger-cat-all').forEach((btn) => {
                 btn.onclick = () => {
                     this.fyersLedgerSelectedTypes = null;
+                    this.setPg('fyers_ledger', { page: 1 });
                     this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-ledger-cat-none').forEach((btn) => {
                 btn.onclick = () => {
                     this.fyersLedgerSelectedTypes = new Set();
+                    this.setPg('fyers_ledger', { page: 1 });
                     this.renderOrPatch(brokerKey, true);
                 };
             });

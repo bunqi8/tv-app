@@ -1112,27 +1112,27 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261219devsync6', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
-            window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg3', { immediate: true }),
+            window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg4', { immediate: true }),
             window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc9', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef3', { immediate: true })).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih18', { immediate: true })),
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
-            window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk1', { immediate: true }),
+            window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm2'),
             window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261218not1'),
-            window.TVLazyLoadFeature('features/bulk_order_ledger.js?v=20261218blk1'),
+            window.TVLazyLoadFeature('features/bulk_order_ledger.js?v=20261219blk2'),
             window.TVLazyLoadFeature('features/mt5_bulk_close.js?v=20261218bulk2'),
             window.TVLazyLoadFeature('features/mt5_batch_modify.js?v=20261218mod1'),
             window.TVLazyLoadFeature('features/mt5_batch_ticket.js?v=20261218batch1'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261218slip5'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
             window.TVLazyLoadFeature('features/equity_curve_interactive.js?v=20261219eq1'),
-            window.TVLazyLoadFeature('features/mt5_ledger.js?v=20261219led1'),
-            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261219pnl18'),
+            window.TVLazyLoadFeature('features/mt5_ledger.js?v=20261219led2'),
+            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261219pnl19'),
             window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261219fhr5', { immediate: true })
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
-                    window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers24', { immediate: true })
+                    window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers25', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool3')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool4')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
