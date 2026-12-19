@@ -38,6 +38,7 @@ test('datafeed.js wires official getQuotes/subscribeQuotes/unsubscribeQuotes and
     const mainSrc = fs.readFileSync(path.resolve('public/main.js'), 'utf8');
     assert.ok(dfSrc.includes('getQuotes:') && dfSrc.includes('subscribeQuotes:') && dfSrc.includes('unsubscribeQuotes:'), 'datafeed must expose official quotes API');
     assert.ok(dfSrc.includes('tick.bid, tick.ask'), 'datafeed must forward bid & ask on live ticks');
-    assert.ok(baSrc.includes("'mainSeriesProperties.bidAsk.visible': true") && baSrc.includes("'scalesProperties.showBidAskLabels': true"), 'must enable native TV bid/ask lines & scale labels');
+    assert.ok(baSrc.includes("'mainSeriesProperties.bidAsk.visible': true") && baSrc.includes("'scalesProperties.showBidAskLabels': true"), 'must align native TV bid/ask properties');
+    assert.ok(baSrc.includes("shape: 'horizontal_line'") && baSrc.includes('disableSave: true') && baSrc.includes('disableUndo: true') && baSrc.includes('disableSelection: true'), 'must render 2 locked non-saved official horizontal_line shapes with zero clutter');
     assert.ok(mainSrc.includes('features/bid_ask_quotes.js'), 'main.js must load bid_ask_quotes post-chart');
 });
