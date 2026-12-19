@@ -366,7 +366,62 @@
         trig.onclick = (e) => { e.stopPropagation(); openPopover(brokerKey, snap, sel, trig); };
     }
 
-    const api = { enhance, buildItems, filterItems, openPopover, closePopover };
+    function handleBackToActive(panel, brokerKey) {
+        if (!panel) return;
+        panel.confirmActionKey = null;
+        if (brokerKey === 'paper') {
+            panel.inspectedPaperAccountId = null;
+            panel.paperHistoryPage = 0; panel.paperLedgerPage = 0; panel.paperPagedHistory = null; panel.paperPagedLedger = null;
+            panel.renderOrPatch('paper', true);
+            panel.syncBadgesToDock();
+        } else if (brokerKey === 'fyers') {
+            panel.renderOrPatch('fyers', true);
+        } else {
+            panel.inspectedMt5AccountId = null;
+            panel.renderOrPatch('mt5', true);
+            panel.syncBadgesToDock();
+            panel._syncInspectQuoteLoop?.();
+        }
+    }
+
+    async function handleSetActive(panel, brokerKey, snap) {
+        if (!panel || !snap || !snap.targetAccount) return;
+        const id = String(snap.targetAccount.id || snap.targetAccount.fy_id || '');
+        const label = snap.targetAccount.name || snap.targetAccount.nickname || id;
+        const toast = (m, t = 'info', ms = 4500) => root.FyersAPI?.showToast?.(m, t, ms);
+        panel.confirmActionKey = null;
+        if (brokerKey === 'paper') {
+            const pt = root.PaperTrading;
+            if (!pt) { toast('Paper Trading engine is still loading.', 'warning'); return; }
+            const elig = typeof pt.isAccountEligibleForChart === 'function' ? pt.isAccountEligibleForChart(id) : { ok: true };
+            if (!elig.ok) { toast(`Cannot activate "${label}": ${elig.reason || 'Restricted for this chart / server / mode. Open matching chart or edit Rules.'}`, 'warning', 6000); return; }
+            if (typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, true);
+            if (root.TradingEngine?.setBrokerMode && pt.isTabPaperMode?.()) root.TradingEngine.setBrokerMode('paper', id);
+            panel.inspectedPaperAccountId = null;
+            panel.paperHistoryPage = 0; panel.paperLedgerPage = 0; panel.paperPagedHistory = null; panel.paperPagedLedger = null;
+            panel.renderOrPatch('paper', true);
+            panel.syncBadgesToDock();
+            toast(`Active Paper account: ${label}`, 'success');
+        } else if (brokerKey === 'fyers') {
+            if (!root.FyersAPI?.setActiveAccount) { toast('FYERS API not ready.', 'warning'); return; }
+            try { await root.FyersAPI.setActiveAccount(id); panel.renderOrPatch('fyers', true); toast(`Active FYERS account: ${label}`, 'success'); }
+            catch (err) { toast(`Failed to activate "${label}": ${(err && err.message) || err}`, 'error'); }
+        } else if (root.MT5API) {
+            try {
+                const res = await root.MT5API.setActiveAccount(id, null, false);
+                if (res && res.success === false) { toast(`Cannot activate "${label}": ${res.error || 'MT5 rejected switch.'}`, 'warning'); return; }
+                panel.inspectedMt5AccountId = null;
+                panel.renderOrPatch('mt5', true);
+                panel.syncBadgesToDock();
+                panel._syncInspectQuoteLoop?.();
+                toast(`Active MT5 account: ${label}`, 'success');
+            } catch (err) { toast(`Failed to activate "${label}": ${(err && err.message) || err}`, 'error'); }
+        } else {
+            toast('Active broker API is not ready yet.', 'warning');
+        }
+    }
+
+    const api = { enhance, buildItems, filterItems, openPopover, closePopover, handleBackToActive, handleSetActive };
     if (root) root.TVBrokerAccountMenu = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

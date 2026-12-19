@@ -57,3 +57,26 @@ test('TVBrokerAccountMenu sorts Active -> Running -> Ready -> Locked and filters
     assert.equal(Menu.filterItems(items, 'all', 'account 42').length, 1);
     assert.equal(Menu.filterItems(items, 'all', 'account 42')[0].id, 'p_42');
 });
+
+test('TVBrokerAccountMenu.handleSetActive blocks locked Paper accounts with clear toast and switches eligible ones', async () => {
+    const toasts = [];
+    let selected = null;
+    globalThis.FyersAPI = { showToast: (msg, type) => toasts.push({ msg, type }) };
+    globalThis.PaperTrading = {
+        isAccountEligibleForChart: (id) => id === 'p_locked' ? { ok: false, reason: 'Bound to NIFTY50-INDEX only' } : { ok: true },
+        selectTabAccount: (id) => { selected = id; },
+        isTabPaperMode: () => false,
+    };
+    const panel = { inspectedPaperAccountId: 'p_locked', confirmActionKey: 'x', renderOrPatch: () => {}, syncBadgesToDock: () => {} };
+
+    await Menu.handleSetActive(panel, 'paper', { targetAccount: { id: 'p_locked', name: 'NIFTY Replay' } });
+    assert.equal(selected, null);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].type, 'warning');
+    assert.match(toasts[0].msg, /Bound to NIFTY50-INDEX only/);
+
+    await Menu.handleSetActive(panel, 'paper', { targetAccount: { id: 'p_ok', name: 'Paper 2' } });
+    assert.equal(selected, 'p_ok');
+    assert.equal(panel.inspectedPaperAccountId, null);
+    assert.equal(toasts[1].type, 'success');
+});

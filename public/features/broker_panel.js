@@ -8469,28 +8469,9 @@
             }
 
             const backBtn = slot.querySelector('.tv-bp-back-active');
-            if (backBtn) {
-                backBtn.onclick = () => {
-                    this.inspectedMt5AccountId = null;
-                    this.confirmActionKey = null;
-                    this.renderOrPatch('mt5', true);
-                    this.syncBadgesToDock();
-                    this._syncInspectQuoteLoop();
-                };
-            }
-
+            if (backBtn) backBtn.onclick = () => window.TVBrokerAccountMenu?.handleBackToActive?.(this, brokerKey);
             const setActBtn = slot.querySelector('.tv-bp-set-active');
-            if (setActBtn && snap.targetAccount && window.MT5API) {
-                setActBtn.onclick = async () => {
-                    const id = String(snap.targetAccount.id);
-                    await window.MT5API.setActiveAccount(id, null, false);
-                    this.inspectedMt5AccountId = null;
-                    this.confirmActionKey = null;
-                    this.renderOrPatch('mt5', true);
-                    this.syncBadgesToDock();
-                    this._syncInspectQuoteLoop();
-                };
-            }
+            if (setActBtn && snap.targetAccount) setActBtn.onclick = () => window.TVBrokerAccountMenu?.handleSetActive?.(this, brokerKey, snap);
 
             const exitArchBtn = slot.querySelector('.tv-bp-exit-archived');
             if (exitArchBtn) {
