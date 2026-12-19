@@ -9010,7 +9010,7 @@
                     if (e.button !== undefined && e.button !== 0) return;
                     if (e.pointerType && e.pointerType !== 'mouse') return;
                     const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab, .tv-bp-mob-qtab') : null;
-                    if (!btn || !slot.contains(btn)) return;
+                    if (!btn || !slot.contains(btn) || btn.classList.contains('tv-pst-subtab')) return;
                     slot._tvLastSubtabDownAt = Date.now();
                     activateSubtab(btn);
                 });
@@ -9025,7 +9025,7 @@
                     if (Date.now() - (slot._tvLastSubtabDownAt || 0) < 350 && e.detail > 0) return;
                     if (window.TVBulkOrderLedger && typeof window.TVBulkOrderLedger.handlePanelClick === 'function' && window.TVBulkOrderLedger.handlePanelClick(e, slot, this, brokerKey)) return;
                     const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab, .tv-bp-mob-qtab') : null;
-                    if (!btn || !slot.contains(btn)) return;
+                    if (!btn || !slot.contains(btn) || btn.classList.contains('tv-pst-subtab')) return;
                     activateSubtab(btn);
                 });
             }

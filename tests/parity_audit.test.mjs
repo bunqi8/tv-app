@@ -134,6 +134,9 @@ test('paper_strategy_tabs unifies Chains/Analytics/Strategy inside Paper with Ba
     assert.ok(dock.includes('TVPaperStrategyTabs.isUnifiedMode()'), 'bottom_dock must hide separate Strategy tab in unified mode');
     const runner = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
     assert.ok(runner.includes("if (rm === 'backtest') continue;") && runner.includes("if (rm === 'replay' && !inReplay) continue;"));
+    const bp = fs.readFileSync(path.resolve('public/features/broker_panel.js'), 'utf8');
+    assert.ok(bp.includes("btn.classList.contains('tv-pst-subtab')"), 'broker_panel pointerdown/click must ignore tv-pst-subtab so clicks never re-render away');
+    assert.ok(pst.includes("addEventListener('pointerdown'"), 'tv-pst-subtab must stop pointerdown propagation');
 });
 
 test('compareSignals matches daily bars by UTC trading date (00:00Z cache vs 23:05Z TV stamp)', () => {

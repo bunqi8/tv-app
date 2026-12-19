@@ -379,6 +379,9 @@
                 btn.className = 'tv-bp-subtab tv-pst-subtab';
                 btn.setAttribute('data-pst', d.id);
                 btn.textContent = d.label;
+                btn.addEventListener('pointerdown', (e) => {
+                    e.stopPropagation();
+                });
                 btn.onclick = (e) => {
                     e.stopPropagation();
                     _activeSub = d.id;
