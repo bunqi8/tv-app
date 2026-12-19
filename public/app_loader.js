@@ -31,7 +31,7 @@
     { src: 'strategy_tester_ui.js?v=20261207smart1' },
     { src: 'fyers_ui.js?v=20261209tip2' },
     { src: 'mt5_ui.js?v=20261209tip1' },
-    { src: 'build_status.js?v=20261210tab1' },
+    { src: 'build_status.js?v=20261219bs2' },
     { src: 'paper_trading.js?v=20261210p2' },
     { src: 'trade_manager.js?v=20261211pool2' },
     { src: 'fleet_mirror.js?v=20261205dock32' },

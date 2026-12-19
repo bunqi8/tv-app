@@ -969,7 +969,9 @@
                 monitor._hasResolvedPat = true;
                 monitor.refreshConfig = monitor._loadRefreshConfig();
             }
-            const ttlMs = tokens.length > 0 ? 45000 : 300000;
+            const mSt = typeof monitor.computeFrontendState === 'function' ? monitor.computeFrontendState() : null;
+            const isProg = Boolean(mSt && /^(deploying|pending_pages|deploying_newer|pending_newer)$/.test(mSt.kind));
+            const ttlMs = tokens.length > 0 ? (isProg ? 25000 : 45000) : 300000;
             let usedShared = false;
             if (!force) {
                 try {

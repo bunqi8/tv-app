@@ -290,9 +290,6 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
         _isWindowFocusedAndVisible() {
             if (typeof document === 'undefined') return true;
             if (document.hidden || document.visibilityState === 'hidden') return false;
-            const ae = document.activeElement;
-            if (ae && ae.tagName === 'IFRAME') return true;
-            if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
             return true;
         }
 
@@ -384,18 +381,20 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             // Unified 1s clock + scheduler so countdown reaches 0s cleanly and immediately refreshes
             setInterval(() => {
                 if (!this._mounted) return;
-                const isFocused = this._isWindowFocusedAndVisible();
-                const rawTarget = isFocused
-                    ? Number(this.refreshConfig.focusedSec)
-                    : Number(this.refreshConfig.backgroundSec);
+                const now = Date.now(), isFocused = this._isWindowFocusedAndVisible();
+                const rawTarget = isFocused ? Number(this.refreshConfig.focusedSec) : Number(this.refreshConfig.backgroundSec);
                 const effSec = this._getEffectiveTargetSec(rawTarget, isFocused);
-                if (Number.isFinite(effSec) && effSec > 0 && Date.now() >= this.rateLimitedUntil) {
-                    const now = Date.now();
+                const stNow = this.computeFrontendState();
+                const isProg = Boolean(stNow && /^(deploying|pending_pages|deploying_newer|pending_newer)$/.test(stNow.kind));
+                if (Number.isFinite(effSec) && effSec > 0 && now >= this.rateLimitedUntil) {
                     const intervalMs = effSec * 1000;
                     if ((now - (this.lastCheckedAt || 0)) >= intervalMs) {
-                        const needRemote = (now - (this.lastRemoteCheckedAt || 0)) >= intervalMs;
-                        this.refresh({ checkRemote: needRemote });
+                        const needRemote = (now - (this.lastRemoteCheckedAt || 0)) >= (isProg ? Math.min(intervalMs, 28000) : intervalMs);
+                        this.refresh({ checkRemote: needRemote, force: Boolean(isProg && needRemote) });
                     }
+                } else if (isFocused && (now - (this.lastCheckedAt || 0)) >= 30000) {
+                    // Always poll free static build_info.json (0 GitHub API quota) on visible tabs so new deploys auto-reload
+                    this.refresh({ checkRemote: false, force: false });
                 }
                 if (this.isPopoverOpen && !document.hidden) this._updateLiveClock();
             }, 1000);
@@ -979,7 +978,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             }
             if (!this._loadingBannerMod && typeof window.TVLazyLoadFeature === 'function') {
                 this._loadingBannerMod = true;
-                window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true })
+                window.TVLazyLoadFeature('features/branch_switcher.js?v=20261219devsync6', { immediate: true })
                     .then(() => { this._loadingBannerMod = false; this.render(); }, () => { this._loadingBannerMod = false; });
             }
         }
