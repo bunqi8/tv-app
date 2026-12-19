@@ -258,30 +258,38 @@
         slot.querySelectorAll('.tv-pst-subtab').forEach((b) => b.classList.remove('is-pst-on'));
     }
 
+    let _rendering = false;
     function renderPane(stratName) {
+        if (_rendering) return;
         const slot = document.getElementById('tv-dock-slot-paper');
         const br = root.TVStrategyTesterBridge;
         if (!slot || !br || !_activeSub || !stratName) { hidePane(); return; }
-        injectStyles();
-        let pane = slot.querySelector(`#${PANE_ID}`);
-        const bpBody = slot.querySelector('.tv-bp-body');
-        if (!pane && bpBody && bpBody.parentElement) {
-            pane = document.createElement('div');
-            pane.id = PANE_ID;
-            bpBody.parentElement.insertBefore(pane, bpBody);
+        _rendering = true;
+        try {
+            injectStyles();
+            let pane = slot.querySelector(`#${PANE_ID}`);
+            const bpBody = slot.querySelector('.tv-bp-body');
+            if (!pane && bpBody && bpBody.parentElement) {
+                pane = document.createElement('div');
+                pane.id = PANE_ID;
+                bpBody.parentElement.insertBefore(pane, bpBody);
+            }
+            if (!pane) return;
+            if (bpBody) bpBody.style.display = 'none';
+            pane.style.display = 'block';
+            slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
+                const isPst = b.classList.contains('tv-pst-subtab');
+                if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
+                else b.classList.remove('active');
+            });
+            // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)
+            const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
+            if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
+            else if (_activeSub === 'analytics') renderAnalytics(pane, stratName, sim, br);
+            else if (_activeSub === 'strategy') renderStrategyControls(pane, stratName, br);
+        } finally {
+            _rendering = false;
         }
-        if (!pane) return;
-        if (bpBody) bpBody.style.display = 'none';
-        pane.style.display = 'block';
-        slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
-            const isPst = b.classList.contains('tv-pst-subtab');
-            if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
-            else b.classList.remove('active');
-        });
-        const sim = br.computeResults?.(stratName) || root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || null;
-        if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
-        else if (_activeSub === 'analytics') renderAnalytics(pane, stratName, sim, br);
-        else if (_activeSub === 'strategy') renderStrategyControls(pane, stratName, br);
     }
 
     function injectSubTabs() {
@@ -321,7 +329,6 @@
                 nat.addEventListener('click', () => { _activeSub = ''; hidePane(); });
             });
         }
-        if (_activeSub) renderPane(stratName);
         return true;
     }
 
@@ -341,8 +348,8 @@
         injectStyles();
         injectSubTabs();
         watchSlot();
-        root.addEventListener('tv_paper_state_updated', () => { watchSlot(); injectSubTabs(); });
-        root.addEventListener('tv_bottom_dock_tab_changed', () => { watchSlot(); injectSubTabs(); });
+        root.addEventListener('tv_paper_state_updated', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
+        root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('strategy_performance_updated', () => {
             if (_activeSub) renderPane(resolveStrategyForAccount(getInspectedAccountId()));
         });
