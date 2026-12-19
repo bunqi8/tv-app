@@ -183,7 +183,7 @@ test('TVNotify caps mega-batch merge strings cleanly, sets z-index below modals,
     });
 
     const frCss = doc.head.children.find(c => c.id === 'tv-unified-notice-styles')?.textContent || '';
-    assert.match(frCss, /#tv-top-notice-hub\{z-index:100055\}/);
+    assert.match(frCss, /#tv-top-notice-hub\{z-index:2147483600\}/);
     assert.match(frCss, /max-width:min\(540px,calc\(100vw - 24px\)\)/);
     assert.match(frCss, /@media\(max-width:720px\)/);
 
