@@ -198,3 +198,36 @@ test('indicator_strategy index buffers early study signals and paper_strategy_ta
     assert.ok(idxSrc.includes('queueEarlySignals') && idxSrc.includes('flushEarlySignals') && idxSrc.includes('rescanPlottedTvChartIfEmpty'), 'index.js must queue/flush early boot signals and rescan empty plotted tv_chart studies');
     assert.ok(pstSrc.includes('triggerChartSignalRescan') && pstSrc.includes('data-pst-act="grab-tv"'), 'paper_strategy_tabs must expose and auto-trigger Grab Chart Signals when switching to tv_chart with 0 captured signals');
 });
+
+test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History orders, and wires Prev/Next navigation', () => {
+    const TMN = require('../public/features/indicator_strategy/trade_mark_nav.js');
+    const chain = {
+        chainNumber: 5, chainId: 'EMA5', direction: 'SHORT', status: 'CLOSED',
+        startTime: 1700000000000, endTime: 1700003600000, avgEntryPrice: 46800,
+        entries: [{ time: 1700000000000, price: 46800, qty: 0.01 }],
+        exits: [{ time: 1700003600000, price: 46750, qty: 0.01 }],
+        totalEntryQty: 0.01, netPnL: 0.5,
+    };
+    const item = TMN.chainToTradeItem(chain, 'DERIV:BTCUSD', 'EMA Test');
+    assert.equal(item.kind, 'trade');
+    assert.equal(item.side, 'SELL');
+    assert.equal(item.open_price, 46800);
+    assert.equal(item.close_price, 46750);
+    assert.equal(item.profit, 0.5);
+    assert.equal(item.openTime, 1700000000000);
+    assert.equal(item.closeTime, 1700003600000);
+    assert.equal(item._fromChain, chain);
+
+    const rows = [
+        { symbol: 'BTCUSD', openTime: 100, closeTime: 200, ticket: 'T1' },
+        { symbol: 'BTCUSD', openTime: 300, closeTime: 400, ticket: 'T2' },
+    ];
+    assert.equal(TMN.matchTradeIndex(rows, { symbol: 'BTCUSD', openTime: 300, closeTime: 400, ticket: 'T2' }), 1);
+
+    const bpSrc = fs.readFileSync(path.resolve('public/features/broker_panel.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    const ccSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/chain_compare.js'), 'utf8');
+    assert.equal((bpSrc.match(/TVTradeMarkNav\?\.attach\?\./g) || []).length, 1, 'broker_panel must attach TVTradeMarkNav once inside _showHistoryHighlightOverlay');
+    assert.ok(pstSrc.includes('data-pst-chart-idx') && pstSrc.includes('openChainOnChart'), 'Chains Single table must include Chart button');
+    assert.ok(ccSrc.includes('data-cc-chart'), 'Chains Compare table must include Chart button');
+});

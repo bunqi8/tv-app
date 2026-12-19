@@ -174,7 +174,7 @@
     };
 
     function renderSideBySide(container, ctx) {
-        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, onFilter, onPage } = ctx;
+        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, onFilter, onPage, onInspectChain } = ctx;
         const tvChains = simulateFromSignals(stratName, tvSignals, simOpts);
         const hlChains = simulateFromSignals(stratName, hlSignals, simOpts);
         const cmp = compareChains(tvChains, hlChains, { resolution: res });
@@ -201,7 +201,7 @@
         const fbtn = (id, lbl) => `<button type="button" class="tv-pst-btn ${curFilter === id ? 'active' : ''}" data-cc-flt="${id}">${lbl}</button>`;
         const cellStyle = (flag) => flag ? 'background:rgba(217,119,6,.10);color:#92400e;font-weight:700;' : '';
 
-        const bodyHtml = slice.length ? slice.map((r) => {
+        const bodyHtml = slice.length ? slice.map((r, idxInSlice) => {
             const tv = r.tv, hl = r.hl, d = r.diffs || {};
             const tvSpan = tv ? `${esc(fmtTime(tv.startTime))} → ${tv.status === 'OPEN' ? 'Open' : esc(fmtTime(tv.endTime))}` : '—';
             const hlSpan = hl ? `${esc(fmtTime(hl.startTime))} → ${hl.status === 'OPEN' ? 'Open' : esc(fmtTime(hl.endTime))}` : '—';
@@ -226,7 +226,7 @@
                 <td style="${cellStyle(d.entryPx || d.exitPx)}">${hlPx}</td>
                 <td style="${cellStyle(d.legs)}">${hlLegs}</td>
                 <td style="font-weight:700;${cellStyle(d.pnl)}">${hlPnl} <span style="font-weight:400;color:#64748b;">(${hlRet})</span></td>
-                <td style="border-left:2px solid #cbd5e1;">${fmtDiffChips(r, curSym)}</td>
+                <td style="border-left:2px solid #cbd5e1;">${fmtDiffChips(r, curSym)}${onInspectChain ? ` <button type="button" class="tv-pst-btn" data-cc-chart="${curPage * PAGE + idxInSlice}" style="margin-left:4px;height:20px;padding:0 6px;font-size:10px;">Chart</button>` : ''}</td>
             </tr>`;
         }).join('') : `<tr><td colspan="13" style="text-align:center;color:#64748b;padding:24px;">${s.total === 0 ? 'No TV or Headless chains yet — run <b>⟳ Run All</b> (HL) and/or <b>Record TV Chunks</b> (TV Chart).' : 'No chains match this filter.'}</td></tr>`;
 
@@ -263,6 +263,7 @@
         `;
         container.querySelectorAll('[data-cc-flt]').forEach((b) => b.onclick = () => onFilter?.(b.getAttribute('data-cc-flt')));
         container.querySelectorAll('[data-cc-pg]').forEach((b) => b.onclick = () => onPage?.(curPage + Number(b.getAttribute('data-cc-pg'))));
+        container.querySelectorAll('[data-cc-chart]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); onInspectChain?.(filtered, Number(b.getAttribute('data-cc-chart'))); });
         return cmp;
     }
 

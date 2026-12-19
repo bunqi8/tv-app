@@ -239,14 +239,20 @@
                 simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage,
                 onFilter: (f) => { _cmpFilter = f; _cmpPage = 0; renderPane(stratName); },
                 onPage: (p) => { _cmpPage = p; renderPane(stratName); },
+                onInspectChain: (rows, rIdx) => {
+                    const chains = rows.map((r) => r.tv || r.hl).filter(Boolean);
+                    const target = rows[rIdx]?.tv || rows[rIdx]?.hl;
+                    const ci = Math.max(0, chains.indexOf(target));
+                    root.TVTradeMarkNav?.openChainOnChart?.(chains, ci, { symbol: symNow, stratName, brokerKey: 'paper' });
+                },
             });
         } else {
             cBody.innerHTML = `
                 <div style="overflow-x:auto;">
                     <table class="tv-pst-tbl">
-                        <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th><th>Chart</th></tr></thead>
                         <tbody>
-                            ${slice.length ? slice.map((c) => {
+                            ${slice.length ? slice.map((c, idxInSlice) => {
                                 const isOpen = c.status === 'OPEN';
                                 const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
                                 return `<tr>
@@ -258,14 +264,24 @@
                                     <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
                                     <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
                                     <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
+                                    <td><button type="button" class="tv-pst-btn" data-pst-chart-idx="${_chainsPage * PAGE + idxInSlice}" title="Plot this chain on chart with Prev/Next navigation">Chart</button></td>
                                 </tr>`;
-                            }).join('') : `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
+                            }).join('') : `<tr><td colspan="9" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
                         </tbody>
                     </table>
                 </div>
                 ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
             `;
             pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
+            pane.querySelectorAll('[data-pst-chart-idx]').forEach((b) => b.onclick = (e) => {
+                e.stopPropagation();
+                const idx = Number(b.getAttribute('data-pst-chart-idx'));
+                const bufNow = br.getBuffer?.(stratName);
+                const accIdNow = getInspectedAccountId();
+                const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
+                const symNow = bufNow?.targetSym || cfgNow?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '';
+                root.TVTradeMarkNav?.openChainOnChart?.(all, idx, { symbol: symNow, stratName, brokerKey: 'paper' });
+            });
         }
         pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
         pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => { root.TVChunkRecorder?.cancel?.(); });

@@ -11173,6 +11173,7 @@
             }
             document.body.appendChild(el);
             this._histOverlayEl = el;
+            window.TVTradeMarkNav?.attach?.(el, flowMeta, brokerKey);
         }
 
         clearHistoryChartHighlight() {
