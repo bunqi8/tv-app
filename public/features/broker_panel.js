@@ -9158,8 +9158,7 @@
             const newAccBtn = slot.querySelector('.tv-bp-paper-new');
             if (newAccBtn) newAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(null);
 
-            const editAccBtn = slot.querySelector('.tv-bp-paper-edit');
-            if (editAccBtn) editAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(targetPaperId);
+            slot.querySelectorAll('.tv-bp-paper-edit').forEach((btn) => { btn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(targetPaperId); });
 
             const modeToastLabels = { mt5: 'MT5 Hedging (Tickets)', fyers: 'FYERS Netting (Merged 0→0)', hybrid: 'Hybrid 1-Way Hedging (Same-Dir · Mergeable TP/SL)' };
             const cycleExecMode = (m) => m === 'mt5' ? 'fyers' : (m === 'fyers' ? 'hybrid' : 'mt5');
