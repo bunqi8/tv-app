@@ -232,7 +232,10 @@
             if (root.StrategyEngine && !root.StrategyEngine.activeStrategyName) {
                 root.StrategyEngine.activeStrategyName = name;
             }
-            root.TVBottomDock?.syncStrategyTab?.({ visible: true, name, activate: false });
+            if (root.TVBottomDock) {
+                root.TVBottomDock.syncStrategyTab?.({ visible: true, name, activate: false });
+                root.TVBottomDock.renderTabs?.(true);
+            }
         } catch (_) {}
     }
 
@@ -391,6 +394,13 @@
         const eng = root.StrategyEngine;
         if (!eng || !eng.instances) return 0;
         const alive = new Set(Array.from(eng.instances.keys()).map(normKey));
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            const studies = (ch && typeof ch.getAllStudies === 'function') ? (ch.getAllStudies() || []) : [];
+            for (const st of studies) {
+                if (st && st.name) alive.add(normKey(st.name));
+            }
+        } catch (_) {}
         const tp = getTempPaper();
         let purged = 0;
         for (const [k, buf] of Array.from(_signalBuffers.entries())) {
@@ -731,9 +741,12 @@
         patchStrategyTesterPagination();
         bindHeaderOverrides();
         injectHeaderControls();
-        if (!scanAttachedChartStrategies()) {
-            setTimeout(() => { if (!scanAttachedChartStrategies()) setTimeout(() => scanAttachedChartStrategies(), 2200); }, 1000);
-        }
+        const tryScan = (idx) => {
+            if (scanAttachedChartStrategies() > 0) return;
+            const delays = [700, 1500, 2800, 5000, 8000];
+            if (idx < delays.length) setTimeout(() => tryScan(idx + 1), delays[idx]);
+        };
+        tryScan(0);
         if (typeof document !== 'undefined' && !document.getElementById('st-paper-bridge-bar')) {
             setTimeout(() => { patchStrategyTesterCurrency(); patchStrategyTesterPagination(); injectHeaderControls(); }, 1200);
         }
@@ -741,6 +754,7 @@
 
     const api = {
         SANDBOX_ID,
+        hasAttachedStrategy: () => _signalBuffers.size > 0 || Boolean(_lastActiveStrat),
         resolveDisplayCurrency,
         patchStrategyTesterCurrency,
         patchStrategyTesterPagination,

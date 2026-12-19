@@ -307,6 +307,8 @@
             if (mName && cleanName(mName[1]) === target) return code;
             const mDesc = code.match(/description\s*:\s*["']([^"']+)["']/);
             if (mDesc && cleanName(mDesc[1]) === target) return code;
+            const mShort = code.match(/shortDescription\s*:\s*["']([^"']+)["']/);
+            if (mShort && cleanName(mShort[1]) === target) return code;
         }
         return null;
     }

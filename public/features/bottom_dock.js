@@ -1189,6 +1189,7 @@
             if (!st) return false;
             if (st.currentData) return true;
             if (window.StrategyEngine && window.StrategyEngine.instances && window.StrategyEngine.instances.size > 0) return true;
+            if (window.TVStrategyTesterBridge && typeof window.TVStrategyTesterBridge.hasAttachedStrategy === 'function' && window.TVStrategyTesterBridge.hasAttachedStrategy()) return true;
             return Boolean(st.container && st.container.style.display !== 'none');
         }
 
