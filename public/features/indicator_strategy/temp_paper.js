@@ -87,12 +87,15 @@
         const sym = String(meta.symbol || 'BTCUSD').trim();
 
         // Build real Paper History rows (newest-first, 1 row per closed trade chain)
+        // Avoid allocating 80,000+ `new Date().toISOString()` strings on huge All-Cached runs (use numeric ts, iso only for newest 250)
         const historyRows = [];
         const closedChains = Array.isArray(simResult.closedChains) ? simResult.closedChains : [];
         let ticketSeq = 900001;
+        const fmtIso = (ms, eager) => (eager ? new Date(ms).toISOString() : '');
         for (let i = 0; i < closedChains.length; i++) {
             const c = closedChains[i];
             if (!c) continue;
+            const eager = i < 250;
             const eLeg = (c.entries && c.entries[0]) || null;
             const xLeg = (c.exits && c.exits[c.exits.length - 1]) || null;
             const openTs = Number((eLeg && eLeg.time) || c.startTime || Date.now());
@@ -118,8 +121,8 @@
                 open_ts: openTs,
                 close_ts: closeTs,
                 ts: closeTs,
-                open_time: new Date(openTs).toISOString(),
-                close_time: new Date(closeTs).toISOString(),
+                open_time: fmtIso(openTs, eager),
+                close_time: fmtIso(closeTs, eager),
                 reason: tag ? `Strategy ${tag} (${c.chainId})` : `Strategy (${c.chainId})`,
                 comment: `[STRAT:${c.chainId}] ${tag}`.trim(),
                 openComment: `[STRAT:${c.chainId}] ${(eLeg && eLeg.tag) || 'entry'}`.trim(),
@@ -170,16 +173,20 @@
         if (pt._historyMemCache && typeof pt._historyMemCache.set === 'function') {
             pt._historyMemCache.set(scopeKey, historyRows);
         }
-        // Build in-memory ledger (deposit + realized trade P&L, newest-first)
+        // Build in-memory ledger (deposit + newest 1,000 realized P&L entries so 40k+ chains stay instant)
         if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
         const ledgerRows = [];
         let runBal = initBal;
         const asc = historyRows.slice().reverse();
+        const capStart = Math.max(0, asc.length - 1000);
         const startTs = asc.length ? Math.max(0, Number(asc[0].open_ts || Date.now()) - 1000) : Date.now();
         ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: 'Temp Strategy Sandbox Starting Balance' });
-        for (const r of asc) {
+        for (let i = 0; i < asc.length; i++) {
+            const r = asc[i];
             runBal = Number((runBal + Number(r.profit || 0)).toFixed(2));
-            ledgerRows.push({ accountId: accId, scope, ts: r.close_ts, time: r.close_time, kind: 'realized_pnl', amount: Number(r.profit || 0), balanceAfter: runBal, note: `${r.symbol} ${r.type} ${r.lots} (${r.comment})` });
+            if (i >= capStart) {
+                ledgerRows.push({ accountId: accId, scope, ts: r.close_ts, time: r.close_time || new Date(r.close_ts).toISOString(), kind: 'realized_pnl', amount: Number(r.profit || 0), balanceAfter: runBal, note: `${r.symbol} ${r.type} ${r.lots} (${r.comment})` });
+            }
         }
         ledgerRows.reverse();
         pt._tempLedgerMap.set(scopeKey, ledgerRows);

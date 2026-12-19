@@ -66,8 +66,14 @@
     }
 
     function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes) {
-        const minTs = allTimes.length ? Math.min(...allTimes) : 0;
-        const maxTs = allTimes.length ? Math.max(...allTimes) : Date.now();
+        let minTs = Infinity, maxTs = 0;
+        for (let i = 0; i < allTimes.length; i++) {
+            const t = allTimes[i];
+            if (t > 0 && t < minTs) minTs = t;
+            if (t > maxTs) maxTs = t;
+        }
+        if (minTs === Infinity) minTs = 0;
+        if (!(maxTs > 0)) maxTs = Date.now();
         const now = Date.now();
         const live = isLiveEnd !== false;
         let endMs = live ? Math.max(now, maxTs) : (endDateStr ? Date.parse(`${endDateStr}T23:59:59.999Z`) : maxTs);

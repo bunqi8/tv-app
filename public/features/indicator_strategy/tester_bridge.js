@@ -146,12 +146,17 @@
             _signalBuffers.set(key, {
                 name: String(strategyName).trim(),
                 signals: [],
+                chartSignals: [],
+                chartSeen: new Set(),
+                headlessSignals: [],
                 seen: new Set(),
                 timerId: null,
                 cachedTimerId: null,
                 cachedRunKey: '',
                 cachedBusy: false,
-                cachedInfo: null, // { barsCount, startMs, endMs, sourceNote, isAllCached, error }
+                cachedInfo: null,
+                lastParity: null,
+                lastInsights: null,
             });
         }
         return _signalBuffers.get(key);
@@ -188,12 +193,22 @@
         if (buf.seen.has(dk)) return false;
         buf.seen.add(dk);
         buf.signals.push(sig);
-        const maxLen = Math.max(M.MAX_SIGNALS_PER_STRAT || 10000, 50000);
+        const maxLen = Math.max(M.MAX_SIGNALS_PER_STRAT || 10000, 250000);
         if (buf.signals.length > maxLen) {
             const drop = buf.signals.shift();
             if (drop) buf.seen.delete(M.signalDedupKey(drop));
         }
         return true;
+    }
+
+    function setProgress(pct, label) {
+        if (typeof document === 'undefined') return;
+        const wrap = document.getElementById('st-prog-wrap');
+        const fill = document.getElementById('st-prog-fill');
+        const pill = document.getElementById('st-data-scope-pill');
+        if (wrap) wrap.style.display = (pct > 0 && pct < 100) ? 'inline-flex' : 'none';
+        if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        if (pill && label) pill.textContent = label;
     }
 
     function scheduleAutoAllCachedRun(strategyName) {
@@ -275,41 +290,48 @@
         }
 
         buf.cachedBusy = true;
-        buf.cachedInfo = { busy: true, sym, res, pct: 0 };
+        buf.cachedInfo = { busy: true, sym, res, pct: 5 };
         syncControlsUI(buf.name);
+        setProgress(5, `1/3 Loading ${sym} ${res} cache…`);
         try {
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 'all' });
             if (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length) {
                 buf.cachedRunKey = runKey;
                 buf.cachedInfo = { barsCount: 0, error: (loaded && loaded.diag) || 'No cached bars' };
+                setProgress(0);
                 syncControlsUI(buf.name);
                 return buf.cachedInfo;
             }
+            setProgress(15, `2/3 Running script on ${loaded.bars.length.toLocaleString()} bars (0%)…`);
             const evalRes = typeof hp.runScriptOnBarsAsync === 'function'
                 ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, {
                     symbol: sym,
                     code,
                     chunkSize: 12000,
                     onProgress: (pct) => {
-                        buf.cachedInfo = { busy: true, sym, res, pct };
-                        const pill = typeof document !== 'undefined' ? document.getElementById('st-data-scope-pill') : null;
-                        if (pill) pill.textContent = `All Cached: ${pct}% (${loaded.bars.length.toLocaleString()} bars)…`;
+                        const uiPct = 15 + Math.round(pct * 0.72);
+                        buf.cachedInfo = { busy: true, sym, res, pct: uiPct };
+                        setProgress(uiPct, `2/3 Running script (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`);
                     },
                 })
                 : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code });
             if (!evalRes || !evalRes.ok || !evalRes.hasSignalsFn) {
                 buf.cachedRunKey = runKey;
                 buf.cachedInfo = { barsCount: loaded.bars.length, error: (evalRes && evalRes.error) || 'Script has no signals()' };
+                setProgress(0);
                 syncControlsUI(buf.name);
                 return buf.cachedInfo;
             }
-            // Merge All Cached signals with live chart signals cleanly (deduped)
+            setProgress(90, `3/3 Building chains (${evalRes.signals.length.toLocaleString()} signals)…`);
+            await new Promise((r) => setTimeout(r, 0));
+            const headNorm = [];
             const fresh = new Map();
             for (const raw of evalRes.signals) {
                 const s = M.normalizeSignalEvent({ time: raw.time, open: raw.open, high: raw.high, low: raw.low, close: raw.close }, raw, { symbol: sym });
-                if (s) fresh.set(M.signalDedupKey(s), s);
+                if (s) { headNorm.push(s); fresh.set(M.signalDedupKey(s), s); }
             }
-            for (const s of buf.signals) fresh.set(M.signalDedupKey(s), s);
+            for (const s of (buf.chartSignals || [])) fresh.set(M.signalDedupKey(s), s);
+            buf.headlessSignals = headNorm;
             buf.signals = Array.from(fresh.values()).sort((a, b) => a.time - b.time);
             buf.seen = new Set(fresh.keys());
             buf.cachedRunKey = runKey;
@@ -325,13 +347,16 @@
             if (sym) _lastSymbol = sym;
             ensureStrategyTabVisible(buf.name);
             recalculate(buf.name);
+            setProgress(100);
             return buf.cachedInfo;
         } catch (err) {
             buf.cachedInfo = { barsCount: 0, error: String((err && err.message) || err) };
+            setProgress(0);
             syncControlsUI(buf.name);
             return buf.cachedInfo;
         } finally {
             buf.cachedBusy = false;
+            setProgress(0);
             syncControlsUI(buf.name);
         }
     }
@@ -343,6 +368,12 @@
         if (!sig) return false;
         const buf = getOrCreateBuffer(strategyName);
         if (!buf) return false;
+        const dk = M.signalDedupKey(sig);
+        if (!buf.chartSeen.has(dk)) {
+            buf.chartSeen.add(dk);
+            buf.chartSignals.push(sig);
+            if (buf.chartSignals.length > 20000) buf.chartSignals.shift();
+        }
         if (!ingestSignalIntoBuffer(buf, sig)) return false;
         if (sig.symbol) _lastSymbol = sig.symbol;
         _lastActiveStrat = buf.name;
@@ -437,6 +468,12 @@
         if (!name) return null;
         const res = computeResults(name);
         if (!res) return null;
+        const buf = _signalBuffers.get(normKey(name));
+        const pa = root.TVParityAudit;
+        if (buf && pa) {
+            buf.lastParity = pa.compareSignals(buf.chartSignals, buf.headlessSignals);
+            buf.lastInsights = pa.computeStrategyInsights(res, buf.cachedInfo);
+        }
         if (root.StrategyEngine && root.StrategyEngine.resultsByStrategy) {
             root.StrategyEngine.resultsByStrategy.set(name, res);
             if (!root.StrategyEngine.activeStrategyName) root.StrategyEngine.activeStrategyName = name;
@@ -509,6 +546,8 @@
         const openBtn = document.getElementById('st-paper-open-btn');
         const scopeEl = document.getElementById('st-data-scope-pill');
         const runBtn = document.getElementById('st-run-all-btn');
+        const parityBtn = document.getElementById('st-parity-btn');
+        const insEl = document.getElementById('st-insights-strip');
         if (!selEl) return;
         patchStrategyTesterCurrency();
         patchStrategyTesterPagination();
@@ -531,15 +570,34 @@
         if (openBtn) openBtn.style.display = 'inline-flex';
         if (runBtn) runBtn.style.display = isTemp ? 'inline-flex' : 'none';
 
-        if (scopeEl) {
-            const buf = _signalBuffers.get(normKey(name));
-            const info = buf && buf.cachedInfo;
+        const buf = _signalBuffers.get(normKey(name));
+        const info = buf && buf.cachedInfo;
+        const pa = root.TVParityAudit;
+        if (parityBtn) {
+            const p = buf && buf.lastParity;
+            if (!isTemp || !p || p.status === 'pending') {
+                parityBtn.textContent = 'Parity: Waiting';
+                parityBtn.style.cssText = 'height:22px;padding:0 8px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+            } else if (p.status === 'match') {
+                parityBtn.textContent = `✓ Parity ${p.matched}/${p.overlapChart} (100%)`;
+                parityBtn.style.cssText = 'height:22px;padding:0 8px;border-radius:5px;border:1px solid rgba(5,150,105,0.45);background:rgba(5,150,105,0.09);color:#047857;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+            } else {
+                parityBtn.textContent = `⚠ Drift ${p.matchPct}% (${p.missingInHeadless}+${p.extraInHeadless})`;
+                parityBtn.style.cssText = 'height:22px;padding:0 8px;border-radius:5px;border:1px solid rgba(217,119,6,0.5);background:rgba(217,119,6,0.1);color:#b45309;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+            }
+        }
+        if (insEl && pa && buf && buf.lastInsights && buf.lastInsights.totalChains > 0) {
+            const ins = buf.lastInsights;
+            const align = ins.firstBarMs > 0 ? `Bars ${fmtShortDate(ins.firstBarMs)}→${fmtShortDate(ins.lastBarMs)} · Trades ${fmtShortDate(ins.firstSignalMs)}→${fmtShortDate(ins.lastSignalMs)}${ins.idleWarmupDays > 0 ? ` (${ins.idleWarmupDays}d warmup/empty)` : ''}` : `Trades ${fmtShortDate(ins.firstSignalMs)}→${fmtShortDate(ins.lastSignalMs)}`;
+            insEl.style.display = 'flex';
+            insEl.textContent = `Avg Hold: ${pa.fmtDuration(ins.avgHoldMs)} · L/S WR: ${ins.longWinRate}%/${ins.shortWinRate}% (${ins.longCount}L/${ins.shortCount}S) · Max DD Dur: ${pa.fmtDuration(ins.maxDdDurationMs)} · ${ins.signalsPerDay} sig/d · Exp: ${ins.expectancy} · ${align}`;
+        } else if (insEl) {
+            insEl.style.display = 'none';
+        }
+        if (scopeEl && !(info && info.busy)) {
             if (!isTemp) {
                 scopeEl.textContent = 'Live Paper Account';
                 scopeEl.title = 'Showing real [STRAT:...] positions & history from the selected permanent Paper Account.';
-            } else if (info && info.busy) {
-                scopeEl.textContent = `Running All Cached (${info.sym} ${info.res})…`;
-                scopeEl.title = 'Executing exact local script over all cached history via headless PineJS.';
             } else if (info && info.isAllCached && info.barsCount > 0) {
                 scopeEl.textContent = `All Cached: ${fmtShortDate(info.startMs)} → ${fmtShortDate(info.endMs)} · ${info.barsCount.toLocaleString()} bars (${info.sourceNote})`;
                 scopeEl.title = 'Exact local script executed over full TVBarCache history + live chart updates, mirrored into the Temp Paper Account.';
@@ -580,14 +638,29 @@
                 style="height:22px;padding:0 8px;border-radius:5px;border:1px solid rgba(8,153,129,0.45);background:rgba(8,153,129,0.08);color:#0f766e;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">
                 ⟳ Run All Cached
             </button>
+            <span id="st-prog-wrap" style="display:none;align-items:center;width:90px;height:6px;border-radius:999px;background:#e2e8f0;overflow:hidden;"><span id="st-prog-fill" style="display:block;height:100%;width:0%;background:#059669;transition:width .12s linear;"></span></span>
             <span id="st-data-scope-pill" title="Data scope used by Strategy Tester & Temp Paper Account"
                 style="height:22px;padding:0 8px;border-radius:5px;border:1px solid #e2e8f0;background:#fff;color:#475569;font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap;cursor:help;">Chart bars</span>
+            <button type="button" id="st-parity-btn" title="Compare TradingView chart-deployed signals vs headless All-Cached calculation"
+                style="height:22px;padding:0 8px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;">Parity: Waiting</button>
         `;
+        const insStrip = document.createElement('div');
+        insStrip.id = 'st-insights-strip';
+        insStrip.style.cssText = 'display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:3px 12px;border-bottom:1px solid #e2e8f0;background:#fff;color:#475569;font-size:10.5px;font-variant-numeric:tabular-nums;';
         rangeBar.parentNode.insertBefore(bar, rangeBar);
+        rangeBar.parentNode.insertBefore(insStrip, rangeBar);
 
         bar.querySelector('#st-paper-mode-select').addEventListener('change', (e) => { e.stopPropagation(); setAccountMode(getActiveStrategyName(), e.target.value); });
         bar.querySelector('#st-paper-save-btn').addEventListener('click', (e) => { e.stopPropagation(); saveSandboxAsPaperAccount(getActiveStrategyName()); });
         bar.querySelector('#st-run-all-btn').addEventListener('click', (e) => { e.stopPropagation(); runAllCachedForStrategy(getActiveStrategyName(), { force: true }); });
+        bar.querySelector('#st-parity-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            const name = getActiveStrategyName();
+            const buf = _signalBuffers.get(normKey(name));
+            const pa = root.TVParityAudit;
+            if (!pa || !buf) return;
+            pa.openParityModal(buf.name, buf.lastParity || pa.compareSignals(buf.chartSignals, buf.headlessSignals), buf.lastInsights || pa.computeStrategyInsights(root.StrategyEngine?.resultsByStrategy?.get(buf.name), buf.cachedInfo));
+        });
         bar.querySelector('#st-paper-open-btn').addEventListener('click', (e) => {
             e.stopPropagation();
             const name = getActiveStrategyName();
@@ -619,7 +692,8 @@
             if (modeBtn) {
                 const name = getActiveStrategyName();
                 getViewOpts(name).allowConcurrentChains = modeBtn.getAttribute('data-mode') === 'concurrent';
-                setTimeout(() => recalculate(name), 0);
+                if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
+                setTimeout(() => recalculate(name), 20);
                 return;
             }
             const rangeBtn = target.closest('.st-range-btn');
@@ -627,16 +701,20 @@
                 const name = getActiveStrategyName();
                 const opts = getViewOpts(name);
                 opts.rangePreset = rangeBtn.getAttribute('data-preset') || 'default';
-                if (opts.rangePreset !== 'custom') setTimeout(() => recalculate(name), 0);
+                if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
+                document.querySelectorAll('.st-range-btn').forEach((b) => b.classList.toggle('active', b === rangeBtn));
+                if (opts.rangePreset !== 'custom') setTimeout(() => recalculate(name), 20);
                 return;
             }
             if (target.closest('#st-btn-apply-range')) {
                 const name = getActiveStrategyName();
                 const opts = getViewOpts(name);
+                opts.rangePreset = 'custom';
                 opts.startDate = document.getElementById('st-range-start-date')?.value || '';
                 opts.endDate = document.getElementById('st-range-end-date')?.value || '';
                 opts.isLiveEnd = Boolean(document.getElementById('st-range-live-end')?.checked ?? true);
-                setTimeout(() => recalculate(name), 0);
+                if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
+                setTimeout(() => recalculate(name), 20);
             }
         }, true);
 
