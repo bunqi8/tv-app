@@ -198,3 +198,45 @@ test('broker_panel paged history staleness never loops when memHistory > pageSiz
     assert.ok(pstSrc.includes('slot._tvPstDelegated'), 'paper_strategy_tabs must delegate events on slot so DOM replacement never drops clicks');
     assert.ok(pstSrc.includes("b.classList.toggle('active', b.getAttribute('data-subtab') === curNat);"), 'hidePane must restore native active tab pill');
 });
+
+test('strategy execution is strictly Paper-only across all modes with zero broker order calls', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = path.resolve('public/features/indicator_strategy');
+    for (const file of fs.readdirSync(dir)) {
+        if (!file.endsWith('.js')) continue;
+        const src = fs.readFileSync(path.join(dir, file), 'utf8');
+        assert.ok(!/MT5API\.(place|modify|close|cancel)/i.test(src), `${file} must never call MT5API order methods`);
+        assert.ok(!/FyersAPI\.(place|modify|close|cancel|send)/i.test(src), `${file} must never call FyersAPI order methods`);
+    }
+    const pstSrc = fs.readFileSync(path.join(dir, 'paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('● Paper Live') && pstSrc.includes('▶ Paper Replay'), 'UI must clearly label Paper Live / Paper Replay');
+    assert.ok(pstSrc.includes('Paper Only · No Broker Orders'), 'UI must show explicit Paper Only safety badge');
+
+    const Runner = require('../public/features/indicator_strategy/runner.js');
+    const Store = require('../public/features/indicator_strategy/store.js');
+    const M = require('../public/features/indicator_strategy/chain_math.js');
+    const placed = [];
+    const prevPT = globalThis.PaperTrading;
+    const prevStore = globalThis.TVIndicatorStrategyStore;
+    const prevMath = globalThis.TVIndicatorStrategyMath;
+    try {
+        globalThis.TVIndicatorStrategyMath = M;
+        globalThis.TVIndicatorStrategyStore = Store;
+        globalThis.PaperTrading = {
+            getAccountById: (id) => ({ id, name: 'Mock', balance: 10000, initialBalance: 10000 }),
+            getPositions: () => [],
+            placeOrder: (p) => { placed.push(p); return { success: true, ticket: 1 }; },
+            closePosition: () => ({ success: true }),
+        };
+        await Store.saveConfig('mt5_12345678', { enabled: true, indicatorName: 'Blocked Broker Strat', ruleMode: 'hook', runMode: 'live', warmupBars: 0, fixedLots: 0.01 });
+        const blocked = Runner.emitSignal('Blocked Broker Strat', { time: Date.now(), close: 100 }, { action: 'BUY' }, { symbol: 'XAUUSD' });
+        assert.equal(blocked, 0, 'non-paper accountId must be strictly blocked');
+        assert.equal(placed.length, 0);
+        await Store.deleteConfig('mt5_12345678');
+    } finally {
+        globalThis.PaperTrading = prevPT;
+        globalThis.TVIndicatorStrategyStore = prevStore;
+        globalThis.TVIndicatorStrategyMath = prevMath;
+    }
+});

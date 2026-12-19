@@ -214,9 +214,9 @@
     }
 
     function modeBadgeLabel(mode) {
-        if (mode === 'live') return '● LIVE';
-        if (mode === 'replay') return '▶ REPLAY';
-        return 'BT';
+        if (mode === 'live') return '● PAPER LIVE';
+        if (mode === 'replay') return '▶ PAPER REPLAY';
+        return 'PAPER BT';
     }
 
     function renderStrategyControls(pane, stratName, br) {
@@ -231,10 +231,11 @@
             <div class="tv-pst-grp">
                 <span style="font-size:11px;font-weight:700;color:#334155;">Run Mode:</span>
                 <div class="tv-pst-mode-seg">
-                    <button type="button" class="tv-pst-mode-btn ${mode === 'backtest' ? 'active' : ''}" data-rm="backtest">Backtest</button>
-                    <button type="button" class="tv-pst-mode-btn live ${mode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
-                    <button type="button" class="tv-pst-mode-btn replay ${mode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
+                    <button type="button" class="tv-pst-mode-btn ${mode === 'backtest' ? 'active' : ''}" data-rm="backtest" title="Simulated backtest on historical bars (Paper only)">Backtest</button>
+                    <button type="button" class="tv-pst-mode-btn live ${mode === 'live' ? 'active' : ''}" data-rm="live" title="Simulated realtime execution on live candles — Paper account only, NEVER sends real broker orders">● Paper Live</button>
+                    <button type="button" class="tv-pst-mode-btn replay ${mode === 'replay' ? 'active' : ''}" data-rm="replay" title="Simulated execution in Bar Replay — Paper account only, NEVER sends real broker orders">▶ Paper Replay</button>
                 </div>
+                <span class="tv-pst-pill" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);color:#047857;" title="Strategies run strictly in Paper accounts only — real MT5/Fyers broker orders are NEVER executed here. Verified strategies will run on the dedicated bridge later.">🔒 Paper Only · No Broker Orders</span>
                 ${mode === 'replay' && !isReplayActive ? '<button type="button" class="tv-pst-btn" id="tv-pst-start-replay">Open Bar Replay</button>' : ''}
                 ${isTemp && mode !== 'backtest' ? '<button type="button" class="tv-pst-btn primary" id="tv-pst-save-live">+ Save to Paper</button>' : ''}
             </div>
@@ -254,7 +255,7 @@
                 const next = b.getAttribute('data-rm');
                 br.setRunMode?.(stratName, next);
                 syncModeBadge(stratName);
-                root.FyersAPI?.showToast?.(`Strategy mode: ${next.toUpperCase()}`, 'info', 2000);
+                root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${next.toUpperCase()} (simulated only — no broker orders)`, 'info', 2200);
                 renderPane(stratName);
             };
         });
@@ -355,7 +356,7 @@
         }
         badge.className = `tv-pst-mode-badge tv-pst-mb-${mode}`;
         badge.textContent = modeBadgeLabel(mode);
-        badge.title = `Strategy Run Mode: ${mode.toUpperCase()} (change in Strategy sub-tab)`;
+        badge.title = `Paper-only Strategy Run Mode: ${mode.toUpperCase()} — never sends real broker orders (change in Strategy sub-tab)`;
     }
 
     let _lastStratName = '';

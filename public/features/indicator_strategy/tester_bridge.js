@@ -214,7 +214,7 @@
         opts.runMode = rm;
         const selId = getSelectedAccountId(name);
         const store = getStore();
-        if (selId !== SANDBOX_ID && store && typeof store.saveConfig === 'function') {
+        if (selId !== SANDBOX_ID && String(selId).startsWith('paper_') && store && typeof store.saveConfig === 'function') {
             const curCfg = (typeof store.getConfigSync === 'function' ? store.getConfigSync(selId) : null) || {};
             await store.saveConfig(selId, { ...curCfg, enabled: rm !== 'backtest', runMode: rm });
         }
@@ -620,7 +620,7 @@
                 chainMode: getViewOpts(name).allowConcurrentChains ? 'concurrent' : 'sequential',
                 autoPlot: false,
             });
-            root.FyersAPI?.showToast?.(`"${name}" attached live to Paper account`, 'success', 3500);
+            root.FyersAPI?.showToast?.(`"${name}" attached to Paper Live (simulated only — no broker orders)`, 'success', 3500);
         }
         syncControlsUI(name);
         recalculate(name);
@@ -642,7 +642,7 @@
         const acc = created && created.account;
         if (!acc || !acc.id) return null;
         await setAccountMode(name, acc.id);
-        root.FyersAPI?.showToast?.(`Saved "${acc.name}" permanently & attached live`, 'success', 4500);
+        root.FyersAPI?.showToast?.(`Saved "${acc.name}" permanently — Paper Live (no broker orders)`, 'success', 4500);
         return acc;
     }
 

@@ -62,10 +62,22 @@
         return rt;
     }
 
+    // HARD INVARIANT: Strategies execute strictly in Paper Trading accounts ONLY.
+    // Real broker execution (MT5 / Fyers) is NEVER allowed here; live broker
+    // execution will run exclusively on a dedicated bridge server later.
+    function isPaperOnlyAccount(accountId) {
+        const id = String(accountId || '').trim();
+        return id.startsWith('paper_');
+    }
+
     function executeIntents(accountId, cfg, symbol, price, intents, barTimeMs) {
         const pt = getPaper();
         const M = getMath();
         if (!pt || !M || !Array.isArray(intents) || !intents.length) return [];
+        if (!isPaperOnlyAccount(accountId)) {
+            console.warn('[IndicatorStrategy] Blocked non-Paper account execution:', accountId);
+            return [];
+        }
         const acc = typeof pt.getAccountById === 'function' ? pt.getAccountById(accountId) : null;
         if (!acc) return [];
         const sym = symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || 'BTCUSD';
@@ -198,6 +210,7 @@
 
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'hook') continue;
+            if (!isPaperOnlyAccount(cfg.accountId)) continue;
             if (String(cfg.indicatorName || '').trim().toLowerCase() !== normName) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
@@ -234,6 +247,7 @@
         const inReplay = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'plot_rule') continue;
+            if (!isPaperOnlyAccount(cfg.accountId)) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
             if (rm === 'replay' && !inReplay) continue;
