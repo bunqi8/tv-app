@@ -428,11 +428,10 @@
 
     async function withKeyLock(key, fn) {
         const prev = _writeLocks.get(key) || Promise.resolve();
-        const next = prev.then(fn, fn);
+        const run = () => (global.TVBarCacheTabSync?.withCrossTabLock ? global.TVBarCacheTabSync.withCrossTabLock(key, fn) : fn());
+        const next = prev.then(run, run);
         _writeLocks.set(key, next);
-        try { return await next; } finally {
-            if (_writeLocks.get(key) === next) _writeLocks.delete(key);
-        }
+        try { return await next; } finally { if (_writeLocks.get(key) === next) _writeLocks.delete(key); }
     }
 
     async function saveBars(broker, symbol, res, newBars, coverageInfo = null) {
@@ -442,8 +441,8 @@
         const nowMs = Date.now(), opEpoch = _clearEpoch;
         return withKeyLock(key, async () => {
             if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
-            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
-            const cleanIncoming = sanitizeBars(newBars);
+            const existingMeta = await idbGet(META_STORE, key) || _metaCache.get(key), _iv = getResolutionIntervalSec(res), _ns = Math.floor(nowMs / 1000);
+            const _rawInc = sanitizeBars(newBars), cleanIncoming = global.TVBarCacheTabSync?.filterClosedBars ? global.TVBarCacheTabSync.filterClosedBars(_rawInc, _iv, _ns) : _rawInc.filter((b) => Math.floor(b.time / 1000) + _iv <= _ns);
             let newRange = null;
             if (coverageInfo && coverageInfo.verifiedHttp200 === true && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
                 newRange = computeSafeCoveredRange({ reqFromSec: coverageInfo.fromSec, reqToSec: coverageInfo.toSec, bars: cleanIncoming, isEnd: Boolean(coverageInfo.isEnd), intervalSec: getResolutionIntervalSec(res), maxBarsInChunk: Number(coverageInfo.maxBarsInChunk || 4500), nowSec: Math.floor(nowMs / 1000) });
@@ -503,7 +502,7 @@
                 const checkBlob = await idbGet(BLOB_STORE, key);
                 confirmedDb = Boolean(checkMeta && checkMeta.updatedAt === nowMs && checkMeta.barCount === mergedBars.length && checkBlob && checkBlob.updatedAt === nowMs);
             }
-            if (confirmedDb && opEpoch === _clearEpoch) setMemMeta(meta);
+            if (confirmedDb && opEpoch === _clearEpoch) { setMemMeta(meta); global.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); }
             return { saved: mergedBars.length, codec: encoded.codec, ranges: confirmedDb ? mergedRanges : (existingMeta ? existingMeta.ranges : []), confirmedDb };
         });
     }
@@ -774,27 +773,26 @@
         const key = makeSeriesKey(broker, symbol, res), tier = classifyResolution(res), nowMs = Date.now(), opEpoch = _clearEpoch;
         return withKeyLock(key, async () => {
             if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
-            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key), existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
+            const existingMeta = await idbGet(META_STORE, key) || _metaCache.get(key), existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
             const eMs = Number(info.earliestMs || 0), lMs = Number(info.latestMs || 0), merger = global.TVParquetMerge;
             let f = { payload: u8, codec: String(info.codec || 'parquet_zstd_7'), barCount: Number(info.barCount), earliestMs: eMs, latestMs: lMs, refused: false };
             if (existingBlob && existingMeta && !merger?.isIncomingSuperset?.(existingMeta, info)) {
                 f = merger ? await merger.mergeParquetBlobs(existingBlob, existingMeta, u8, info) : { ...f, refused: true, reason: 'Parquet merge unavailable' };
                 if (f.refused) return { saved: 0, codec: 'none', confirmedDb: false, refusedOverwrite: true, reason: f.reason || 'Would overwrite wider cache' };
             }
-            const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0)), mergedRanges = mergeCoverageRanges(existingMeta?.ranges || [], tSec > fSec ? { start: fSec, end: Math.min(tSec, Math.floor(nowMs / 1000)), isEnd: Boolean(info.isEnd) } : null);
+            const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0)), finCap = Math.floor(nowMs / 1000) - getResolutionIntervalSec(res), mergedRanges = mergeCoverageRanges(existingMeta?.ranges || [], tSec > fSec && finCap > fSec ? { start: fSec, end: Math.min(tSec, finCap), isEnd: Boolean(info.isEnd) } : null);
             const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: f.barCount, codec: f.codec, compressedBytes: f.payload.byteLength, earliestMs: f.earliestMs, latestMs: f.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
             _hotBars.delete(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }], opEpoch);
-            const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) setMemMeta(meta); return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
+            const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) { setMemMeta(meta); global.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); } return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
         });
     }
     hydrateMeta().catch(() => {}); wrapMt5Api();
-
     global.TVBarCache = {
         canonResolution, classifyResolution, getResolutionIntervalSec, makeSeriesKey, sanitizeBars,
         mergeCoverageRanges, computeSafeCoveredRange, findUncoveredGaps, isRangeCovered,
         planGapRequests, subtractCoveredFromSpans, calcSpanOverlapSec, findNextEarlierBarSec,
         saveBars, saveRawParquet, readBars, readCachedHot, touchSymbolAllTimeframes, sliceBarsByMs, recordCallAttempt, getSeriesReport, listAllCaches,
         deleteSeries, clearAllCaches, resetSeriesCoverage, getMeta, hasCachedSymbol, getClearEpoch: () => _clearEpoch,
-        pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
+        evictHot: (k) => { _hotBars.delete(k); _metaCache.delete(k); }, pruneStaleCaches, wrapMt5Api, encodeBars, decodeBars
     };
 })(typeof window !== 'undefined' ? window : globalThis);

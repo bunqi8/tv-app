@@ -278,6 +278,20 @@
         const bc = global.TVBarCache;
         if (!mt5Api || !bc || typeof mt5Api.fetchBars !== 'function') return false;
         if (mt5Api._tvBarCacheWrapped && mt5Api._tvMt5ServerScoped) return true;
+        if (global.TVBarCacheTabSync && typeof global.TVBarCacheTabSync.onSeriesUpdated === 'function' && !bc._tvTabSyncBound) {
+            bc._tvTabSyncBound = true;
+            global.TVBarCacheTabSync.onSeriesUpdated((msg) => { if (msg && msg.key && typeof bc.evictHot === 'function') bc.evictHot(msg.key); });
+        }
+        if (!global.TVBarCacheTabSync && typeof global.TVLazyLoadFeature === 'function' && !global._tvTabSyncLoading) {
+            global._tvTabSyncLoading = true;
+            global.TVLazyLoadFeature('features/tv_bar_cache/tab_sync.js?v=20261219ts1', { immediate: true })
+                .then(() => {
+                    if (global.TVBarCacheTabSync && !bc._tvTabSyncBound) {
+                        bc._tvTabSyncBound = true;
+                        global.TVBarCacheTabSync.onSeriesUpdated((msg) => { if (msg && msg.key && typeof bc.evictHot === 'function') bc.evictHot(msg.key); });
+                    }
+                }).catch(() => {});
+        }
         const origFetchBars = mt5Api._tvOrigFetchBars || mt5Api.fetchBars.bind(mt5Api);
         mt5Api._tvOrigFetchBars = origFetchBars;
 
@@ -301,15 +315,20 @@
                 cached = await bc.readBars(brokerNs, cleanSym, resolution, Number(from), Number(to));
                 if (cached && cached.covered && cached.bars.length > 0) return cached.bars;
 
-                // Partial gap-fetching: request only uncovered sub-ranges when <= 4 gaps exist
+                // Partial gap-fetching: include liveTailSec (2 bars) so recently-closed boundary bar always heals gaplessly
+                const nowSecGap = Math.floor(Date.now() / 1000);
+                const ivSec = typeof bc.getResolutionIntervalSec === 'function' ? bc.getResolutionIntervalSec(resolution) : 60;
+                const liveTail = Number(to) >= nowSecGap - ivSec * 2 ? ivSec * 2 : 0;
                 const gaps = (cached && Array.isArray(cached.ranges) && cached.ranges.length > 0 && typeof bc.findUncoveredGaps === 'function')
-                    ? bc.findUncoveredGaps(cached.ranges, Number(from), Number(to), { nowSec: Math.floor(Date.now() / 1000), liveTailSec: 0 })
+                    ? bc.findUncoveredGaps(cached.ranges, Number(from), Number(to), { nowSec: nowSecGap, liveTailSec: liveTail })
                     : [];
                 if (gaps.length === 0 && cached && cached.covered) {
                     // Verified empty range (e.g. weekend / closed market)
                     return [];
                 }
                 if (gaps.length > 0 && gaps.length <= 4 && !(opts && opts.noGapSplit)) {
+                    const tsSync = global.TVBarCacheTabSync;
+                    const sKey = typeof bc.makeSeriesKey === 'function' ? bc.makeSeriesKey(brokerNs, cleanSym, resolution) : `${brokerNs}:${cleanSym}::${resolution}`;
                     let merged = cached && Array.isArray(cached.bars) ? cached.bars.slice() : [];
                     for (const g of gaps) {
                         const bo = getActiveBackoff(brokerNs, cleanSym, resolution);
@@ -317,10 +336,24 @@
                             setOutcome(brokerNs, cleanSym, resolution, bo.status, bo.error || 'Backoff active', bo.remainMs);
                             break;
                         }
+                        if (tsSync && tsSync.hasPeerFetching && tsSync.hasPeerFetching(sKey, g.from, g.to)) {
+                            await tsSync.waitIfOtherTabFetching(sKey, g.from, g.to, 6000);
+                            const reRead = await bc.readBars(brokerNs, cleanSym, resolution, g.from, g.to).catch(() => null);
+                            if (reRead && reRead.covered) {
+                                if (Array.isArray(reRead.bars) && reRead.bars.length) merged = mergeBarsSorted(merged, reRead.bars);
+                                continue;
+                            }
+                        }
                         const t0 = Date.now();
-                        const gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
-                        const gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
-                        await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
+                        tsSync?.claimFetch?.(sKey, g.from, g.to);
+                        let gBars = [], gMeta = null;
+                        try {
+                            gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
+                            gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
+                            await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
+                        } finally {
+                            tsSync?.releaseFetch?.(sKey, g.from, g.to, Boolean(gMeta ? (gMeta.status !== 'error' && gMeta.status !== 'syncing') : Array.isArray(gBars)));
+                        }
                         if (Array.isArray(gBars) && gBars.length > 0) merged = mergeBarsSorted(merged, gBars);
                         if (gMeta && (gMeta.status === 'error' || gMeta.status === 'syncing')) break;
                     }

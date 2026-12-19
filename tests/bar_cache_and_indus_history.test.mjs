@@ -247,7 +247,7 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
                     s: 'ok',
                     candles: [
                         [fromSec + 120, 25580, 25600, 25570, 25590, 400],
-                        [toSec - 120, 25600, 25620, 25590, 25615, 500]
+                        [toSec - 360, 25600, 25620, 25590, 25615, 500]
                     ]
                 })
             };

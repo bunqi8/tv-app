@@ -179,7 +179,7 @@
         const meta = { ...existingMeta, schemaVer: deps.schemaVer, ranges: mr, failedSpans: fs.slice(-30), barCount: m.barCount, codec: m.codec, compressedBytes: m.payload.byteLength, earliestMs: m.earliestMs, latestMs: m.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
         if (opEpoch !== deps.getClearEpoch()) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
         const okP = await deps.idbPutMany([{ store: deps.metaStore, key, val: meta }, { store: deps.blobStore, key, val: { key, codec: m.codec, payload: m.payload, updatedAt: nowMs } }], opEpoch);
-        if (okP && opEpoch === deps.getClearEpoch()) deps.setMemMeta(meta);
+        if (okP && opEpoch === deps.getClearEpoch()) { deps.setMemMeta(meta); root.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); }
         return { saved: m.barCount, codec: m.codec, ranges: okP ? mr : (existingMeta.ranges || []), confirmedDb: Boolean(okP), merged: true };
     }
 
