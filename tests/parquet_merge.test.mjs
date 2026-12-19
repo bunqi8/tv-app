@@ -144,4 +144,9 @@ test('tv_bar_cache decodeBars routes any parquet* codec or PAR1 header to DuckDB
     assert.ok(!src.includes("blobRec.codec === 'parquet_zstd_7'"), 'must NOT hardcode parquet_zstd_7 only');
     assert.ok(src.includes("startsWith('parquet')") && src.includes('u8[0] === 80 && u8[1] === 65 && u8[2] === 82 && u8[3] === 49'), 'must detect parquet* codec and PAR1 magic bytes');
     assert.ok(src.includes('(u8.byteLength % 48) !== 0'), 'unpackColumnar must guard against unaligned Float64Array RangeError');
+    assert.ok(src.includes('DuckDBTerminated') && src.includes('_pqReg.clear()'), 'must drop cached VFS handles when DuckDB terminates');
+    assert.ok(src.includes('covered: readFailed ? false : covered'), 'readFailed must never masquerade as verified empty coverage');
+
+    const mw = fs.readFileSync(path.resolve('public/features/tv_bar_cache/mt5_wrap.js'), 'utf8');
+    assert.ok(mw.includes('!cached.readFailed'), 'mt5_wrap must bypass verified-empty short-circuit when readFailed');
 });

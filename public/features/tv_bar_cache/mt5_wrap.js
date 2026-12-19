@@ -313,16 +313,16 @@
 
             if (isRanged && typeof bc.readBars === 'function') {
                 cached = await bc.readBars(brokerNs, cleanSym, resolution, Number(from), Number(to));
-                if (cached && cached.covered && cached.bars.length > 0) return cached.bars;
+                if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) return cached.bars;
 
                 // Partial gap-fetching: include liveTailSec (2 bars) so recently-closed boundary bar always heals gaplessly
                 const nowSecGap = Math.floor(Date.now() / 1000);
                 const ivSec = typeof bc.getResolutionIntervalSec === 'function' ? bc.getResolutionIntervalSec(resolution) : 60;
                 const liveTail = Number(to) >= nowSecGap - ivSec * 2 ? ivSec * 2 : 0;
-                const gaps = (cached && Array.isArray(cached.ranges) && cached.ranges.length > 0 && typeof bc.findUncoveredGaps === 'function')
+                const gaps = (!cached?.readFailed && cached && Array.isArray(cached.ranges) && cached.ranges.length > 0 && typeof bc.findUncoveredGaps === 'function')
                     ? bc.findUncoveredGaps(cached.ranges, Number(from), Number(to), { nowSec: nowSecGap, liveTailSec: liveTail })
                     : [];
-                if (gaps.length === 0 && cached && cached.covered) {
+                if (gaps.length === 0 && cached && cached.covered && !cached.readFailed) {
                     // Verified empty range (e.g. weekend / closed market)
                     return [];
                 }
