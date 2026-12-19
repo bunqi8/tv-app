@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261220isZS';
+    const VER = '20261220isZT';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -20,13 +20,15 @@
                 time: PineJS.Std.time(ctx), open: PineJS.Std.open(ctx), high: PineJS.Std.high(ctx),
                 low: PineJS.Std.low(ctx), close: PineJS.Std.close(ctx), volume: PineJS.Std.volume(ctx),
             };
-            const sigs = instance.signals(bar, ctx, getInput, mainOut);
+            const isClosed = ctx?.symbol && typeof ctx.symbol.isLastBar === 'boolean' ? !ctx.symbol.isLastBar : false;
+            const barState = { closed: isClosed, isLastBar: !isClosed, isForming: !isClosed, isConfirmedClose: isClosed, barTime: bar.time };
+            const sigs = instance.signals(bar, ctx, getInput, mainOut, barState);
             const arr = Array.isArray(sigs) ? sigs : (sigs ? [sigs] : []);
             let n = 0;
             for (const s of arr) {
                 if (!s || !s.action) continue;
                 if (_earlySignals.length >= MAX_EARLY_SIGNALS) _earlySignals.shift();
-                _earlySignals.push({ indName, bar, intent: { ...s } });
+                _earlySignals.push({ indName, bar, intent: { ...s }, closed: isClosed });
                 n++;
             }
             return n;
@@ -38,7 +40,7 @@
         if (!runner?.emitSignal || !_earlySignals.length) return 0;
         const batch = _earlySignals.splice(0, _earlySignals.length);
         let n = 0;
-        for (const item of batch) { try { n += runner.emitSignal(item.indName, item.bar, item.intent); } catch (_) {} }
+        for (const item of batch) { try { n += runner.emitSignal(item.indName, item.bar, item.intent, { closed: item.closed }); } catch (_) {} }
         return n;
     }
 

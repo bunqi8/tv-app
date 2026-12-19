@@ -30,6 +30,37 @@
         return { chainId: m[1], ruleHash: m[2] || '', tag: m[3] || '' };
     }
 
+    function isModifyAction(action) {
+        const a = String(action || '').toUpperCase().trim();
+        return a === 'UPDATE_SL' || a === 'MODIFY_SL' || a === 'UPDATE_TP' || a === 'UPDATE_LEVEL' || a === 'MODIFY';
+    }
+
+    /**
+     * Resolve execution trigger mode for a strategy signal.
+     * - Strategy may declare per-signal `trigger: 'touch' | 'intrabar' | 'bar_close'`,
+     *   `execTiming: 'intrabar' | 'bar_close'`, `onTouch: true`, or `closedOnly: true`.
+     * - Account-level `accountTiming` acts as fallback when signal omits an explicit override.
+     * - Default is `'bar_close'` (anti-repaint safe) for entries/exits, and `'intrabar'`
+     *   for `UPDATE_SL`/`MODIFY_SL`/`UPDATE_TP` unless `closedOnly: true` is specified.
+     */
+    function resolveSignalTrigger(rawIntent, accountTiming = 'bar_close') {
+        const it = rawIntent && typeof rawIntent === 'object' ? rawIntent : {};
+        if (it.closedOnly === true) return 'bar_close';
+        const explicit = String(it.trigger || it.execTiming || '').toLowerCase().trim();
+        if (explicit === 'touch') return 'touch';
+        if (explicit === 'intrabar' || explicit === 'tick' || explicit === 'realtime') return 'intrabar';
+        if (explicit === 'bar_close' || explicit === 'close' || explicit === 'on_close') return 'bar_close';
+        if (it.onTouch === true || it.closedOnly === false) return 'touch';
+        if (isModifyAction(it.action)) return 'intrabar';
+        return String(accountTiming || '').toLowerCase() === 'intrabar' ? 'intrabar' : 'bar_close';
+    }
+
+    function shouldAcceptSignal(rawIntent, isClosed, accountTiming = 'bar_close') {
+        if (isClosed) return true;
+        const trig = resolveSignalTrigger(rawIntent, accountTiming);
+        return trig === 'touch' || trig === 'intrabar';
+    }
+
     function normalizeSignalEvent(bar, rawIntent, meta = {}) {
         if (!rawIntent || !rawIntent.action) return null;
         const action = String(rawIntent.action).toUpperCase().trim();
@@ -57,6 +88,8 @@
             tpR: num(rawIntent.tpR, 0),
             slMode: String(rawIntent.slMode || ''),
             replaceChain: Boolean(rawIntent.replaceChain),
+            trigger: resolveSignalTrigger(rawIntent, meta.accountTiming || 'bar_close'),
+            closed: meta.closed !== undefined ? Boolean(meta.closed) : true,
             symbol: String(meta.symbol || rawIntent.symbol || '').trim(),
         };
     }
@@ -525,6 +558,9 @@
         MAX_SIGNALS_PER_STRAT,
         normalizeTsMs,
         parseChainComment,
+        isModifyAction,
+        resolveSignalTrigger,
+        shouldAcceptSignal,
         normalizeSignalEvent,
         signalDedupKey,
         resolveDateWindow,

@@ -363,7 +363,10 @@
     function recordStudySignal(strategyName, bar, rawIntent, meta = {}) {
         const M = getMath();
         if (!M || !strategyName || !rawIntent) return false;
-        const sig = M.normalizeSignalEvent(bar, rawIntent, meta);
+        const isClosed = meta.closed !== undefined ? Boolean(meta.closed) : true;
+        const accTiming = meta.accountTiming || getRunner()?.getExecTiming?.(strategyName) || 'bar_close';
+        if (M.shouldAcceptSignal && !M.shouldAcceptSignal(rawIntent, isClosed, accTiming)) return false;
+        const sig = M.normalizeSignalEvent(bar, rawIntent, { ...meta, closed: isClosed, accountTiming: accTiming });
         if (!sig) return false;
         const buf = getOrCreateBuffer(strategyName);
         if (!buf) return false;

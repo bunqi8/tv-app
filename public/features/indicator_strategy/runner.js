@@ -268,10 +268,12 @@
     function emitSignal(indicatorName, bar, rawIntent, opts = {}) {
         const barTimeMs = Number((bar && bar.time) || Date.now());
         const symbol = opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '';
+        const timingMath = root.TVStrategyTesterMath;
+        const isModAct = timingMath?.isModifyAction ? timingMath.isModifyAction(rawIntent?.action) : /^(UPDATE_SL|MODIFY_SL|UPDATE_TP|UPDATE_LEVEL|MODIFY)$/i.test(String(rawIntent?.action || ''));
         const isClosed = opts.closed !== undefined ? Boolean(opts.closed) : true;
-        // Always capture historical + live study signals for the ephemeral Temp Sandbox / Strategy Tester
-        if (indicatorName && rawIntent && root.TVStrategyTesterBridge && typeof root.TVStrategyTesterBridge.recordStudySignal === 'function') {
-            try { root.TVStrategyTesterBridge.recordStudySignal(indicatorName, bar, rawIntent, { symbol, closed: isClosed }); } catch (_) {}
+        // Always capture confirmed (or explicit touch/intrabar) study signals for Temp Sandbox / Strategy Tester
+        if (!isModAct && indicatorName && rawIntent && root.TVStrategyTesterBridge && typeof root.TVStrategyTesterBridge.recordStudySignal === 'function') {
+            try { root.TVStrategyTesterBridge.recordStudySignal(indicatorName, bar, rawIntent, { symbol, closed: isClosed, resolution: opts.resolution }); } catch (_) {}
         }
         const store = getStore();
         const M = getMath();
@@ -295,7 +297,17 @@
             if (rm === 'backtest') continue;
             if (rm === 'live' && inReplay) continue;
             if (rm === 'replay' && !inReplay) continue;
-            if (cfg.execTiming === 'bar_close' && !isClosed) continue;
+            const allowNow = timingMath?.shouldAcceptSignal
+                ? timingMath.shouldAcceptSignal(rawIntent, isClosed, cfg.execTiming)
+                : (isClosed || cfg.execTiming === 'intrabar');
+            if (!allowNow) continue;
+            if (isModAct) {
+                const actUp = String(rawIntent?.action || '').toUpperCase().trim();
+                if (actUp === 'UPDATE_SL' || actUp === 'MODIFY_SL' || actUp === 'UPDATE_TP') {
+                    dispatched += applyDynamicSlTp(cfg.accountId, symbol, rawIntent, barTimeMs);
+                }
+                continue;
+            }
             const rt = syncRuntimeFromPaper(cfg.accountId, symbol);
             if (isClosed) {
                 const sigKey = `${String(rawIntent?.action || '').toUpperCase()}:${rawIntent?.tag || ''}`;
@@ -615,6 +627,47 @@
         return result;
     }
 
+    const _studyBarState = new WeakMap();
+
+    function getExecTiming(indicatorName) {
+        const store = getStore();
+        if (!store || !indicatorName) return 'bar_close';
+        const target = String(indicatorName).trim().toLowerCase();
+        for (const cfg of store.listAllConfigsSync()) {
+            if (cfg && cfg.enabled && String(cfg.indicatorName || '').trim().toLowerCase() === target) {
+                return cfg.execTiming === 'intrabar' ? 'intrabar' : 'bar_close';
+            }
+        }
+        return 'bar_close';
+    }
+
+    function applyDynamicSlTp(accountId, symbol, rawIntent, barTimeMs) {
+        const pt = getPaper();
+        const M = getMath();
+        if (!pt || typeof pt.modifyPosition !== 'function' || !isPaperOnlyAccount(accountId)) return 0;
+        const positions = (typeof pt.getPositions === 'function' ? pt.getPositions(accountId) : []) || [];
+        const symClean = normBaseSym(symbol);
+        const wantChain = String(rawIntent?.chainId || '').trim();
+        const nextSl = rawIntent?.sl !== undefined ? Number(rawIntent.sl) : undefined;
+        const nextTp = rawIntent?.tp !== undefined ? Number(rawIntent.tp) : undefined;
+        if (!(nextSl > 0) && !(nextTp > 0)) return 0;
+        let updated = 0;
+        for (const p of positions) {
+            if (!p) continue;
+            if (symClean && normBaseSym(p.symbol) !== symClean) continue;
+            const parsed = M?.parseChainComment ? M.parseChainComment(p.comment) : null;
+            if (!parsed) continue;
+            if (wantChain && parsed.chainId !== wantChain) continue;
+            const patch = { ticket: p.ticket, accountId, _strategyExec: true, _internalBypass: true, _replayExecTs: barTimeMs || undefined };
+            let changed = false;
+            if (nextSl > 0 && Number(p.sl || 0) !== nextSl) { patch.sl = nextSl; changed = true; }
+            if (nextTp > 0 && Number(p.tp || 0) !== nextTp) { patch.tp = nextTp; changed = true; }
+            if (!changed) continue;
+            try { pt.modifyPosition(patch); updated++; } catch (_) {}
+        }
+        return updated;
+    }
+
     function dispatchStudySignals(instance, indName, PineJS, ctx, getInput, mainOut) {
         if (!instance || typeof instance.signals !== 'function' || !PineJS || !PineJS.Std) return 0;
         try {
@@ -626,10 +679,50 @@
                 close: PineJS.Std.close(ctx),
                 volume: PineJS.Std.volume(ctx),
             };
-            const sigs = instance.signals(bar, ctx, getInput, mainOut);
-            const arr = Array.isArray(sigs) ? sigs : (sigs ? [sigs] : []);
+            const curRes = root.tvWidget?.activeChart?.()?.resolution?.() || '';
+            const resMs = resolutionToMs(curRes);
+            const hasIsLast = Boolean(ctx?.symbol && typeof ctx.symbol.isLastBar === 'boolean');
+            const isForming = hasIsLast ? ctx.symbol.isLastBar : (bar.time > 0 && (Date.now() - bar.time) < resMs);
+
+            let st = _studyBarState.get(instance);
+            if (!st) {
+                st = { lastTime: 0, pendingBar: null, pendingSigs: [] };
+                _studyBarState.set(instance, st);
+            }
             let n = 0;
-            for (const s of arr) if (s && s.action) n += emitSignal(indName, bar, s);
+            // Bar rollover: finalize the previous bar's final (non-repainted) signals with closed: true
+            if (st.lastTime > 0 && bar.time > st.lastTime && st.pendingBar && st.pendingSigs.length) {
+                const closeState = { closed: true, isLastBar: false, isForming: false, isConfirmedClose: true, barTime: st.pendingBar.time };
+                for (const ps of st.pendingSigs) {
+                    if (ps && ps.action) n += emitSignal(indName, st.pendingBar, ps, { closed: true, barState: closeState, resolution: curRes });
+                }
+                st.pendingBar = null;
+                st.pendingSigs = [];
+            } else if (st.lastTime > 0 && bar.time < st.lastTime) {
+                // History reload/reset: discard stale pending forming-bar signals
+                st.pendingBar = null;
+                st.pendingSigs = [];
+            }
+
+            const barState = { closed: !isForming, isLastBar: isForming, isForming, isConfirmedClose: !isForming, barTime: bar.time };
+            const sigs = instance.signals(bar, ctx, getInput, mainOut, barState);
+            const arr = Array.isArray(sigs) ? sigs : (sigs ? [sigs] : []);
+
+            st.lastTime = bar.time;
+            if (isForming) {
+                // Overwrite with latest tick's signals so vanished intrabar crosses never fire on close
+                st.pendingBar = bar;
+                st.pendingSigs = arr.filter((s) => s && s.action);
+            } else {
+                st.pendingBar = null;
+                st.pendingSigs = [];
+            }
+
+            // Emit immediately: closed historical bars execute now; forming-bar signals only fire if
+            // the strategy declared trigger:'touch'|'intrabar' (or account execTiming==='intrabar').
+            for (const s of arr) {
+                if (s && s.action) n += emitSignal(indName, bar, s, { closed: !isForming, barState, resolution: curRes });
+            }
             return n;
         } catch (_) {
             return 0;
@@ -643,6 +736,8 @@
         removePlottedIndicator,
         emitSignal,
         dispatchStudySignals,
+        getExecTiming,
+        applyDynamicSlTp,
         handleBarTick,
         bindReplayListener,
         runInstantBacktest,
