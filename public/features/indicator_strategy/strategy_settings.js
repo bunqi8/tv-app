@@ -78,6 +78,13 @@
                 }).join('')}
             </div>` : `<div class="tvss-hint">No configurable inputs exposed by this script.</div>`;
 
+        const accId = bridge.getSelectedAccountId?.(name) || '';
+        const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
+        let lockSym = buf?.targetSym || cfgNow?.boundSymbol || sess?.symbol || '';
+        if (!lockSym) { try { lockSym = root.tvWidget?.activeChart?.()?.symbol?.() || ''; } catch (_) {} }
+        const lockShort = String(lockSym || '').split(':').pop().trim();
+        const lockLabel = locked ? (lockShort ? `\u{1F512} Locked: ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
+
         body.innerHTML = `
             <div class="tvss-wrap">
                 <div class="tvss-card">
@@ -111,7 +118,7 @@
                     <div class="tvss-title"><span>Script Parameters &amp; Actions</span><span class="tvss-sub">${esc(name)}</span></div>
                     ${inputsHtml}
                     <div class="tvss-actions" style="margin-top:auto;">
-                        <button type="button" id="tvss-lock" class="tvss-btn">${locked ? '\u{1F512} Locked: ' + esc((buf?.targetSym || '').split(':').pop()) : '\u{21BB} Follow Chart'}</button>
+                        <button type="button" id="tvss-lock" class="tvss-btn">${lockLabel}</button>
                         ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
                     </div>
                     <div class="tvss-hint" id="tvss-status">Updates Paper account &amp; Chains live (zero broker orders).</div>

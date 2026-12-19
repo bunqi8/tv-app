@@ -503,31 +503,28 @@
             _activeSub = next;
             renderPane(resolveStrategyForAccount(getInspectedAccountId()));
         };
+        const dismissIfNative = (e) => {
+            const pstBtn = e.target?.closest?.('.tv-pst-subtab');
+            if (pstBtn && slot.contains(pstBtn)) {
+                return pstBtn;
+            }
+            const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab, .tv-bp-paper-inspect-acc');
+            if (natBtn && slot.contains(natBtn) && _activeSub) {
+                _activeSub = '';
+                hidePane();
+            }
+            return null;
+        };
+        // Capture phase runs BEFORE broker_panel.js replaces .tv-bp-subbar and detaches e.target
         slot.addEventListener('pointerdown', (e) => {
             if (e.button !== undefined && e.button !== 0) return;
-            const pstBtn = e.target?.closest?.('.tv-pst-subtab');
-            if (pstBtn && slot.contains(pstBtn)) {
-                e.stopPropagation();
-                return;
-            }
-            const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab');
-            if (natBtn && slot.contains(natBtn) && _activeSub) {
-                _activeSub = '';
-                hidePane();
-            }
-        });
+            const pstBtn = dismissIfNative(e);
+            if (pstBtn) e.stopPropagation();
+        }, true);
         slot.addEventListener('click', (e) => {
-            const pstBtn = e.target?.closest?.('.tv-pst-subtab');
-            if (pstBtn && slot.contains(pstBtn)) {
-                handlePstClick(e, pstBtn);
-                return;
-            }
-            const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab');
-            if (natBtn && slot.contains(natBtn) && _activeSub) {
-                _activeSub = '';
-                hidePane();
-            }
-        });
+            const pstBtn = dismissIfNative(e);
+            if (pstBtn) handlePstClick(e, pstBtn);
+        }, true);
     }
 
     function injectSubTabs() {
@@ -562,6 +559,11 @@
             });
         }
         syncModeBadge(stratName);
+        if (!_activeSub) {
+            const bpBody = slot.querySelector('.tv-bp-body');
+            const pane = slot.querySelector(`#${PANE_ID}`);
+            if ((pane && pane.style.display !== 'none') || (bpBody && bpBody.style.display === 'none')) hidePane();
+        }
         injectPnlDiagnostics();
         if (_activeSub && _lastStratName !== stratName) {
             _lastStratName = stratName;
@@ -578,7 +580,12 @@
         if (!slot) return;
         _observer = new MutationObserver(() => {
             if (!slot.querySelector('.tv-pst-subtab')) injectSubTabs();
-            else if (root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !slot.querySelector(`#${PNL_DIAG_ID}`)) injectPnlDiagnostics();
+            else if (!_activeSub) {
+                const pane = slot.querySelector(`#${PANE_ID}`);
+                const bpBody = slot.querySelector('.tv-bp-body');
+                if ((pane && pane.style.display !== 'none') || (bpBody && bpBody.style.display === 'none')) hidePane();
+                else if (root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !slot.querySelector(`#${PNL_DIAG_ID}`)) injectPnlDiagnostics();
+            }
         });
         _observer.observe(slot, { childList: true, subtree: true });
     }

@@ -641,3 +641,15 @@ test('All 8 edge cases: TF-aware cutoff, closed-only catch-up, monotonic waterma
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
     assert.ok(pstSrc.includes('Study not plotted — no TV signals') && pstSrc.includes('Waiting on '), 'must render clear #7 and #8 warning pills');
 });
+
+test('paper_strategy_tabs uses capture-phase delegation before broker_panel detaches clicked subtab and strategy_settings never renders blank Locked label', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(/addEventListener\('pointerdown',[\s\S]*?,\s*true\);/.test(pstSrc), 'pointerdown listener must use capture phase');
+    assert.ok(/addEventListener\('click',[\s\S]*?,\s*true\);/.test(pstSrc), 'click listener must use capture phase');
+    assert.ok(pstSrc.includes('.tv-bp-paper-inspect-acc'), 'inspect-account buttons must also dismiss strategy pane');
+    assert.ok(pstSrc.includes("bpBody.style.display === 'none'"), 'must self-heal hidden native body when _activeSub is empty');
+    const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
+    assert.ok(ssSrc.includes('cfgNow?.boundSymbol') && ssSrc.includes("lockShort ? `\\u{1F512} Locked: ${esc(lockShort)}` : '\\u{1F512} Locked'"), 'Locked button must fall back cleanly without trailing colon');
+});
