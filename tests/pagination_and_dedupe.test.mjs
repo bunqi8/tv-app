@@ -145,7 +145,7 @@ test('FyersExpiredFno clamps weekly expiry cleanly, uses 30d window, retries 422
 
     const endSec = ef.inferFnoApproxEndSec('NSE:NIFTY2632422900CE');
     assert.equal(new Date((endSec + 19800) * 1000).toISOString().slice(0, 10), '2026-03-24');
-    assert.equal(ef.getExpiredFnoChunkWindowSec('1', 'NSE:NIFTY2632422900CE'), 30 * 86400);
+    assert.equal(ef.getExpiredFnoChunkWindowSec('1', 'NSE:NIFTY2632422900CE'), 25 * 86400);
     assert.equal(ef.getExpiredFnoChunkWindowSec('1', 'NSE:NIFTY26MAR22900CE'), 60 * 86400);
 
     const out = await ef.fetchExpiredFnoChunk({
@@ -155,8 +155,53 @@ test('FyersExpiredFno clamps weekly expiry cleanly, uses 30d window, retries 422
     assert.equal(out.ok, true);
     assert.equal(calls.length, 2);
     assert.ok(calls[0].includes('range_to=2026-03-24'));
-    assert.ok(calls[1].includes('range_from=2026-02-22'));
+    assert.ok(calls[1].includes('range_from=2026-03-10')); // shrunk to safe 14d window
+
+    // Verify 422 circuit breaker prevents repeat spam on same symbol
+    let spamCalls = 0;
+    const sb2 = { window: {}, globalThis: {}, URLSearchParams, AbortSignal: { timeout: (ms) => ({ ms }) }, fetch: async () => { spamCalls++; return { status: 422, json: async () => ({ s: 'error', code: -50, message: 'Invalid input' }) }; } };
+    sb2.window = sb2; sb2.globalThis = sb2;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb2);
+    const ef2 = sb2.FyersExpiredFno;
+    const r1 = await ef2.fetchExpiredFnoChunk({ symbol: 'NSE:NIFTY2632422900CE', resolution: '1', fromSec: endSec - 25 * 86400, toSec: endSec }, { token: 'APP:TOK' });
+    const countAfterFirst = spamCalls;
+    const r2 = await ef2.fetchExpiredFnoChunk({ symbol: 'NSE:NIFTY2632422900CE', resolution: '1', fromSec: endSec - 25 * 86400, toSec: endSec }, { token: 'APP:TOK' });
+    assert.equal(r1.ok, false);
+    assert.equal(r2.cooldown, true);
+    assert.equal(spamCalls, countAfterFirst); // ZERO repeat HTTP calls!
+
+    // Verify FYERS Standard 10/day expired F&O quota response is persisted & blocks ALL further calls until IST midnight
+    let quotaCalls = 0;
+    const lsMap = new Map();
+    const toasts = [];
+    const sbQ = {
+        window: {}, globalThis: {}, URLSearchParams,
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        localStorage: { getItem: (k) => lsMap.get(k) || null, setItem: (k, v) => lsMap.set(k, String(v)), removeItem: (k) => lsMap.delete(k) },
+        FyersAPI: { showToast: (m) => toasts.push(m) },
+        fetch: async () => {
+            quotaCalls++;
+            return {
+                status: 422,
+                json: async () => ({
+                    code: -50, s: 'error', message: 'Invalid input',
+                    data: { resolution: "You've reached the Standard plan limit of 10 requests/day for expired F&O intraday data." }
+                })
+            };
+        }
+    };
+    sbQ.window = sbQ; sbQ.globalThis = sbQ;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sbQ);
+    const q1 = await sbQ.FyersExpiredFno.fetchExpiredFnoChunk({ symbol: 'NSE:NIFTY2632422900CE', resolution: '1', fromSec: endSec - 25 * 86400, toSec: endSec }, { token: 'APP:TOK' });
+    const q2 = await sbQ.FyersExpiredFno.fetchExpiredFnoChunk({ symbol: 'NSE:NIFTY2631024500CE', resolution: '1', fromSec: endSec - 25 * 86400, toSec: endSec }, { token: 'APP:TOK' });
+    assert.equal(q1.quotaExhausted, true);
+    assert.equal(q2.quotaExhausted, true);
+    assert.equal(q2.cooldown, true);
+    assert.equal(quotaCalls, 1); // ZERO retry, ZERO calls on other symbols!
+    assert.ok(q1.error.includes('10 requests/day'));
+    assert.equal(toasts.length, 1);
 
     const dfSrc = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
+    assert.ok(dfSrc.includes('if (isEnd || deepHadError)'));
     assert.ok(dfSrc.includes('deepNextBarSec > 0 && deepNextBarSec < rawFrom'));
 });

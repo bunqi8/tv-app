@@ -2550,8 +2550,8 @@ const Datafeed = {
                 }
             }
 
-            // 6. No data at all — still return nextTime when older cached bars exist (e.g. expired F&O)
-            if (isEnd) {
+            // 6. No data at all — halt immediately on isEnd or upstream error (never loop nextTime=-86400 on 422!)
+            if (isEnd || deepHadError) {
                 return (deepNextBarSec > 0 && deepNextBarSec < rawFrom)
                     ? onHistoryCallback([], { noData: true, nextTime: deepNextBarSec * 1000 })
                     : onHistoryCallback([], { noData: true });

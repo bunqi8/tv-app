@@ -16,10 +16,49 @@
     const EXPIRED_FNO_CONTRACTS_URL = 'https://api-t1.fyers.in/data/history/fno/expired/underlying-symbols';
     const EXPIRED_FNO_DATA_URL = 'https://api-t1.fyers.in/data/history/fno/expired/historical-data';
     const EXPIRED_FNO_STORE_KEY = 'tv_fyers_expired_fno_v1';
+    const EXPIRED_FNO_QUOTA_KEY = 'tv_fyers_exp_quota_v1';
     const SEC_PER_DAY = 86400;
     const FNO_MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
 
     let _expiredFnoCache = null;
+    const _chunkFailCache = new Map();
+    const _symCooldownUntil = new Map();
+    let _quotaToastAt = 0;
+
+    function nextIstMidnightMs() {
+        const istOffset = 19800 * 1000;
+        const d = new Date(Date.now() + istOffset);
+        d.setUTCHours(24, 0, 5, 0);
+        return d.getTime() - istOffset;
+    }
+
+    function readQuotaExhausted() {
+        try {
+            if (typeof localStorage === 'undefined') return null;
+            const raw = JSON.parse(localStorage.getItem(EXPIRED_FNO_QUOTA_KEY) || 'null');
+            if (raw && Number(raw.until || 0) > Date.now()) return raw;
+            if (raw) localStorage.removeItem(EXPIRED_FNO_QUOTA_KEY);
+        } catch (_) {}
+        return null;
+    }
+
+    function markQuotaExhausted(msg) {
+        const rec = { until: nextIstMidnightMs(), message: String(msg || 'FYERS Expired F&O daily limit reached (10 req/day).') };
+        try { if (typeof localStorage !== 'undefined') localStorage.setItem(EXPIRED_FNO_QUOTA_KEY, JSON.stringify(rec)); } catch (_) {}
+        if (Date.now() - _quotaToastAt > 30000) {
+            _quotaToastAt = Date.now();
+            try { global.FyersAPI?.showToast?.(rec.message, 'warning', 9000); } catch (_) {}
+        }
+        return rec;
+    }
+
+    function extractFyersErrMsg(json, status) {
+        if (json && json.data && typeof json.data === 'object' && !Array.isArray(json.data)) {
+            const details = Object.values(json.data).filter((v) => typeof v === 'string' && v.trim()).join(' ');
+            if (details) return details.trim();
+        }
+        return (json && (json.message || json.errmsg)) || `HTTP ${status}`;
+    }
 
     function isFnoContractSymbol(sym) {
         const s = String(sym || '').toUpperCase().trim();
@@ -130,9 +169,9 @@
 
     function getExpiredFnoChunkWindowSec(resolution, sym = '') {
         const s = String(resolution || '1').toUpperCase().trim();
-        if (/^\d*(S|T)$/.test(s)) return 28 * SEC_PER_DAY;
+        if (/^\d*(S|T)$/.test(s)) return 25 * SEC_PER_DAY;
         if (/^\d*(D|W|M)$/.test(s)) return 350 * SEC_PER_DAY;
-        return isWeeklyFnoContract(sym) ? 30 * SEC_PER_DAY : 60 * SEC_PER_DAY;
+        return isWeeklyFnoContract(sym) ? 25 * SEC_PER_DAY : 60 * SEC_PER_DAY;
     }
 
     function parseExpiredFnoPayload(data) {
@@ -172,29 +211,56 @@
 
     async function fetchExpiredFnoChunk(opts = {}, api = global.FyersAPI) {
         if (!api || !api.token) return { ok: false, bars: [], error: 'api_token_required_for_expired_fno', noAuth: true };
+        const qHit = readQuotaExhausted();
+        if (qHit) return { ok: false, bars: [], quotaExhausted: true, cooldown: true, verifiedHttp200: false, status: 422, code: -50, error: qHit.message };
         const sym = String(opts.symbol || ''), expCap = inferFnoApproxEndSec(sym);
         let toSec = Number(opts.toSec) || 0;
         if (expCap > 0 && toSec > expCap) toSec = expCap;
         const fromSec = Math.min(Number(opts.fromSec) || 0, Math.max(0, toSec - SEC_PER_DAY));
-        const resNorm = normalizeExpiredFnoResolution(opts.resolution);
+        const resNorm = normalizeExpiredFnoResolution(opts.resolution), nowMs = Date.now();
+        const failKey = `${sym}|${resNorm}|${toIstYmd(fromSec)}|${toIstYmd(toSec)}`;
+        const symCd = _symCooldownUntil.get(sym);
+        if (symCd && nowMs < symCd.until) return { ok: false, bars: [], cooldown: true, verifiedHttp200: false, status: symCd.status || 422, error: symCd.error || 'expired_fno_cooldown' };
+        const fkHit = _chunkFailCache.get(failKey);
+        if (fkHit && nowMs < fkHit.until) return { ok: false, bars: [], cooldown: true, verifiedHttp200: false, status: fkHit.status || 422, error: fkHit.error || 'expired_fno_cached_fail' };
         const buildUrl = (fS, tS, incOi) => `${EXPIRED_FNO_DATA_URL}?${new URLSearchParams({
             symbol: sym, resolution: resNorm, date_format: '1', range_from: toIstYmd(fS), range_to: toIstYmd(Math.max(fS, tS)), include_oi: incOi ? '1' : '0'
         }).toString()}`;
         const tryFetch = async (fS, tS, incOi) => {
             const { res, json, status } = await _fetchOfficialDataWithRetry(buildUrl(fS, tS, incOi), api);
-            if (!res || status !== 200) return { ok: false, bars: [], verifiedHttp200: false, status, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${status}` };
+            if (!res || status !== 200) {
+                const errStr = extractFyersErrMsg(json, status);
+                const quotaExhausted = /plan limit|requests\/day|expired f&o.*limit|fyers prime|daily limit/i.test(errStr);
+                return { ok: false, bars: [], quotaExhausted, verifiedHttp200: false, status, code: json && json.code, error: errStr };
+            }
             return { ...parseExpiredFnoPayload(json), verifiedHttp200: true, status };
         };
         try {
             let out = await tryFetch(fromSec, toSec, opts.includeOi !== false);
-            if (!out.ok && out.status === 422 && /invalid input/i.test(String(out.error || ''))) {
-                const shrunkFrom = Math.max(fromSec, toSec - 30 * SEC_PER_DAY);
-                if (shrunkFrom > fromSec) { out = await tryFetch(shrunkFrom, toSec, opts.includeOi !== false); if (out.ok) out.clampedFromSec = shrunkFrom; }
-                if (!out.ok && out.status === 422 && opts.includeOi !== false) out = await tryFetch(Math.max(fromSec, toSec - 30 * SEC_PER_DAY), toSec, false);
+            if (out.quotaExhausted) {
+                markQuotaExhausted(out.error);
+                return { ...out, cooldown: true, verifiedHttp200: false };
+            }
+            if (!out.ok && out.status === 422 && (toSec - fromSec) > 15 * SEC_PER_DAY) {
+                const shrunkFrom = Math.max(fromSec, toSec - 14 * SEC_PER_DAY);
+                const r2 = await tryFetch(shrunkFrom, toSec, opts.includeOi !== false);
+                if (r2.quotaExhausted) { markQuotaExhausted(r2.error); return { ...r2, cooldown: true, verifiedHttp200: false }; }
+                if (r2.ok) { out = r2; out.clampedFromSec = shrunkFrom; }
+                else out = r2;
+            }
+            if (!out.ok) {
+                const ttl = (out.status === 422 || out.status === 400 || out.status === 404) ? 600000 : 60000;
+                _chunkFailCache.set(failKey, { until: Date.now() + ttl, status: out.status, error: out.error });
+                if (out.status === 422) _symCooldownUntil.set(sym, { until: Date.now() + 600000, status: 422, error: out.error });
+            } else {
+                _symCooldownUntil.delete(sym);
+                _chunkFailCache.delete(failKey);
             }
             return { ...out, verifiedHttp200: Boolean(out.ok && out.status === 200) };
         } catch (e) {
-            return { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'expired_fno_network_error' };
+            const msg = (e && e.message) || 'expired_fno_network_error';
+            _chunkFailCache.set(failKey, { until: Date.now() + 60000, status: 0, error: msg });
+            return { ok: false, bars: [], verifiedHttp200: false, error: msg };
         }
     }
 

@@ -49,7 +49,7 @@
     async function ensureExpiredFnoLoaded() {
         if (global.FyersExpiredFno) return global.FyersExpiredFno;
         if (typeof global.TVLazyLoadFeature === 'function') {
-            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef4', { immediate: true }); } catch (_) {}
+            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true }); } catch (_) {}
         }
         return global.FyersExpiredFno || null;
     }
@@ -601,8 +601,8 @@
                                     if (curFrom <= minEpoch || emptyExpChunks >= 2 || (chunkBars.length === 0 && firstExSec > 0 && eTo <= firstExSec)) chunkIsEnd = true;
                                     if (chunkBars.length > 0 && eTo < from) expiredRecoveredBars = chunkBars.concat(expiredRecoveredBars);
                                 } else {
-                                    errorMsg = eRes.error || errorMsg;
-                                    if (markInvalidSymbol(api, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) { isEnd = true; hadError = false; break; }
+                                    usedEndpoint = 'expired_fno'; lastCallHttpStatus = Number(eRes.status || 0); errorMsg = eRes.error || errorMsg;
+                                    if (markInvalidSymbol(api, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true }) || eRes.quotaExhausted || eRes.cooldown || eRes.status === 422) { isEnd = true; hadError = false; break; }
                                 }
                             }
 
