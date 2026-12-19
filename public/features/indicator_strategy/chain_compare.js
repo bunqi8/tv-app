@@ -174,9 +174,23 @@
     };
 
     function renderSideBySide(container, ctx) {
-        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, onFilter, onPage, onInspectChain } = ctx;
+        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, overlapOnly, onFilter, onPage, onToggleOverlap, onRunHeadless } = ctx;
+        const { onInspectChain } = ctx;
         const tvChains = simulateFromSignals(stratName, tvSignals, simOpts);
-        const hlChains = simulateFromSignals(stratName, hlSignals, simOpts);
+        let hlChains = simulateFromSignals(stratName, hlSignals, simOpts);
+        const dailyMode = isDailyPlus(res);
+        const useOverlap = Boolean(overlapOnly && tvChains.length > 0 && hlChains.length > 0);
+        if (useOverlap) {
+            let minT = Infinity, maxT = -Infinity;
+            for (const c of tvChains) {
+                const st = Number(c.startTime || 0);
+                const en = Number(c.endTime || c.startTime || 0);
+                if (st > 0 && st < minT) minT = st;
+                if (en > maxT) maxT = en;
+            }
+            const pad = dailyMode ? 86400000 : 60000;
+            if (minT < Infinity) hlChains = hlChains.filter((c) => Number(c.startTime || 0) >= minT - pad && Number(c.startTime || 0) <= maxT + pad);
+        }
         const cmp = compareChains(tvChains, hlChains, { resolution: res });
         const s = cmp.summary;
         const curFilter = filter || 'all';
@@ -240,7 +254,11 @@
                     <span class="tv-pst-pill" style="color:#0f766e;">HL Only ${s.hlOnly}</span>
                     <span class="tv-pst-pill">TV ${fmtPnl(s.tvNetPnL)} vs HL ${fmtPnl(s.hlNetPnL)} (Δ ${fmtPnl(s.pnlDelta)})</span>
                 </div>
-                <div class="tv-pst-grp">${fbtn('all', `All (${s.total})`)}${fbtn('diffs', `Diffs (${s.drift + s.tvOnly + s.hlOnly})`)}${fbtn('exact', 'Exact')}${fbtn('tv_only', 'TV Only')}${fbtn('hl_only', 'HL Only')}</div>
+                <div class="tv-pst-grp">
+                    ${fbtn('all', `All (${s.total})`)}${fbtn('diffs', `Diffs (${s.drift + s.tvOnly + s.hlOnly})`)}${fbtn('exact', 'Exact')}${fbtn('tv_only', 'TV Only')}${fbtn('hl_only', 'HL Only')}
+                    ${onToggleOverlap && tvChains.length > 0 ? `<button type="button" class="tv-pst-btn ${useOverlap ? 'active' : ''}" data-cc-ovl="1" title="Compare only over the same time window as your TV Chart chains">${useOverlap ? 'Window: Overlap' : 'Window: Full HL'}</button>` : ''}
+                    ${onRunHeadless ? `<button type="button" class="tv-pst-btn" data-cc-run-hl="1" style="color:#0f766e;border-color:rgba(15,118,110,.45);" title="Run Headless strictly for comparison (keeps TV Chart Only & Paper account untouched)">${s.hlChains > 0 ? '⟳ Refresh HL' : '⟳ Run HL Snapshot'}</button>` : ''}
+                </div>
             </div>
             <div style="overflow-x:auto;">
                 <table class="tv-pst-tbl" style="font-size:10.5px;">
@@ -264,6 +282,12 @@
         container.querySelectorAll('[data-cc-flt]').forEach((b) => b.onclick = () => onFilter?.(b.getAttribute('data-cc-flt')));
         container.querySelectorAll('[data-cc-pg]').forEach((b) => b.onclick = () => onPage?.(curPage + Number(b.getAttribute('data-cc-pg'))));
         container.querySelectorAll('[data-cc-chart]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); onInspectChain?.(filtered, Number(b.getAttribute('data-cc-chart'))); });
+        container.querySelector('[data-cc-ovl]')?.addEventListener('click', () => onToggleOverlap?.(!useOverlap));
+        container.querySelector('[data-cc-run-hl]')?.addEventListener('click', (e) => {
+            const btn = e.currentTarget;
+            if (btn) { btn.disabled = true; btn.textContent = 'Running HL…'; }
+            onRunHeadless?.();
+        });
         return cmp;
     }
 

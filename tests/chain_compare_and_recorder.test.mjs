@@ -230,6 +230,9 @@ test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History 
     const tmnSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/trade_mark_nav.js'), 'utf8');
     assert.ok(tmnSrc.includes('syncLatestChains()') && tmnSrc.includes('⏮ #1') && tmnSrc.includes('◀ Older') && tmnSrc.includes('Newer ▶') && tmnSrc.includes('#${nav.total} ⏭'), 'must auto-sync newly loaded chains and use unified chronological Oldest #1 <-> Newest #N controls');
     assert.ok(tmnSrc.includes("window.addEventListener('strategy_performance_updated'"), 'must live-refresh HUD counter and re-enable Last when older chains arrive');
+    const pstCheck = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    const ccCheck = fs.readFileSync(path.resolve('public/features/indicator_strategy/chain_compare.js'), 'utf8');
+    assert.ok(pstCheck.includes('compareOnly: true') && ccCheck.includes('data-cc-run-hl') && ccCheck.includes('data-cc-ovl'), 'Compare TV vs HL must expose Run HL Snapshot (compareOnly) and Overlap window toggle');
 
     const rows = [
         { symbol: 'BTCUSD', openTime: 100, closeTime: 200, ticket: 'T1' },

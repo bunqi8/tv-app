@@ -23,6 +23,7 @@
     let _chainsView = 'single'; // 'single' | 'compare'
     let _cmpFilter = 'all';
     let _cmpPage = 0;
+    let _cmpOverlapOnly = true;
     let _stylesDone = false;
     let _observer = null;
     let _wired = false;
@@ -236,9 +237,15 @@
             const hlSigs = buf?.headlessSignals || [];
             root.TVChainCompare.renderSideBySide(cBody, {
                 stratName, tvSignals: tvMerged, hlSignals: hlSigs, res: resNow, curSym, fmtTime,
-                simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage,
+                simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage, overlapOnly: _cmpOverlapOnly,
                 onFilter: (f) => { _cmpFilter = f; _cmpPage = 0; renderPane(stratName); },
                 onPage: (p) => { _cmpPage = p; renderPane(stratName); },
+                onToggleOverlap: (v) => { _cmpOverlapOnly = v; _cmpPage = 0; renderPane(stratName); },
+                onRunHeadless: async () => {
+                    root.FyersAPI?.showToast?.('Running Headless snapshot for comparison (TV Chart Only stays active)…', 'info', 2600);
+                    await br.runAllCachedForStrategy?.(stratName, { symbol: symNow, resolution: resNow, force: true, compareOnly: true });
+                    renderPane(stratName);
+                },
                 onInspectChain: (rows, rIdx) => {
                     const chains = rows.map((r) => r.tv || r.hl).filter(Boolean);
                     const target = rows[rIdx]?.tv || rows[rIdx]?.hl;
