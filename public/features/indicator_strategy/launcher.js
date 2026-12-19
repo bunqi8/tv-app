@@ -238,10 +238,19 @@
                         <select id="tv-sl-acc" class="tvsl-sel">${accOpts}</select>
                     </label>
                 </div>
-                <label class="tvsl-lbl">
-                    <span>Symbol &amp; Timeframe</span>
-                    <select id="tv-sl-target" class="tvsl-sel">${buildTargetOpts(mode)}</select>
-                </label>
+                <div class="tvsl-grid2">
+                    <label class="tvsl-lbl">
+                        <span>Symbol &amp; Timeframe</span>
+                        <select id="tv-sl-target" class="tvsl-sel">${buildTargetOpts(mode)}</select>
+                    </label>
+                    <label class="tvsl-lbl">
+                        <span>Signal Source</span>
+                        <select id="tv-sl-source" class="tvsl-sel">
+                            <option value="headless" ${mode === 'backtest' ? 'selected' : ''}>Headless (All Cached · no plot needed)</option>
+                            <option value="tv_chart" ${mode !== 'backtest' ? 'selected' : ''}>TradingView Chart Only</option>
+                        </select>
+                    </label>
+                </div>
                 <label class="tvsl-plot">
                     <input type="checkbox" id="tv-sl-plot" ${MODE_META[mode].defaultPlot ? 'checked' : ''} />
                     <span>Also plot indicator on the chart <span id="tv-sl-plot-hint" style="color:var(--tvsl-mut);">(${MODE_META[mode].defaultPlot ? 'recommended for ' + MODE_META[mode].label : 'off by default for Backtest'})</span></span>
@@ -263,6 +272,8 @@
             mode = MODE_META[nextMode] ? nextMode : 'backtest';
             const meta = MODE_META[mode];
             ov.querySelectorAll('.tvsl-mcard').forEach((b) => b.classList.toggle('active', b.getAttribute('data-sl-mode') === mode));
+            const srcEl = ov.querySelector('#tv-sl-source');
+            if (srcEl) srcEl.value = mode === 'backtest' ? 'headless' : 'tv_chart';
             const plotEl = ov.querySelector('#tv-sl-plot');
             if (plotEl) plotEl.checked = meta.defaultPlot;
             const ph = ov.querySelector('#tv-sl-plot-hint');
@@ -276,6 +287,12 @@
         };
 
         ov.querySelectorAll('.tvsl-mcard').forEach((b) => b.addEventListener('click', () => syncModeUI(b.getAttribute('data-sl-mode'))));
+        ov.querySelector('#tv-sl-source')?.addEventListener('change', (e) => {
+            if (e.target.value === 'tv_chart') {
+                const plotEl = ov.querySelector('#tv-sl-plot');
+                if (plotEl) plotEl.checked = true;
+            }
+        });
         ov.querySelector('#tv-sl-close').onclick = close;
         ov.querySelector('#tv-sl-cancel').onclick = close;
         ov.onclick = (e) => { if (e.target === ov) close(); };
@@ -284,6 +301,7 @@
             const stratName = ov.querySelector('#tv-sl-script').value;
             const targetVal = ov.querySelector('#tv-sl-target').value;
             const accPick = ov.querySelector('#tv-sl-acc').value;
+            const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
             if (!stratName || !targetVal) return;
             const [symbol, resolution] = targetVal.split('|');
@@ -303,7 +321,8 @@
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
                 paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
             }
-            // Set runMode BEFORE plotting so initial historical pass never triggers backtest syncSimResult()
+            // Set runMode & signalSource BEFORE plotting so initial historical pass respects both
+            if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
 

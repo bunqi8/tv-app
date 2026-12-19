@@ -152,9 +152,22 @@
         if (pill && label) pill.textContent = label;
     }
 
+    function getSignalSource(s) { return getViewOpts(s || getActiveStrategyName()).signalSource === 'tv_chart' ? 'tv_chart' : 'headless'; }
+    function setSignalSource(strategyName, src) {
+        const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name), opts = getViewOpts(name), M = getMath();
+        const next = src === 'tv_chart' ? 'tv_chart' : 'headless';
+        opts.signalSource = next;
+        if (buf && M) {
+            const arr = next === 'tv_chart' ? (buf.chartSignals || []) : (buf.headlessSignals || []);
+            buf.headlessActive = next !== 'tv_chart' && buf.headlessSignals.length > 0;
+            buf.signals = arr.slice().sort((a, b) => a.time - b.time); buf.seen = new Set(buf.signals.map((s) => M.signalDedupKey(s)));
+            recalculate(buf.name);
+        }
+        return next;
+    }
     function scheduleAutoAllCachedRun(strategyName) {
         const buf = getOrCreateBuffer(strategyName);
-        if (!buf || buf.cachedBusy) return;
+        if (!buf || buf.cachedBusy || getSignalSource(buf.name) === 'tv_chart') return;
         const { symbol, resolution } = resolveChartTarget();
         if (!symbol) return;
         const runKey = `${normKey(buf.name)}|${symbol.toUpperCase()}|${resolution}`;
@@ -260,8 +273,8 @@
         const runner = getRunner();
         const hp = getHeadless();
         const M = getMath();
-        if (!buf || !runner || !hp || !M) return null;
-        if (buf.cachedBusy) return null;
+        if (!buf || !runner || !hp || !M || buf.cachedBusy) return null;
+        if (!opts.compareOnly && getSignalSource(buf.name) === 'tv_chart') return buf.cachedInfo;
 
         const target = resolveChartTarget();
         const useLocked = Boolean((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes && !opts.symbol && !opts.resolution);
@@ -329,9 +342,11 @@
             // create duplicate chain IDs and swallow later sequential trades).
             // Chart signals are strictly compared inside Parity Audit.
             buf.headlessSignals = headNorm;
-            buf.headlessActive = true;
-            buf.signals = Array.from(fresh.values()).sort((a, b) => a.time - b.time);
-            buf.seen = new Set(fresh.keys());
+            if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') {
+                buf.headlessActive = true;
+                buf.signals = Array.from(fresh.values()).sort((a, b) => a.time - b.time);
+                buf.seen = new Set(fresh.keys());
+            }
             buf.cachedRunKey = runKey;
             buf.cachedInfo = {
                 barsCount: loaded.bars.length,
@@ -382,7 +397,8 @@
             if (buf.chartSignals.length > 20000) buf.chartSignals.shift();
         }
         // Only ingest chart signals into the simulation stream while headless All-Cached hasn't taken over
-        if (!buf.headlessActive) {
+        const tvOnly = getSignalSource(buf.name) === 'tv_chart';
+        if (tvOnly || !buf.headlessActive) {
             if (!ingestSignalIntoBuffer(buf, sig)) return false;
         } else {
             // Re-run Parity Audit only (never contaminate headless signal stream)
@@ -660,7 +676,10 @@
         const name = strategyName || getActiveStrategyName(), buf = _signalBuffers.get(normKey(name)), pa = root.TVParityAudit;
         if (!pa || !buf) return;
         const res = (buf.cachedInfo && buf.cachedInfo.resolution) || resolveChartTarget().resolution;
-        pa.openParityModal(buf.name, buf.lastParity || pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: res }), buf.lastInsights || pa.computeStrategyInsights(root.StrategyEngine?.resultsByStrategy?.get(buf.name), buf.cachedInfo));
+        pa.openParityModal(buf.name, buf.lastParity || pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: res }), buf.lastInsights || pa.computeStrategyInsights(root.StrategyEngine?.resultsByStrategy?.get(buf.name), buf.cachedInfo), {
+            chartSignals: buf.chartSignals, headlessSignals: buf.headlessSignals, signalSource: getSignalSource(buf.name), curSym: resolveDisplayCurrency(buf.name) === 'INR' ? '₹' : '$', simOpts: getViewOpts(buf.name),
+            onRunHeadless: async () => { await runAllCachedForStrategy(buf.name, { force: true, compareOnly: true }); openParityAudit(buf.name); },
+        });
     }
     function syncControlsUI(strategyName) {
         if (typeof document === 'undefined') return;
@@ -769,7 +788,7 @@
         hasActiveBuffer: () => _signalBuffers.size > 0,
         getActiveStrategyName, getBuffer: (name) => _signalBuffers.get(normKey(name || getActiveStrategyName())) || null,
         getViewOpts, openInPaper, openParityAudit, openStandaloneTest, closeStrategy, switchStrategy, toggleTargetLock,
-        getStrategyNameForAccount, getRunMode, setRunMode,
+        getStrategyNameForAccount, getRunMode, setRunMode, getSignalSource, setSignalSource,
         resolveDisplayCurrency, patchStrategyTesterCurrency, patchStrategyTesterPagination,
         scanAttachedChartStrategies, recordStudySignal, runAllCachedForStrategy, purgeRemovedStrategies,
         getSelectedAccountId, setAccountMode, saveSandboxAsPaperAccount, computeResults, recalculate,

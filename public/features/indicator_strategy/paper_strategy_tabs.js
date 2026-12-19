@@ -233,21 +233,28 @@
         const accId = getInspectedAccountId();
         const isTemp = accId.startsWith('paper_temp_');
         const chartStudy = findChartStudy(stratName);
+        const srcMode = (br.getSignalSource && br.getSignalSource(stratName)) || 'headless';
         const modeBar = document.createElement('div');
         modeBar.className = 'tv-pst-bar';
         modeBar.innerHTML = `
             <div class="tv-pst-grp">
-                <span style="font-size:11px;font-weight:700;color:#334155;">Run Mode:</span>
+                <span style="font-size:11px;font-weight:700;color:#334155;">Run:</span>
                 <div class="tv-pst-mode-seg">
                     <button type="button" class="tv-pst-mode-btn ${mode === 'backtest' ? 'active' : ''}" data-rm="backtest" title="Simulated backtest on historical bars (Paper only)">Backtest</button>
                     <button type="button" class="tv-pst-mode-btn live ${mode === 'live' ? 'active' : ''}" data-rm="live" title="Simulated realtime execution on live candles — Paper account only, NEVER sends real broker orders">● Paper Live</button>
                     <button type="button" class="tv-pst-mode-btn replay ${mode === 'replay' ? 'active' : ''}" data-rm="replay" title="Simulated execution in Bar Replay — Paper account only, NEVER sends real broker orders">▶ Paper Replay</button>
                 </div>
-                <span class="tv-pst-pill" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);color:#047857;" title="Strategies run strictly in Paper accounts only — real MT5/Fyers broker orders are NEVER executed here. Verified strategies will run on the dedicated bridge later.">🔒 Paper Only · No Broker Orders</span>
+                <span style="font-size:11px;font-weight:700;color:#334155;margin-left:4px;">Source:</span>
+                <div class="tv-pst-mode-seg">
+                    <button type="button" class="tv-pst-mode-btn ${srcMode === 'headless' ? 'active' : ''}" data-src="headless" title="Uses internal Headless JS engine over All Cached bars (works even with Plot OFF)">Headless</button>
+                    <button type="button" class="tv-pst-mode-btn ${srcMode === 'tv_chart' ? 'active' : ''}" data-src="tv_chart" title="Uses ONLY signals emitted by TradingView's plotted chart indicator (zero internal calculation)">TV Chart Only</button>
+                </div>
+                <span class="tv-pst-pill" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);color:#047857;" title="Strategies run strictly in Paper accounts only — real MT5/Fyers broker orders are NEVER executed here. Verified strategies will run on the dedicated bridge later.">Paper Only · No Broker Orders</span>
                 ${mode === 'replay' && !isReplayActive ? '<button type="button" class="tv-pst-btn" id="tv-pst-start-replay">Open Bar Replay</button>' : ''}
                 ${isTemp && mode !== 'backtest' ? '<button type="button" class="tv-pst-btn primary" id="tv-pst-save-live">+ Save to Paper</button>' : ''}
             </div>
             <div class="tv-pst-grp">
+                <button type="button" class="tv-pst-btn" id="tv-pst-compare-btn" title="Compare TradingView Chart-rendered signals vs internal Headless calculation">Compare TV vs HL</button>
                 <button type="button" class="tv-pst-btn" id="tv-pst-plot-toggle" title="${chartStudy ? 'Remove this indicator from the chart' : 'Plot this strategy indicator onto the chart'}">${chartStudy ? 'Remove from Chart' : 'Plot on Chart'}</button>
                 <button type="button" class="tv-pst-btn" id="tv-pst-close-test" style="color:#dc2626;border-color:rgba(239,68,68,0.4);">✕ Close Test</button>
             </div>
@@ -288,6 +295,15 @@
                 renderPane(stratName);
             };
         });
+        modeBar.querySelectorAll('[data-src]').forEach((b) => {
+            b.onclick = () => {
+                const nextSrc = b.getAttribute('data-src');
+                br.setSignalSource?.(stratName, nextSrc);
+                root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? 'Source: TradingView Chart Only (zero headless calculation)' : 'Source: Headless (All Cached bars)', 'info', 2200);
+                renderPane(stratName);
+            };
+        });
+        modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         modeBar.querySelector('#tv-pst-plot-toggle')?.addEventListener('click', async () => {
             try {
                 const ch = root.tvWidget?.activeChart?.();

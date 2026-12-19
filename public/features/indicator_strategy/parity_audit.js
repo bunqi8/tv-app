@@ -213,7 +213,30 @@
         };
     }
 
-    function openParityModal(strategyName, parity, insights) {
+    function summarizeSignals(signals, simOpts = null) {
+        const list = Array.isArray(signals) ? signals.filter((s) => s && Number(s.time) > 0) : [];
+        let buy = 0, sell = 0, close = 0;
+        let firstMs = Infinity, lastMs = 0;
+        for (const s of list) {
+            const a = String(s.action || '').toUpperCase();
+            if (a === 'BUY') buy++; else if (a === 'SELL') sell++; else if (a === 'CLOSE' || a === 'EXIT') close++;
+            const t = Number(s.time);
+            if (t < firstMs) firstMs = t;
+            if (t > lastMs) lastMs = t;
+        }
+        let chains = null, netPnL = null;
+        const TM = root.TVStrategyTesterMath;
+        if (TM && typeof TM.simulateSignals === 'function' && list.length) {
+            try {
+                const sim = TM.simulateSignals(list, simOpts || { allowConcurrentChains: false, initialCapital: 100000, fixedLots: 0.01 });
+                chains = (sim?.closedChains?.length || 0) + (sim?.openChains?.length || 0);
+                netPnL = Number(sim?.summary?.netPnL ?? 0);
+            } catch (_) {}
+        }
+        return { count: list.length, buy, sell, close, firstMs: firstMs === Infinity ? 0 : firstMs, lastMs, chains, netPnL };
+    }
+
+    function openParityModal(strategyName, parity, insights, compareCtx = null) {
         if (typeof document === 'undefined') return;
         const id = 'tv-parity-audit-modal';
         const old = document.getElementById(id);
@@ -222,6 +245,20 @@
         ov.id = id;
         ov.style.cssText = 'position:fixed;inset:0;z-index:100120;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,Roboto,sans-serif;';
         const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const cSum = compareCtx ? summarizeSignals(compareCtx.chartSignals, compareCtx.simOpts) : null;
+        const hSum = compareCtx ? summarizeSignals(compareCtx.headlessSignals, compareCtx.simOpts) : null;
+        const fmtPnl = (v) => v == null ? '—' : `${v >= 0 ? '+' : '−'}${compareCtx?.curSym || '$'}${Math.abs(v).toFixed(2)}`;
+        const cmpHtml = (cSum && hSum) ? `
+            <table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #e2e8f0;">
+                <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:5px 7px;">Metric</th><th style="padding:5px 7px;text-align:right;color:#1d4ed8;">TV Chart Rendered</th><th style="padding:5px 7px;text-align:right;color:#0f766e;">Headless Internal</th></tr></thead>
+                <tbody>
+                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Total Signals</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${cSum.count}</b> (${cSum.buy}B/${cSum.sell}S/${cSum.close}X)</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${hSum.count}</b> (${hSum.buy}B/${hSum.sell}S/${hSum.close}X)</td></tr>
+                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Signal Span</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtDate(cSum.firstMs)} → ${fmtDate(cSum.lastMs)}</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtDate(hSum.firstMs)} → ${fmtDate(hSum.lastMs)}</td></tr>
+                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Simulated Chains</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${cSum.chains ?? '—'}</b></td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${hSum.chains ?? '—'}</b></td></tr>
+                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Simulated Net P&amp;L</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${fmtPnl(cSum.netPnL)}</b></td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${fmtPnl(hSum.netPnL)}</b></td></tr>
+                </tbody>
+            </table>
+        ` : '';
         const rows = (parity.samples || []).map((s) => `
             <tr>
                 <td style="padding:4px 6px;">${esc(s.kind)}</td>
@@ -234,18 +271,21 @@
         const statusColor = parity.status === 'match' ? '#059669' : (parity.status === 'drift' ? '#d97706' : '#475569');
         const statusLabel = parity.status === 'match'
             ? `Exact Match (${parity.matched}/${parity.overlapChart} · 100%)`
-            : (parity.status === 'drift' ? `Drift Detected (${parity.matchPct}% match · ${parity.missingInHeadless} chart-only · ${parity.extraInHeadless} headless-only · ${parity.priceDiffs} price diffs)` : 'Waiting for both chart & headless signals to overlap');
-        ov.innerHTML = `<div style="width:620px;max-width:96vw;background:#fff;color:#0f172a;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 20px 50px rgba(0,0,0,.3);overflow:hidden;">
+            : (parity.status === 'drift' ? `Drift Detected (${parity.matchPct}% match · ${parity.missingInHeadless} TV-only · ${parity.extraInHeadless} headless-only · ${parity.priceDiffs} price diffs)` : 'Waiting for both TV Chart & Headless signals to overlap');
+        ov.innerHTML = `<div style="width:660px;max-width:96vw;background:#fff;color:#0f172a;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 20px 50px rgba(0,0,0,.3);overflow:hidden;">
             <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
-                <strong style="font-size:13px;">Strategy Parity &amp; Insights · ${esc(strategyName)}</strong>
-                <button type="button" id="tv-parity-close" style="border:1px solid #cbd5e1;background:#fff;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:12px;">Close</button>
+                <strong style="font-size:13px;">TV Chart vs Headless Comparison · ${esc(strategyName)}</strong>
+                <div style="display:flex;gap:6px;align-items:center;">
+                    ${compareCtx && typeof compareCtx.onRunHeadless === 'function' ? '<button type="button" id="tv-parity-run-hl" style="border:1px solid rgba(15,118,110,0.4);background:rgba(15,118,110,0.08);color:#0f766e;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:11px;font-weight:700;">⟳ Run Headless Snapshot</button>' : ''}
+                    <button type="button" id="tv-parity-close" style="border:1px solid #cbd5e1;background:#fff;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:12px;">Close</button>
+                </div>
             </div>
             <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:11.5px;max-height:75vh;overflow-y:auto;">
                 <div style="padding:8px 10px;border-radius:7px;background:#f8fafc;border:1px solid #e2e8f0;">
                     <div style="font-weight:700;color:${statusColor};">${esc(statusLabel)}</div>
-                    <div style="color:#64748b;margin-top:3px;">Overlap Window: ${fmtDate(parity.overlapStartMs)} → ${fmtDate(parity.overlapEndMs)}${parity.dailyMode ? ' (matched by UTC date)' : ''} · Chart signals: ${parity.overlapChart} · Headless signals: ${parity.overlapHeadless} · Max price diff: ${parity.maxPriceDiff}</div>
-                    ${parity.status === 'drift' ? '<div style="color:#92400e;margin-top:3px;font-size:10.5px;">Note: TradingView chart lazy-loads fewer warmup bars than All-Cached; Strategy Tester uses All-Cached as the single clean source of truth so chart drift never swallows later trades.</div>' : ''}
+                    <div style="color:#64748b;margin-top:3px;">Active Source: <b>${esc(compareCtx?.signalSource === 'tv_chart' ? 'TradingView Chart Only' : 'Headless (All Cached)')}</b> · Overlap: ${fmtDate(parity.overlapStartMs)} → ${fmtDate(parity.overlapEndMs)}${parity.dailyMode ? ' (UTC date)' : ''} · Max price diff: ${parity.maxPriceDiff}</div>
                 </div>
+                ${cmpHtml}
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
                     <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;"><div style="color:#64748b;font-size:10px;">Avg Hold / Range</div><b>${fmtDuration(insights.avgHoldMs)}</b><div style="font-size:10px;color:#64748b;">${fmtDuration(insights.minHoldMs)} – ${fmtDuration(insights.maxHoldMs)}</div></div>
                     <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;"><div style="color:#64748b;font-size:10px;">Long vs Short WR</div><b>${insights.longWinRate}% / ${insights.shortWinRate}%</b><div style="font-size:10px;color:#64748b;">${insights.longCount}L / ${insights.shortCount}S chains</div></div>
@@ -257,10 +297,15 @@
         </div>`;
         document.body.appendChild(ov);
         ov.querySelector('#tv-parity-close').onclick = () => ov.remove();
+        ov.querySelector('#tv-parity-run-hl')?.addEventListener('click', async () => {
+            const b = ov.querySelector('#tv-parity-run-hl');
+            if (b) { b.disabled = true; b.textContent = 'Running…'; }
+            await compareCtx.onRunHeadless();
+        });
         ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
     }
 
-    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, computeStrategyInsights, openParityModal };
+    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, summarizeSignals, computeStrategyInsights, openParityModal };
     if (root) root.TVParityAudit = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -284,3 +284,24 @@ test('Strategy Launcher defaults Plot OFF for Backtest / ON for Live & Replay an
     const tbSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
     assert.ok(tbSrc.includes("if (tp && res && curRm === 'backtest')"), 'syncSimResult must NEVER overwrite Temp Paper ledger during Paper Live or Paper Replay');
 });
+
+test('Signal Source toggle isolates TV Chart Only from Headless and summarizeSignals computes side-by-side totals', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const sum = PA.summarizeSignals([
+        { time: Date.parse('2025-01-01T00:00:00Z'), action: 'BUY', price: 100 },
+        { time: Date.parse('2025-01-05T00:00:00Z'), action: 'CLOSE', price: 110 },
+        { time: Date.parse('2025-01-10T00:00:00Z'), action: 'SELL', price: 108 },
+    ]);
+    assert.equal(sum.count, 3);
+    assert.equal(sum.buy, 1);
+    assert.equal(sum.sell, 1);
+    assert.equal(sum.close, 1);
+
+    const tbSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(tbSrc.includes('getSignalSource') && tbSrc.includes('setSignalSource') && tbSrc.includes('opts.compareOnly'), 'tester_bridge must gate headless via signalSource and support compareOnly');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('data-src="tv_chart"') && pstSrc.includes('data-src="headless"') && pstSrc.includes('tv-pst-compare-btn'), 'Strategy tab must expose Headless/TV Chart Only toggle and Compare TV vs HL button');
+    const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
+    assert.ok(paSrc.includes('TV Chart Rendered') && paSrc.includes('Headless Internal') && paSrc.includes('tv-parity-run-hl'), 'Parity Audit modal must render side-by-side comparison and snapshot button');
+});
