@@ -381,7 +381,8 @@
         const pqName = `tv_rd_${keyHash}_${++_pqSeq}.parquet`;
         let conn = null;
         try {
-            await db.registerFileBuffer(pqName, u8 instanceof Uint8Array ? u8 : new Uint8Array(u8));
+            const src = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+            await db.registerFileBuffer(pqName, src.slice());
             conn = await db.connect();
             const whereSql = (Number.isFinite(fromMs) && Number.isFinite(toMs)) ? ` WHERE time >= ${Math.floor(fromMs)} AND time <= ${Math.ceil(toMs)}` : '';
             const res = await conn.query(`SELECT time, open, high, low, close, volume FROM read_parquet('${pqName}')${whereSql} ORDER BY time`);

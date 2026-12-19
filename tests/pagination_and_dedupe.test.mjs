@@ -241,6 +241,7 @@ test('tv_bar_cache falls back to full decode on empty pushdown gap and normalize
     assert.ok(tvcSrc.includes('if (!bars.length && Number(meta.barCount || 0) > 0)'));
     assert.ok(tvcSrc.includes('tv_rd_${keyHash}_${++_pqSeq}.parquet'));
     assert.ok(tvcSrc.includes('let _clearEpoch = 0, _pqSeq = 0;'));
+    assert.ok(tvcSrc.includes('await db.registerFileBuffer(pqName, src.slice());'));
 
     const fySrc = fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8');
     const m = fySrc.match(/normalizeSymbol\(symbol\) \{[\s\S]*?\n    \}/);
