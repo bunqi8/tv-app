@@ -997,7 +997,7 @@ const _tvAppBootOnLoad = function() {
         bootWidget();
         setTimeout(() => {
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp3', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp4', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
             window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc13', { immediate: true })
                 .then(() => Promise.all([
@@ -1104,7 +1104,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp3', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261219rp4', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
@@ -1112,7 +1112,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261219pool9', { immediate: true }),
             window.TVLazyLoadFeature('features/account_switcher_ui.js?v=20261219asw1', { immediate: true }),
-            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261219bam7', { immediate: true }),
+            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261219bam8', { immediate: true }),
             window.TVLazyLoadFeature('features/indicator_strategy/index.js?v=20261219is1'),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),

@@ -1470,7 +1470,10 @@
             refs.btn.classList.toggle('active', isActive);
             refs.btn.classList.toggle('is-selected-open', Boolean(isActive && this.isOpen));
             refs.btn.classList.toggle('is-selected-closed', Boolean(isActive && !this.isOpen));
+            const subTxt = String(tab.subBadge || ''), isOff = Boolean((id === 'mt5' || id === 'fyers') && tab.connected === false);
             refs.btn.classList.toggle('is-paper-active', Boolean(isActive && id === 'paper' && isTabPaper));
+            refs.btn.classList.toggle('is-offline', isOff); refs.btn.classList.toggle('is-degraded', Boolean(!isOff && /STALL|DEGRAD|DNS|OFFLINE|REST|⚠/i.test(subTxt)));
+            refs.btn.classList.toggle('is-algo-off', Boolean(tab.algoOff && !isOff)); refs.btn.classList.toggle('is-inspecting', /Inspecting/i.test(subTxt));
             if (tab.liveTitle && refs.btn.title !== tab.liveTitle) {
                 refs.btn.title = tab.liveTitle;
             }
@@ -1574,29 +1577,12 @@
 
             if (tab.subBadge) {
                 if (refs.subEl.textContent !== tab.subBadge) refs.subEl.textContent = tab.subBadge;
-                const isAlgoOff = tab.algoOff || String(tab.subBadge).includes('Algo OFF');
-                if (isAlgoOff) {
-                    refs.subEl.style.background = 'rgba(242,54,69,0.14)';
-                    refs.subEl.style.color = '#f23645';
-                    refs.subEl.style.padding = '1px 6px';
-                    refs.subEl.style.borderRadius = '999px';
-                    refs.subEl.style.border = '1px solid rgba(242,54,69,0.4)';
-                    refs.subEl.style.fontWeight = '700';
-                } else if (String(tab.subBadge).startsWith('⚠')) {
-                    refs.subEl.style.background = 'rgba(245,158,11,0.18)';
-                    refs.subEl.style.color = '#d97706';
-                    refs.subEl.style.padding = '1px 6px';
-                    refs.subEl.style.borderRadius = '999px';
-                    refs.subEl.style.border = '1px solid rgba(245,158,11,0.4)';
-                    refs.subEl.style.fontWeight = '700';
-                } else {
-                    refs.subEl.style.background = '';
-                    refs.subEl.style.color = '';
-                    refs.subEl.style.padding = '';
-                    refs.subEl.style.borderRadius = '';
-                    refs.subEl.style.border = '';
-                    refs.subEl.style.fontWeight = '';
-                }
+                const p = (bg, c, bd) => { const s = refs.subEl.style; s.background = bg; s.color = c; s.padding = bg ? '1px 6px' : ''; s.borderRadius = bg ? '999px' : ''; s.border = bd ? `1px solid ${bd}` : ''; s.fontWeight = bg ? '700' : ''; };
+                if (tab.algoOff || /Algo OFF|OFFLINE|EXPIRED/i.test(subTxt)) p('rgba(242,54,69,0.14)', '#f23645', 'rgba(242,54,69,0.4)');
+                else if (subTxt.startsWith('⚠') || /STALL|DEGRAD|DNS|REST/i.test(subTxt)) p('rgba(245,158,11,0.18)', '#d97706', 'rgba(245,158,11,0.4)');
+                else if (/Inspecting/i.test(subTxt)) p('rgba(41,98,255,0.12)', '#2962ff', 'rgba(41,98,255,0.38)');
+                else if (/^WS$/i.test(subTxt)) p('rgba(8,153,129,0.12)', '#089981', 'rgba(8,153,129,0.35)');
+                else p('', '', '');
                 refs.subEl.style.display = 'inline-block';
             } else {
                 refs.subEl.style.display = 'none';
