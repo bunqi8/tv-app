@@ -283,7 +283,11 @@
             const fileIn = card ? card.querySelector('.mt5-edit-file-qr-input') : null;
             const hintEl = card ? card.querySelector('.mt5-edit-qr-hint') : null;
             if (!fileIn) return;
-            btn.onclick = () => fileIn.click();
+            btn.onclick = (ev) => {
+                ev.preventDefault(); ev.stopPropagation();
+                if (hintEl) hintEl.textContent = 'Choose BRIDGE_QR.png image (or click Paste QR if copied to clipboard)…';
+                try { fileIn.value = ''; fileIn.click(); } catch (_) {}
+            };
             fileIn.onchange = async (e) => {
                 const file = e.target.files && e.target.files[0];
                 fileIn.value = '';
@@ -300,6 +304,47 @@
                     if (kIn && kIn.value) kIn.style.borderColor = theme.success;
                 }
             };
+        });
+
+        // Clipboard Paste QR (works for BOTH image blobs and raw qr:v1:... text)
+        const pasteFromClip = async (hintEl) => {
+            if (hintEl) hintEl.textContent = 'Reading QR from clipboard…';
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+                    const items = await navigator.clipboard.read();
+                    for (const item of items) {
+                        const imgType = (item.types || []).find((t) => t.startsWith('image/'));
+                        if (imgType && ctx && typeof ctx.decodeQrFromImage === 'function') {
+                            const blob = await item.getType(imgType);
+                            const raw = await ctx.decodeQrFromImage(blob);
+                            if (raw) { await handleDecoded(raw, hintEl); return; }
+                            if (hintEl) hintEl.textContent = 'Clipboard image found, but no QR code detected — try a tighter crop.';
+                            global.TVNotify?.show?.({ type: 'warning', message: 'Clipboard image had no readable QR code.', durationMs: 4000 });
+                            return;
+                        }
+                    }
+                }
+                if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+                    const txt = (await navigator.clipboard.readText() || '').trim();
+                    if (txt) { await handleDecoded(txt, hintEl); return; }
+                }
+                const msg = 'Clipboard empty or blocked — click this card and press Ctrl+V / Cmd+V.';
+                if (hintEl) hintEl.textContent = msg;
+                global.TVNotify?.show?.({ type: 'info', message: msg, durationMs: 4500 });
+            } catch (_) {
+                const msg = 'Clipboard permission blocked — press Ctrl+V / Cmd+V inside this dialog to paste QR.';
+                if (hintEl) hintEl.textContent = msg;
+                global.TVNotify?.show?.({ type: 'warning', message: msg, durationMs: 4500 });
+            }
+        };
+        modal.querySelectorAll('.mt5-btn-edit-paste-qr').forEach((btn) => {
+            const card = btn.closest('.mt5-ep-edit-container');
+            const hintEl = card ? card.querySelector('.mt5-edit-qr-hint') : null;
+            btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); pasteFromClip(hintEl); };
+        });
+        modal.querySelectorAll('.mt5-btn-paste-qr-add').forEach((btn) => {
+            const hintEl = modal.querySelector('#mt5-paste-hint');
+            btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); pasteFromClip(hintEl); };
         });
 
         // Both Add & Edit drawer live camera QR scanners

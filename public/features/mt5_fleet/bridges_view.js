@@ -25,12 +25,15 @@
                             <div id="mt5-paste-hint" style="font-size:10px;color:${theme.textMuted};">Press Ctrl+V, drop <code>BRIDGE_QR.png</code>, or paste text from <code>BRIDGE_INFO.txt</code>.</div>
                         </div>
                     </div>
+                <div class="tv-fm-row" style="margin-top:0;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <input type="file" id="mt5-file-qr-input" accept="image/*" style="display:none;" />
+                        <input type="file" id="mt5-file-qr-input" accept="image/*" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;" />
                         <button type="button" id="mt5-btn-scan-qr" class="tv-fm-btn tv-fm-btn-sm tv-fm-btn-success">${SVG.qr}<span>Upload QR</span></button>
+                        <button type="button" class="mt5-btn-paste-qr-add tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" title="Read QR image or text directly from clipboard">${SVG.bolt}<span>Paste QR</span></button>
                         <button type="button" class="mt5-btn-cam-qr tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" title="Scan BRIDGE_QR.png live with webcam or phone camera">${SVG.qr}<span>Scan Camera</span></button>
-                        <button type="button" id="mt5-btn-smart-paste" class="tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft">${SVG.bolt}<span>Paste (OCR)</span></button>
+                        <button type="button" id="mt5-btn-smart-paste" class="tv-fm-btn tv-fm-btn-sm">${SVG.details}<span>Paste (OCR)</span></button>
                     </div>
+                </div>
                 </div>
 
                 <div id="mt5-ocr-preview-container" style="display:${ctx.accumulatedOcrText ? 'flex' : 'none'};flex-direction:column;gap:5px;padding:7px 9px;border:1px dashed ${theme.primaryBorder};border-radius:7px;">
@@ -129,11 +132,12 @@
                         <span style="color:${theme.primary};display:inline-flex;">${SVG.qr}</span>
                         <div>
                             <div style="font-size:11px;font-weight:700;color:${theme.primary};">Sync API Key via QR / Barcode</div>
-                            <div class="mt5-edit-qr-hint" data-id="${esc(ep.id)}" style="font-size:10px;color:${theme.textMuted};">Upload or scan <code>BRIDGE_QR.png</code> to rotate key, Gist &amp; Shield in 1 step.</div>
+                        <div class="mt5-edit-qr-hint" data-id="${esc(ep.id)}" style="font-size:10px;color:${theme.textMuted};">Paste (Ctrl+V), upload, or scan <code>BRIDGE_QR.png</code> to rotate key, Gist &amp; Shield in 1 step.</div>
                         </div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <input type="file" class="mt5-edit-file-qr-input" data-id="${esc(ep.id)}" accept="image/*" style="display:none;" />
+                        <input type="file" class="mt5-edit-file-qr-input" data-id="${esc(ep.id)}" accept="image/*" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;" />
+                        <button type="button" class="mt5-btn-edit-paste-qr tv-fm-btn tv-fm-btn-sm tv-fm-btn-primary" data-id="${esc(ep.id)}" title="Decode QR image directly from clipboard">${SVG.bolt}<span>Paste QR</span></button>
                         <button type="button" class="mt5-btn-edit-upload-qr tv-fm-btn tv-fm-btn-sm tv-fm-btn-success" data-id="${esc(ep.id)}">${SVG.qr}<span>Upload QR</span></button>
                         <button type="button" class="mt5-btn-cam-qr tv-fm-btn tv-fm-btn-sm tv-fm-btn-soft" data-id="${esc(ep.id)}" title="Scan BRIDGE_QR.png live with camera">${SVG.qr}<span>Scan Camera</span></button>
                     </div>

@@ -643,7 +643,7 @@
 
             modal.style.display = 'flex';
             if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm4', { immediate: true }).catch(() => {});
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm5', { immediate: true }).catch(() => {});
             }
             this.renderModal();
 
@@ -1691,9 +1691,7 @@
                 overlay.style.left = '0';
                 overlay.style.width = '100vw';
                 overlay.style.height = '100vh';
-                overlay.style.background = 'rgba(0, 0, 0, 0.75)';
-                overlay.style.backdropFilter = 'blur(6px)';
-                overlay.style.webkitBackdropFilter = 'blur(6px)';
+                overlay.style.background = 'rgba(11, 15, 25, 0.80)';
                 overlay.style.display = 'flex';
                 overlay.style.alignItems = 'center';
                 overlay.style.justifyContent = 'center';
@@ -1954,7 +1952,7 @@
                                     const editKey = editCard.querySelector('.mt5-in-edit-key');
                                     if (editKey && res.apiKey) editKey.value = res.apiKey;
                                     const editGistId = editCard.querySelector('.mt5-in-edit-gist-id');
-                                    if (editGistId && res.gistId) editGistId.value = res.gistId;
+                                    if (editGistId && res.gistId) { editGistId.value = res.gistId; editGistId.setAttribute('data-raw', res.gistId); }
                                     const editGistToken = editCard.querySelector('.mt5-in-edit-gist-token');
                                     if (editGistToken && res.pat) editGistToken.value = res.pat;
                                     const editUrl = editCard.querySelector('.mt5-in-edit-url');
@@ -1969,6 +1967,7 @@
                                 gistToken: res.pat || '',
                             });
                             if (targetEp) {
+                                window.TVMt5TunnelGuard?.clearAuthBlockOnUpdate?.(targetEp);
                                 console.log(`[SmartPaste] Synchronized 3 QR credentials into saved bridge '${targetEp.name}'. Discovering fresh endpoint from GitHub Gist...`);
                             }
 
@@ -6959,7 +6958,7 @@
 
             // Universal modal paste listener (Ctrl+V anywhere in modal)
             const onModalPaste = async (e) => {
-                if (!modal.querySelector('#mt5-in-new-url')) return;
+                if (!modal.querySelector('#mt5-in-new-url') && !modal.querySelector('.mt5-ep-edit-container')) return;
 
                 const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
                 const isFormInput = activeTag === 'input' || activeTag === 'textarea';
@@ -7004,6 +7003,8 @@
                     }
                 }
             };
+            if (modal._tvPasteHandler) modal.removeEventListener('paste', modal._tvPasteHandler);
+            modal._tvPasteHandler = onModalPaste;
             modal.addEventListener('paste', onModalPaste);
 
             if (btnSmartPaste) {
