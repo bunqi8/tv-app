@@ -4024,7 +4024,8 @@
             const execAvailSig = (teRef && typeof teRef.canSwitchExecutionMode === 'function')
                 ? ['mt5', 'hybrid', 'fyers'].map(m => teRef.canSwitchExecutionMode(m, brokerKey, snap.targetAccount?.id)?.code || 'ok').join(',')
                 : '';
-            const toolbarOnlySig = `${brokerKey}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${execAvailSig}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
+            const cbToolbarSig = teRef?.getActiveBrokerKey ? teRef.getActiveBrokerKey() : (window.PaperTrading?.isTabPaperMode?.() ? 'paper' : '');
+            const toolbarOnlySig = `${brokerKey}:${cbToolbarSig}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${execAvailSig}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
             const canPreserveChrome = Boolean(curWrap && curChromeInner && curToolbar && slot._tvToolbarSig === toolbarOnlySig && slot._tvChromeTheme === (theme.isDark ? '1' : '0'));
             const nextSubHtml = this.renderSubBarHtml(brokerKey, snap, activeSub, theme);
             const nextBodyHtml = this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme);
@@ -12233,7 +12234,7 @@
                     this.syncBadgesToDock();
                 });
             }
-            window.addEventListener('tv_paper_mode_changed', () => { this.structSigByBroker.delete('paper'); this.renderOrPatch('paper', true); this.syncBadgesToDock(); });
+            window.addEventListener('tv_paper_mode_changed', () => { this.structSigByBroker.delete('paper'); const ps = this.slots.get('paper'); if (ps) ps._tvToolbarSig = ''; this.renderOrPatch('paper', true); this.syncBadgesToDock(); });
             window.addEventListener('resize', () => {
                 if ((window.innerWidth || 1200) <= 720) {
                     const visKey = this._resolveVisibleBrokerKey();

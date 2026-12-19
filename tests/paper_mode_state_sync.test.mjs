@@ -80,6 +80,7 @@ test('paper_accounts.js setTabPaperMode syncs all UI surfaces, clears inspectedP
     // and drives both Exit Paper and Active/Set Active from TradingEngine.getActiveBrokerKey() === 'paper'
     const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
     assert.match(bpSrc, /const pmSig = \(brokerKey === 'paper'\) \? .*'PM1' : 'PM0'/);
-    assert.match(bpSrc, /tv_paper_mode_changed.*structSigByBroker\.delete\('paper'\)/);
+    assert.match(bpSrc, /const toolbarOnlySig = `\$\{brokerKey\}:\$\{cbToolbarSig\}:/);
+    assert.match(bpSrc, /tv_paper_mode_changed.*_tvToolbarSig = ''/);
     assert.match(bpSrc, /const isPaperExecOnTab = Boolean\(window\.TradingEngine\?\.getActiveBrokerKey/);
 });
