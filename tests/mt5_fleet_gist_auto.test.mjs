@@ -75,3 +75,43 @@ test('Fleet Manager Bridges view uses aligned fields, Find Gist, and update-in-p
     const bootSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/boot.js'), 'utf8');
     assert.ok(bootSrc.includes('features/mt5_fleet/gist_auto.js?v='));
 });
+
+test('TVMt5TunnelGuard stops Gist decrypt spam and explains cloaked HTTP 404 clearly', () => {
+    const warns = [];
+    const toasts = [];
+    const sb = {
+        Map, Set, Array, Object, String, Boolean, Number, Date, RegExp, Error, Promise, Math,
+        setTimeout, clearTimeout,
+        console: { warn: (m) => warns.push(m), log: () => {}, error: () => {} },
+        TVNotify: { show: (t) => toasts.push(t) },
+    };
+    sb.window = sb; sb.globalThis = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_tunnel_guard.js'), 'utf8'), sb);
+    const tg = sb.TVMt5TunnelGuard;
+
+    const ep = { id: 'ep1', name: 'oracle_cloud', url: 'https://example.trycloudflare.com/gw_2026-DEC-18_abc', apiKey: 'old_key_1234', status: 'offline' };
+    const e1 = tg.makeDecryptErr(ep);
+    assert.equal(ep.status, 'unauthorized');
+    assert.equal(ep._offlineReason, 'gist_key_mismatch');
+    assert.equal(e1._tgLogged, true);
+    assert.match(e1.message, /API key mismatch/i);
+    assert.equal(tg.shouldSkipGistDecrypt(ep, false), true);
+    assert.equal(tg.shouldSkipGistDecrypt(ep, true), false);
+
+    // Repeat failure with same wrong key must NOT spam warnings or toasts
+    tg.makeDecryptErr(ep);
+    assert.equal(warns.length, 1);
+    assert.equal(toasts.length, 1);
+
+    // Changing API key automatically unblocks Gist sync
+    ep.apiKey = 'new_rotated_key_5678';
+    assert.equal(tg.shouldSkipGistDecrypt(ep, false), false);
+
+    // Cloaked /gw_ HTTP 404 produces clear shield-expired message and backs off 60s
+    const ep2 = { id: 'ep2', name: 'oracle_cloud', url: 'https://example.trycloudflare.com/gw_2026-DEC-18_xyz', apiKey: 'k2' };
+    const hErr = tg.makeHttpErr(ep2, 404);
+    assert.equal(ep2._offlineReason, 'shield_rejected');
+    assert.match(hErr.message, /Cloaked gateway path rejected \(HTTP 404\)/i);
+    assert.ok(ep2._nextProbeAt > Date.now() + 50000);
+    assert.equal(hErr._tgLogged, true);
+});

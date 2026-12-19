@@ -227,7 +227,8 @@
                 statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}">${SVG.pause}<span>Disabled</span></span>`;
             } else if (ep.status === 'unauthorized') {
                 accentCol = theme.warning;
-                statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}" style="background:${theme.warningSoft};color:${theme.warning};border-color:${theme.warningBorder};" title="${esc(ep.error || '401 Unauthorized')}">${SVG.key}<span>401 Key Invalid</span></span>`;
+                const isGistMismatch = ep._offlineReason === 'gist_key_mismatch';
+                statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}" style="background:${theme.errorSoft};color:${theme.error};border-color:${theme.errorBorder};" title="${esc(ep.error || 'Key mismatch or 401 Unauthorized')}">${SVG.key}<span>${isGistMismatch ? 'Key Mismatch' : '401 Key Invalid'}</span></span>`;
             } else if (isOnline) {
                 accentCol = theme.success;
                 statusChip = `<span class="mt5-ping-badge tv-fm-chip" data-id="${esc(ep.id)}" style="background:${theme.successSoft};color:${theme.success};border-color:${theme.successBorder};"><span style="width:6px;height:6px;border-radius:50%;background:${theme.success};box-shadow:0 0 6px ${theme.success};"></span><span>Online (${ep.ping || 0}ms)</span></span>`;
@@ -271,6 +272,12 @@
                         ${ep.gistId ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">${SVG.sync}<span>Gist ${esc(ctx.morphGistId(ep.gistId))} (${bridgeToken ? 'Custom PAT' : (hasMasterToken ? 'Master PAT' : 'No PAT')})</span></span>` : `<span class="tv-fm-chip">Static / Direct</span>`}
                     </div>
 
+                    ${(ep.status === 'unauthorized' || ep._offlineReason === 'shield_rejected') ? `
+                        <div class="tv-fm-row" style="padding:6px 9px;border-radius:6px;background:${theme.errorSoft};border:1px solid ${theme.errorBorder};font-size:10.5px;color:${theme.text};">
+                            <span><strong style="color:${theme.error};">${ep._offlineReason === 'gist_key_mismatch' ? 'API key rotated:' : (ep._offlineReason === 'shield_rejected' ? 'Shield path rejected (404):' : 'Auth rejected (401):')}</strong> ${esc(ep.error || 'Update the bridge API key to reconnect and decrypt the latest tunnel URL.')}</span>
+                            <button type="button" class="mt5-btn-edit-endpoint tv-fm-btn tv-fm-btn-sm tv-fm-btn-primary" data-id="${esc(ep.id)}">${SVG.edit}<span>Update Key</span></button>
+                        </div>
+                    ` : ''}
                     ${hostedAccs.length > 0 ? `
                         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(120,123,134,0.14);">
                             <span style="font-size:10px;font-weight:700;color:${theme.textMuted};">Hosted:</span>

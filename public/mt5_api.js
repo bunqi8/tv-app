@@ -517,10 +517,10 @@
 
                 if (!targetBlob) throw new Error('No encrypted vault payload found in Gist');
 
+                const tg = window.TVMt5TunnelGuard; if (tg?.shouldSkipGistDecrypt?.(ep, Boolean(testEndpoint))) return { success: false, error: ep.error, skipped: true };
                 const vaultData = await this.decryptE2EVault(targetBlob, ep.apiKey);
-                if (!vaultData || vaultData.error) {
-                    throw new Error('Failed to decrypt Gist vault. Check the bridge API key.');
-                }
+                if (!vaultData || vaultData.error) throw tg?.makeDecryptErr?.(ep) || new Error('Failed to decrypt Gist vault.');
+                tg?.clearAuthBlockOnUpdate?.(ep);
 
                 const decryptedUrl = vaultData.endpoint_url || vaultData.url || (typeof vaultData === 'string' ? vaultData : '');
                 if (!decryptedUrl || !decryptedUrl.startsWith('http')) {
@@ -559,7 +559,7 @@
                 ep._gistErrBackoff = 3000;
                 return { success: true, url: clean, changed };
             } catch (err) {
-                console.warn(`[MT5API] Gist sync failed for ${ep.name}:`, err);
+                if (!err?._tgLogged) console.warn(`[MT5API] Gist sync failed for ${ep.name}:`, err);
                 return { success: false, error: err.message };
             } finally {
                 ep._isGistSyncing = false;
@@ -1882,7 +1882,7 @@
                 try {
                     const { res, start } = await this._fetchAccountsWithHedge(ep, 9500, 2800);
                     if (res.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; console.warn(`[MT5API] ⚠️ Bridge '${ep.name}' rejected API key (401 Unauthorized).`); return { ep, data: null, error: ep.error }; }
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) throw window.TVMt5TunnelGuard?.makeHttpErr?.(ep, res.status) || new Error(`HTTP ${res.status}`);
                     const data = await res.json();
                     ep.ping = Math.round(performance.now() - start); ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
                     ep.hasAccounts = Array.isArray(data.accounts) && data.accounts.length > 0;
@@ -1897,7 +1897,7 @@
                     const recovered = await this._tryGistRecoverAccounts(ep);
                     if (recovered) return recovered;
                     this._noteEndpointFailure(ep, err.message);
-                    if (force) console.warn(`[MT5API] Endpoint '${ep.name}' sync error:`, err.message);
+                    if (force && !err?._tgLogged) console.warn(`[MT5API] Endpoint '${ep.name}' sync error:`, err.message);
                     return { ep, data: null, error: err.message };
                 }
             });
@@ -4429,7 +4429,7 @@
                             res = await fetchSyms(sync.url);
                         }
                     }
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) throw window.TVMt5TunnelGuard?.makeHttpErr?.(ep, res.status) || new Error(`HTTP ${res.status}`);
                     const data = await res.json();
                     const list = Array.isArray(data.symbols) ? data.symbols : [];
                     if (list.length === 0) {

@@ -472,6 +472,71 @@
         return p;
     }
 
+    const _authWarnedKeys = new Map();
+
+    function shouldSkipGistDecrypt(ep, force = false) {
+        if (!ep || force || !ep._gistDecryptFailKey || ep._gistDecryptFailKey !== ep.apiKey) return false;
+        return Date.now() < Number(ep._gistDecryptBlockedUntil || 0);
+    }
+
+    function clearAuthBlockOnUpdate(ep) {
+        if (!ep) return;
+        ep._gistDecryptFailKey = '';
+        ep._gistDecryptBlockedUntil = 0;
+        if (ep._offlineReason === 'gist_key_mismatch' || ep._offlineReason === 'shield_rejected') ep._offlineReason = '';
+    }
+
+    function classifyBridgeError(ep, errOrMsg, kind = 'http') {
+        const raw = String((errOrMsg && errOrMsg.message) || errOrMsg || '').trim();
+        const isDecrypt = kind === 'gist' && /decrypt/i.test(raw);
+        const isCloaked404 = kind === 'http' && /404/.test(raw) && /\/gw_/.test(String((ep && ep.url) || ''));
+        let msg = raw;
+        let reason = '';
+        let stopPolling = false;
+        if (isDecrypt) {
+            msg = 'Bridge API key mismatch — cannot decrypt Gist vault. Click Edit on this bridge to paste the new key (or Upload QR).';
+            reason = 'gist_key_mismatch';
+            stopPolling = true;
+            if (ep) {
+                ep._gistDecryptFailKey = ep.apiKey || '__empty__';
+                ep._gistDecryptBlockedUntil = Date.now() + 300000;
+                ep.status = 'unauthorized';
+                ep._offlineReason = reason;
+                ep.error = msg;
+            }
+        } else if (isCloaked404) {
+            msg = 'Cloaked gateway path rejected (HTTP 404) — daily gw_ shield rotated or key mismatch. Update bridge key/QR in Fleet Manager.';
+            reason = 'shield_rejected';
+            stopPolling = true;
+            if (ep) {
+                ep._offlineReason = reason;
+                ep.error = msg;
+                ep._nextProbeAt = Date.now() + 60000;
+                if (ep._gistDecryptFailKey && ep._gistDecryptFailKey === ep.apiKey) ep.status = 'unauthorized';
+            }
+        }
+        const warnKey = `${(ep && ep.id) || 'global'}|${reason || raw.slice(0, 40)}|${String((ep && ep.apiKey) || '').slice(-4)}`;
+        const lastAt = _authWarnedKeys.get(warnKey) || 0;
+        const shouldLog = (Date.now() - lastAt) > 120000;
+        if (shouldLog && (isDecrypt || isCloaked404)) {
+            _authWarnedKeys.set(warnKey, Date.now());
+            try { console.warn(`[MT5API] ${ep ? ep.name + ': ' : ''}${msg}`); } catch (_) {}
+            try { global.TVNotify?.show?.({ id: `mt5-auth-${(ep && ep.id) || 'ep'}`, type: 'error', message: `${ep ? ep.name + ': ' : ''}${msg}`, durationMs: 8000 }); } catch (_) {}
+        }
+        return { message: msg, reason, stopPolling, shouldLog };
+    }
+
+    function makeDecryptErr(ep) {
+        const ci = classifyBridgeError(ep, 'Failed to decrypt Gist vault', 'gist');
+        if (ep) ep._gistErrBackoff = 120000;
+        const e = new Error(ci.message); e._tgLogged = true; return e;
+    }
+
+    function makeHttpErr(ep, status) {
+        const ci = classifyBridgeError(ep, `HTTP ${status}`, 'http');
+        const e = new Error(ci.message); e._tgLogged = Boolean(ci.reason); return e;
+    }
+
     global.TVMt5TunnelGuard = {
         isQuickTunnelHost,
         extractQuickTunnelHost,
@@ -488,6 +553,11 @@
         stopChartAutoHeal,
         shouldDeferEmptySeriesTick,
         dedupeAsync,
+        shouldSkipGistDecrypt,
+        clearAuthBlockOnUpdate,
+        classifyBridgeError,
+        makeDecryptErr,
+        makeHttpErr,
     };
 
     if (global.MT5API && typeof window !== 'undefined') {
