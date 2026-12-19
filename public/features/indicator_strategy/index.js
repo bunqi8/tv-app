@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219is6';
+    const VER = '20261219is7';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -20,10 +20,7 @@
                 root.TVLazyLoadFeature(`${BASE}store.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}runner.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}ui_panel.js?v=${VER}`, { immediate: true }),
-                root.TVLazyLoadFeature(`${BASE}strategies/ema_3_30_200.js?v=${VER}`, { immediate: true }),
-                root.TVLazyLoadFeature(`${BASE}strategies/ema_3_30_200_study.js?v=${VER}`, { immediate: true }),
             ]);
-            try { root.TVEma330200Study?.seedLocalStudyIfMissing?.(); } catch (_) {}
             await root.TVIndicatorStrategyStore?.hydrate?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
         })().catch((err) => {

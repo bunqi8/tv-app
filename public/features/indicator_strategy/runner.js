@@ -254,6 +254,35 @@
         });
     }
 
+    function aggregateBars(bars, tfMinutes) {
+        const list = Array.isArray(bars) ? bars : [];
+        const tfMin = Math.max(1, Math.round(Number(tfMinutes || 1)));
+        if (tfMin <= 1 || !list.length) return list.slice();
+        const bucketMs = tfMin * 60000;
+        const out = [];
+        let cur = null;
+        let curBucket = -1;
+        for (let i = 0; i < list.length; i++) {
+            const b = list[i];
+            if (!b || !Number.isFinite(Number(b.time))) continue;
+            const t = Number(b.time);
+            const bucket = Math.floor(t / bucketMs) * bucketMs;
+            if (bucket !== curBucket) {
+                if (cur) out.push(cur);
+                curBucket = bucket;
+                cur = { time: bucket, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 0) };
+            } else {
+                const h = Number(b.high), l = Number(b.low);
+                if (h > cur.high) cur.high = h;
+                if (l < cur.low) cur.low = l;
+                cur.close = Number(b.close);
+                cur.volume += Number(b.volume || 0);
+            }
+        }
+        if (cur) out.push(cur);
+        return out;
+    }
+
     function resolveRegisteredStrategy(cfg) {
         const reg = root.TVIndicatorStrategies;
         if (!reg || typeof reg !== 'object' || !cfg) return null;
@@ -323,8 +352,7 @@
             let bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
             const wantMin = /^\d+$/.test(String(res)) ? Number(res) : 0;
             if (bars.length && String(readRes) === '1' && wantMin > 1) {
-                const stratAgg = root.TVIndicatorStrategies?.ema_3_30_200_test?.aggregateBars;
-                if (typeof stratAgg === 'function') bars = stratAgg(bars, wantMin);
+                bars = aggregateBars(bars, wantMin);
             }
             const diag = bars.length ? '' : `Cache ${broker}:${readSym}(${readRes}) has ${Number(pick.barCount || 0).toLocaleString()} bars (${pick.codec || 'unknown'}), but readBars(${new Date(startSec * 1000).toISOString().slice(0, 10)}..${new Date(endSec * 1000).toISOString().slice(0, 10)}) returned 0 — DuckDB ready=${Boolean(root.db)}`;
             return { bars, broker, sourceRes: readRes, aggTo: String(readRes) === '1' && wantMin > 1 ? String(wantMin) : '', diag };
@@ -420,6 +448,8 @@
         handleBarTick,
         bindReplayListener,
         runInstantBacktest,
+        aggregateBars,
+        loadCachedBarsForBacktest,
     };
 
     if (root) root.TVIndicatorStrategyRunner = api;
