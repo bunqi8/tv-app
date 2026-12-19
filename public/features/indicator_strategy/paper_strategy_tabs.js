@@ -293,11 +293,30 @@
                     ? '<b>Replay active</b> — simulated signals on each Bar Replay candle execute into this Paper account only.'
                     : '<b>Waiting for Bar Replay</b> — live ticks are ignored. Click <b>Open Bar Replay</b> to start stepping bars.')
                 : '<b>Historical Backtest only</b> — live &amp; replay ticks are ignored. Run All Cached populates Chains, History &amp; Analytics.');
+        // Edge-case status pills: study not plotted in TV Chart Only mode + mismatched chart symbol/TF/server
+        const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
+        const runner = root.TVIndicatorStrategyRunner;
+        let curSym = '', curRes = '';
+        try { const ch = root.tvWidget?.activeChart?.(); curSym = ch?.symbol?.() || ''; curRes = ch?.resolution?.() || ''; } catch (_) {}
+        const feedNow = runner?.getCurrentFeedMeta?.(curSym) || { broker: '', server: '' };
+        const comboOk = (!cfgNow || !runner?.checkStrategyCombo)
+            ? true
+            : runner.checkStrategyCombo(cfgNow, { indicatorName: stratName, symbol: curSym, resolution: curRes, broker: feedNow.broker, server: feedNow.server });
+        const boundLbl = [cfgNow?.boundSymbol, cfgNow?.boundRes, cfgNow?.boundServer].filter(Boolean).join(' · ');
+        const warnPills = [
+            (srcMode === 'tv_chart' && !chartStudy)
+                ? '<span class="tv-pst-pill" style="color:#b45309;background:rgba(217,119,6,0.12);border-color:rgba(217,119,6,0.35);">Study not plotted — no TV signals</span>'
+                : '',
+            (!comboOk && boundLbl)
+                ? `<span class="tv-pst-pill" style="color:#b45309;background:rgba(217,119,6,0.12);border-color:rgba(217,119,6,0.35);">Waiting on ${esc(boundLbl)}</span>`
+                : '',
+        ].filter(Boolean).join('');
         const statusStrip = document.createElement('div');
         statusStrip.className = `tvss-mode-strip ${mode}`;
         statusStrip.innerHTML = `
             <span>${modeMsg}</span>
             <span class="tv-pst-grp">
+                ${warnPills}
                 <span class="tv-pst-pill">${chartStudy ? 'Chart: Plotted' : 'Chart: Hidden'}</span>
                 <span class="tv-pst-pill">${isReplayActive ? 'Replay: Active' : 'Replay: Off'}</span>
                 <span class="tv-pst-pill">${isTemp ? 'Account: Temp' : 'Account: Saved'}</span>

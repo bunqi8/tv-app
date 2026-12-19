@@ -566,3 +566,78 @@ test('tv_chart mode NEVER falls back to headless in live_session or cache_autosy
     assert.ok(lsSrc.includes("if (sess.signalSource === 'headless' && br?.runAllCachedForStrategy"), 'reopen headless catch-up must run ONLY when signalSource === headless');
     assert.ok(caSrc.includes("br.getSignalSource?.(entry.strategyName) === 'tv_chart'"), 'cache_autosync must skip tv_chart strategies cleanly');
 });
+
+test('All 8 edge cases: TF-aware cutoff, closed-only catch-up, monotonic watermark, multi-tab lock, sequential unmatched CLOSE, inputsHash, and status pills', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const Runner = require('../public/features/indicator_strategy/runner.js');
+    const LS = require('../public/features/indicator_strategy/live_session.js');
+    const Sync = require('../public/features/indicator_strategy/cache_autosync.js');
+    const Store = require('../public/features/indicator_strategy/store.js');
+    const ChainM = require('../public/features/indicator_strategy/chain_math.js');
+
+    // #1 Timeframe-aware cutoff
+    assert.equal(Runner.getLiveCutoffMs('1'), 300000);
+    assert.equal(Runner.getLiveCutoffMs('5'), 450000);
+    assert.equal(Runner.getLiveCutoffMs('60'), 5400000);
+    assert.equal(Runner.getLiveCutoffMs('1D'), 129600000);
+
+    // #5 Sequential unmatched CLOSE closes single open chain
+    const sim = TM.simulateSignals('SeqMismatch', [
+        { time: Date.parse('2025-01-01T00:00:00Z'), action: 'BUY', chainId: 'EMA1', tag: 'in', price: 100 },
+        { time: Date.parse('2025-01-05T00:00:00Z'), action: 'CLOSE', chainId: 'EMA42', tag: 'out', price: 130 },
+    ], { allowConcurrentChains: false, initialCapital: 100000, fixedLots: 1 });
+    assert.equal(sim.closedChains.length, 1);
+    assert.equal(sim.openChains.length, 0);
+    assert.equal(sim.summary.netProfit, 30);
+
+    // #6 inputsHash resets cache watermark on edit
+    Sync.register('HashStrat', { accountId: 'paper_temp_h', symbol: 'BTCUSD', res: 'D', inputs: { 0: 3, 1: 30 }, lastBarCount: 500, lastSpanEndMs: 500000 });
+    assert.equal(Sync.getBinding('HashStrat').lastBarCount, 500);
+    Sync.register('HashStrat', { accountId: 'paper_temp_h', symbol: 'BTCUSD', res: 'D', inputs: { 0: 5, 1: 20 }, lastBarCount: 500, lastSpanEndMs: 500000 });
+    assert.equal(Sync.getBinding('HashStrat').lastBarCount, 0, 'editing script inputs must reset lastBarCount');
+    Sync.unregister('HashStrat');
+
+    // #2 #3 #4 Closed-bars-only + monotonic O(1) watermark + multi-tab lock code present
+    const lsSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/live_session.js'), 'utf8');
+    assert.ok(lsSrc.includes('navigator.locks') && lsSrc.includes('lastProcessedTimeMs') && lsSrc.includes('s.closed !== false'));
+    const executed = [];
+    const prevStore = globalThis.TVIndicatorStrategyStore;
+    const prevM = globalThis.TVIndicatorStrategyMath;
+    const prevR = globalThis.TVIndicatorStrategyRunner;
+    const prevTM = globalThis.TVStrategyTesterMath;
+    try {
+        globalThis.TVIndicatorStrategyStore = Store;
+        globalThis.TVIndicatorStrategyMath = ChainM;
+        globalThis.TVStrategyTesterMath = TM;
+        globalThis.TVIndicatorStrategyRunner = {
+            syncRuntimeFromPaper: () => ({ state: {} }),
+            executeIntents: (_a, _c, _s, _p, intents) => { executed.push(...intents); return [1]; },
+        };
+        await Store.saveConfig('paper_saved_wm', { indicatorName: 'WM', enabled: true, runMode: 'live', strategyOnlyLock: true });
+        LS.startSession('WM', 'live', Date.parse('2026-12-01T00:00:00Z'), { drawMarker: false, accountId: 'paper_saved_wm', symbol: 'BTCUSD', res: 'D' });
+        const t1 = Date.parse('2026-12-10T00:00:00Z');
+        const t2 = Date.parse('2026-12-11T00:00:00Z');
+        const r1 = LS.syncLiveCatchUp('WM', [
+            { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
+            { time: t2, action: 'SELL', chainId: 'B', tag: 't', price: 102, closed: false }, // forming bar ignored!
+        ]);
+        assert.equal(r1.applied, 1, 'forming bar (closed: false) must be skipped');
+        assert.equal(LS.getSession('WM').lastProcessedTimeMs, t1);
+        const r2 = LS.syncLiveCatchUp('WM', [
+            { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
+        ]);
+        assert.equal(r2.applied, 0, 'watermark must prevent replay');
+        LS.clearSession('WM');
+        await Store.deleteConfig('paper_saved_wm');
+    } finally {
+        globalThis.TVIndicatorStrategyStore = prevStore;
+        globalThis.TVIndicatorStrategyMath = prevM;
+        globalThis.TVIndicatorStrategyRunner = prevR;
+        globalThis.TVStrategyTesterMath = prevTM;
+    }
+
+    // #7 #8 Status strip warnings in paper_strategy_tabs.js
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('Study not plotted — no TV signals') && pstSrc.includes('Waiting on '), 'must render clear #7 and #8 warning pills');
+});

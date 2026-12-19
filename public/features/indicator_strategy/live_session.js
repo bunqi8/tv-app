@@ -139,6 +139,8 @@
             fixedLots: Number(opts.fixedLots || prev.fixedLots || 0.01),
             commissionPerLot: Number(opts.commissionPerLot ?? prev.commissionPerLot ?? 0),
             processedKeys: Array.isArray(opts.processedKeys) ? opts.processedKeys : (Array.isArray(prev.processedKeys) ? prev.processedKeys : []),
+            lastProcessedTimeMs: Number(opts.lastProcessedTimeMs || prev.lastProcessedTimeMs || 0),
+            keysAtLastMs: Array.isArray(opts.keysAtLastMs) ? opts.keysAtLastMs : (Array.isArray(prev.keysAtLastMs) ? prev.keysAtLastMs : []),
             lastCatchUpAt: Number(opts.lastCatchUpAt || prev.lastCatchUpAt || 0),
             updatedAt: Date.now(),
         };
@@ -198,10 +200,62 @@
         }, 800);
     }
 
+    function withAccountLock(accountId, fn) {
+        const locks = (typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
+            ? navigator.locks : null;
+        if (!locks) return Promise.resolve().then(fn);
+        return locks.request(`tv-strat-acc-${String(accountId || 'default')}`, { mode: 'exclusive' }, fn);
+    }
+
+    async function persistGet(key) {
+        const db = await openDb();
+        if (!db) return null;
+        return new Promise((resolve) => {
+            try {
+                const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            } catch (_) { resolve(null); }
+        });
+    }
+
+    function applySavedPaperCatchUp(sess, liveSigs, runner, br) {
+        const accId = sess.accountId;
+        const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
+        const M = root.TVIndicatorStrategyMath;
+        if (!cfg || !M || !runner?.executeIntents) return { signals: liveSigs.length, applied: 0, savedPaper: true };
+        const buf = br?.getBuffer?.(sess.strategyName);
+        let wmMs = Number(sess.lastProcessedTimeMs || 0);
+        const atWm = new Set(Array.isArray(sess.keysAtLastMs) ? sess.keysAtLastMs : []);
+        const legacy = new Set(Array.isArray(sess.processedKeys) ? sess.processedKeys : []);
+        let applied = 0;
+        const rt = runner.syncRuntimeFromPaper ? runner.syncRuntimeFromPaper(accId, sess.symbol || buf?.targetSym || 'BTCUSD') : { state: {} };
+        for (const s of liveSigs) {
+            const t = Math.floor(Number(s.time || 0));
+            const k = `${t}|${String(s.action || '').toUpperCase()}|${s.tag || ''}`;
+            // O(1) monotonic watermark check: never rolls off even on 5s strategies running for years
+            if (wmMs > 0 && t < wmMs) continue;
+            if (t === wmMs && atWm.has(k)) continue;
+            if (legacy.has(k)) continue;
+            const intents = M.applyChainPolicy ? M.applyChainPolicy(cfg, s, rt.state) : [s];
+            if (intents.length) {
+                runner.executeIntents(accId, cfg, sess.symbol || buf?.targetSym || 'BTCUSD', Number(s.price || s.close || 0), intents, t, { indicatorName: sess.strategyName, resolution: sess.res || '' });
+                applied += intents.length;
+            }
+            if (t > wmMs) { wmMs = t; atWm.clear(); }
+            atWm.add(k);
+        }
+        sess.lastProcessedTimeMs = wmMs;
+        sess.keysAtLastMs = Array.from(atWm).slice(-64);
+        sess.lastCatchUpAt = Date.now();
+        persistPut(sess);
+        return { signals: liveSigs.length, applied, savedPaper: true };
+    }
+
     /**
-     * Gap-free offline / day-later catch-up:
-     *   - For `paper_temp_*`: deterministically replays `[startedAtMs -> latest bar]` via `syncSimResult`
-     *   - For Saved `paper_*`: idempotently replays ONLY unseen signals `>= startedAtMs` using `processedKeys`
+     * Gap-free offline / day-later catch-up (CLOSED bars ONLY — never records repainting forming bars):
+     *   - For `paper_temp_*`: deterministically replays `[startedAtMs -> latest closed bar]`
+     *   - For Saved `paper_*`: uses `navigator.locks` + monotonic `lastProcessedTimeMs` watermark
      */
     function syncLiveCatchUp(strategyName, rawSignals = null) {
         const sess = getSession(strategyName);
@@ -215,40 +269,28 @@
         const buf = br?.getBuffer?.(sess.strategyName);
         const pool = Array.isArray(rawSignals)
             ? rawSignals
-            : (sess.signalSource === 'headless'
-                ? (buf?.headlessSignals || [])
-                : (buf?.chartSignals || []));
+            : (sess.signalSource === 'headless' ? (buf?.headlessSignals || []) : (buf?.chartSignals || []));
+        // Strictly ignore unclosed forming bars so repainting intrabar signals never enter Paper ledger
         const liveSigs = pool
-            .filter((s) => s && Number(s.time || 0) >= sess.startedAtMs)
+            .filter((s) => s && s.closed !== false && Number(s.time || 0) >= sess.startedAtMs)
             .slice()
             .sort((a, b) => Number(a.time) - Number(b.time));
         const opts = br?.getViewOpts?.(sess.strategyName) || {};
 
-        // Path A: Saved Paper account — append-only idempotent replay of unseen missed signals
+        // Path A: Saved Paper account — multi-tab locked idempotent replay with monotonic O(1) watermark
         if (accId && String(accId).startsWith('paper_') && !String(accId).startsWith('paper_temp_')) {
-            if (!runner || typeof runner.executeIntents !== 'function') return null;
-            const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
-            const M = root.TVIndicatorStrategyMath;
-            if (!cfg || !M) return null;
-            const seen = new Set(Array.isArray(sess.processedKeys) ? sess.processedKeys : []);
-            let applied = 0;
-            const rt = runner.syncRuntimeFromPaper ? runner.syncRuntimeFromPaper(accId, sess.symbol || buf?.targetSym || 'BTCUSD') : { state: {} };
-            for (const s of liveSigs) {
-                const k = `${Math.floor(Number(s.time))}|${String(s.action || '').toUpperCase()}|${s.tag || ''}`;
-                if (seen.has(k)) continue;
-                const intents = M.applyChainPolicy ? M.applyChainPolicy(cfg, s, rt.state) : [s];
-                if (intents.length) {
-                    runner.executeIntents(accId, cfg, sess.symbol || buf?.targetSym || 'BTCUSD', Number(s.price || s.close || 0), intents, Number(s.time), { indicatorName: sess.strategyName, resolution: sess.res || '' });
-                    applied += intents.length;
-                }
-                seen.add(k);
+            if (typeof navigator !== 'undefined' && navigator?.locks?.request) {
+                withAccountLock(accId, async () => {
+                    const fresh = await persistGet(sess.key);
+                    if (fresh && Number(fresh.lastProcessedTimeMs || 0) >= Number(sess.lastProcessedTimeMs || 0)) {
+                        sess.lastProcessedTimeMs = Number(fresh.lastProcessedTimeMs || 0);
+                        sess.keysAtLastMs = Array.isArray(fresh.keysAtLastMs) ? fresh.keysAtLastMs : [];
+                    }
+                    applySavedPaperCatchUp(sess, liveSigs, runner, br);
+                }).catch(() => {});
+                return { signals: liveSigs.length, lockedAsync: true, savedPaper: true };
             }
-            if (applied > 0 || seen.size !== (sess.processedKeys?.length || 0)) {
-                sess.processedKeys = Array.from(seen).slice(-2000);
-                sess.lastCatchUpAt = Date.now();
-                persistPut(sess);
-            }
-            return { signals: liveSigs.length, applied, savedPaper: true };
+            return applySavedPaperCatchUp(sess, liveSigs, runner, br);
         }
 
         // Path B: Ephemeral Temp Paper — deterministic exact rebuild from [startedAtMs -> now]

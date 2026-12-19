@@ -250,6 +250,21 @@
         return false;
     }
 
+    function resolutionToMs(res) {
+        const u = normResToken(res);
+        if (!u) return 60000;
+        if (/^(\d+)S$/.test(u)) return Math.max(1000, Number(RegExp.$1) * 1000);
+        if (u === 'D') return 86400000;
+        if (u === 'W') return 604800000;
+        if (u === 'M') return 2592000000;
+        const mins = Number(u);
+        return (Number.isFinite(mins) && mins > 0) ? mins * 60000 : 60000;
+    }
+
+    function getLiveCutoffMs(res) {
+        return Math.max(300000, Math.round(resolutionToMs(res) * 1.5));
+    }
+
     function emitSignal(indicatorName, bar, rawIntent, opts = {}) {
         const barTimeMs = Number((bar && bar.time) || Date.now());
         const symbol = opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '';
@@ -261,16 +276,18 @@
         const store = getStore();
         const M = getMath();
         if (!store || !M || !indicatorName) return 0;
-        const normName = String(indicatorName).trim().toLowerCase();
         const inReplay = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
-        if (!opts.allowHistorical && !inReplay && barTimeMs > 0 && barTimeMs < (Date.now() - 300000)) {
+        const curRes = opts.resolution || (root.tvWidget?.activeChart?.()?.resolution?.() || '');
+        const sess = root.TVLiveSession?.getSession?.(indicatorName) || null;
+        const cutoffMs = getLiveCutoffMs(curRes);
+        const afterSessionStart = Boolean(sess && sess.mode === 'live' && sess.startedAtMs > 0 && barTimeMs >= sess.startedAtMs);
+        if (!opts.allowHistorical && !inReplay && !afterSessionStart && barTimeMs > 0 && barTimeMs < (Date.now() - cutoffMs)) {
             return 0;
         }
         const px = Number((rawIntent && rawIntent.price) || (bar && bar.close) || 0);
         let dispatched = 0;
 
         const feedNow = getCurrentFeedMeta(symbol);
-        const curRes = opts.resolution || (root.tvWidget?.activeChart?.()?.resolution?.() || '');
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'hook') continue;
             if (!checkStrategyCombo(cfg, { indicatorName, symbol, resolution: curRes, broker: feedNow.broker, server: feedNow.server })) continue;
@@ -625,6 +642,8 @@
         getCurrentFeedMeta,
         normResToken,
         normBaseSym,
+        resolutionToMs,
+        getLiveCutoffMs,
     };
 
     if (root) root.TVIndicatorStrategyRunner = api;

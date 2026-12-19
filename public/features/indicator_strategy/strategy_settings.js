@@ -156,6 +156,9 @@
             });
             opts.inputs = nextInputs;
             const stEl = body.querySelector('#tvss-status');
+            if (inputsChanged) {
+                root.TVBacktestAutoSync?.register?.(name, { accountId: bridge.getSelectedAccountId?.(name) || '', symbol: buf?.targetSym || '', res: buf?.targetRes || 'D', inputs: nextInputs, lastBarCount: 0, lastSpanEndMs: 0 });
+            }
             if (inputsChanged && isTemp) {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
                 bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {

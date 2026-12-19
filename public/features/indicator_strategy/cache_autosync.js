@@ -77,6 +77,14 @@
         });
     }
 
+    function computeInputsHash(inputs) {
+        try {
+            const obj = (inputs && typeof inputs === 'object') ? inputs : {};
+            const keys = Object.keys(obj).sort();
+            return keys.map((k) => `${k}=${obj[k]}`).join('|');
+        } catch (_) { return ''; }
+    }
+
     function hasCacheGrown(entry, meta) {
         if (!entry || !meta) return false;
         const cnt = Number(meta.barCount || 0);
@@ -88,6 +96,9 @@
     function register(strategyName, opts = {}) {
         const key = normKey(strategyName);
         if (!key || !opts.symbol) return null;
+        const prev = _bindings.get(key);
+        const nextHash = computeInputsHash(opts.inputs);
+        const inputsChanged = Boolean(prev && opts.inputs !== undefined && prev.inputsHash !== nextHash);
         const rec = {
             key,
             strategyName: String(strategyName).trim(),
@@ -95,8 +106,9 @@
             symbol: String(opts.symbol).trim(),
             baseSym: normBaseSym(opts.symbol),
             res: normRes(opts.res || opts.resolution || 'D'),
-            lastBarCount: Number(opts.lastBarCount || 0),
-            lastSpanEndMs: Number(opts.lastSpanEndMs || 0),
+            inputsHash: opts.inputs !== undefined ? nextHash : (prev?.inputsHash || ''),
+            lastBarCount: inputsChanged ? 0 : Number(opts.lastBarCount || 0),
+            lastSpanEndMs: inputsChanged ? 0 : Number(opts.lastSpanEndMs || 0),
             lastSyncedAt: Date.now(),
         };
         _bindings.set(key, rec);
@@ -205,7 +217,7 @@
         }
     }
 
-    const api = { hasCacheGrown, matchCacheMeta, register, unregister, getBinding: (n) => _bindings.get(normKey(n)) || null, listBindings: () => Array.from(_bindings.values()), checkNow, hydrate, init };
+    const api = { computeInputsHash, hasCacheGrown, matchCacheMeta, register, unregister, getBinding: (n) => _bindings.get(normKey(n)) || null, listBindings: () => Array.from(_bindings.values()), checkNow, hydrate, init };
     if (root) root.TVBacktestAutoSync = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

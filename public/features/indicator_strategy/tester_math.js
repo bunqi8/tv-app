@@ -308,6 +308,9 @@
             if (act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
                 if (sig.chainId && openChainsMap.has(sig.chainId)) {
                     closeChain(sig.chainId, sig, sig.tag || act.toLowerCase());
+                } else if (!allowConcurrentChains && openChainsMap.size === 1) {
+                    // Sequential fallback when TV lazy-load shifts study chainId numbering across passes
+                    closeChain(Array.from(openChainsMap.keys())[0], sig, sig.tag || act.toLowerCase());
                 } else if (!sig.chainId && openChainsMap.size) {
                     for (const cid of Array.from(openChainsMap.keys())) closeChain(cid, sig, sig.tag || 'exit');
                 }
