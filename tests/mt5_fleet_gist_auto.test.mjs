@@ -142,3 +142,19 @@ test('Fleet Manager prevents hover/backdrop flicker and exposes QR/Camera sync i
     assert.ok(bvSrc.includes('class="mt5-btn-edit-paste-qr'));
     assert.ok(bvSrc.includes('class="mt5-btn-paste-qr-add'));
 });
+
+test('TVMt5FleetUI.bindFleetEnhancements resolves theme and binds gist_auto without ReferenceError', () => {
+    let boundTheme = null;
+    const sb = {
+        Map, Array, Object, String, Boolean, Number, Date, RegExp, Set, Promise, setTimeout, clearTimeout,
+        TVMt5FleetStyles: { SVG: { sync: '' }, esc: (v) => String(v || '') },
+        TVMt5FleetGistAuto: { bindAutoGistControls: (_m, _c, t) => { boundTheme = t; } },
+    };
+    sb.window = sb; sb.globalThis = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/index.js'), 'utf8'), sb);
+    const fakeModal = { querySelector: () => null, querySelectorAll: () => [] };
+    const fakeTheme = { primary: '#2962ff', bg: '#fff' };
+    const fakeCtx = { getTheme: () => fakeTheme, renderModal: () => {} };
+    sb.TVMt5FleetUI.bindFleetEnhancements(fakeCtx, fakeModal);
+    assert.equal(boundTheme, fakeTheme);
+});

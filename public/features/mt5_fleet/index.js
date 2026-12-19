@@ -223,8 +223,9 @@
             };
         }
 
-        // Bind GitHub PAT -> Auto-Discover Private Gist ID + update-in-place hints
+        // Bind GitHub PAT -> Auto-Discover Private Gist ID + QR/Camera + URL mask + update-in-place hints
         if (global.TVMt5FleetGistAuto && typeof global.TVMt5FleetGistAuto.bindAutoGistControls === 'function') {
+            const theme = (ctx && typeof ctx.getTheme === 'function') ? ctx.getTheme() : {};
             global.TVMt5FleetGistAuto.bindAutoGistControls(modal, ctx, theme);
         }
     }
