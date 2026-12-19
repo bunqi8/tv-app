@@ -224,3 +224,13 @@ test('bar_replay _computeSafeAnchorOffsetMs ignores mid-candle Base-TF 1m bars a
     assert.equal(sb._computeSafeAnchorOffsetMs(bars5m, '5', 300000, bars5m[8].time), 0);
     assert.ok(src.includes('if (prev._lastSrcMs && barMs <= prev._lastSrcMs) continue;'));
 });
+
+test('bar_replay blocks silent multi-day jumps in _preloadedFutureChartBars and reports unfillable gaps', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/features/bar_replay.js'), 'utf8');
+    assert.ok(src.includes('const maxPreloadJumpSec = chartSec >= 86400 ? (chartSec * 5) : (20 * 3600);'));
+    assert.ok(src.includes('(Math.floor(Number(rem[0].time) / 1000) - fromSec) <= maxPreloadJumpSec'));
+    assert.ok(src.includes('async _fillReplayGapIfNeeded(clean, gapFromSec, gapToSec, resHint ='));
+    assert.ok(src.includes('this._reportReplayDataGap(gapFromSec, firstRelSec,'));
+    assert.ok(src.includes('this._pausedOnDataGap = { fromSec: gapFromSec, toSec: firstRelSec,'));
+    assert.ok(src.includes('if (this.playing) this.pause();'));
+});

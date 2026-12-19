@@ -3398,15 +3398,32 @@
                             ? rawBars.filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs).sort((a, b) => Number(a.time) - Number(b.time))
                             : [];
                         if (relevant.length > 0) {
+                            let finalRel = relevant;
+                            const firstRelSec = Math.floor(Number(relevant[0].time) / 1000);
+                            const gapFromSec = Math.floor(Number(startSec || 0));
+                            const maxSafeJumpSec = chartStep >= 86400 ? (chartStep * 5) : (20 * 3600);
+                            if (gapFromSec > 0 && firstRelSec > gapFromSec + maxSafeJumpSec) {
+                                const gf = await this._fillReplayGapIfNeeded(clean, gapFromSec, firstRelSec, this.sourceRes || this.chartRes);
+                                if (gf && gf.bars.length > 0) {
+                                    const seenT = new Set(gf.bars.map(b => Number(b.time)));
+                                    finalRel = gf.bars.concat(relevant.filter(b => !seenT.has(Number(b.time)))).sort((a, b) => Number(a.time) - Number(b.time));
+                                } else if (gf && gf.hadError) {
+                                    this._reportReplayDataGap(gapFromSec, firstRelSec, gf.errMsg || 'API failed to fill gap');
+                                    this._pausedOnDataGap = { fromSec: gapFromSec, toSec: firstRelSec, error: gf.errMsg || 'API failed to fill gap' };
+                                    if (this.playing) this.pause();
+                                } else if (gf && !gf.verifiedEmpty) {
+                                    this._reportReplayDataGap(gapFromSec, firstRelSec, 'No bars returned for gap');
+                                }
+                            }
                             this._lastFetchHadError = false;
                             this._lastFetchErrMsg = '';
-                            this._pausedOnDataGap = null;
-                            this._rawForwardBars = relevant;
+                            if (!(this._pausedOnDataGap && this._pausedOnDataGap.fromSec === gapFromSec)) this._pausedOnDataGap = null;
+                            this._rawForwardBars = finalRel;
                             this._rawForwardSourceRes = srcRes;
                             this._rawForwardTargetRes = this._getEffectiveStepTf();
                             this._rawForwardCursorIdx = 0;
                             this._rawForwardSubIdx = 0;
-                            const lastRawMs = Number(relevant[relevant.length - 1].time);
+                            const lastRawMs = Number(finalRel[finalRel.length - 1].time);
                             this._rawForwardLastSec = Math.floor((lastRawMs + srcSpanMs) / 1000);
                             this._queueFetchedToSec = Math.max(startSec + 1, this._rawForwardLastSec);
                             this._drainRawSourceToQueue(drainCap);
@@ -3482,6 +3499,53 @@
             }
         }
 
+        async _fillReplayGapIfNeeded(clean, gapFromSec, gapToSec, resHint = '1') {
+            const gF = Math.max(0, Math.floor(Number(gapFromSec || 0)));
+            const gT = Math.max(gF + 1, Math.floor(Number(gapToSec || 0)));
+            if (gT <= gF + 60) return { bars: [], hadError: false, verifiedEmpty: true };
+            this._gapFillAttempted = this._gapFillAttempted || new Map();
+            const gKey = `${clean}|${resHint}|${Math.floor(gF / 3600)}|${Math.floor(gT / 3600)}`;
+            const prev = this._gapFillAttempted.get(gKey);
+            if (prev && (Date.now() - prev.at) < 120000) return prev.result;
+            const symUp = String(this.symbol || '').toUpperCase();
+            const isInd = (window.TradingEngine?.getMarketType?.(this.symbol) === 'indian') || clean.includes('NIFTY') || /^(NSE|BSE|MCX|NFO|BFO|CDS):/.test(symUp);
+            const tf = (/^\d*(S|T)$/i.test(String(resHint)) && gF < (Math.floor(Date.now() / 1000) - 29 * 86400)) ? '1' : String(resHint || '1');
+            let result = { bars: [], hadError: false, errMsg: '', verifiedEmpty: false };
+            try {
+                if (isInd && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
+                    const fySym = String(this.symbol || '').includes(':') ? String(this.symbol) : (window.FyersAPI.normalizeSymbol?.(this.symbol) || clean);
+                    const r = await Promise.race([
+                        window.FyersAPI.getDeepHistory(fySym, tf, gF, gT),
+                        new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'Gap-fill timeout' }), 9000))
+                    ]);
+                    const rawList = Array.isArray(r) ? r : (r?.data || []);
+                    const filtered = this._normalizeBarList(rawList).filter(b => b.time > gF * 1000 && b.time < gT * 1000);
+                    result = { bars: filtered, hadError: Boolean(r?.hadError), errMsg: String(r?.errorMsg || ''), verifiedEmpty: Boolean(!r?.hadError && filtered.length === 0) };
+                } else if (!isInd && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+                    const acc = window.MT5API.getActiveAccount?.();
+                    const rawList = await window.MT5API.fetchBars(clean, tf, gF, gT, 5000, acc?.id || null);
+                    const filtered = this._normalizeBarList(rawList || []).filter(b => b.time > gF * 1000 && b.time < gT * 1000);
+                    result = { bars: filtered, hadError: false, errMsg: '', verifiedEmpty: filtered.length === 0 };
+                }
+            } catch (e) {
+                result = { bars: [], hadError: true, errMsg: String(e?.message || e || 'Gap-fill error'), verifiedEmpty: false };
+            }
+            this._gapFillAttempted.set(gKey, { at: Date.now(), result });
+            return result;
+        }
+
+        _reportReplayDataGap(fromSec, toSec, reason = '') {
+            const key = `${cleanSymName(this.symbol)}|${Math.floor(fromSec / 3600)}|${Math.floor(toSec / 3600)}`;
+            this._reportedGapKeys = this._reportedGapKeys || new Map();
+            const now = Date.now();
+            if (now - (this._reportedGapKeys.get(key) || 0) < 30000) return;
+            this._reportedGapKeys.set(key, now);
+            const spanDays = ((toSec - fromSec) / 86400).toFixed(1);
+            const msg = `Replay data gap (${spanDays}d): ${fmtIstClock(fromSec * 1000)} → ${fmtIstClock(toSec * 1000)}${reason ? ` (${reason})` : ''} — paused so gap is visible.`;
+            console.warn('[TVBarReplay]', msg);
+            try { window.FyersAPI?.showToast?.(msg, 'warning', 9000); } catch (_) {}
+        }
+
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
             this._lastFetchHadError = false;
             this._lastFetchErrMsg = '';
@@ -3512,10 +3576,11 @@
                 candidateTfs = Array.from(new Set(finePref));
             }
 
+            const maxPreloadJumpSec = chartSec >= 86400 ? (chartSec * 5) : (20 * 3600);
             if (isAtChartTf && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const srcSpanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + srcSpanMs) > fromSec * 1000);
-                if (rem.length > 0) {
+                if (rem.length > 0 && (Math.floor(Number(rem[0].time) / 1000) - fromSec) <= maxPreloadJumpSec) {
                     this.sourceRes = String(this.chartRes);
                     return rem;
                 }
@@ -3609,12 +3674,26 @@
                 }
             }
 
-            // 4. Fallback to captured future chart bars when API didn't error OR when Fyers regular history says invalid/expired symbol (-300)
+            // 4. Fallback to captured future chart bars ONLY if contiguous (or after proactive gap fill attempt)
             const symHistoryInvalid = Boolean(isIndian && window.FyersAPI?.isSymbolHistoryInvalid?.(this.symbol)?.invalid);
             if ((!this._lastFetchHadError && !firstErrMsg || symHistoryInvalid) && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const spanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
+                    const firstRemSec = Math.floor(Number(rem[0].time) / 1000);
+                    if (firstRemSec > fromSec + maxPreloadJumpSec && !symHistoryInvalid) {
+                        const gf = await this._fillReplayGapIfNeeded(clean, fromSec, firstRemSec, this.chartRes || '1');
+                        if (gf && gf.bars.length > 0) {
+                            this._lastFetchHadError = false; this._lastFetchErrMsg = ''; this.sourceRes = String(this.chartRes);
+                            const seenT = new Set(gf.bars.map(b => Number(b.time)));
+                            return gf.bars.concat(rem.filter(b => !seenT.has(Number(b.time)))).sort((a, b) => Number(a.time) - Number(b.time));
+                        }
+                        if (gf && gf.hadError) {
+                            this._reportReplayDataGap(fromSec, firstRemSec, gf.errMsg || 'API failed to fill gap');
+                            this._lastFetchHadError = true; this._lastFetchErrMsg = gf.errMsg || 'Gap-fill failed';
+                            return [];
+                        }
+                    }
                     this._lastFetchHadError = false;
                     this._lastFetchErrMsg = '';
                     this.sourceRes = String(this.chartRes);
