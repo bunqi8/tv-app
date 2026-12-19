@@ -303,34 +303,16 @@
         syncControlsUI(buf.name);
         setProgress(5, `1/3 Loading ${sym} ${res} cache…`);
         try {
-            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 'all' });
-            if (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length) {
-                buf.cachedRunKey = runKey;
-                buf.cachedInfo = { barsCount: 0, error: (loaded && loaded.diag) || 'No cached bars' };
-                setProgress(0);
-                syncControlsUI(buf.name);
-                return buf.cachedInfo;
+            const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}), chunkSize: 12000 }) : null;
+            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, onProgress: (pct) => { const uiPct = 10 + Math.round(pct * 0.77); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Streaming cache (${pct}%)…`); } });
+            const hasStreamed = Boolean(loaded && loaded.streamed);
+            if (!hasStreamed && (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length)) {
+                buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: 0, error: (loaded && loaded.diag) || 'No cached bars' }; setProgress(0); syncControlsUI(buf.name); return buf.cachedInfo;
             }
-            setProgress(15, `2/3 Running script on ${loaded.bars.length.toLocaleString()} bars (0%)…`);
-            const evalRes = typeof hp.runScriptOnBarsAsync === 'function'
-                ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, {
-                    symbol: sym,
-                    code,
-                    inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}),
-                    chunkSize: 12000,
-                    onProgress: (pct) => {
-                        const uiPct = 15 + Math.round(pct * 0.72);
-                        buf.cachedInfo = { busy: true, sym, res, pct: uiPct };
-                        setProgress(uiPct, `2/3 Running script (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`);
-                    },
-                })
-                : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code });
+            const evalRes = hasStreamed ? loaded.streamed : (typeof hp.runScriptOnBarsAsync === 'function' ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, { symbol: sym, code, inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}), chunkSize: 12000, onProgress: (pct) => { const uiPct = 15 + Math.round(pct * 0.72); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Running script (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`); } }) : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code }));
+            const barsCnt = hasStreamed ? Number(evalRes?.barsCount || 0) : loaded.bars.length; if (loaded) loaded.bars = null;
             if (!evalRes || !evalRes.ok || !evalRes.hasSignalsFn) {
-                buf.cachedRunKey = runKey;
-                buf.cachedInfo = { barsCount: loaded.bars.length, error: (evalRes && evalRes.error) || 'Script has no signals()' };
-                setProgress(0);
-                syncControlsUI(buf.name);
-                return buf.cachedInfo;
+                buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: barsCnt, error: (evalRes && evalRes.error) || 'Script has no signals()' }; setProgress(0); syncControlsUI(buf.name); return buf.cachedInfo;
             }
             setProgress(90, `3/3 Building chains (${evalRes.signals.length.toLocaleString()} signals)…`);
             await new Promise((r) => setTimeout(r, 0));
@@ -352,7 +334,7 @@
             }
             buf.cachedRunKey = runKey;
             buf.cachedInfo = {
-                barsCount: loaded.bars.length,
+                barsCount: barsCnt,
                 startMs: loaded.rangeStartMs || evalRes.rangeStartMs || 0,
                 endMs: loaded.rangeEndMs || evalRes.rangeEndMs || 0,
                 sourceNote: loaded.aggTo ? `${loaded.aggTo}m from 1m` : String(loaded.sourceRes || res),

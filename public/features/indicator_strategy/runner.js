@@ -469,6 +469,20 @@
         const YEAR_SEC = 365 * 86400;
         try {
             let bars = [];
+            if (opts.evaluator && !willAggregate && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000) {
+                // Stream multi-year 1m series directly through headless evaluator (cuts V8 heap by >80%)
+                const totalSpan = Math.max(1, endSec - startSec);
+                for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                    const cTo = Math.min(endSec, cFrom + YEAR_SEC);
+                    const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
+                    const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
+                    if (chunk.length) await opts.evaluator.feedChunk(chunk);
+                    if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)));
+                    await new Promise((r) => setTimeout(r, 0));
+                }
+                const streamed = opts.evaluator.finish();
+                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
+            }
             if (willAggregate && (endSec - startSec) > YEAR_SEC) {
                 // Stream 1-year chunks so multi-year 1m caches (e.g. 4.7M BTCUSD bars) never spike V8 JS heap
                 const bucketMap = new Map();

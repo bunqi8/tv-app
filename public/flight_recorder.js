@@ -834,7 +834,7 @@
         _loadModal(fn) {
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261210frm12';
+            const src = 'features/flight_recorder_modal.js?v=20261220frm13';
             const done = () => { this._loadingModal = false; fn(); };
             if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => { this._loadingModal = false; });
             else { const s = document.createElement('script'); s.src = src; s.onload = done; s.onerror = () => { this._loadingModal = false; }; (document.head || document.documentElement).appendChild(s); }

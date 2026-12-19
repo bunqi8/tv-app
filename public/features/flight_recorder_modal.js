@@ -1282,7 +1282,7 @@
             if (fr._lastStage1Purge && (now - fr._lastStage1Purge < 90000)) return;
             fr._lastStage1Purge = now;
             console.warn(`[FlightRecorder] ⚡ Tier-1 Proactive Auto-Heal: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
-            fr.recordError({ type: 'auto_heal_stage1', message: `Tier-1 Memory Hygiene triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
+            fr.recordError({ level: 'warn', type: 'auto_heal_stage1', message: `Tier-1 Memory Hygiene triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
             let activeSym = '';
             try {
                 if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
@@ -1312,7 +1312,7 @@
             if (fr._lastStage2Purge && (now - fr._lastStage2Purge < 90000)) return;
             fr._lastStage2Purge = now;
             console.warn(`[FlightRecorder] 🚨 Tier-2 Auto-Heal Deep Purge: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
-            fr.recordError({ type: 'auto_heal_stage2', message: `Tier-2 Deep Purge triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
+            fr.recordError({ level: 'warn', type: 'auto_heal_stage2', message: `Tier-2 Deep Purge triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
             runStage1();
             if (window.MT5API && typeof window.MT5API.reconnectWebSocket === 'function') { try { window.MT5API.reconnectWebSocket(); } catch (_) {} }
             if (window.FyersAPI && typeof window.FyersAPI.reconnectWebSocket === 'function') { try { window.FyersAPI.reconnectWebSocket(); } catch (_) {} }

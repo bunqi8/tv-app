@@ -152,3 +152,42 @@ test('signalSource persists across reloads and paper_strategy_tabs prevents togg
     assert.ok(pstSrc.includes('function syncActiveTabHighlight(') && pstSrc.includes('function scheduleRenderPane('), 'must preserve active tab highlight across subbar re-renders and debounce strategy_performance_updated');
     assert.ok(pstSrc.includes("if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;"), 'clicking already-active Source button must be a no-op');
 });
+
+test('headless_pine createStreamEvaluator matches runScriptOnBarsAsync across chunk boundaries and auto_heal stage1/2 log as warn', async () => {
+    const HP = require('../public/features/indicator_strategy/headless_pine.js');
+    const code = `({ name: 'StreamEMA', metainfo: { inputs: [{ id: 'n', type: 'integer', defval: 5 }] }, constructor: function () {
+        this.init = function () {};
+        this.main = function (ctx, inp) { this._e = PineJS.Std.ema(PineJS.Std.close(ctx), inp(0), ctx); return [this._e]; };
+        this.signals = function (bar, ctx) {
+            if (!Number.isFinite(this._e)) return null;
+            if (bar.close > this._e && !this._on) { this._on = true; return { action: 'BUY', chainId: 'S1', price: bar.close, tag: 'up' }; }
+            if (bar.close < this._e && this._on) { this._on = false; return { action: 'CLOSE', chainId: 'S1', price: bar.close, tag: 'dn' }; }
+            return null;
+        };
+    }})`;
+    const bars = Array.from({ length: 120 }, (_, i) => ({
+        time: 1700000000000 + i * 60000,
+        open: 100 + Math.sin(i / 4) * 5,
+        high: 101 + Math.sin(i / 4) * 5,
+        low: 99 + Math.sin(i / 4) * 5,
+        close: 100 + Math.sin(i / 4) * 5,
+        volume: 10,
+    }));
+    const full = await HP.runScriptOnBarsAsync('StreamEMA', bars, { code, symbol: 'BTCUSD' });
+    const ev = HP.createStreamEvaluator('StreamEMA', { code, symbol: 'BTCUSD', ringCap: 32 });
+    assert.ok(ev.ok);
+    await ev.feedChunk(bars.slice(0, 40));
+    await ev.feedChunk(bars.slice(35, 85)); // deliberate overlap must be deduped cleanly!
+    await ev.feedChunk(bars.slice(80));
+    const streamed = ev.finish();
+    assert.equal(streamed.barsCount, full.barsCount);
+    assert.deepEqual(
+        streamed.signals.map((s) => `${s.time}|${s.action}|${s.price.toFixed(4)}`),
+        full.signals.map((s) => `${s.time}|${s.action}|${s.price.toFixed(4)}`),
+    );
+
+    const frmSrc = fs.readFileSync(path.resolve('public/features/flight_recorder_modal.js'), 'utf8');
+    assert.ok(frmSrc.includes("level: 'warn', type: 'auto_heal_stage1'"), 'Stage-1 hygiene must log as warn, not error');
+    assert.ok(frmSrc.includes("level: 'warn', type: 'auto_heal_stage2'"), 'Stage-2 purge must log as warn, not error');
+    assert.ok(frmSrc.includes("{ type: 'auto_heal_stage3_reload'"), 'Stage-3 circuit breaker stays error');
+});

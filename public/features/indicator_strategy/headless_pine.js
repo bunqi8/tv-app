@@ -33,11 +33,18 @@
         const ctx = {
             symbol: { index: 0, time: 0, info: null },
             _bars: bars,
+            _barOffset: 0,
             _resetBar(i) {
                 curIdx = i;
                 varCursor = 0;
                 ctx.symbol.index = i;
-                ctx.symbol.time = bars[i] ? Number(bars[i].time || 0) : 0;
+                const local = bars[i - ctx._barOffset];
+                ctx.symbol.time = local ? Number(local.time || 0) : 0;
+            },
+            _setWindow(nextBars, offset) {
+                bars = nextBars;
+                ctx._bars = nextBars;
+                ctx._barOffset = offset;
             },
             new_var(initialVal) {
                 const slot = varCursor++;
@@ -99,13 +106,13 @@
             return st;
         }
         function curBar(ctx) {
-            return (ctx && ctx._bars && ctx._bars[ctx.symbol.index]) || null;
+            return (ctx && ctx._bars && ctx._bars[ctx.symbol.index - (ctx._barOffset || 0)]) || null;
         }
         function readSeries(src, off = 0, ctx = null) {
             if (src && typeof src.get === 'function') return Number(src.get(off));
             if (off === 0 && typeof src === 'number') return src;
             if (ctx && ctx._bars) {
-                const b = ctx._bars[ctx.symbol.index - off];
+                const b = ctx._bars[ctx.symbol.index - (ctx._barOffset || 0) - off];
                 return b ? Number(b.close) : NaN;
             }
             return NaN;
@@ -220,7 +227,7 @@
             },
             tr(handleNa, ctx) {
                 const c = curBar(ctx);
-                const p = ctx && ctx._bars ? ctx._bars[ctx.symbol.index - 1] : null;
+                const p = ctx && ctx._bars ? ctx._bars[ctx.symbol.index - (ctx._barOffset || 0) - 1] : null;
                 if (!c) return NaN;
                 const h = Number(c.high), l = Number(c.low);
                 if (!p) return handleNa ? (h - l) : NaN;
@@ -465,6 +472,82 @@
         }
     }
 
+    function createStreamEvaluator(strategyName, opts = {}) {
+        const code = opts.code || findLocalScriptSource(strategyName);
+        if (!code) return { ok: false, error: `Local script "${strategyName}" not found in browser storage` };
+        const ringCap = Math.max(16, Math.floor(Number(opts.ringCap || 512)));
+        let scriptObj, PineJS, inst, ctx, inputs, overrides, getInput;
+        try {
+            PineJS = createPineJS();
+            scriptObj = compileScript(code, PineJS);
+            if (!scriptObj) return { ok: false, error: `Could not compile "${strategyName}"` };
+            inst = new scriptObj.constructor();
+            if (typeof inst.init !== 'function' || typeof inst.main !== 'function') return { ok: false, error: 'Script missing init()/main()' };
+            inputs = (scriptObj.metainfo && Array.isArray(scriptObj.metainfo.inputs)) ? scriptObj.metainfo.inputs : [];
+            overrides = opts.inputs || {};
+            getInput = (idx) => {
+                const spec = inputs[idx];
+                if (spec && Object.prototype.hasOwnProperty.call(overrides, spec.id)) return overrides[spec.id];
+                if (spec && Object.prototype.hasOwnProperty.call(overrides, idx)) return overrides[idx];
+                return spec ? spec.defval : undefined;
+            };
+            ctx = createPineContext([], ringCap);
+            inst.init(ctx, getInput);
+        } catch (err) {
+            return { ok: false, error: String((err && err.message) || err) };
+        }
+        const hasSignalsFn = typeof inst.signals === 'function';
+        const sym = String(opts.symbol || '');
+        const signals = [];
+        let tail = [], globalIdx = 0, lastSeenTime = 0, rangeStartMs = 0, rangeEndMs = 0;
+        const chunkYield = Math.max(2000, Number(opts.chunkSize || 12000));
+        return {
+            ok: true,
+            hasSignalsFn,
+            name: String(scriptObj.name || (scriptObj.metainfo && scriptObj.metainfo.description) || 'Strategy'),
+            async feedChunk(rawBars, onSubProgress) {
+                const fresh = (Array.isArray(rawBars) ? rawBars : []).filter((b) => b && Number(b.time || 0) > lastSeenTime);
+                if (!fresh.length) return 0;
+                const prefixLen = tail.length;
+                const baseOff = globalIdx - prefixLen;
+                const winBars = prefixLen ? tail.concat(fresh) : fresh;
+                ctx._setWindow(winBars, baseOff);
+                for (let s = 0; s < fresh.length; s += chunkYield) {
+                    const e = Math.min(fresh.length, s + chunkYield);
+                    for (let j = s; j < e; j++) {
+                        const bar = fresh[j];
+                        ctx._resetBar(globalIdx++);
+                        inst.main(ctx, getInput);
+                        if (!hasSignalsFn) continue;
+                        const raw = inst.signals(bar, ctx, getInput);
+                        const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+                        for (let k = 0; k < arr.length; k++) {
+                            const sg = arr[k];
+                            if (!sg || !sg.action) continue;
+                            signals.push({
+                                time: Number(sg.time || bar.time || 0), action: String(sg.action).toUpperCase().trim(),
+                                chainId: String(sg.chainId || '').trim(), tag: String(sg.tag || '').trim(),
+                                price: Number(sg.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
+                                high: Number(bar.high || bar.close || 0), low: Number(bar.low || bar.close || 0),
+                                close: Number(bar.close || 0), qty: Number(sg.qty || 0), sl: Number(sg.sl || 0),
+                                tp: Number(sg.tp || 0), replaceChain: Boolean(sg.replaceChain), symbol: sym,
+                            });
+                        }
+                    }
+                    if (onSubProgress) onSubProgress(e, fresh.length);
+                    if (e < fresh.length) await new Promise((r) => setTimeout(r, 0));
+                }
+                if (!rangeStartMs) rangeStartMs = Number(fresh[0].time || 0);
+                rangeEndMs = Number(fresh[fresh.length - 1].time || 0);
+                lastSeenTime = rangeEndMs;
+                tail = winBars.slice(Math.max(0, winBars.length - ringCap));
+                ctx._setWindow(tail, globalIdx - tail.length);
+                return fresh.length;
+            },
+            finish() { return { ok: true, name: String(scriptObj.name || (scriptObj.metainfo && scriptObj.metainfo.description) || 'Strategy'), signals, barsCount: globalIdx, rangeStartMs, rangeEndMs, hasSignalsFn }; },
+        };
+    }
+
     const api = {
         createPineJS,
         createPineContext,
@@ -473,6 +556,7 @@
         runScriptObjectOnBars,
         runScriptOnBars,
         runScriptOnBarsAsync,
+        createStreamEvaluator,
     };
     if (root) root.TVHeadlessPine = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
