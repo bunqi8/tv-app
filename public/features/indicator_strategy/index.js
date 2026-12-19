@@ -8,21 +8,26 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219is7';
+    const VER = '20261219is8';
     let _readyPromise = null;
 
     async function loadSubmodules() {
         if (_readyPromise) return _readyPromise;
         _readyPromise = (async () => {
             if (typeof root.TVLazyLoadFeature !== 'function') return;
-            await root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true });
+            await Promise.all([
+                root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
+            ]);
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}store.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}runner.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}ui_panel.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}tester_bridge.js?v=${VER}`, { immediate: true }),
             ]);
             await root.TVIndicatorStrategyStore?.hydrate?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
+            root.TVStrategyTesterBridge?.init?.();
         })().catch((err) => {
             console.warn('[IndicatorStrategy] init warning:', err);
         });

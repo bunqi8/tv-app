@@ -178,18 +178,22 @@
     }
 
     function emitSignal(indicatorName, bar, rawIntent, opts = {}) {
+        const barTimeMs = Number((bar && bar.time) || Date.now());
+        const symbol = opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '';
+        const isClosed = opts.closed !== undefined ? Boolean(opts.closed) : true;
+        // Always capture historical + live study signals for the ephemeral Temp Sandbox / Strategy Tester
+        if (indicatorName && rawIntent && root.TVStrategyTesterBridge && typeof root.TVStrategyTesterBridge.recordStudySignal === 'function') {
+            try { root.TVStrategyTesterBridge.recordStudySignal(indicatorName, bar, rawIntent, { symbol, closed: isClosed }); } catch (_) {}
+        }
         const store = getStore();
         const M = getMath();
         if (!store || !M || !indicatorName) return 0;
         const normName = String(indicatorName).trim().toLowerCase();
-        const barTimeMs = Number((bar && bar.time) || Date.now());
         const inReplay = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
         if (!opts.allowHistorical && !inReplay && barTimeMs > 0 && barTimeMs < (Date.now() - 300000)) {
             return 0;
         }
         const px = Number((rawIntent && rawIntent.price) || (bar && bar.close) || 0);
-        const symbol = opts.symbol || (root.TradeUIInstance && root.TradeUIInstance.currentSymbol) || '';
-        const isClosed = opts.closed !== undefined ? Boolean(opts.closed) : true;
         let dispatched = 0;
 
         for (const cfg of store.listAllConfigsSync()) {

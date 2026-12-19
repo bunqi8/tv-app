@@ -1,0 +1,511 @@
+/**
+ * Pure Strategy Tester Results Builder & Ephemeral Signal Sandbox Math
+ * --------------------------------------------------------------------
+ * Zero DOM / chart / storage globals so it runs directly under `node --test`.
+ * Produces payloads matching `StrategyTesterUI.updateData(results)` verbatim
+ * from either:
+ *   1. Captured `instance.signals()` emissions (Temp Sandbox, in-memory only)
+ *   2. Real `[STRAT:...]` positions & closed history on an existing Paper Account
+ */
+(function (root) {
+    'use strict';
+
+    const DAY_MS = 86400000;
+    const MAX_SIGNALS_PER_STRAT = 10000;
+
+    function num(v, fb = 0) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+    }
+
+    function normalizeTsMs(raw) {
+        const t = num(raw, 0);
+        if (!(t > 0)) return 0;
+        return t < 1e10 ? Math.floor(t * 1000) : Math.floor(t);
+    }
+
+    function parseChainComment(comment) {
+        const m = /^\[STRAT:([^\]@]+)(?:@([0-9a-f]{6,12}))?\]\s*(.*)$/i.exec(String(comment || '').trim());
+        if (!m) return null;
+        return { chainId: m[1], ruleHash: m[2] || '', tag: m[3] || '' };
+    }
+
+    function normalizeSignalEvent(bar, rawIntent, meta = {}) {
+        if (!rawIntent || !rawIntent.action) return null;
+        const action = String(rawIntent.action).toUpperCase().trim();
+        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_CHAIN', 'CANCEL_CHAIN'].includes(action)) return null;
+        const time = normalizeTsMs((rawIntent && rawIntent.time) || (bar && bar.time) || 0);
+        const price = num(rawIntent.price, num(bar && bar.close, 0));
+        if (!(time > 0) || !(price > 0)) return null;
+        const open = num(bar && bar.open, price);
+        const high = num(bar && bar.high, price);
+        const low = num(bar && bar.low, price);
+        const close = num(bar && bar.close, price);
+        return {
+            time,
+            action,
+            chainId: String(rawIntent.chainId || '').trim(),
+            tag: String(rawIntent.tag || '').trim(),
+            price,
+            open,
+            high,
+            low,
+            close,
+            qty: num(rawIntent.qty, 0),
+            sl: num(rawIntent.sl, 0),
+            tp: num(rawIntent.tp, 0),
+            tpR: num(rawIntent.tpR, 0),
+            slMode: String(rawIntent.slMode || ''),
+            replaceChain: Boolean(rawIntent.replaceChain),
+            symbol: String(meta.symbol || rawIntent.symbol || '').trim(),
+        };
+    }
+
+    function signalDedupKey(sig) {
+        return `${sig.time}|${sig.action}|${sig.chainId}|${sig.tag}`;
+    }
+
+    function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes) {
+        const minTs = allTimes.length ? Math.min(...allTimes) : 0;
+        const maxTs = allTimes.length ? Math.max(...allTimes) : Date.now();
+        const now = Date.now();
+        const live = isLiveEnd !== false;
+        let endMs = live ? Math.max(now, maxTs) : (endDateStr ? Date.parse(`${endDateStr}T23:59:59.999Z`) : maxTs);
+        if (!Number.isFinite(endMs) || endMs <= 0) endMs = maxTs || now;
+
+        let startMs = 0;
+        const p = String(preset || 'default');
+        if (p === 'custom' && startDateStr) {
+            const parsed = Date.parse(`${startDateStr}T00:00:00.000Z`);
+            startMs = Number.isFinite(parsed) ? parsed : minTs;
+        } else if (p === '1M') startMs = endMs - 30 * DAY_MS;
+        else if (p === '3M') startMs = endMs - 90 * DAY_MS;
+        else if (p === '6M') startMs = endMs - 183 * DAY_MS;
+        else if (p === '1Y') startMs = endMs - 365 * DAY_MS;
+        else startMs = minTs;
+
+        if (!(startMs > 0)) startMs = minTs;
+        return { startMs, endMs, isLiveEnd: live, preset: p };
+    }
+
+    function computeDateRangeMeta(win, closedCount, openCount, executedCount, allCount) {
+        const sMs = num(win.startMs, 0);
+        const eMs = num(win.endMs, Date.now());
+        const fmt = (ms) => new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        return {
+            startMs: sMs,
+            endMs: eMs,
+            isLiveEnd: Boolean(win.isLiveEnd),
+            preset: win.preset || 'default',
+            startDateStr: sMs > 0 ? new Date(sMs).toISOString().split('T')[0] : '',
+            endDateStr: eMs > 0 ? new Date(eMs).toISOString().split('T')[0] : '',
+            startDateFormatted: sMs > 0 ? fmt(sMs) : 'Max Data',
+            endDateFormatted: win.isLiveEnd ? `${fmt(eMs)} (Live \u{1F7E2})` : fmt(eMs),
+            totalTradesInRange: executedCount,
+            totalTradesAllTime: allCount,
+            totalChainsInRange: closedCount,
+            totalOpenChains: openCount,
+        };
+    }
+
+    function buildSummaryMetrics(initialCapital, endingEquity, closedChains, openChains, executedTrades, equitySeries) {
+        const init = Math.max(1, num(initialCapital, 100000));
+        const end = num(endingEquity, init);
+        const netProfit = Number((end - init).toFixed(2));
+        const netProfitPct = Number(((netProfit / init) * 100).toFixed(2));
+
+        let grossProfit = 0;
+        let grossLoss = 0;
+        let winStreak = 0, maxWinStreak = 0;
+        let lossStreak = 0, maxLossStreak = 0;
+        let largestWin = 0, largestLoss = 0;
+        let barsSum = 0;
+        let longChainsCount = 0, shortChainsCount = 0;
+        let longNetProfit = 0, shortNetProfit = 0;
+        const winningChains = [];
+        const losingChains = [];
+        const breakEvenChains = [];
+        const rets = [];
+
+        for (const c of closedChains) {
+            const p = num(c.netPnL, 0);
+            barsSum += Math.max(1, num(c.bars, 1));
+            if (c.direction === 'LONG') { longChainsCount++; longNetProfit += p; }
+            else { shortChainsCount++; shortNetProfit += p; }
+            rets.push(p / init);
+            if (p > 0) {
+                winningChains.push(c);
+                grossProfit += p;
+                if (p > largestWin) largestWin = p;
+                winStreak++; lossStreak = 0;
+                if (winStreak > maxWinStreak) maxWinStreak = winStreak;
+            } else if (p < 0) {
+                losingChains.push(c);
+                grossLoss += p; // negative
+                if (p < largestLoss) largestLoss = p;
+                lossStreak++; winStreak = 0;
+                if (lossStreak > maxLossStreak) maxLossStreak = lossStreak;
+            } else {
+                breakEvenChains.push(c);
+                winStreak = 0; lossStreak = 0;
+            }
+        }
+
+        const totalChains = closedChains.length;
+        const absLoss = Math.abs(grossLoss);
+        const profitFactor = absLoss > 0 ? Number((grossProfit / absLoss).toFixed(2)) : (grossProfit > 0 ? 99 : 0);
+        const winRate = totalChains > 0 ? Number(((winningChains.length / totalChains) * 100).toFixed(1)) : 0;
+        const avgTradePnL = totalChains > 0 ? Number((netProfit / totalChains).toFixed(2)) : 0;
+        const avgWinPnL = winningChains.length > 0 ? Number((grossProfit / winningChains.length).toFixed(2)) : 0;
+        const avgLossPnL = losingChains.length > 0 ? Number((grossLoss / losingChains.length).toFixed(2)) : 0;
+        const winLossRatio = Math.abs(avgLossPnL) > 0 ? Number((avgWinPnL / Math.abs(avgLossPnL)).toFixed(2)) : (avgWinPnL > 0 ? 99 : 0);
+        const avgBarsInTrade = totalChains > 0 ? Math.round(barsSum / totalChains) : 0;
+
+        let peak = init, maxDrawdownAbs = 0, maxDrawdownPct = 0;
+        for (const pt of equitySeries) {
+            const eq = num(pt.equity, init);
+            if (eq > peak) peak = eq;
+            const ddAbs = peak - eq;
+            const ddPct = peak > 0 ? (ddAbs / peak) * 100 : 0;
+            if (ddAbs > maxDrawdownAbs) maxDrawdownAbs = ddAbs;
+            if (ddPct > maxDrawdownPct) maxDrawdownPct = ddPct;
+        }
+
+        let sharpeRatio = 0, sortinoRatio = 0;
+        if (rets.length >= 2) {
+            const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+            const variance = rets.reduce((a, b) => a + (b - mean) ** 2, 0) / rets.length;
+            const std = Math.sqrt(variance);
+            const downVar = rets.filter((r) => r < 0).reduce((a, b) => a + b ** 2, 0) / rets.length;
+            const downStd = Math.sqrt(downVar);
+            const ann = Math.sqrt(rets.length);
+            if (std > 0) sharpeRatio = Number(((mean / std) * ann).toFixed(2));
+            if (downStd > 0) sortinoRatio = Number(((mean / downStd) * ann).toFixed(2));
+        }
+
+        const unrealizedPnL = Number(openChains.reduce((s, c) => s + num(c.unrealizedPnL, 0), 0).toFixed(2));
+        return {
+            initialCapital: init,
+            endingEquity: Number(end.toFixed(2)),
+            netProfit,
+            netProfitPct,
+            grossProfit: Number(grossProfit.toFixed(2)),
+            grossLoss: Number(grossLoss.toFixed(2)),
+            profitFactor,
+            winRate,
+            totalChains,
+            totalOpenChains: openChains.length,
+            unrealizedPnL,
+            markToMarketEquity: Number((end + unrealizedPnL).toFixed(2)),
+            winningChains: winningChains.length,
+            losingChains: losingChains.length,
+            breakEvenChains: breakEvenChains.length,
+            totalTrades: executedTrades.length,
+            maxDrawdownAbs: Number(maxDrawdownAbs.toFixed(2)),
+            maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+            avgTradePnL,
+            avgWinPnL,
+            avgLossPnL,
+            winLossRatio,
+            largestWin: Number(largestWin.toFixed(2)),
+            largestLoss: Number(largestLoss.toFixed(2)),
+            maxWinStreak,
+            maxLossStreak,
+            avgBarsInTrade,
+            sharpeRatio,
+            sortinoRatio,
+            longChainsCount,
+            shortChainsCount,
+            longNetProfit: Number(longNetProfit.toFixed(2)),
+            shortNetProfit: Number(shortNetProfit.toFixed(2)),
+        };
+    }
+
+    function simulateSignals(strategyName, rawSignals, opts = {}) {
+        const list = (Array.isArray(rawSignals) ? rawSignals : [])
+            .filter(Boolean)
+            .slice()
+            .sort((a, b) => a.time - b.time);
+        const allowConcurrentChains = Boolean(opts.allowConcurrentChains);
+        const initialCapital = Math.max(10, num(opts.initialCapital, 100000));
+        const defaultQty = Math.max(0.0001, num(opts.fixedLots, 0.01));
+        const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
+        const allTimes = list.map((s) => s.time);
+        const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes);
+        const filtered = list.filter((s) => s.time >= win.startMs && s.time <= win.endMs);
+
+        let equity = initialCapital;
+        let tradeSeq = 1;
+        let chainSeq = 1;
+        const openChainsMap = new Map();
+        const closedChains = [];
+        const executedTrades = [];
+        const equitySeries = [];
+        if (filtered.length) equitySeries.push({ time: filtered[0].time, equity: initialCapital });
+
+        const closeChain = (chainId, sig, reason) => {
+            const ch = openChainsMap.get(chainId);
+            if (!ch) return;
+            openChainsMap.delete(chainId);
+            const exitAction = ch.direction === 'LONG' ? 'SELL' : 'BUY';
+            const dir = ch.direction === 'LONG' ? 1 : -1;
+            const gross = (sig.price - ch.avgEntryPrice) * dir * ch.openQty;
+            const fee = commPerLot * ch.openQty * 2;
+            const pnl = Number((gross - fee).toFixed(2));
+            equity = Number((equity + pnl).toFixed(2));
+            const exitLeg = {
+                tradeNumber: tradeSeq++,
+                chainId: ch.chainId,
+                action: exitAction,
+                time: sig.time,
+                price: sig.price,
+                qty: ch.openQty,
+                pnl,
+                cumulativeEquity: equity,
+                tag: reason || sig.tag || 'exit',
+            };
+            executedTrades.push(exitLeg);
+            ch.exits.push(exitLeg);
+            ch.legs.push(exitLeg);
+            ch.endTime = sig.time;
+            ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
+            const notional = Math.max(1e-9, ch.avgEntryPrice * ch.totalEntryQty);
+            ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
+            ch.bars = Math.max(1, ch.bars + 1);
+            ch.status = 'CLOSED';
+            ch.openQty = 0;
+            ch.unrealizedPnL = 0;
+            closedChains.push(ch);
+            equitySeries.push({ time: sig.time, equity });
+        };
+
+        for (const sig of filtered) {
+            const act = sig.action;
+            if (act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
+                if (sig.chainId && openChainsMap.has(sig.chainId)) {
+                    closeChain(sig.chainId, sig, sig.tag || act.toLowerCase());
+                } else if (!sig.chainId && openChainsMap.size) {
+                    for (const cid of Array.from(openChainsMap.keys())) closeChain(cid, sig, sig.tag || 'exit');
+                }
+                continue;
+            }
+            if (act !== 'BUY' && act !== 'SELL') continue;
+
+            const direction = act === 'BUY' ? 'LONG' : 'SHORT';
+            if (sig.replaceChain && openChainsMap.size) {
+                for (const cid of Array.from(openChainsMap.keys())) closeChain(cid, sig, 'replaced');
+            } else if (!allowConcurrentChains && openChainsMap.size > 0) {
+                const firstKey = openChainsMap.keys().next().value;
+                const firstCh = openChainsMap.get(firstKey);
+                if (firstCh && firstCh.direction !== direction) {
+                    closeChain(firstKey, sig, 'reverse');
+                } else {
+                    continue; // Sequential mode: skip same-side duplicate entry while open
+                }
+            }
+
+            const cid = sig.chainId && !openChainsMap.has(sig.chainId)
+                ? sig.chainId
+                : (sig.chainId || `C${chainSeq}`);
+            const qty = sig.qty > 0 ? sig.qty : defaultQty;
+            const entryLeg = {
+                tradeNumber: tradeSeq++,
+                chainId: cid,
+                action: act,
+                time: sig.time,
+                price: sig.price,
+                qty,
+                pnl: 0,
+                cumulativeEquity: equity,
+                tag: sig.tag || 'entry',
+            };
+            executedTrades.push(entryLeg);
+            if (!openChainsMap.has(cid)) {
+                openChainsMap.set(cid, {
+                    chainId: cid,
+                    chainNumber: chainSeq++,
+                    direction,
+                    startTime: sig.time,
+                    endTime: null,
+                    bars: 1,
+                    entries: [entryLeg],
+                    exits: [],
+                    legs: [entryLeg],
+                    openQty: qty,
+                    totalEntryQty: qty,
+                    avgEntryPrice: sig.price,
+                    netPnL: 0,
+                    returnPct: 0,
+                    unrealizedPnL: 0,
+                    unrealizedReturnPct: 0,
+                    status: 'OPEN',
+                });
+            } else {
+                const ch = openChainsMap.get(cid);
+                const newTotal = ch.totalEntryQty + qty;
+                ch.avgEntryPrice = ((ch.avgEntryPrice * ch.totalEntryQty) + (sig.price * qty)) / newTotal;
+                ch.totalEntryQty = newTotal;
+                ch.openQty = Number((ch.openQty + qty).toFixed(6));
+                ch.entries.push(entryLeg);
+                ch.legs.push(entryLeg);
+            }
+        }
+
+        const markPx = num(opts.markPrice, filtered.length ? filtered[filtered.length - 1].close : 0);
+        const openChains = Array.from(openChainsMap.values()).map((ch) => {
+            if (markPx > 0) {
+                const dir = ch.direction === 'LONG' ? 1 : -1;
+                const u = Number(((markPx - ch.avgEntryPrice) * dir * ch.openQty).toFixed(2));
+                const notional = Math.max(1e-9, ch.avgEntryPrice * ch.openQty);
+                return { ...ch, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
+            }
+            return ch;
+        });
+
+        const config = {
+            allowConcurrentChains,
+            rangePreset: win.preset,
+            startDate: win.startMs > 0 ? new Date(win.startMs).toISOString().split('T')[0] : '',
+            endDate: win.endMs > 0 ? new Date(win.endMs).toISOString().split('T')[0] : '',
+            isLiveEnd: win.isLiveEnd,
+            initialCapital,
+            fixedLots: defaultQty,
+            sourceMode: 'sandbox',
+            accountId: '__sandbox__',
+            accountName: 'Temp Sandbox',
+        };
+        const summary = {
+            ...buildSummaryMetrics(initialCapital, equity, closedChains, openChains, executedTrades, equitySeries),
+            allowConcurrentChains,
+        };
+        return {
+            strategyName: String(strategyName || 'Strategy'),
+            config,
+            dateRange: computeDateRangeMeta(win, closedChains.length, openChains.length, executedTrades.length, list.length),
+            summary,
+            equitySeries,
+            closedChains: closedChains.slice().reverse(),
+            openChains,
+            executedTrades,
+        };
+    }
+
+    function buildResultsFromPaperAccount(strategyName, acc, positions, historyRows, opts = {}) {
+        const init = Math.max(10, num(acc && (acc.initialBalance || acc.balance), 100000));
+        const rows = (Array.isArray(historyRows) ? historyRows : [])
+            .filter((r) => r && parseChainComment(r.comment || r.openComment))
+            .slice()
+            .sort((a, b) => num(a.close_ts || a.ts, 0) - num(b.close_ts || b.ts, 0));
+        const openPos = (Array.isArray(positions) ? positions : [])
+            .filter((p) => p && parseChainComment(p.comment));
+
+        const allTimes = [
+            ...rows.map((r) => normalizeTsMs(r.close_ts || r.open_ts || r.ts)),
+            ...openPos.map((p) => normalizeTsMs(p.ts || p.open_ts)),
+        ].filter((t) => t > 0);
+        const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes);
+
+        let equity = init;
+        let tradeSeq = 1;
+        let chainSeq = 1;
+        const closedMap = new Map();
+        const executedTrades = [];
+        const equitySeries = rows.length ? [{ time: normalizeTsMs(rows[0].open_ts || rows[0].ts || win.startMs), equity: init }] : [];
+
+        for (const r of rows) {
+            const parsed = parseChainComment(r.comment || r.openComment);
+            const tOpen = normalizeTsMs(r.open_ts || r.ts);
+            const tClose = normalizeTsMs(r.close_ts || r.ts || tOpen);
+            if (tClose < win.startMs || tClose > win.endMs) continue;
+            const side = String(r.type || 'BUY').toUpperCase() === 'SELL' ? 'SHORT' : 'LONG';
+            const lots = num(r.lots, 0.01);
+            const entryPx = num(r.open_price || r.price, 0);
+            const closePx = num(r.close_price || r.price, entryPx);
+            const pnl = Number(num(r.profit, 0).toFixed(2));
+            equity = Number((equity + pnl).toFixed(2));
+            const eLeg = { tradeNumber: tradeSeq++, chainId: parsed.chainId, action: side === 'LONG' ? 'BUY' : 'SELL', time: tOpen || tClose, price: entryPx, qty: lots, pnl: 0, cumulativeEquity: equity - pnl };
+            const xLeg = { tradeNumber: tradeSeq++, chainId: parsed.chainId, action: side === 'LONG' ? 'SELL' : 'BUY', time: tClose, price: closePx, qty: lots, pnl, cumulativeEquity: equity };
+            executedTrades.push(eLeg, xLeg);
+            if (!closedMap.has(parsed.chainId)) {
+                closedMap.set(parsed.chainId, {
+                    chainId: parsed.chainId, chainNumber: chainSeq++, direction: side,
+                    startTime: eLeg.time, endTime: tClose, bars: 1,
+                    entries: [], exits: [], legs: [],
+                    openQty: 0, totalEntryQty: 0, avgEntryPrice: entryPx,
+                    netPnL: 0, returnPct: 0, unrealizedPnL: 0, unrealizedReturnPct: 0, status: 'CLOSED',
+                });
+            }
+            const ch = closedMap.get(parsed.chainId);
+            ch.entries.push(eLeg); ch.exits.push(xLeg); ch.legs.push(eLeg, xLeg);
+            ch.endTime = Math.max(ch.endTime || 0, tClose);
+            ch.totalEntryQty = Number((ch.totalEntryQty + lots).toFixed(6));
+            ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
+            const notional = Math.max(1e-9, entryPx * ch.totalEntryQty);
+            ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
+            equitySeries.push({ time: tClose, equity });
+        }
+
+        const openChains = openPos.map((p) => {
+            const parsed = parseChainComment(p.comment);
+            const side = String(p.type || 'BUY').toUpperCase() === 'SELL' ? 'SHORT' : 'LONG';
+            const lots = num(p.lots, 0.01);
+            const entryPx = num(p.open_price || p.price, 0);
+            const tOpen = normalizeTsMs(p.ts || p.open_ts) || Date.now();
+            const u = Number(num(p.profit, 0).toFixed(2));
+            const eLeg = { tradeNumber: tradeSeq++, chainId: parsed.chainId, action: side === 'LONG' ? 'BUY' : 'SELL', time: tOpen, price: entryPx, qty: lots, pnl: 0, cumulativeEquity: equity };
+            executedTrades.push(eLeg);
+            return {
+                chainId: parsed.chainId, chainNumber: chainSeq++, direction: side,
+                startTime: tOpen, endTime: null, bars: 1,
+                entries: [eLeg], exits: [], legs: [eLeg],
+                openQty: lots, totalEntryQty: lots, avgEntryPrice: entryPx,
+                netPnL: 0, returnPct: 0,
+                unrealizedPnL: u, unrealizedReturnPct: Number(((u / Math.max(1e-9, entryPx * lots)) * 100).toFixed(2)),
+                status: 'OPEN',
+            };
+        });
+
+        const closedChains = Array.from(closedMap.values());
+        const allowConcurrentChains = Boolean(opts.allowConcurrentChains);
+        const config = {
+            allowConcurrentChains,
+            rangePreset: win.preset,
+            startDate: win.startMs > 0 ? new Date(win.startMs).toISOString().split('T')[0] : '',
+            endDate: win.endMs > 0 ? new Date(win.endMs).toISOString().split('T')[0] : '',
+            isLiveEnd: win.isLiveEnd,
+            initialCapital: init,
+            sourceMode: 'paper',
+            accountId: acc ? String(acc.id) : '',
+            accountName: acc ? String(acc.name || acc.id) : 'Paper Account',
+        };
+        const summary = {
+            ...buildSummaryMetrics(init, equity, closedChains, openChains, executedTrades, equitySeries),
+            allowConcurrentChains,
+        };
+        return {
+            strategyName: String(strategyName || 'Strategy'),
+            config,
+            dateRange: computeDateRangeMeta(win, closedChains.length, openChains.length, executedTrades.length, rows.length + openPos.length),
+            summary,
+            equitySeries,
+            closedChains: closedChains.slice().reverse(),
+            openChains,
+            executedTrades,
+        };
+    }
+
+    const api = {
+        MAX_SIGNALS_PER_STRAT,
+        normalizeTsMs,
+        parseChainComment,
+        normalizeSignalEvent,
+        signalDedupKey,
+        resolveDateWindow,
+        buildSummaryMetrics,
+        simulateSignals,
+        buildResultsFromPaperAccount,
+    };
+
+    if (root) root.TVStrategyTesterMath = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);
