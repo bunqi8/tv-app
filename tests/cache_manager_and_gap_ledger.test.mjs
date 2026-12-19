@@ -487,9 +487,9 @@ test('Opening a ticker resets 7d idle TTL across ALL cached timeframes for that 
     const allBefore = await new Promise((res) => { const req = sb.indexedDB.open('tv_compressed_bar_cache_v1', 1); req.onsuccess = (e) => { const q = e.target.result.transaction('meta', 'readonly').objectStore('meta').getAll(); q.onsuccess = () => res(q.result); }; });
     for (const m of allBefore) { m.lastOpenedAt = staleMs; }
     await new Promise((res) => { const req = sb.indexedDB.open('tv_compressed_bar_cache_v1', 1); req.onsuccess = (e) => { const tx = e.target.result.transaction('meta', 'readwrite'); for (const m of allBefore) tx.objectStore('meta').put(m); tx.oncomplete = res; }; });
-    // Re-run module to hydrate stale lastOpenedAt into _metaCache
+    // Re-run module and explicitly await hydrateMeta before calling sync touchSymbolAllTimeframes
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
-    await new Promise((r) => setTimeout(r, 20));
+    await sb.TVBarCache.listAllCaches();
 
     // Open ONLY bare NIFTY50-INDEX on 1m -> MUST reset 1m, 5m, AND 5S; BANKNIFTY stays stale!
     const touched = sb.TVBarCache.touchSymbolAllTimeframes('FYERS', 'NIFTY50-INDEX', nowMs);
