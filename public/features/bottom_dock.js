@@ -444,6 +444,20 @@
                     background: var(--tv-dock-sep, rgba(100, 116, 139, 0.28));
                     pointer-events: none;
                 }
+                @media (min-width: 721px) {
+                    .tv-dock-tab-group[data-dock-group="paper"] {
+                        margin-left: auto;
+                    }
+                    .tv-dock-tab-group[data-dock-group="paper"]:not(.has-next-visible-tab) {
+                        margin-right: 4px;
+                    }
+                    .tv-dock-tab-group.is-before-paper {
+                        margin-right: 0;
+                    }
+                    .tv-dock-tab-group.is-before-paper::after {
+                        display: none;
+                    }
+                }
                 @keyframes tvDockQuickReveal {
                     from { opacity: 0; transform: translateX(-3px); }
                     to { opacity: 1; transform: translateX(0); }
@@ -1612,12 +1626,15 @@
             }
             const visIds = visible.map((t) => t.id);
             const lastVisId = visIds[visIds.length - 1] || null;
+            const paperIdx = visIds.indexOf('paper');
+            const lastLeftId = paperIdx > 0 ? visIds[paperIdx - 1] : null;
             for (const id of this.tabOrder) {
                 this._patchTabButton(id);
                 const refs = this.tabEls.get(id);
                 const tab = this.tabs.get(id);
                 if (refs && refs.groupEl) {
                     refs.groupEl.classList.toggle('has-next-visible-tab', Boolean(tab && tab.visible && id !== lastVisId));
+                    refs.groupEl.classList.toggle('is-before-paper', Boolean(tab && tab.visible && id === lastLeftId));
                 }
             }
             this._renderQuickJumps();
