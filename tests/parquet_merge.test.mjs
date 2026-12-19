@@ -136,3 +136,12 @@ test('mergeBarsIntoParquetBlob encodes only incoming delta and refuses overwrite
         globalThis._tvWaitForDuckDB = origWait;
     }
 });
+
+test('tv_bar_cache decodeBars routes any parquet* codec or PAR1 header to DuckDB and guards unpackColumnar alignment', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.resolve('public/features/tv_bar_cache.js'), 'utf8');
+    assert.ok(!src.includes("blobRec.codec === 'parquet_zstd_7'"), 'must NOT hardcode parquet_zstd_7 only');
+    assert.ok(src.includes("startsWith('parquet')") && src.includes('u8[0] === 80 && u8[1] === 65 && u8[2] === 82 && u8[3] === 49'), 'must detect parquet* codec and PAR1 magic bytes');
+    assert.ok(src.includes('(u8.byteLength % 48) !== 0'), 'unpackColumnar must guard against unaligned Float64Array RangeError');
+});

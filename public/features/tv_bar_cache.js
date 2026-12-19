@@ -309,6 +309,7 @@
     }
 
     function unpackColumnar(u8) {
+        if (!u8 || u8.byteLength < 48 || (u8.byteLength % 48) !== 0) return [];
         const buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
         const arr = new Float64Array(buf);
         const n = Math.floor(arr.length / 6);
@@ -418,7 +419,8 @@
     async function decodeBars(blobRec, key, fromMs = null, toMs = null) {
         if (!blobRec || !blobRec.payload) return [];
         const u8 = blobRec.payload instanceof Uint8Array ? blobRec.payload : new Uint8Array(blobRec.payload);
-        if (blobRec.codec === 'parquet_zstd_7') return sanitizeBars(await decodeDuckParquet(u8, hashKey(key), fromMs, toMs));
+        const isParquet = String(blobRec.codec || '').toLowerCase().startsWith('parquet') || (u8.byteLength >= 4 && u8[0] === 80 && u8[1] === 65 && u8[2] === 82 && u8[3] === 49);
+        if (isParquet) return sanitizeBars(await decodeDuckParquet(u8, hashKey(key), fromMs, toMs));
         if (blobRec.codec === 'tvpq_gzip') {
             const raw = await gzipBytes(u8, 'decompress');
             return raw ? sanitizeBars(unpackColumnar(raw)) : [];
