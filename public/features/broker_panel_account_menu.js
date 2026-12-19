@@ -519,7 +519,22 @@
             : { mode: 'broker_active', label: 'Active', showExitPaper: false, showBack: false };
     }
 
-    const api = { enhance, buildItems, filterItems, openPopover, closePopover, renderHeaderStatusHtml, getHeaderState, handleBackToActive, handleSetActive };
+    let _pbdLoading = null;
+    function enhancePaperBulkDelete(panel, slot, snap) {
+        if (!slot || typeof document === 'undefined') return;
+        const run = () => {
+            if (panel && panel.subTabs && panel.subTabs.paper !== 'all_accounts') return;
+            root.TVPaperBulkDelete?.enhance?.(panel, slot, snap);
+        };
+        if (root.TVPaperBulkDelete && typeof root.TVPaperBulkDelete.enhance === 'function') { run(); return; }
+        if (!_pbdLoading && typeof root.TVLazyLoadFeature === 'function') {
+            _pbdLoading = root.TVLazyLoadFeature('features/paper_bulk_delete.js?v=20261219pbd1', { immediate: true })
+                .then(run)
+                .catch(() => { _pbdLoading = null; });
+        }
+    }
+
+    const api = { enhance, enhancePaperBulkDelete, buildItems, filterItems, openPopover, closePopover, renderHeaderStatusHtml, getHeaderState, handleBackToActive, handleSetActive };
     if (root) root.TVBrokerAccountMenu = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

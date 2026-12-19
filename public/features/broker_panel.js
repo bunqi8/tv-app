@@ -9295,6 +9295,7 @@
                     if (aid) window.PaperAccountsUI?.openAccountModal?.(aid);
                 };
             });
+            if (brokerKey === 'paper' && this.subTabs.paper === 'all_accounts') window.TVBrokerAccountMenu?.enhancePaperBulkDelete?.(this, slot, snap);
 
             const depBtn = slot.querySelector('.tv-bp-paper-dep');
             if (depBtn && window.PaperTrading) {
