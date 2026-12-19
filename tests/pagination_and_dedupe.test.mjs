@@ -114,3 +114,15 @@ test('pnl_analytics removes stray period pager and indexes page 2+ rows by absol
     assert.ok(src.includes('data-pnl-idx="${absIdx}"'));
     assert.ok(!src.includes('renderTablePagerHtml'));
 });
+
+test('bar_replay and fyers_indus_history handle >30d FYERS 5S cleanly and bound replay RAM buffers', () => {
+    const rpSrc = fs.readFileSync(path.join(ROOT, 'public/features/bar_replay.js'), 'utf8');
+    assert.ok(rpSrc.includes('rawMerged.length > 20000 ? rawMerged.slice(-20000) : rawMerged'));
+    assert.ok(rpSrc.includes('this._rawForwardCursorIdx >= 1000 && this._rawForwardBars.length > 1000'));
+    assert.ok(rpSrc.includes('const secTooOld = fromSec < (Math.floor(Date.now() / 1000) - 29 * 86400);'));
+    assert.ok(rpSrc.includes("if (/^\\d*(S|T)$/i.test(String(tf || '')) && /invalid input|seconds/i.test(String(errMsg || ''))) continue;"));
+
+    const fihSrc = fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8');
+    assert.ok(fihSrc.includes("usedEndpoint = 'indus_30d_cap'"));
+    assert.ok(fihSrc.includes("usedEndpoint !== 'indus_30d_cap'"));
+});

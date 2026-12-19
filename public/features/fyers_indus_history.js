@@ -533,7 +533,9 @@
                             let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false, lastCallHttpStatus = 0, usedEndpoint = '', rawBytes = 0, indusFailNote = '';
                             const callReason = (opts && opts.reason) || (isBgFill ? 'bg_fill' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : (existing.ranges?.length ? 'scroll_back' : 'initial_load'))));
 
-                            if (canIndus && canUseIndusDirect() && !useExpiredFno) {
+                            if (canIndus && canUseIndusDirect() && !useExpiredFno && /^\d*(S|T)$/i.test(String(resolution || '')) && curTo < (tNow - 30 * SEC_PER_DAY)) {
+                                chunkOk = true; chunkHttp200 = true; chunkIsEnd = true; usedEndpoint = 'indus_30d_cap'; verifiedStartSec = curFrom;
+                            } else if (canIndus && canUseIndusDirect() && !useExpiredFno) {
                                 const indusAttempt = async (fSec, tSec) => {
                                     const cb = Math.min(50000, Math.max(500, Math.ceil((tSec - fSec) / Math.max(1, intervalSec)) + 20));
                                     return fetchIndusChunk({ symbol: normSym, resolution, fromSec: fSec, toSec: tSec, countback: cb, minCoverageForEnd: isInteriorGap ? 0 : minCoverageForEnd }, api);
@@ -559,11 +561,12 @@
                                     }
                                 } else {
                                     if (r.corsBlocked) indusCorsFail = true;
-                                    errorMsg = r.error || errorMsg; indusFailNote = `indus: ${r.error || `HTTP ${lastCallHttpStatus}`}`;
-                                    if (isFno && expMod && api.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
-                                        useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
-                                    } else if (markInvalidSymbol(api, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
-                                        isEnd = true; hadError = false; break;
+                                    if (/^\d*(S|T)$/i.test(String(resolution || '')) && (Number(r.code) === -50 || /invalid input|seconds resolution/i.test(String(r.error || ''))) && curFrom < (tNow - 28 * SEC_PER_DAY)) {
+                                        chunkOk = true; chunkHttp200 = true; chunkIsEnd = true; usedEndpoint = 'indus_30d_cap'; verifiedStartSec = curFrom;
+                                    } else {
+                                        errorMsg = r.error || errorMsg; indusFailNote = `indus: ${r.error || `HTTP ${lastCallHttpStatus}`}`;
+                                        if (isFno && expMod && api.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) { useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym); }
+                                        else if (markInvalidSymbol(api, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) { isEnd = true; hadError = false; break; }
                                     }
                                 }
                             }
@@ -617,7 +620,7 @@
                             }
 
                             if (bc && (chunkHttp200 || chunkBars.length > 0)) {
-                                if (chunkHttp200 && bc.recordCallAttempt) {
+                                if (chunkHttp200 && usedEndpoint !== 'indus_30d_cap' && bc.recordCallAttempt) {
                                     const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
                                     const gotFromSec = chunkBars.length ? Math.floor(Number(chunkBars[0].time) / 1000) : 0;
                                     const gotToSec = chunkBars.length ? Math.ceil(Number(chunkBars[chunkBars.length - 1].time) / 1000) : 0;

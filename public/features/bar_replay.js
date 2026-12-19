@@ -1533,7 +1533,8 @@
             const cur = (this._preloadedAllRes === targetRes && Array.isArray(this._preloadedAllChartBars))
                 ? this._preloadedAllChartBars
                 : (this._capturedBarsByRes?.get(targetRes) || []);
-            const merged = this._normalizeBarList(cur.concat(incoming));
+            const rawMerged = this._normalizeBarList(cur.concat(incoming));
+            const merged = rawMerged.length > 20000 ? rawMerged.slice(-20000) : rawMerged;
             this._preloadedAllChartBars = merged;
             this._preloadedAllRes = targetRes;
             if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
@@ -1621,10 +1622,14 @@
                     if (invInfo?.invalid) {
                         return { bars: [], hadError: true, invalidSymbol: true, errorMsg: invInfo.msg };
                     }
-                    const r = await Promise.race([
-                        window.FyersAPI.getDeepHistory(fySym, res, fSec, tSec),
+                    const reqRes = (/^\d*(S|T)$/i.test(res) && fSec < (Math.floor(Date.now() / 1000) - 29 * 86400)) ? '1' : res;
+                    let r = await Promise.race([
+                        window.FyersAPI.getDeepHistory(fySym, reqRes, fSec, tSec),
                         new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))
                     ]);
+                    if (reqRes !== '1' && /^\d*(S|T)$/i.test(reqRes) && r?.hadError && /invalid input|seconds/i.test(String(r?.errorMsg || ''))) {
+                        r = await Promise.race([window.FyersAPI.getDeepHistory(fySym, '1', fSec, tSec), new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))]);
+                    }
                     bars = this._normalizeBarList(Array.isArray(r) ? r : (r?.data || []));
                     hadError = Boolean(r?.hadError);
                     errorMsg = String(r?.errorMsg || '');
@@ -3260,6 +3265,10 @@
                     break;
                 }
             }
+            if (this._rawForwardCursorIdx >= 1000 && this._rawForwardBars.length > 1000) {
+                this._rawForwardBars = this._rawForwardBars.slice(this._rawForwardCursorIdx);
+                this._rawForwardCursorIdx = 0;
+            }
             return added;
         }
 
@@ -3478,9 +3487,11 @@
             if (isAtChartTf) {
                 candidateTfs = [String(this.chartRes)];
             } else if (isIndian) {
-                // Fyers: smallest real TF is always 5S (when available) falling back to 1m ('1')
-                const finePref = effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)];
-                candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
+                // Fyers: 5S/15S only exist for ~30d; skip straight to 1m for older replay dates (zero wasted Invalid input calls)
+                const secTooOld = fromSec < (Math.floor(Date.now() / 1000) - 29 * 86400);
+                const finePref = secTooOld ? ['1', String(this.chartRes)] : (effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)]);
+                candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T') && (!secTooOld || !/^\d*S$/i.test(String(tf))))));
+                if (!candidateTfs.length) candidateTfs = ['1'];
             } else {
                 // MT5: smallest real TF is Ticks ('1T') when available, else 1m ('1')
                 const finePref = effSec < 60
@@ -3578,6 +3589,7 @@
                         }
                     }
                     if (hadError) {
+                        if (/^\d*(S|T)$/i.test(String(tf || '')) && /invalid input|seconds/i.test(String(errMsg || ''))) continue;
                         this._lastFetchHadError = true;
                         this._lastFetchErrMsg = errMsg || firstErrMsg || 'History fetch error';
                         return [];

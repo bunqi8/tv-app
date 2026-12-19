@@ -12,5 +12,5 @@
             load('features/replay/speed_menu_ui.js?v=20261217rps1'),
             load('features/replay/menus_ui.js?v=20261217rpu1')
         ]))
-        .then(() => load('features/bar_replay.js?v=20261217rp35'));
+        .then(() => load('features/bar_replay.js?v=20261219rp36'));
 })(window);
