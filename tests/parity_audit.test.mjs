@@ -466,3 +466,48 @@ test('TVLiveSession persists Live mode across reloads, runs deterministic offlin
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
     assert.ok(pstSrc.includes('tv-bp-fund-btn') && pstSrc.includes('tv-bp-paper-dep-in'), 'must disable exact broker_panel Paper fund/order buttons');
 });
+
+test('connection_health never blames MT5/FYERS for Paper rejections and Saved Paper catch-up is idempotent', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const chSrc = fs.readFileSync(path.resolve('public/features/connection_health.js'), 'utf8');
+    assert.ok(chSrc.includes('isPaperMsg') && chSrc.includes('strategy-only'), 'connection_health must ignore Paper/Strategy-only order errors');
+    assert.ok(chSrc.includes('inPaperMode'), 'connection_health must not mark MT5 ERR! when in Paper mode without explicit real broker name');
+
+    const LS = require('../public/features/indicator_strategy/live_session.js');
+    const Store = require('../public/features/indicator_strategy/store.js');
+    const ChainM = require('../public/features/indicator_strategy/chain_math.js');
+    const executed = [];
+    const prevStore = globalThis.TVIndicatorStrategyStore;
+    const prevM = globalThis.TVIndicatorStrategyMath;
+    const prevR = globalThis.TVIndicatorStrategyRunner;
+    const prevTM = globalThis.TVStrategyTesterMath;
+    try {
+        globalThis.TVIndicatorStrategyStore = Store;
+        globalThis.TVIndicatorStrategyMath = ChainM;
+        globalThis.TVStrategyTesterMath = TM;
+        globalThis.TVIndicatorStrategyRunner = {
+            syncRuntimeFromPaper: () => ({ state: {} }),
+            executeIntents: (accId, _c, sym, px, intents) => { executed.push({ accId, sym, px, intents }); return [1]; },
+        };
+        await Store.saveConfig('paper_saved_cu', { indicatorName: 'DayLater', enabled: true, runMode: 'live', strategyOnlyLock: true });
+        LS.startSession('DayLater', 'live', Date.parse('2026-12-18T00:00:00Z'), { drawMarker: false, accountId: 'paper_saved_cu', symbol: 'BTCUSD', res: 'D' });
+        const missed = [
+            { time: Date.parse('2026-12-17T00:00:00Z'), action: 'BUY', chainId: 'OLD', tag: 't', price: 90 },
+            { time: Date.parse('2026-12-19T00:00:00Z'), action: 'BUY', chainId: 'N1', tag: 't', price: 105 },
+        ];
+        const r1 = LS.syncLiveCatchUp('DayLater', missed);
+        const r2 = LS.syncLiveCatchUp('DayLater', missed);
+        assert.equal(r1.savedPaper, true);
+        assert.equal(r1.applied, 1, 'first reopen must execute missed post-start signal once');
+        assert.equal(r2.applied, 0, 'second reopen must NOT duplicate already-processed signal');
+        assert.equal(executed.length, 1);
+        LS.clearSession('DayLater');
+        await Store.deleteConfig('paper_saved_cu');
+    } finally {
+        globalThis.TVIndicatorStrategyStore = prevStore;
+        globalThis.TVIndicatorStrategyMath = prevM;
+        globalThis.TVIndicatorStrategyRunner = prevR;
+        globalThis.TVStrategyTesterMath = prevTM;
+    }
+});

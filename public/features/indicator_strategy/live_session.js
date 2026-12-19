@@ -138,6 +138,8 @@
             initialCapital: Number(opts.initialCapital || prev.initialCapital || 100000),
             fixedLots: Number(opts.fixedLots || prev.fixedLots || 0.01),
             commissionPerLot: Number(opts.commissionPerLot ?? prev.commissionPerLot ?? 0),
+            processedKeys: Array.isArray(opts.processedKeys) ? opts.processedKeys : (Array.isArray(prev.processedKeys) ? prev.processedKeys : []),
+            lastCatchUpAt: Number(opts.lastCatchUpAt || prev.lastCatchUpAt || 0),
             updatedAt: Date.now(),
         };
         _sessions.set(key, sess);
@@ -185,9 +187,21 @@
         return list.filter((s) => Number(s?.time || 0) >= sess.startedAtMs);
     }
 
+    function waitAndDrawStartMarker(strategyName, startedAtMs, mode, tries = 10) {
+        if (drawStartMarker(strategyName, startedAtMs, mode)) return;
+        if (tries <= 0 || typeof setTimeout === 'undefined') return;
+        setTimeout(() => {
+            const cur = getSession(strategyName);
+            if (cur && cur.mode === mode && cur.startedAtMs === startedAtMs) {
+                waitAndDrawStartMarker(strategyName, startedAtMs, mode, tries - 1);
+            }
+        }, 800);
+    }
+
     /**
-     * Gap-free offline catch-up: deterministically replays `[startedAtMs -> latest bar]`
-     * into Temp Paper so missed trades during offline/sleep/reload always appear cleanly.
+     * Gap-free offline / day-later catch-up:
+     *   - For `paper_temp_*`: deterministically replays `[startedAtMs -> latest bar]` via `syncSimResult`
+     *   - For Saved `paper_*`: idempotently replays ONLY unseen signals `>= startedAtMs` using `processedKeys`
      */
     function syncLiveCatchUp(strategyName, rawSignals = null) {
         const sess = getSession(strategyName);
@@ -195,15 +209,50 @@
         const TM = root.TVStrategyTesterMath;
         const tp = root.TVTempPaper;
         const br = root.TVStrategyTesterBridge;
-        if (!TM || typeof TM.simulateSignals !== 'function' || !tp) return null;
-        const accId = sess.accountId || tp.getTempAccountId?.(sess.strategyName) || '';
-        if (accId && !String(accId).startsWith('paper_temp_')) return null; // Never overwrite Saved Paper ledger
+        const runner = root.TVIndicatorStrategyRunner;
+        if (!TM || typeof TM.simulateSignals !== 'function') return null;
+        const accId = sess.accountId || tp?.getTempAccountId?.(sess.strategyName) || '';
         const buf = br?.getBuffer?.(sess.strategyName);
         const pool = Array.isArray(rawSignals)
             ? rawSignals
-            : (sess.signalSource === 'headless' ? (buf?.headlessSignals || []) : (buf?.chartSignals || []));
-        const liveSigs = pool.filter((s) => s && Number(s.time || 0) >= sess.startedAtMs);
+            : (sess.signalSource === 'headless'
+                ? ((buf?.headlessSignals?.length ? buf.headlessSignals : buf?.chartSignals) || [])
+                : ((buf?.chartSignals?.length ? buf.chartSignals : buf?.headlessSignals) || []));
+        const liveSigs = pool
+            .filter((s) => s && Number(s.time || 0) >= sess.startedAtMs)
+            .slice()
+            .sort((a, b) => Number(a.time) - Number(b.time));
         const opts = br?.getViewOpts?.(sess.strategyName) || {};
+
+        // Path A: Saved Paper account — append-only idempotent replay of unseen missed signals
+        if (accId && String(accId).startsWith('paper_') && !String(accId).startsWith('paper_temp_')) {
+            if (!runner || typeof runner.executeIntents !== 'function') return null;
+            const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
+            const M = root.TVIndicatorStrategyMath;
+            if (!cfg || !M) return null;
+            const seen = new Set(Array.isArray(sess.processedKeys) ? sess.processedKeys : []);
+            let applied = 0;
+            const rt = runner.syncRuntimeFromPaper ? runner.syncRuntimeFromPaper(accId, sess.symbol || buf?.targetSym || 'BTCUSD') : { state: {} };
+            for (const s of liveSigs) {
+                const k = `${Math.floor(Number(s.time))}|${String(s.action || '').toUpperCase()}|${s.tag || ''}`;
+                if (seen.has(k)) continue;
+                const intents = M.applyChainPolicy ? M.applyChainPolicy(cfg, s, rt.state) : [s];
+                if (intents.length) {
+                    runner.executeIntents(accId, cfg, sess.symbol || buf?.targetSym || 'BTCUSD', Number(s.price || s.close || 0), intents, Number(s.time), { indicatorName: sess.strategyName, resolution: sess.res || '' });
+                    applied += intents.length;
+                }
+                seen.add(k);
+            }
+            if (applied > 0 || seen.size !== (sess.processedKeys?.length || 0)) {
+                sess.processedKeys = Array.from(seen).slice(-2000);
+                sess.lastCatchUpAt = Date.now();
+                persistPut(sess);
+            }
+            return { signals: liveSigs.length, applied, savedPaper: true };
+        }
+
+        // Path B: Ephemeral Temp Paper — deterministic exact rebuild from [startedAtMs -> now]
+        if (!tp) return null;
         const sim = TM.simulateSignals(sess.strategyName, liveSigs, {
             allowConcurrentChains: Boolean(opts.allowConcurrentChains),
             initialCapital: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
@@ -218,6 +267,8 @@
             currency: cur,
             initialBalance: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
         });
+        sess.lastCatchUpAt = Date.now();
+        persistPut(sess);
         return { signals: liveSigs.length, closed: sim?.closedChains?.length || 0, open: sim?.openChains?.length || 0 };
     }
 
@@ -247,8 +298,14 @@
                 });
             }
             if (sess.accountId && runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(sess.accountId);
-            drawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
+            waitAndDrawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
             syncLiveCatchUp(sess.strategyName);
+            // Reopened later (e.g. next day): fetch latest cached bars & fill any missed orders/positions seamlessly
+            if (br?.runAllCachedForStrategy && sess.symbol && (sess.signalSource === 'headless' || Date.now() - Number(sess.lastCatchUpAt || 0) > 60000)) {
+                br.runAllCachedForStrategy(sess.strategyName, { symbol: sess.symbol, resolution: sess.res || 'D', force: true, compareOnly: sess.signalSource === 'tv_chart' })
+                    .then(() => syncLiveCatchUp(sess.strategyName))
+                    .catch(() => {});
+            }
         }
         wireOnlineCatchUp();
         return _sessions.size;

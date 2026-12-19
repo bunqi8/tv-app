@@ -186,7 +186,11 @@
             try {
                 const msg = String((arg && arg.message) || '');
                 const type = String((arg && arg.type) || '').toLowerCase();
-                if ((type === 'error' || type === 'critical') && /order|position|close|modify|readtimeout|timed out/i.test(msg)) {
+                const src = String((arg && (arg.source || arg.broker)) || '').toLowerCase();
+                const isPaperMsg = src === 'paper' || /\b(paper|strategy-only|sandbox|replay)\b/i.test(msg);
+                const explicitRealBroker = /\b(mt5|fyers|deriv|exness|bridge)\b/i.test(msg);
+                const inPaperMode = Boolean(global.PaperTrading && typeof global.PaperTrading.isTabPaperMode === 'function' && global.PaperTrading.isTabPaperMode());
+                if ((type === 'error' || type === 'critical') && !isPaperMsg && (!inPaperMode || explicitRealBroker) && /order|position|close|modify|readtimeout|timed out/i.test(msg)) {
                     const active = global.MT5API && typeof global.MT5API.getActiveAccount === 'function' ? global.MT5API.getActiveAccount() : null;
                     recordOrderError(/fyers/i.test(msg) ? 'fyers' : 'mt5', active ? active.id : null, msg);
                 }
