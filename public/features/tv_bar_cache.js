@@ -554,7 +554,7 @@
             meta.ranges = ranges;
             meta.schemaVer = SCHEMA_VER;
             setMemMeta(meta);
-            idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
+            const ep = _clearEpoch; idbPutMany([{ store: META_STORE, key, val: meta }], ep).catch(() => {});
         }
         if (meta.tier === 'seconds') {
             const trimmed = applySecondsRetention(bars, ranges, nowMs);
