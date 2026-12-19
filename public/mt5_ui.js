@@ -643,7 +643,7 @@
 
             modal.style.display = 'flex';
             if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm6', { immediate: true }).catch(() => {});
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm7', { immediate: true }).catch(() => {});
             }
             this.renderModal();
 
@@ -1650,6 +1650,8 @@
                         await new Promise((resolve, reject) => {
                             const s = document.createElement('script');
                             s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+                            s.integrity = 'sha384-hStSInNIZ8ljtOVrmrgf7zdHMapaLBWoSnPTtF0nzsybp4+LuhDz6sHuEVpWIX8o';
+                            s.crossOrigin = 'anonymous';
                             s.onload = resolve;
                             s.onerror = () => reject(new Error('Failed to load jsQR'));
                             document.head.appendChild(s);
@@ -7609,11 +7611,9 @@
                     try {
                         const res = await fetch(`${ep.url}/api/hf/token`, {
                             method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'X-API-Key': ep.apiKey || '',
-                                'X-Shield-Token': ep.shieldToken || ''
-                            },
+                            headers: (window.MT5API && typeof window.MT5API.getReqHeaders === 'function')
+                                ? window.MT5API.getReqHeaders(ep)
+                                : { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ token })
                         });
                         const data = await res.json();

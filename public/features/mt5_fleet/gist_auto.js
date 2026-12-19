@@ -276,6 +276,17 @@
             }
         };
 
+        modal.querySelectorAll('.mt5-btn-toggle-url-mask').forEach((btn) => {
+            btn.onclick = (ev) => {
+                ev.preventDefault(); ev.stopPropagation();
+                const code = btn.parentElement?.querySelector('.mt5-ep-url-display');
+                if (!code) return;
+                const rev = code.getAttribute('data-revealed') === '1';
+                code.textContent = rev ? code.getAttribute('data-masked') : code.getAttribute('data-full');
+                code.setAttribute('data-revealed', rev ? '0' : '1');
+            };
+        });
+
         // Edit drawer Upload QR buttons
         modal.querySelectorAll('.mt5-btn-edit-upload-qr').forEach((btn) => {
             const epId = btn.getAttribute('data-id');

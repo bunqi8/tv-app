@@ -285,8 +285,11 @@
                         </div>
                     </div>
 
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:10.5px;color:${theme.textMuted};">
-                        <code style="color:${theme.text};font-size:10.5px;word-break:break-all;background:${theme.isDark ? 'rgba(0,0,0,0.22)' : 'rgba(15,23,42,0.04)'};padding:2px 7px;border-radius:5px;border:1px solid ${theme.border};">${esc(ep.url || '')}</code>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;color:${theme.textMuted};">
+                        <span style="display:inline-flex;align-items:center;gap:4px;max-width:100%;background:${theme.isDark ? 'rgba(0,0,0,0.22)' : 'rgba(15,23,42,0.04)'};padding:2px 6px 2px 7px;border-radius:5px;border:1px solid ${theme.border};">
+                            <code class="mt5-ep-url-display" data-full="${esc(ep.url || '')}" data-masked="${esc(String(ep.url || '').replace(/(\/gw_[^/_]+_)[a-zA-Z0-9]+/i, '$1••••••••'))}" data-revealed="0" style="color:${theme.text};font-size:10.5px;word-break:break-all;">${esc(String(ep.url || '').replace(/(\/gw_[^/_]+_)[a-zA-Z0-9]+/i, '$1••••••••'))}</code>
+                            ${isCloaked ? `<button type="button" class="mt5-btn-toggle-url-mask" style="background:transparent;border:none;cursor:pointer;color:${theme.textMuted};display:inline-flex;padding:1px 2px;flex-shrink:0;" title="Reveal / hide cloaked shield prefix">${SVG.eye}</button>` : ''}
+                        </span>
                         ${isCloaked ? `<span class="tv-fm-chip" style="background:${theme.successSoft};color:${theme.success};border-color:${theme.successBorder};">${SVG.shield}<span>Cloaked${ep.shieldDate ? ` · ${esc(ep.shieldDate)}` : ''}</span></span>` : ''}
                         ${ep.gistId ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">${SVG.sync}<span>Gist ${esc(ctx.morphGistId(ep.gistId))} (${bridgeToken ? 'Custom PAT' : (hasMasterToken ? 'Master PAT' : 'No PAT')})</span></span>` : `<span class="tv-fm-chip">Static / Direct</span>`}
                     </div>
@@ -360,6 +363,7 @@
                         ${hasMasterToken ? `<button id="mt5-btn-clear-master-token" type="button" class="tv-fm-btn tv-fm-btn-danger" title="Clear Master PAT">${SVG.close}</button>` : ''}
                     </div>
                 </div>
+                <div style="font-size:10px;color:${theme.textMuted};">Tip: Use a fine-grained GitHub PAT with <strong>Gists: Read</strong> only (the browser never writes to Gist).</div>
                 <div id="mt5-master-gist-status" class="tv-fm-status-pill" style="margin-top:2px;"></div>
                 <div id="mt5-master-gist-picker" class="tv-fm-picker-row"></div>
             </div>

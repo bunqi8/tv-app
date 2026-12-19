@@ -71,5 +71,24 @@ test('mt5_api.js removes duplicate X-Bridge-Key header and signs HTTP + WS auth 
     assert.ok(src.includes('token: this._authTok(ep) || undefined'));
 
     const mainSrc = fs.readFileSync(path.join(ROOT, 'public/main.js'), 'utf8');
-    assert.ok(mainSrc.includes("features/mt5_auth_signer.js?v=20261219as1"));
+    assert.ok(mainSrc.includes("features/mt5_auth_signer.js?v=20261219as2"));
+
+    const uiSrc = fs.readFileSync(path.join(ROOT, 'public/mt5_ui.js'), 'utf8');
+    assert.ok(uiSrc.includes("sha384-hStSInNIZ8ljtOVrmrgf7zdHMapaLBWoSnPTtF0nzsybp4+LuhDz6sHuEVpWIX8o"));
+    assert.ok(!uiSrc.includes("'X-API-Key': ep.apiKey"));
+
+    const bvSrc = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/bridges_view.js'), 'utf8');
+    assert.ok(bvSrc.includes('mt5-btn-toggle-url-mask'));
+    assert.ok(bvSrc.includes('Gists: Read'));
+
+    const signer = loadSigner();
+    const body = '{"symbol":"XAUUSD","volume":0.01}';
+    const hdrs = signer.signRequestHeaders('test_master_secret_key_for_hmac_999', 'POST', '/api/orders', body, 1797647000, 'ReqNonce_12345678');
+    const expHash = crypto.createHash('sha256').update(body).digest('hex');
+    const expSig = crypto.createHmac('sha256', 'test_master_secret_key_for_hmac_999')
+        .update(`req1\nPOST\n/api/orders\n${expHash}\n1797647000\nReqNonce_12345678`)
+        .digest('base64url');
+    assert.equal(hdrs['X-Bridge-Ts'], '1797647000');
+    assert.equal(hdrs['X-Bridge-Nonce'], 'ReqNonce_12345678');
+    assert.equal(hdrs['X-Bridge-Sig'], expSig);
 });

@@ -191,6 +191,20 @@
         }
     }
 
+    function signRequestHeaders(masterKey, method = 'GET', path = '/', bodyStr = '', nowSec = null, nonce = null) {
+        const key = String(masterKey || '').trim();
+        if (!key || key.toLowerCase() === 'none') return {};
+        const ts = String(Math.floor(nowSec != null ? Number(nowSec) : (Date.now() / 1000)));
+        const tokNonce = String(nonce || randomNonce(12)).trim();
+        const bodyBytes = utf8Bytes(typeof bodyStr === 'string' ? bodyStr : (bodyStr ? JSON.stringify(bodyStr) : ''));
+        let hex = '';
+        const bHash = sha256(bodyBytes);
+        for (let i = 0; i < bHash.length; i++) hex += bHash[i].toString(16).padStart(2, '0');
+        const canonical = `req1\n${String(method || 'GET').toUpperCase()}\n${path || '/'}\n${hex}\n${ts}\n${tokNonce}`;
+        const sig = b64urlNoPad(hmacSha256(utf8Bytes(key), utf8Bytes(canonical)));
+        return { 'X-Bridge-Ts': ts, 'X-Bridge-Nonce': tokNonce, 'X-Bridge-Sig': sig };
+    }
+
     return {
         TOKEN_PREFIX,
         DEFAULT_TTL_SEC,
@@ -200,6 +214,7 @@
         isSessionToken,
         mintSessionToken,
         getAuthToken,
+        signRequestHeaders,
         clearCache
     };
 });
