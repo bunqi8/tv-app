@@ -698,6 +698,7 @@ function isMcxSymbolInfo(symbolInfo) {
     return n.includes('CRUDE') || n.includes('GOLD') || n.includes('SILVER') || n.includes('NATURALGAS') || n.includes('NATGAS') || n.includes('COPPER') || n.includes('ZINC');
 }
 
+function _isCut(s){return !!(window.TVBarReplayBridge?.isCuttingHistory?.(s)||window.TVChunkRecorder?.isActiveFor?.(s));}
 function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
     let safeBars = bars;
     const resString = resolution ? resolution.toString() : 'undefined';
@@ -763,7 +764,7 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         }
     } else {
         const lastBar = dedupedBars[dedupedBars.length - 1];
-        const _inReplayCut = Boolean(window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo));
+        const _inReplayCut = _isCut(symbolInfo);
         if (!_inReplayCut && !(window._tvReplayBypassDepth > 0) && lastBar && lastBar.close != null) {
             if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
             const p = Number(lastBar.close);
@@ -1776,8 +1777,8 @@ const Datafeed = {
         onHistoryCallback = (b, m) => { _done(); return _oh(b, m); };
         if (typeof _oe === 'function') onErrorCallback = (e) => { _done(); return _oe(e); };
         let { from, to, countBack, firstDataRequest } = periodParams;
-        const _rb = window.TVBarReplayBridge;
-        const _rByp = Boolean(periodParams._tvReplayBypass);
+        const _rb=window.TVBarReplayBridge,_rByp=!!periodParams._tvReplayBypass;
+        if(!_rByp&&window.TVChunkRecorder?.isActiveFor?.(symbolInfo))return TVChunkRecorder.serveGetBars(symbolInfo,resolution,periodParams,onHistoryCallback);
         const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
         const _rpErr = (e, got = 0) => {
             const msg = String((e && e.message) || e || 'History fetch error');
@@ -2651,7 +2652,7 @@ const Datafeed = {
                 Number((window._tvLastBar && window._tvLastBar[cacheKey] && window._tvLastBar[cacheKey].time) || 0)
             );
             const mt5Dispatcher = createAdaptiveRealtimeDispatcher((barToSend) => {
-                if (window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
+                if (_isCut(symbolInfo)) return;
                 if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                 const bt = Number(barToSend && barToSend.time || 0);
                 if (bt > 0) {
@@ -2713,7 +2714,7 @@ const Datafeed = {
             let isBackfillingGap = false;
             let lastGapAttemptSig = '';
             const mt5Cb = async (tick) => {
-                if (!tick || window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
+                if (!tick || _isCut(symbolInfo)) return;
                 // Only accept ticks belonging to this exact symbol (and account when specified)
                 const tickSym = (tick.symbol || '').split(':').pop().toUpperCase().trim();
                 if (tickSym && tickSym !== cleanSym) return;
@@ -3071,7 +3072,7 @@ const Datafeed = {
                 lastBar.volume = isDailyBar ? (vT > 0 ? Math.max(Number(pV || 0), vT) : Number(pV || 0)) : (Number(pV || 0) + vD);
                 if (pO === lastBar.open && pH === lastBar.high && pL === lastBar.low && pC === lastBar.close && pV === lastBar.volume) return;
             }
-            if (window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
+            if (_isCut(symbolInfo)) return;
             const fPx = px || lastBar.close;
             syncGlobalLivePrice(symbolInfo, fyersSymbol, fPx);
             window.TradeUIInstance?.onLivePriceUpdate?.(fPx, fyersSymbol, tick.bid, tick.ask, { dailyOpen: tick.daily_open, dailyChange: tick.change });

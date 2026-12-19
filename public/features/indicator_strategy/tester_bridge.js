@@ -396,6 +396,7 @@
             buf.chartSignals.push(sig);
             if (buf.chartSignals.length > 20000) buf.chartSignals.shift();
         }
+        root.TVChunkRecorder?.onChartSignal?.(buf.name, sig);
         // Only ingest chart signals into the simulation stream while headless All-Cached hasn't taken over
         const tvOnly = getSignalSource(buf.name) === 'tv_chart';
         if (tvOnly || !buf.headlessActive) {

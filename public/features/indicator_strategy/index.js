@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219isZH';
+    const VER = '20261219isZI';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -21,6 +21,8 @@
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}parity_audit.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chain_compare.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}tv_chunk_recorder.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_patches.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_settings.js?v=${VER}`, { immediate: true }),

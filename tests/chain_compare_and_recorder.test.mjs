@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const CC = require('../public/features/indicator_strategy/chain_compare.js');
+const CR = require('../public/features/indicator_strategy/tv_chunk_recorder.js');
+
+test('compareChains matches daily bars across UTC trading date and ignores shifted TV chainId numbering', () => {
+    const tvChains = [
+        {
+            chainNumber: 1, chainId: 'EMA1', direction: 'LONG', status: 'CLOSED',
+            startTime: Date.parse('2026-01-10T23:05:00Z'), endTime: Date.parse('2026-01-20T23:05:00Z'),
+            avgEntryPrice: 100, entries: [{ price: 100 }], exits: [{ price: 120 }], netPnL: 20, returnPct: 20,
+        },
+        {
+            chainNumber: 2, chainId: 'EMA2', direction: 'SHORT', status: 'CLOSED',
+            startTime: Date.parse('2026-02-01T23:05:00Z'), endTime: Date.parse('2026-02-05T23:05:00Z'),
+            avgEntryPrice: 150, entries: [{ price: 150 }], exits: [{ price: 140 }], netPnL: 10, returnPct: 6.67,
+        },
+        {
+            chainNumber: 3, chainId: 'EMA3', direction: 'LONG', status: 'OPEN',
+            startTime: Date.parse('2026-03-01T23:05:00Z'), avgEntryPrice: 110, entries: [{ price: 110 }], exits: [], unrealizedPnL: 5, unrealizedReturnPct: 4.5,
+        },
+    ];
+    const hlChains = [
+        {
+            chainNumber: 42, chainId: 'EMA42', direction: 'LONG', status: 'CLOSED',
+            startTime: Date.parse('2026-01-10T00:00:00Z'), endTime: Date.parse('2026-01-20T00:00:00Z'),
+            avgEntryPrice: 100, entries: [{ price: 100 }], exits: [{ price: 120 }], netPnL: 20, returnPct: 20,
+        },
+        {
+            chainNumber: 43, chainId: 'EMA43', direction: 'SHORT', status: 'CLOSED',
+            startTime: Date.parse('2026-02-01T00:00:00Z'), endTime: Date.parse('2026-02-05T00:00:00Z'),
+            avgEntryPrice: 150, entries: [{ price: 150 }], exits: [{ price: 145 }], netPnL: 5, returnPct: 3.33,
+        },
+        {
+            chainNumber: 44, chainId: 'EMA44', direction: 'SHORT', status: 'CLOSED',
+            startTime: Date.parse('2026-04-01T00:00:00Z'), endTime: Date.parse('2026-04-02T00:00:00Z'),
+            avgEntryPrice: 130, entries: [{ price: 130 }], exits: [{ price: 128 }], netPnL: 2, returnPct: 1.54,
+        },
+    ];
+    const cmp = CC.compareChains(tvChains, hlChains, { resolution: '1D' });
+    assert.equal(cmp.summary.exact, 1);
+    assert.equal(cmp.summary.drift, 1);
+    assert.equal(cmp.summary.tvOnly, 1);
+    assert.equal(cmp.summary.hlOnly, 1);
+    assert.equal(cmp.summary.tvNetPnL, 35);
+    assert.equal(cmp.summary.hlNetPnL, 27);
+    assert.equal(cmp.summary.pnlDelta, 8);
+    const driftRow = cmp.rows.find((r) => r.status === 'DRIFT');
+    assert.ok(driftRow.diffs.exitPx && driftRow.diffs.pnl);
+    assert.equal(driftRow.diffs.pnlDelta, 5);
+});
+
+test('estimateWarmupBars detects script inputs with safety margin', () => {
+    const ema200 = 'const m = { inputs: [{ id: "f", type: "integer", defval: 3 }, { id: "s", type: "integer", defval: 200 }] };';
+    assert.equal(CR.estimateWarmupBars(ema200), 250);
+    assert.equal(CR.estimateWarmupBars(ema200, { 1: 400 }), 450);
+    const ema10 = 'const m = { inputs: [{ id: "f", type: "integer", defval: 10 }] };';
+    assert.equal(CR.estimateWarmupBars(ema10), 60);
+    assert.equal(CR.estimateWarmupBars('no inputs here'), 250);
+});
+
+test('buildChunkPlan slices 10k-bar chunks with warmup overlap and supports incremental resume', () => {
+    const bars = Array.from({ length: 25000 }, (_, i) => ({ time: 1700000000000 + i * 60000, close: 100 + i }));
+    const plan = CR.buildChunkPlan(bars, { chunkBars: 10000, warmupBars: 200 });
+    assert.equal(plan.length, 3);
+    assert.equal(plan[0].warmupStartIdx, 0);
+    assert.equal(plan[0].warmupCount, 0);
+    assert.equal(plan[0].barCount, 10000);
+    assert.equal(plan[1].warmupStartIdx, 9800);
+    assert.equal(plan[1].chunkStartIdx, 10000);
+    assert.equal(plan[1].warmupCount, 200);
+    assert.equal(plan[1].barCount, 10000);
+    assert.equal(plan[2].warmupStartIdx, 19800);
+    assert.equal(plan[2].barCount, 5000);
+
+    // Incremental resume after bar 19999 → ONLY chunk 2 (5000 new bars + 200 warmup)
+    const inc = CR.buildChunkPlan(bars, { chunkBars: 10000, warmupBars: 200, resumeAfterMs: bars[19999].time });
+    assert.equal(inc.length, 1);
+    assert.equal(inc[0].warmupStartIdx, 19800);
+    assert.equal(inc[0].chunkStartIdx, 20000);
+    assert.equal(inc[0].barCount, 5000);
+
+    // Already sealed through end → empty plan
+    assert.deepEqual(CR.buildChunkPlan(bars, { resumeAfterMs: bars[24999].time }), []);
+});
+
+test('mergeChunkSignals discards warmup-prefix signals and preserves immutable existing records', () => {
+    const existing = [{ time: 1000, action: 'BUY', price: 50, tag: 'e1' }];
+    const chunkSigs = [
+        { time: 900, action: 'SELL', price: 49, tag: 'warm' },   // inside warmup prefix -> dropped!
+        { time: 1000, action: 'BUY', price: 999, tag: 'e1' },    // duplicate of sealed record -> preserved original price 50!
+        { time: 2000, action: 'CLOSE', price: 60, tag: 'x1' },   // inside chunk -> added!
+        { time: 3500, action: 'BUY', price: 61, tag: 'future' }, // past chunk end -> dropped!
+    ];
+    const merged = CR.mergeChunkSignals(existing, chunkSigs, 1000, 3000);
+    assert.equal(merged.added, 1);
+    assert.equal(merged.droppedWarmup, 2);
+    assert.equal(merged.signals.length, 2);
+    assert.equal(merged.signals[0].price, 50, 'immutable sealed signal must not be overwritten');
+    assert.equal(merged.signals[1].time, 2000);
+});
+
+test('datafeed, tester_bridge, and paper_strategy_tabs wire TVChunkRecorder, TVChainCompare, and clear inline native active style', () => {
+    const dfSrc = fs.readFileSync(path.resolve('public/datafeed.js'), 'utf8');
+    const brSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(dfSrc.includes('window.TVChunkRecorder') && dfSrc.includes('serveGetBars'), 'datafeed must serve active chunk slice');
+    assert.ok(brSrc.includes('TVChunkRecorder?.onChartSignal?.'), 'tester_bridge must forward chart signals to chunk recorder');
+    assert.ok(pstSrc.includes('TVChainCompare?.renderSideBySide') && pstSrc.includes('data-pst-act="rec-tv"'), 'Chains tab must expose Compare TV vs HL and Record TV Chunks');
+    assert.ok(pstSrc.includes('data-pst-orig-style'), 'must clear and restore inline native active tab style so History(0) does not stay dark next to Chains');
+});

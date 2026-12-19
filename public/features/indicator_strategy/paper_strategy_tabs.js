@@ -20,6 +20,9 @@
     const SUB_IDS = ['chains', 'strategy'];
     let _activeSub = '';
     let _chainsPage = 0;
+    let _chainsView = 'single'; // 'single' | 'compare'
+    let _cmpFilter = 'all';
+    let _cmpPage = 0;
     let _stylesDone = false;
     let _observer = null;
     let _wired = false;
@@ -201,39 +204,96 @@
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
+                    <div class="tv-pst-mode-seg">
+                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button>
+                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare TV vs HL</button>
+                    </div>
                     ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
-                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Compare TV vs HL</button>
+                    ${root.TVChunkRecorder?.isRecording?.()
+                        ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
+                        : '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap (saved permanently per Paper account)">Record TV Chunks</button>'}
+                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Summary</button>
                 </div>
             </div>
-            <div style="overflow-x:auto;">
-                <table class="tv-pst-tbl">
-                    <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th></tr></thead>
-                    <tbody>
-                        ${slice.length ? slice.map((c) => {
-                            const isOpen = c.status === 'OPEN';
-                            const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
-                            return `<tr>
-                                <td><b>#${c.chainNumber}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
-                                <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
-                                <td>${esc(fmtTime(c.startTime))}</td>
-                                <td>${isOpen ? '<b style="color:#047857;">Open (Live)</b>' : esc(fmtTime(c.endTime))}</td>
-                                <td>${(c.entries || []).length} / ${(c.exits || []).length}</td>
-                                <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
-                                <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
-                                <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
-                            </tr>`;
-                        }).join('') : `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
-                    </tbody>
-                </table>
-            </div>
-            ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
+            <div id="tv-pst-chains-body"></div>
         `;
+        const cBody = pane.querySelector('#tv-pst-chains-body');
+        if (_chainsView === 'compare' && root.TVChainCompare?.renderSideBySide) {
+            const accIdNow = getInspectedAccountId();
+            const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
+            const buf = br.getBuffer?.(stratName);
+            const symNow = buf?.targetSym || cfgNow?.boundSymbol || (sess?.symbol || '');
+            const resNow = buf?.targetRes || cfgNow?.boundRes || (sess?.res || 'D');
+            const srvNow = cfgNow?.boundServer || root.TVIndicatorStrategyRunner?.getCurrentFeedMeta?.(symNow)?.server || 'default';
+            const rec = root.TVChunkRecorder?.getRecordSync?.(accIdNow, stratName, symNow, resNow, srvNow);
+            if (!rec && root.TVChunkRecorder?.getRecord && symNow) {
+                root.TVChunkRecorder.getRecord(accIdNow, stratName, symNow, resNow, srvNow).then((r) => {
+                    if (r && _activeSub === 'chains' && _chainsView === 'compare') renderPane(stratName);
+                }).catch(() => {});
+            }
+            const tvMerged = [...(rec?.signals || []), ...(buf?.chartSignals || [])];
+            const hlSigs = buf?.headlessSignals || [];
+            root.TVChainCompare.renderSideBySide(cBody, {
+                stratName, tvSignals: tvMerged, hlSignals: hlSigs, res: resNow, curSym, fmtTime,
+                simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage,
+                onFilter: (f) => { _cmpFilter = f; _cmpPage = 0; renderPane(stratName); },
+                onPage: (p) => { _cmpPage = p; renderPane(stratName); },
+            });
+        } else {
+            cBody.innerHTML = `
+                <div style="overflow-x:auto;">
+                    <table class="tv-pst-tbl">
+                        <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th></tr></thead>
+                        <tbody>
+                            ${slice.length ? slice.map((c) => {
+                                const isOpen = c.status === 'OPEN';
+                                const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+                                return `<tr>
+                                    <td><b>#${c.chainNumber}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
+                                    <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
+                                    <td>${esc(fmtTime(c.startTime))}</td>
+                                    <td>${isOpen ? '<b style="color:#047857;">Open (Live)</b>' : esc(fmtTime(c.endTime))}</td>
+                                    <td>${(c.entries || []).length} / ${(c.exits || []).length}</td>
+                                    <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
+                                    <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
+                                    <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
+                                </tr>`;
+                            }).join('') : `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
+                        </tbody>
+                    </table>
+                </div>
+                ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
+            `;
+            pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
+        }
+        pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
+        pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => { root.TVChunkRecorder?.cancel?.(); });
+        pane.querySelector('[data-pst-act="rec-tv"]')?.addEventListener('click', () => {
+            const cr = root.TVChunkRecorder;
+            if (!cr?.runRecording) return;
+            const accIdNow = getInspectedAccountId();
+            const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
+            const buf = br.getBuffer?.(stratName);
+            const symNow = buf?.targetSym || cfgNow?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '';
+            const resNow = buf?.targetRes || cfgNow?.boundRes || root.tvWidget?.activeChart?.()?.resolution?.() || 'D';
+            const srvNow = cfgNow?.boundServer || root.TVIndicatorStrategyRunner?.getCurrentFeedMeta?.(symNow)?.server || 'default';
+            cr.runRecording({
+                accountId: accIdNow, strategyName: stratName, symbol: symNow, res: resNow, server: srvNow,
+                inputs: br.getViewOpts?.(stratName)?.inputs || null,
+                onProgress: () => renderPane(stratName),
+                onDone: () => { _chainsView = 'compare'; renderPane(stratName); },
+            }).then((out) => {
+                if (out?.alreadySealed) root.FyersAPI?.showToast?.('TV record already sealed through latest cached bar', 'info', 2600);
+                else if (out?.ok) root.FyersAPI?.showToast?.(`Recorded ${out.totalAdded} TV signals across ${out.chunksRun} chunk(s)`, 'success', 3200);
+                else if (out?.error) root.FyersAPI?.showToast?.(out.error, 'warning', 3200);
+                renderPane(stratName);
+            });
+        });
         pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
         pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); ls?.syncLiveCatchUp?.(stratName); _chainsPage = 0; renderPane(stratName); });
         pane.querySelector('[data-pst-act="toggle-pre"]')?.addEventListener('click', () => { ls?.setShowPreStart?.(stratName, !sess?.showPreStart); _chainsPage = 0; renderPane(stratName); });
-        pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
     }
 
     function findChartStudy(stratName) {
@@ -401,6 +461,10 @@
         const curNat = root.TVBrokerPanel?.subTabs?.paper;
         if (curNat) {
             slot.querySelectorAll('.tv-bp-subtab:not(.tv-pst-subtab)').forEach((b) => {
+                if (b.hasAttribute('data-pst-orig-style')) {
+                    b.setAttribute('style', b.getAttribute('data-pst-orig-style') || '');
+                    b.removeAttribute('data-pst-orig-style');
+                }
                 b.classList.toggle('active', b.getAttribute('data-subtab') === curNat);
             });
         }
@@ -430,7 +494,14 @@
             slot.querySelectorAll('.tv-bp-subtab').forEach((b) => {
                 const isPst = b.classList.contains('tv-pst-subtab');
                 if (isPst) b.classList.toggle('is-pst-on', b.getAttribute('data-pst') === _activeSub);
-                else b.classList.remove('active');
+                else {
+                    b.classList.remove('active');
+                    if (!b.hasAttribute('data-pst-orig-style') && b.getAttribute('style')) {
+                        b.setAttribute('data-pst-orig-style', b.getAttribute('style'));
+                    }
+                    b.style.background = '';
+                    b.style.color = '';
+                }
             });
             // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)
             const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
