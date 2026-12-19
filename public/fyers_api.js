@@ -1888,7 +1888,8 @@ class FyersEngine {
         s = s.replace(/^(?:NSE|BSE|MCX):+(?=(?:NSE|BSE|MCX):)/i, '');
         s = s.replace(/^(?:NSE|BSE|MCX):+/i, (m) => `${m.split(':')[0]}:`);
         s = s.replace(/^((?:NSE:)?)(BANKNIFTY-INDEX)$/i, '$1NIFTYBANK-INDEX');
-        if (!s.includes(':') && /-INDEX$/i.test(s)) s = (/^(?:SENSEX|BANKEX|BSE\d*)-INDEX$/i.test(s) ? 'BSE:' : 'NSE:') + s;
+        if (!s.includes(':') && (/-INDEX$/i.test(s) || /(?:FUT|\d+(?:CE|PE))$/.test(s))) s = (/^(?:SENSEX|BANKEX|BSE\d*)(?:\d|-INDEX|$)/i.test(s) ? 'BSE:' : /^(?:GOLD(?:M|GUINEA|PETAL|TEN)?|SILVER(?:M|MIC)?|CRUDEOILM?|NATURALGAS|NATGASMINI|COPPER|ZINC(?:MINI)?|LEAD(?:MINI)?|ALUM(?:INIUM|INI)|NICKEL)\d/i.test(s) ? 'MCX:' : 'NSE:') + s;
+        else if (/^NSE:(?:GOLD(?:M|GUINEA|PETAL|TEN)?|SILVER(?:M|MIC)?|CRUDEOILM?|NATURALGAS|NATGASMINI|COPPER|ZINC(?:MINI)?|LEAD(?:MINI)?|ALUM(?:INIUM|INI)|NICKEL)\d.*(?:FUT|\d+(?:CE|PE))$/i.test(s)) s = 'MCX:' + s.slice(4);
         return s;
     }
 

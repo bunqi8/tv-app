@@ -36,6 +36,8 @@
         calcStepHoldIntervalMs,
         escHtml,
         cleanSymName,
+        inferIndianExchange,
+        fullSymName,
         resolutionToSec,
         resolutionLabel,
         bucketStartMs,
@@ -361,7 +363,7 @@
                     if (chart && typeof chart.onSymbolChanged === 'function' && !chart._tvRpSymPrefsBound) {
                         chart._tvRpSymPrefsBound = true;
                         chart.onSymbolChanged().subscribe(null, () => {
-                            try { this.symbol = String(chart.symbol() || this.symbol || ''); } catch (_) {}
+                            try { this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol || ''); } catch (_) {}
                             setTimeout(() => this._applySavedReplayPrefsForContext(false), 30);
                         });
                     }
@@ -660,7 +662,7 @@
                         window.PaperTrading.selectTabAccount(pAcc.id, true);
                     }
                 }
-                this.symbol = curSym;
+                this.symbol = this._resolveTrackedSymbol(curSym, null, saved.symbol);
                 if (saved.updateInterval) this.updateInterval = String(saved.updateInterval);
                 if (saved.paceMode === 'bar_pace' || saved.paceMode === 'live_tick' || saved.paceMode === 'off') {
                     this._paceMode = saved.paceMode;
@@ -780,7 +782,7 @@
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
                     if (self.active) {
                         if (self._exitReleaseTimer) { clearTimeout(self._exitReleaseTimer); self._exitReleaseTimer = null; }
-                        const newSym = String(symbolInfo?.name || self.symbol || '');
+                        const newSym = self._resolveTrackedSymbol(symbolInfo?.name || self.symbol || '', symbolInfo);
                         if (newSym && cleanSymName(newSym) !== cleanSymName(self.symbol)) {
                             self.symbol = newSym;
                             self._applySavedReplayPrefsForContext(false, newSym);
@@ -1384,7 +1386,7 @@
             if (doc) this._bindKeyboardShortcuts(doc);
             if (chart) {
                 try {
-                    this.symbol = String(chart.symbol() || this.symbol || 'XAUUSD');
+                    this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol || 'XAUUSD');
                     this.chartRes = String(chart.resolution() || this.chartRes || '60');
                 } catch (_) {}
             }
@@ -1617,7 +1619,7 @@
 
             if (isIndian && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
                 try {
-                    const fySym = sym.includes(':') ? sym : (window.FyersAPI.normalizeSymbol?.(sym) || sym);
+                    const fySym = this._canonicalFyersSym(sym);
                     const invInfo = window.FyersAPI.isSymbolHistoryInvalid?.(fySym);
                     if (invInfo?.invalid) {
                         return { bars: [], hadError: true, invalidSymbol: true, errorMsg: invInfo.msg };
@@ -1639,7 +1641,7 @@
                 }
             } else if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
                 const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
-                const symInfo = (sub && sub.symbolInfo) || { name: sym || clean, ticker: sym || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                const symInfo = (sub && sub.symbolInfo) ? this._sanitizeSymInfo(sub.symbolInfo, clean) : this._buildReplaySymInfo(clean);
                 try {
                     window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
                     const out = await Promise.race([
@@ -1770,7 +1772,7 @@
             };
 
             try {
-                this.symbol = String(chart.symbol() || this.symbol);
+                this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol);
                 this.chartRes = String(chart.resolution() || this.chartRes);
                 if (typeof chart.crossHairMoved === 'function') {
                     const sub = chart.crossHairMoved();
@@ -2437,7 +2439,7 @@
             const { chart } = this._getChartAndIframe();
             if (chart) {
                 try {
-                    this.symbol = String(chart.symbol() || this.symbol);
+                    this.symbol = this._resolveTrackedSymbol(chart.symbol() || this.symbol);
                     this.chartRes = String(chart.resolution() || this.chartRes);
                 } catch (_) {}
             }
@@ -2528,7 +2530,7 @@
             try {
                 const s = typeof chart.symbol === 'function' ? String(chart.symbol() || '') : '';
                 const r = typeof chart.resolution === 'function' ? String(chart.resolution() || '') : '';
-                if (s) this.symbol = s;
+                if (s) this.symbol = this._resolveTrackedSymbol(s);
                 if (r) this.chartRes = r;
             } catch (_) {}
         }
@@ -2702,7 +2704,7 @@
             let local = this._collectLocalAvailableBars();
             const nowSec = Math.floor(Date.now() / 1000);
             const barSec = Math.max(1, resolutionToSec(this.chartRes));
-            const fySym = String(this.symbol || '').includes(':') ? String(this.symbol) : (window.FyersAPI?.normalizeSymbol?.(this.symbol) || this.symbol);
+            const fySym = this._canonicalFyersSym(this.symbol);
             const fyInvalid = Boolean(window.FyersAPI?.isSymbolHistoryInvalid?.(fySym)?.invalid);
 
             if (local.bars.length < 30 && !fyInvalid) {
@@ -3021,7 +3023,7 @@
             }
             if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
                 const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
-                const symInfo = (sub && sub.symbolInfo) || { name: symStr || clean, ticker: symStr || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                const symInfo = (sub && sub.symbolInfo) ? this._sanitizeSymInfo(sub.symbolInfo, clean) : this._buildReplaySymInfo(clean);
                 try {
                     window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
                     const fetched = await Promise.race([
@@ -3410,7 +3412,10 @@
                                 } else if (gf && gf.hadError) {
                                     this._reportReplayDataGap(gapFromSec, firstRelSec, gf.errMsg || 'API failed to fill gap');
                                     this._pausedOnDataGap = { fromSec: gapFromSec, toSec: firstRelSec, error: gf.errMsg || 'API failed to fill gap' };
+                                    this._lastFetchHadError = true;
+                                    this._lastFetchErrMsg = gf.errMsg || 'API failed to fill gap';
                                     if (this.playing) this.pause();
+                                    break;
                                 } else if (gf && !gf.verifiedEmpty) {
                                     this._reportReplayDataGap(gapFromSec, firstRelSec, 'No bars returned for gap');
                                 }
@@ -3452,16 +3457,60 @@
             return p;
         }
 
+        _resolveTrackedSymbol(rawSym, symInfo = null, hintSym = '') {
+            const raw = String(rawSym || '').trim();
+            if (!raw) return String(this.symbol || '');
+            const bare = cleanSymName(raw);
+            if (raw.includes(':')) {
+                const fixed = fullSymName(raw);
+                return fixed || raw;
+            }
+            if (symInfo && typeof symInfo === 'object') {
+                const fromInfo = fullSymName(symInfo);
+                if (fromInfo && fromInfo.includes(':')) return fromInfo;
+            }
+            const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name || s?.symbolInfo?.ticker) === bare);
+            if (sub && sub.symbolInfo) {
+                const fromSub = fullSymName(sub.symbolInfo);
+                if (fromSub && fromSub.includes(':')) return fromSub;
+            }
+            for (const cand of [hintSym, this.symbol]) {
+                const cs = String(cand || '').trim();
+                if (cs && cs.includes(':') && cleanSymName(cs) === bare) return fullSymName(cs) || cs;
+            }
+            const inferredEx = inferIndianExchange(raw);
+            return inferredEx ? `${inferredEx}:${bare}` : raw;
+        }
+
+        _canonicalFyersSym(rawSym = this.symbol) {
+            const tracked = this._resolveTrackedSymbol(rawSym);
+            const norm = window.FyersAPI?.normalizeSymbol ? window.FyersAPI.normalizeSymbol(tracked) : '';
+            if (norm && norm.includes(':')) return norm;
+            const full = fullSymName(tracked);
+            return (full && full.includes(':')) ? full : (norm || tracked);
+        }
+
+        _sanitizeSymInfo(info, cleanFallback = '') {
+            if (!info || typeof info !== 'object') return this._buildReplaySymInfo(cleanFallback);
+            const raw = String(info.ticker || info.full_name || info.name || cleanFallback || '').trim();
+            const bare = cleanSymName(raw || cleanFallback);
+            const ex = inferIndianExchange(raw || bare, String(info.exchange || '').trim().toUpperCase());
+            if (!ex || ex === String(info.exchange || '').trim().toUpperCase()) return info;
+            return { ...info, exchange: ex, ticker: `${ex}:${bare}`, full_name: `${ex}:${bare}` };
+        }
+
         _buildReplaySymInfo(clean) {
-            const sub = Array.from(this.subscribers.values())[0];
-            if (sub && sub.symbolInfo && sub.symbolInfo.exchange) return sub.symbolInfo;
-            const rawSym = String((sub && sub.symbolInfo && sub.symbolInfo.name) || this.symbol || clean || '').trim();
+            const bare = cleanSymName(clean || this.symbol);
+            const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name || s?.symbolInfo?.ticker) === bare) || Array.from(this.subscribers.values())[0];
+            if (sub && sub.symbolInfo && sub.symbolInfo.exchange && (!bare || cleanSymName(sub.symbolInfo.name || sub.symbolInfo.ticker) === bare)) {
+                return this._sanitizeSymInfo(sub.symbolInfo, bare);
+            }
+            const rawSym = this._resolveTrackedSymbol(String(this.symbol || clean || '').trim(), sub?.symbolInfo);
             const prefix = rawSym.includes(':') ? rawSym.split(':')[0].toUpperCase() : '';
             const isInd = Boolean(window.__tvIsIndianSymbol?.(rawSym) || window.TradingEngine?.getMarketType?.(rawSym) === 'indian');
-            const exch = (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS')
-                ? prefix
-                : (isInd ? 'NSE' : (prefix || ''));
-            return { name: rawSym || clean, ticker: rawSym || clean, exchange: exch };
+            const exch = inferIndianExchange(rawSym, (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS') ? prefix : (isInd ? 'NSE' : (prefix || '')));
+            const full = exch ? `${exch}:${bare || cleanSymName(rawSym)}` : (rawSym || clean);
+            return { name: full, ticker: full, full_name: full, exchange: exch };
         }
 
         async _fetchDatafeedBarsWithRetry(symInfo, tf, winFrom, winTo, countBack = 800) {
@@ -3513,7 +3562,7 @@
             let result = { bars: [], hadError: false, errMsg: '', verifiedEmpty: false };
             try {
                 if (isInd && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
-                    const fySym = String(this.symbol || '').includes(':') ? String(this.symbol) : (window.FyersAPI.normalizeSymbol?.(this.symbol) || clean);
+                    const fySym = this._canonicalFyersSym(this.symbol || clean);
                     const r = await Promise.race([
                         window.FyersAPI.getDeepHistory(fySym, tf, gF, gT),
                         new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'Gap-fill timeout' }), 9000))

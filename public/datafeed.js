@@ -2317,7 +2317,9 @@ const Datafeed = {
         if (symbolInfo.isLive && window.FyersAPI && /^(NSE|BSE|MCX)$/.test(symbolInfo.exchange)) {
             try {
                 const fApi = window.FyersAPI;
-                let fb = (_rByp && fApi.getDeepHistory) ? await fApi.getDeepHistory(symbolInfo.name, resolution, rawFrom, rawTo) : await fApi.getHistory(symbolInfo.name, resolution, rawFrom, rawTo);
+                const liveFySym = /^(NSE|BSE|MCX):/i.test(symbolInfo.name) ? symbolInfo.name : `${symbolInfo.exchange}:${symbolInfo.name}`;
+                const normLiveSym = fApi.normalizeSymbol ? fApi.normalizeSymbol(liveFySym) : liveFySym;
+                let fb = (_rByp && fApi.getDeepHistory) ? await fApi.getDeepHistory(normLiveSym, resolution, rawFrom, rawTo) : await fApi.getHistory(normLiveSym, resolution, rawFrom, rawTo);
                 if (fb?.hadError && !(fb.data?.length) && _rpErr(fb.errorMsg)) return;
                 const barsOut = alignFyersDwmTime(Array.isArray(fb) ? fb : (fb?.data || []), resolution);
                 if (!_rByp && !_isReplaying && barsOut.length > 0) window.WatchlistUI?.onLivePrice?.(symbolInfo.name, barsOut[barsOut.length - 1].close, barsOut[barsOut.length - 1].open);
@@ -2335,7 +2337,8 @@ const Datafeed = {
                 const rawNm = String(nm || '').trim();
                 const hasEx = /^(NSE|BSE|MCX):/i.test(rawNm);
                 let out = hasEx ? rawNm : (exch ? `${exch}:${rawNm}` : rawNm);
-                return out.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
+                out = out.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
+                return window.FyersAPI?.normalizeSymbol ? window.FyersAPI.normalizeSymbol(out) : out;
             };
             let fyersSymbol = cleanFyersSym(symbolInfo.exchange, symbolInfo.name);
             if (symbolInfo.type === 'futures') {

@@ -132,6 +132,52 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    const MCX_COMM_RE = /^(?:GOLD(?:M|GUINEA|PETAL|TEN)?|SILVER(?:M|MIC)?|CRUDEOILM?|NATURALGAS|NATGASMINI|COPPER|ZINC(?:MINI)?|LEAD(?:MINI)?|ALUM(?:INIUM|INI)|NICKEL)\d/i;
+    const BSE_IDX_FNO_RE = /^(?:SENSEX|BANKEX|BSE\d*)(?:\d|-INDEX|$)/i;
+    const KNOWN_IND_EXCH = /^(?:NSE|BSE|MCX|NFO|BFO|CDS)$/i;
+
+    function inferIndianExchange(sym, fallback = '') {
+        const s = String(sym || '').trim().toUpperCase().replace(/^(?:FYERS|PAPER):/i, '');
+        if (!s) return fallback;
+        const colonIdx = s.indexOf(':');
+        if (colonIdx > 0) {
+            const pfx = s.slice(0, colonIdx);
+            const body = s.slice(colonIdx + 1);
+            if (pfx === 'NSE' && MCX_COMM_RE.test(body) && /(?:FUT|\d+(?:CE|PE))$/i.test(body)) return 'MCX';
+            if (KNOWN_IND_EXCH.test(pfx)) return pfx;
+            return pfx;
+        }
+        if (MCX_COMM_RE.test(s) && /(?:FUT|\d+(?:CE|PE))$/i.test(s)) return 'MCX';
+        if (BSE_IDX_FNO_RE.test(s) && (/-INDEX$/i.test(s) || /(?:FUT|\d+(?:CE|PE))$/i.test(s))) return 'BSE';
+        if (/-INDEX$/i.test(s) || /(?:FUT|\d+(?:CE|PE))$/i.test(s)) return 'NSE';
+        return fallback;
+    }
+
+    function fullSymName(symOrInfo, fallbackExch = '') {
+        if (symOrInfo && typeof symOrInfo === 'object') {
+            const raw = String(symOrInfo.ticker || symOrInfo.full_name || symOrInfo.name || '').trim();
+            const bare = cleanSymName(raw);
+            if (!bare) return '';
+            const explicitPfx = raw.includes(':') ? raw.split(':')[0].toUpperCase() : '';
+            const ex = inferIndianExchange(raw, String(symOrInfo.exchange || fallbackExch || explicitPfx || '').trim().toUpperCase());
+            if (ex && (ex === 'MCX' || ex === 'BSE' || ex === 'NSE' || ex === 'NFO' || ex === 'BFO' || ex === 'CDS')) {
+                if (explicitPfx === 'NSE' && ex === 'MCX') return `MCX:${bare}`;
+                return raw.includes(':') ? `${explicitPfx}:${bare}` : `${ex}:${bare}`;
+            }
+            return raw.includes(':') ? `${explicitPfx}:${bare}` : (ex ? `${ex}:${bare}` : bare);
+        }
+        const raw = String(symOrInfo || '').trim().replace(/^(?:FYERS|PAPER):/i, '');
+        if (!raw) return '';
+        const bare = cleanSymName(raw);
+        if (!bare) return '';
+        const ex = inferIndianExchange(raw, String(fallbackExch || '').trim().toUpperCase());
+        if (raw.includes(':')) {
+            const pfx = raw.split(':')[0].toUpperCase();
+            return (pfx === 'NSE' && ex === 'MCX') ? `MCX:${bare}` : `${pfx}:${bare}`;
+        }
+        return ex ? `${ex}:${bare}` : bare;
+    }
+
     function cleanSymName(sym) {
         return String(sym || '').split(':').pop().toUpperCase().trim();
     }
@@ -254,6 +300,8 @@
         calcStepHoldIntervalMs,
         escHtml,
         cleanSymName,
+        inferIndianExchange,
+        fullSymName,
         resolutionToSec,
         resolutionLabel,
         bucketStartMs,

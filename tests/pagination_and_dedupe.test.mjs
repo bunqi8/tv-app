@@ -253,3 +253,47 @@ test('tv_bar_cache falls back to full decode on empty pushdown gap and normalize
     assert.equal(sb.normalizeSymbol('SENSEX-INDEX'), 'BSE:SENSEX-INDEX');
     assert.equal(sb.normalizeSymbol('MCX:GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
 });
+
+test('MCX/BSE/NSE exchange inference & Replay prefix preservation prevent wrong NSE:/bare -300 calls', () => {
+    const mathSb = { window: {} };
+    mathSb.globalThis = mathSb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/replay/math.js'), 'utf8'), mathSb);
+    const { inferIndianExchange, fullSymName } = mathSb.TVReplayMath;
+
+    assert.equal(inferIndianExchange('GOLDM26DEC121000PE'), 'MCX');
+    assert.equal(inferIndianExchange('NSE:GOLDM26DEC121000PE'), 'MCX');
+    assert.equal(inferIndianExchange('CRUDEOIL26DECFUT'), 'MCX');
+    assert.equal(inferIndianExchange('SILVERM26DEC250000CE'), 'MCX');
+    assert.equal(inferIndianExchange('NATGASMINI26DECFUT'), 'MCX');
+    assert.equal(inferIndianExchange('SENSEX26DEC80000CE'), 'BSE');
+    assert.equal(inferIndianExchange('NIFTY26DEC25000CE'), 'NSE');
+    assert.equal(inferIndianExchange('XAUUSD'), '');
+    assert.equal(inferIndianExchange('GOLDBEES-EQ'), '');
+
+    assert.equal(fullSymName('GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
+    assert.equal(fullSymName('NSE:GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
+    assert.equal(fullSymName({ name: 'GOLDM26DEC121000PE', exchange: 'NSE' }), 'MCX:GOLDM26DEC121000PE');
+    assert.equal(fullSymName({ name: 'GOLDM26DEC121000PE', exchange: 'MCX' }), 'MCX:GOLDM26DEC121000PE');
+
+    const fySrc = fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8');
+    const m = fySrc.match(/normalizeSymbol\(symbol\) \{[\s\S]*?\n    \}/);
+    assert.ok(m);
+    const sb = {};
+    vm.runInNewContext('function ' + m[0], sb);
+    assert.equal(sb.normalizeSymbol('GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
+    assert.equal(sb.normalizeSymbol('NSE:GOLDM26DEC121000PE'), 'MCX:GOLDM26DEC121000PE');
+    assert.equal(sb.normalizeSymbol('CRUDEOIL26DECFUT'), 'MCX:CRUDEOIL26DECFUT');
+    assert.equal(sb.normalizeSymbol('SENSEX26DEC80000CE'), 'BSE:SENSEX26DEC80000CE');
+    assert.equal(sb.normalizeSymbol('NIFTY26DEC25000CE'), 'NSE:NIFTY26DEC25000CE');
+    assert.equal(sb.normalizeSymbol('GOLDBEES-EQ'), 'GOLDBEES-EQ');
+    assert.equal(sb.normalizeSymbol('XAUUSD'), 'XAUUSD');
+
+    const rpSrc = fs.readFileSync(path.join(ROOT, 'public/features/bar_replay.js'), 'utf8');
+    assert.ok(rpSrc.includes('const fySym = this._canonicalFyersSym(this.symbol || clean);'));
+    assert.ok(rpSrc.includes('const fySym = this._canonicalFyersSym(sym);'));
+    assert.ok(rpSrc.includes('const newSym = self._resolveTrackedSymbol(symbolInfo?.name || self.symbol || \'\', symbolInfo);'));
+    assert.ok(rpSrc.includes('if (this.playing) this.pause();\n                                    break;'));
+
+    const dfSrc = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
+    assert.ok(dfSrc.includes('const liveFySym = /^(NSE|BSE|MCX):/i.test(symbolInfo.name) ? symbolInfo.name : `${symbolInfo.exchange}:${symbolInfo.name}`;'));
+});
