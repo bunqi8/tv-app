@@ -239,6 +239,8 @@ test('tv_bar_cache falls back to full decode on empty pushdown gap and normalize
     const tvcSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8');
     assert.ok(tvcSrc.includes('partialRead = bars.length > 0;'));
     assert.ok(tvcSrc.includes('if (!bars.length && Number(meta.barCount || 0) > 0)'));
+    assert.ok(tvcSrc.includes('tv_rd_${keyHash}_${++_pqSeq}.parquet'));
+    assert.ok(tvcSrc.includes('let _clearEpoch = 0, _pqSeq = 0;'));
 
     const fySrc = fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8');
     const m = fySrc.match(/normalizeSymbol\(symbol\) \{[\s\S]*?\n    \}/);

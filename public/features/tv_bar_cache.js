@@ -42,7 +42,7 @@
     let _hydrated = false;
     let _hydratePromise = null;
     let _pruneScheduled = false;
-    let _clearEpoch = 0;
+    let _clearEpoch = 0, _pqSeq = 0;
 
     function canonResolution(res) { const s = String(res || '1').toUpperCase().trim(); return s === '1D' || s === 'D' ? 'D' : (s === '1W' || s === 'W' ? 'W' : (s === '1M' || s === 'M' ? 'M' : (s || '1'))); }
     function classifyResolution(res) { const s = canonResolution(res); return /^(\d*S|\d*T)$/.test(s) ? 'seconds' : (/^(\d*[DWM])$/.test(s) ? 'daily' : 'intraday'); }
@@ -349,8 +349,7 @@
     async function encodeWithDuckParquetZstd7(bars, keyHash) {
         const db = global.db;
         if (!db || typeof db.connect !== 'function' || typeof db.registerFileText !== 'function' || typeof db.copyFileToBuffer !== 'function') return null;
-        const csvName = `tv_bc_${keyHash}.csv`;
-        const pqName = `tv_bc_${keyHash}.parquet`;
+        const sfx = `${keyHash}_${++_pqSeq}`, csvName = `tv_bc_${sfx}.csv`, pqName = `tv_bc_${sfx}.parquet`;
         let conn = null;
         try {
             const lines = ['time,open,high,low,close,volume'];
@@ -379,7 +378,7 @@
         let db = global.db;
         if (!db && typeof global._tvWaitForDuckDB === 'function') db = await global._tvWaitForDuckDB(6000);
         if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') return [];
-        const pqName = `tv_rd_${keyHash}.parquet`;
+        const pqName = `tv_rd_${keyHash}_${++_pqSeq}.parquet`;
         let conn = null;
         try {
             await db.registerFileBuffer(pqName, u8 instanceof Uint8Array ? u8 : new Uint8Array(u8));
@@ -393,7 +392,7 @@
                 return out;
             }
             return res.toArray().map((r) => ({ time: Number(r.time), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) }));
-        } catch (_) { return []; } finally {
+        } catch (e) { console.warn('[TVBarCache] decodeDuckParquet:', e?.message || e); return []; } finally {
             try { if (conn) await conn.close(); } catch (_) {}
             try { await db.dropFile?.(pqName); } catch (_) {}
         }
