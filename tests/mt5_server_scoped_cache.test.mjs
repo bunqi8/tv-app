@@ -135,6 +135,11 @@ test('MT5 cache isolates XAUUSD across servers and shares within same server', a
     const caches = await sb.TVBarCache.listAllCaches();
     const keys = caches.map((c) => c.key).sort();
     assert.deepEqual(keys, ['MT5@5ERSBOOTCAMP:XAUUSD::1', 'MT5@DERIV-DEMO:XAUUSD::1']);
+    // Fresh ok fetch MUST be logged as 'new' (0 dup), NOT 'duplicate' (100% wasted)!
+    for (const c of caches) {
+        assert.equal(c.wasteStats.duplicateCalls, 0, `${c.key} must not falsely mark fresh call as duplicate`);
+        assert.equal(c.wasteStats.newCalls, 1, `${c.key} should count fresh call as new`);
+    }
 });
 
 test('MT5 cache handles truncated 200, syncing, error, unverified empty, and verified empty accurately', async () => {

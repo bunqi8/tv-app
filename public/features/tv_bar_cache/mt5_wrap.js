@@ -210,16 +210,17 @@
             if (bars.length === 0) {
                 if (meta.status === 'no_data' && meta.verifiedEmpty === true) {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', '');
-                    await bc.saveBars(brokerNs, cleanSym, resolution, [], {
-                        fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
-                    }).catch(() => {});
+                    // Record audit BEFORE saveBars so overlapPct reflects prior DB coverage (never falsely 100% duplicate!)
                     if (typeof bc.recordCallAttempt === 'function') {
-                        bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                             ok: true, outcome: 'no_data', status: 200,
                             fromSec: reqFrom, toSec: reqTo, barsCount: 0,
                             endpoint, completeness: 'verified_empty'
                         }).catch(() => {});
                     }
+                    await bc.saveBars(brokerNs, cleanSym, resolution, [], {
+                        fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
+                    }).catch(() => {});
                 } else {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', meta.error || 'Unverified empty response');
                     if (typeof bc.recordCallAttempt === 'function') {
@@ -237,18 +238,19 @@
             setOutcome(brokerNs, cleanSym, resolution, 'ok', '');
             const covFrom = isTrunc ? actualFrom : reqFrom;
             const covTo = isTrunc ? actualTo : reqTo;
-            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
-                fromSec: covFrom, toSec: covTo, isEnd: false,
-                verifiedHttp200: Boolean(covTo > covFrom),
-                maxBarsInChunk: isTrunc ? Math.max(1, bars.length + 1) : 50000
-            }).catch(() => {});
+            // Record audit BEFORE saveBars so overlapPct measures true DB overlap, not the range we are about to save!
             if (typeof bc.recordCallAttempt === 'function') {
-                bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                     ok: !isTrunc, outcome: isTrunc ? 'truncated' : 'ok', status: 200,
                     fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
                     barsCount: bars.length, endpoint, completeness: isTrunc ? 'truncated' : 'full'
                 }).catch(() => {});
             }
+            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
+                fromSec: covFrom, toSec: covTo, isEnd: false,
+                verifiedHttp200: Boolean(covTo > covFrom),
+                maxBarsInChunk: isTrunc ? Math.max(1, bars.length + 1) : 50000
+            }).catch(() => {});
             return;
         }
 

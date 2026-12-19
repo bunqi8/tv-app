@@ -2694,17 +2694,13 @@ const Datafeed = {
                 delete window._tvLastBar[unifiedKey];
                 delete window._tvLastBar[cacheKey];
             }
+            const scopedGenKey = getBarLimitCacheKey(symbolInfo, resolution);
             if (!lastBar && window._barsCache) {
-                for (const k in window._barsCache) {
-                    if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
-                        const bList = window._barsCache[k];
-                        if (bList && bList.length > 0) {
-                            const cand = bList[bList.length - 1];
-                            if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
-                                lastBar = { ...cand };
-                                break;
-                            }
-                        }
+                const exactCache = window._barsCache[cacheKey] || window._barsCache[scopedGenKey];
+                if (exactCache && exactCache.length > 0) {
+                    const cand = exactCache[exactCache.length - 1];
+                    if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                        lastBar = { ...cand };
                     }
                 }
             }
@@ -2718,9 +2714,10 @@ const Datafeed = {
             let lastGapAttemptSig = '';
             const mt5Cb = async (tick) => {
                 if (!tick || window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
-                // Only process ticks for this exact symbol
+                // Only accept ticks belonging to this exact symbol (and account when specified)
                 const tickSym = (tick.symbol || '').split(':').pop().toUpperCase().trim();
                 if (tickSym && tickSym !== cleanSym) return;
+                if (accId && tick.account_id && String(tick.account_id) !== String(accId)) return;
 
                 const price = Number(tick.last && tick.last > 0 ? tick.last : tick.bid);
                 if (!price || isNaN(price)) return;
@@ -2752,18 +2749,13 @@ const Datafeed = {
                     delete window._tvLastBar[cacheKey];
                 }
                 if (!lastBar && window._barsCache) {
-                    for (const k in window._barsCache) {
-                        if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
-                            const bList = window._barsCache[k];
-                            if (bList && bList.length > 0) {
-                                const cand = bList[bList.length - 1];
-                                if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
-                                    lastBar = { ...cand };
-                                    window._tvLastBar[unifiedKey] = lastBar;
-                                    window._tvLastBar[cacheKey] = lastBar;
-                                    break;
-                                }
-                            }
+                    const exactCache = window._barsCache[cacheKey] || window._barsCache[scopedGenKey];
+                    if (exactCache && exactCache.length > 0) {
+                        const cand = exactCache[exactCache.length - 1];
+                        if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                            lastBar = { ...cand };
+                            window._tvLastBar[unifiedKey] = lastBar;
+                            window._tvLastBar[cacheKey] = lastBar;
                         }
                     }
                 }
@@ -2902,7 +2894,7 @@ const Datafeed = {
                                 const gapBars = await window.MT5API.fetchBars(cleanSym, resolution, gapFromSec, gapToSec, missedCount, accId);
                                 if (Array.isArray(gapBars) && gapBars.length > 0) {
                                     const validGapBars = gapBars
-                                        .filter(b => b.time > minReplayTime && b.time < targetBarTime && !isNaN(b.close))
+                                        .filter(b => b.time > minReplayTime && b.time <= targetBarTime && !isNaN(b.close))
                                         .sort((a, b) => a.time - b.time);
                                     for (const gb of validGapBars) {
                                         mt5Dispatcher.dispatch(gb, true);
@@ -2916,6 +2908,7 @@ const Datafeed = {
                                     }
                                     if (validGapBars.length > 0) {
                                         console.log(`[datafeed] ✓ Sequentially replayed ${validGapBars.length} gap candles for ${cleanSym}.`);
+                                        if (validGapBars[validGapBars.length - 1].time === targetBarTime) abortLiveJumpForReset = true;
                                     }
                                 } else if (pendingTailStitch || gapDelta > (30 * tfMs)) {
                                     // Avoid stretching a live bar across un-fetched offline Parquet gap; schedule full reset
@@ -2953,11 +2946,13 @@ const Datafeed = {
 
                 const prevBar = { ...lastBar };
 
-                // Update active forming candle (STRICTLY preserves lastBar.time so TradingView never gets time violation)
+                // Update active forming candle authoritatively from broker OHLC (prevents stale/off-price wick spikes)
                 if (isMatchingCandle && tick.candle && brokerCandleTime === lastBar.time) {
                     lastBar.open = Number(tick.candle.open) || lastBar.open;
-                    lastBar.high = Math.max(lastBar.high, Number(tick.candle.high), price);
-                    lastBar.low = Math.min(lastBar.low, Number(tick.candle.low), price);
+                    const cHigh = Number(tick.candle.high);
+                    const cLow = Number(tick.candle.low);
+                    lastBar.high = Number.isFinite(cHigh) && cHigh > 0 ? Math.max(cHigh, Number(tick.candle.close) || price) : Math.max(lastBar.high, price);
+                    lastBar.low = Number.isFinite(cLow) && cLow > 0 ? Math.min(cLow, Number(tick.candle.close) || price) : Math.min(lastBar.low, price);
                     lastBar.close = (tick.candle.close !== undefined && tick.candle.close !== null) ? Number(tick.candle.close) : price;
                     lastBar.volume = Number(tick.candle.volume) || (lastBar.volume || 0) + 1;
                 } else {
