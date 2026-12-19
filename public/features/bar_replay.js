@@ -2035,13 +2035,25 @@
             if (prevDelivered && Number(prevDelivered.time || 0) > deliveredTimeMs) {
                 return;
             }
+            let modeOff = 0;
             if (stepMs > 0 && stepMs < 86400000) {
-                this._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
+                modeOff = this._computeSafeAnchorOffsetMs(bars, resolution, stepMs, anchorTimeMs);
+                this._anchorOffsetByRes.set(key, modeOff);
+            }
+            const bucketedLastTime = (stepMs > 0 && stepMs < 86400000) ? bucketStartMs(deliveredTimeMs, resolution, modeOff) : deliveredTimeMs;
+            let aggOpen = Number(last.open), aggHigh = Number(last.high), aggLow = Number(last.low), aggClose = Number(last.close), aggVol = Number(last.volume || 1);
+            if (stepMs > 0 && stepMs < 86400000 && bucketedLastTime !== deliveredTimeMs) {
+                let firstSet = false;
+                for (let bi = Math.max(0, bars.length - 240); bi < bars.length; bi++) {
+                    const b = bars[bi]; if (!b) continue;
+                    const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                    if (bucketStartMs(bt, resolution, modeOff) !== bucketedLastTime) continue;
+                    if (!firstSet) { aggOpen = Number(b.open); aggHigh = Number(b.high); aggLow = Number(b.low); aggClose = Number(b.close); aggVol = Number(b.volume || 0); firstSet = true; }
+                    else { aggHigh = Math.max(aggHigh, Number(b.high)); aggLow = Math.min(aggLow, Number(b.low)); aggClose = Number(b.close); aggVol += Number(b.volume || 0); }
+                }
             }
             this._lastDeliveredBarByRes.set(key, {
-                time: deliveredTimeMs, open: Number(last.open),
-                high: Number(last.high), low: Number(last.low),
-                close: Number(last.close), volume: Number(last.volume || 1)
+                time: bucketedLastTime, open: aggOpen, high: aggHigh, low: aggLow, close: aggClose, volume: aggVol || 1, _lastSrcMs: deliveredTimeMs
             });
             if (this.active && String(resolution || '') === String(this.chartRes || '')) {
                 try {
@@ -3724,27 +3736,49 @@
             else this.play();
         }
 
+        _computeSafeAnchorOffsetMs(bars, res, stepMs, fallbackMs = 0) {
+            const times = [];
+            if (Array.isArray(bars)) {
+                for (let i = Math.max(0, bars.length - 80); i < bars.length; i++) {
+                    const raw = bars[i] && (Array.isArray(bars[i].value) ? bars[i].value[0] : bars[i].time);
+                    const n = Number(raw || 0);
+                    if (n > 0) times.push(n > 1e12 ? n : n * 1000);
+                }
+            }
+            const isInd = Boolean(window.__tvIsIndianSymbol?.(this.symbol) || /^(NSE|BSE|MCX|NFO|BFO|CDS):/i.test(String(this.symbol || '')));
+            const defaultOff = (isInd && stepMs >= 3600000) ? (900000 % stepMs) : 0; // NSE opens 09:15 IST
+            if (times.length >= 3) {
+                const diffs = [];
+                for (let i = 1; i < times.length; i++) { const d = times[i] - times[i - 1]; if (d > 0) diffs.push(d); }
+                diffs.sort((a, b) => a - b);
+                const medDiff = diffs.length ? diffs[Math.floor(diffs.length / 2)] : stepMs;
+                if (medDiff < stepMs * 0.8) return defaultOff; // Base-TF finer bars (e.g. 1m inside 5m chart)
+                const counts = new Map();
+                for (const t of times) { const o = ((t % stepMs) + stepMs) % stepMs; counts.set(o, (counts.get(o) || 0) + 1); }
+                let bestO = defaultOff, bestC = -1;
+                for (const [o, c] of counts.entries()) { if (c > bestC) { bestC = c; bestO = o; } }
+                return bestO;
+            }
+            return fallbackMs > 0 && stepMs < 3600000 ? defaultOff : (fallbackMs > 0 ? (((fallbackMs % stepMs) + stepMs) % stepMs) : defaultOff);
+        }
+
         _getAnchorOffsetMs(cleanSym, res) {
             const key = `${cleanSym}_${res}`;
-            if (this._anchorOffsetByRes && this._anchorOffsetByRes.has(key)) {
-                return this._anchorOffsetByRes.get(key);
-            }
+            if (this._anchorOffsetByRes && this._anchorOffsetByRes.has(key)) return this._anchorOffsetByRes.get(key);
             const stepMs = resolutionToSec(res) * 1000;
             if (stepMs > 0 && stepMs < 86400000) {
                 try {
-                    const ui = window.TradeUIInstance;
-                    const { chart } = this._getChartAndIframe();
+                    const ui = window.TradeUIInstance, { chart } = this._getChartAndIframe();
                     const bl = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart)?.barsList : null;
                     if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
-                        const tRaw = Number(bl._items[bl._end - 1]?.value?.[0] || 0);
-                        if (tRaw > 0) {
-                            const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
-                            const off = ((tMs % stepMs) + stepMs) % stepMs;
-                            this._anchorOffsetByRes.set(key, off);
-                            return off;
-                        }
+                        const slice = bl._items.slice(Math.max(bl._start, bl._end - 80), bl._end);
+                        const off = this._computeSafeAnchorOffsetMs(slice, res, stepMs, 0);
+                        this._anchorOffsetByRes.set(key, off);
+                        return off;
                     }
                 } catch (_) {}
+                const isInd = Boolean(window.__tvIsIndianSymbol?.(this.symbol) || /^(NSE|BSE|MCX|NFO|BFO|CDS):/i.test(String(this.symbol || '')));
+                if (isInd && stepMs >= 3600000) return 900000 % stepMs;
             }
             return 0;
         }
@@ -4280,13 +4314,15 @@
                 const bucketChanged = Boolean(prev && prev.time !== bTime);
                 let outBar;
                 if (prev && prev.time === bTime) {
+                    if (prev._lastSrcMs && barMs <= prev._lastSrcMs) continue;
                     outBar = {
                         time: bTime,
                         open: prev.open,
                         high: Math.max(prev.high, Number(srcBar.high)),
                         low: Math.min(prev.low, Number(srcBar.low)),
                         close: Number(srcBar.close),
-                        volume: Number(prev.volume || 0) + Number(srcBar.volume || 0)
+                        volume: Number(prev.volume || 0) + Number(srcBar.volume || 0),
+                        _lastSrcMs: barMs
                     };
                 } else {
                     outBar = {
@@ -4295,7 +4331,8 @@
                         high: Number(srcBar.high),
                         low: Number(srcBar.low),
                         close: Number(srcBar.close),
-                        volume: Number(srcBar.volume || 1)
+                        volume: Number(srcBar.volume || 1),
+                        _lastSrcMs: barMs
                     };
                 }
                 if (bucketChanged && prev) {

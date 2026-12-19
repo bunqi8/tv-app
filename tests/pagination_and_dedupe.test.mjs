@@ -205,3 +205,22 @@ test('FyersExpiredFno clamps weekly expiry cleanly, uses 30d window, retries 422
     assert.ok(dfSrc.includes('if (isEnd || deepHadError)'));
     assert.ok(dfSrc.includes('deepNextBarSec > 0 && deepNextBarSec < rawFrom'));
 });
+
+test('bar_replay _computeSafeAnchorOffsetMs ignores mid-candle Base-TF 1m bars and prevents 5m shift', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'public/features/bar_replay.js'), 'utf8');
+    const m = src.match(/_computeSafeAnchorOffsetMs\(bars, res, stepMs, fallbackMs = 0\) \{[\s\S]*?\n        \}\n\n        _getAnchorOffsetMs/);
+    assert.ok(m, '_computeSafeAnchorOffsetMs must exist');
+    const fnSrc = 'function ' + m[0].replace(/\n\n        _getAnchorOffsetMs$/, '');
+    const sb = { window: { __tvIsIndianSymbol: () => true }, symbol: 'NSE:NIFTY50-INDEX', Map, Math, Array, Number, Boolean, String };
+    vm.runInNewContext(fnSrc, sb);
+    // 10 consecutive 1m bars ending at 12:07 IST (mid-candle inside a 5m bucket)
+    const base = Date.UTC(2026, 2, 18, 6, 28, 0); // 11:58 IST
+    const bars1m = Array.from({ length: 10 }, (_, i) => ({ time: base + i * 60000 }));
+    assert.equal(sb._computeSafeAnchorOffsetMs(bars1m, '5', 300000, bars1m[9].time), 0);
+    assert.equal(sb._computeSafeAnchorOffsetMs(bars1m, '60', 3600000, bars1m[9].time), 900000);
+    // Real 5m bars aligned to :00/:05/:10 with only the very last bar shifted mid-candle
+    const bars5m = Array.from({ length: 8 }, (_, i) => ({ time: Date.UTC(2026, 2, 18, 6, 0, 0) + i * 300000 }));
+    bars5m.push({ time: bars5m[7].time + 120000 });
+    assert.equal(sb._computeSafeAnchorOffsetMs(bars5m, '5', 300000, bars5m[8].time), 0);
+    assert.ok(src.includes('if (prev._lastSrcMs && barMs <= prev._lastSrcMs) continue;'));
+});
