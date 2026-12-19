@@ -140,8 +140,9 @@
             else if (acc.is_verification_failed) accentCol = theme.error;
             else if (acc.is_connected && epStatus === 'online') accentCol = theme.success;
 
-            const statusDotCol = isPaused ? theme.textMuted : (acc.is_connected ? theme.success : (acc.is_verification_failed ? theme.error : theme.warning));
-            const statusDotText = isPaused ? 'Paused' : (acc.is_connected ? 'Live' : (acc.is_verification_failed ? 'Rejected' : (isDnsPending ? 'Tunnel DNS' : 'Standby')));
+            const accHealth = global.TVConnectionHealth?.evaluateMt5Health?.(api, acc) || null;
+            const statusDotCol = accHealth ? accHealth.color : (isPaused ? theme.textMuted : (acc.is_connected ? theme.success : (acc.is_verification_failed ? theme.error : theme.warning)));
+            const statusDotText = accHealth ? `${accHealth.label} — ${accHealth.tooltip}` : (isPaused ? 'Paused' : (acc.is_connected ? 'Live' : (acc.is_verification_failed ? 'Rejected' : (isDnsPending ? 'Tunnel DNS' : 'Standby'))));
 
             // Quiet minimal bridge route chip
             const routePills = combinedEpIds.map(epId => {
@@ -181,7 +182,8 @@
                                 <div class="tv-fm-acc-title">
                                     <span class="mt5-card-status-dot" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" title="${statusDotText}" style="display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;"><span style="width:7px;height:7px;border-radius:50%;background:${statusDotCol};display:inline-block;"></span></span>
                                     <span class="mt5-link-details" data-id="${esc(acc.id)}" data-login="${esc(acc.login)}" style="cursor:pointer;font-weight:700;font-size:13px;color:${theme.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="Open Account Details">${esc(acc.nickname || `MT5 #${acc.login}`)}</span>
-                                    ${isActive ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">FEED</span>` : ''}
+                                    ${accHealth ? `<span class="tv-fm-chip" title="${esc(accHealth.tooltip)}" style="background:${accHealth.state === 'online' ? theme.successSoft : (accHealth.state === 'degraded' ? theme.warningSoft : (accHealth.state === 'paused' ? 'transparent' : (theme.errorSoft || theme.warningSoft)))};color:${accHealth.color};border-color:${accHealth.color}55;">${esc(accHealth.label)}</span>` : ''}
+                                    ${isActive ? `<span class="tv-fm-chip" style="background:${theme.primarySoft};color:${theme.primary};border-color:${theme.primaryBorder};">ON CHART</span>` : ''}
                                     ${isPaused ? `<span class="tv-fm-chip" style="background:${theme.warningSoft};color:${theme.warning};border-color:${theme.warningBorder};">PAUSED</span>` : ''}
                                     ${multiHostChip}
                                 </div>

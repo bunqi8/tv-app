@@ -3370,18 +3370,22 @@
                 ];
                 const fleetHint = otherActiveAccCount > 0 ? ` · Other MT5 active (${activeSummaryParts.join(', ')})` : '';
 
+                const mt5Health = window.TVConnectionHealth?.evaluateMt5Health?.(window.MT5API, activeAcc) || null;
+                const mt5Sub = mt5Health ? (mt5Health.state === 'online' ? subBadgeText : mt5Health.shortBadge) : subBadgeText;
+                const mt5Col = mt5Health && mt5Health.state !== 'online' ? mt5Health.color : liveCol;
+                const mt5Tip = mt5Health ? `${mt5Ident.fullTip} · ${mt5Health.label} (${mt5Health.tooltip}) · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | Algo OFF' : ''}` : `${mt5Ident.fullTip} · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | Algo OFF' : ''}`;
                 dock.updateTabLiveText('mt5', {
                     title: mt5Ident.tabLabel,
                     liveText: balOnlyText,
                     openLiveText: balOnlyText,
                     closedLiveText: balOnlyText,
-                    liveColor: liveCol,
-                    liveTitle: `${mt5Ident.fullTip} · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | Algo OFF' : ''}`,
+                    liveColor: mt5Col,
+                    liveTitle: mt5Tip,
                     badge: mt5BadgeText,
                     otherActiveCount: otherActiveAccCount,
-                    subBadge: subBadgeText,
+                    subBadge: mt5Sub,
                     algoOff,
-                    connected: true,
+                    connected: mt5Health ? mt5Health.state === 'online' : true,
                     visible: mt5Visible,
                     quickJumps
                 });
@@ -3440,17 +3444,21 @@
                     { id: 'all_accounts', label: 'Accounts', count: fyersSnap.accounts.length },
                     { id: 'activity', label: 'Activity', count: null }
                 ];
+                const fyHealth = window.TVConnectionHealth?.evaluateFyersHealth?.(window.FyersAPI, fyersSnap) || null;
+                const fySub = fyHealth ? fyHealth.shortBadge : (fyersSnap.orderWsConnected ? 'WS' : '');
+                const fyCol = fyHealth && fyHealth.state !== 'online' ? fyHealth.color : fLiveCol;
+                const fyTip = fyHealth ? `${fName || 'Account'} · ${fyHealth.label} · ${fyHealth.tooltip}` : `${fName || 'Account'} · Read-Only · ${fyersSnap.orderWsConnected ? 'Order WS Live' : 'REST Fallback'}`;
                 dock.updateTabLiveText('fyers', {
                     title: fName,
                     liveText: `${fEqStr}${fPnlTxt}`,
                     openLiveText: `${fEqStr}${fPnlTxt}`,
                     closedLiveText: `${fEqStr}${fPnlTxt}`,
-                    liveColor: fLiveCol,
-                    liveTitle: `${fName || 'Account'} · Read-Only · ${fyersSnap.orderWsConnected ? 'Order WS Live' : 'REST Fallback'}`,
+                    liveColor: fyCol,
+                    liveTitle: fyTip,
                     badge: fBadge,
-                    subBadge: fyersSnap.orderWsConnected ? 'WS' : '',
+                    subBadge: fySub,
                     otherActiveCount: 0,
-                    connected: true,
+                    connected: fyHealth ? fyHealth.state === 'online' : true,
                     visible: fyersVisible,
                     quickJumps: fQuickJumps
                 });

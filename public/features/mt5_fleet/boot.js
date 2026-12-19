@@ -24,7 +24,7 @@
         });
     };
 
-    const ver = '20261219fm8';
+    const ver = '20261219fm9';
     global.__tvMt5FleetLoadPromise = load(`features/mt5_fleet/styles.js?v=${ver}`)
         .then(() => Promise.all([
             load(`features/mt5_fleet/accounts_view.js?v=${ver}`),

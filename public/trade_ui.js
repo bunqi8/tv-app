@@ -2126,8 +2126,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     <!-- COMPACT 2-ROW ICON CONTROL RAIL -->
                     <div class="tv-dock-controls">
                         <div class="tv-dock-ctrl-row">
-                            <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
-                                <span style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
+                            <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml((window.TVConnectionHealth?.getActiveChartHealth?.(accDisp.activeBrokerKey)?.tooltip) || accDisp.liveTitle)}">
+                                <span id="tv-native-acc-dot" style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${(window.TVConnectionHealth?.getActiveChartHealth?.(accDisp.activeBrokerKey)?.color) || (isBrokerConnected ? '#089981' : '#f23645')}; flex-shrink: 0;"></span>
                                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${this._escHtml(accBadgeLabel)}</span>
                                 <span style="opacity:0.65;font-size:8.5px;flex-shrink:0;">▾</span>
                             </button>
@@ -4737,11 +4737,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `✕ Exit (${accDisp.openPosCount})`
                     : (accDisp.pendingOrderCount > 0 ? `✕ Orders (${accDisp.pendingOrderCount})` : '✕ Exit');
                 const doc = this._resolveIframeDoc(iframeDocOverride);
+                const chH = window.TVConnectionHealth?.getActiveChartHealth?.(accDisp.activeBrokerKey) || null;
+                const chDotCol = chH ? chH.color : (accDisp.isBrokerConnected ? '#089981' : '#f23645');
+                const chTip = chH ? `${accDisp.liveTitle} · ${chH.label} (${chH.tooltip})` : accDisp.liveTitle;
                 if (doc) {
                     const pill = doc.getElementById('tv-native-acc-pill');
-                    if (pill && pill.getAttribute('title') !== accDisp.liveTitle) {
-                        pill.setAttribute('title', accDisp.liveTitle);
-                    }
+                    if (pill) { if (pill.getAttribute('title') !== chTip) pill.setAttribute('title', chTip); const pDot = doc.getElementById('tv-native-acc-dot') || pill.querySelector('span'); if (pDot && pDot.style && pDot.style.background !== chDotCol) pDot.style.background = chDotCol; }
                     const balEl = doc.getElementById('tv-native-acc-bal');
                     if (balEl) {
                         if (balEl.textContent !== accDisp.balanceText) balEl.textContent = accDisp.balanceText;
@@ -4759,9 +4760,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
                 const bottomChip = typeof document !== 'undefined' ? document.getElementById('tv-bottom-acc-chip') : null;
                 if (bottomChip) {
-                    if (bottomChip.getAttribute('title') !== accDisp.liveTitle) bottomChip.setAttribute('title', accDisp.liveTitle);
+                    if (bottomChip.getAttribute('title') !== chTip) bottomChip.setAttribute('title', chTip);
                     const dot = bottomChip.querySelector('#tv-bottom-acc-dot');
-                    if (dot) dot.style.background = accDisp.isBrokerConnected ? '#089981' : '#f23645';
+                    if (dot) dot.style.background = chDotCol;
                     const nameEl = bottomChip.querySelector('#tv-bottom-acc-name');
                     if (nameEl && nameEl.textContent !== accDisp.accBadgeLabel) nameEl.textContent = accDisp.accBadgeLabel;
                     const balEl = bottomChip.querySelector('#tv-bottom-acc-bal');

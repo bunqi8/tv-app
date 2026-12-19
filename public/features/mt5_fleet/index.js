@@ -25,6 +25,22 @@
     function getHeaderStatus(theme) {
         const api = global.MT5API;
         const eps = api ? api.getEndpoints() : [];
+        const ch = global.TVConnectionHealth;
+        if (ch && typeof ch.evaluateMt5Health === 'function') {
+            const sum = ch.getFleetSummary(api);
+            const activeH = ch.evaluateMt5Health(api, null);
+            const counts = sum.total > 0 ? `${sum.online}/${sum.total} Live` : '0 Acc';
+            if (activeH.state === 'online') {
+                return { text: `${counts} · ${activeH.label}`, color: theme.success, bg: theme.successSoft, border: theme.successBorder };
+            }
+            if (activeH.state === 'degraded') {
+                return { text: `${counts} · ${activeH.label}`, color: theme.warning, bg: theme.warningSoft, border: theme.warningBorder };
+            }
+            if (sum.online > 0) {
+                return { text: `${counts} · Chart: ${activeH.label}`, color: theme.warning, bg: theme.warningSoft, border: theme.warningBorder };
+            }
+            return { text: `${counts} · ${activeH.label}`, color: theme.error, bg: theme.errorSoft || theme.warningSoft, border: theme.errorBorder || theme.warningBorder };
+        }
         const isConn = Boolean(api && api.isConnected);
         const wsOpenCnt = eps.filter(e => {
             const s = api && api.wsSockets ? api.wsSockets.get(e.id) : null;
@@ -32,27 +48,12 @@
         }).length;
         const hasDnsPending = !isConn && eps.some(e => e && e.enabled && e._offlineReason === 'tunnel_dns_nxdomain');
         if (isConn) {
-            return {
-                text: wsOpenCnt > 0 ? 'Live · WS' : 'Live',
-                color: theme.success,
-                bg: theme.successSoft,
-                border: theme.successBorder,
-            };
+            return { text: wsOpenCnt > 0 ? 'Live · WS' : 'Live', color: theme.success, bg: theme.successSoft, border: theme.successBorder };
         }
         if (hasDnsPending) {
-            return {
-                text: 'DNS Auto-Recover',
-                color: theme.warning,
-                bg: theme.warningSoft,
-                border: theme.warningBorder,
-            };
+            return { text: 'DNS Auto-Recover', color: theme.warning, bg: theme.warningSoft, border: theme.warningBorder };
         }
-        return {
-            text: 'Standby',
-            color: theme.warning,
-            bg: theme.warningSoft,
-            border: theme.warningBorder,
-        };
+        return { text: 'Standby', color: theme.warning, bg: theme.warningSoft, border: theme.warningBorder };
     }
 
     function ensureHeadStyle(cssText) {
