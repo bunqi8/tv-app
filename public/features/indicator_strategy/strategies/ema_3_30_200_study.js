@@ -21,10 +21,11 @@
 
     const STUDY_NAME = 'EMA 3/30/200 Strategy Test';
     const STUDY_ID = 'EMA_3_30_200_Strategy_Test_Local@tv-basicstudies-1';
+    const STUDY_VER = '1.0.1';
 
     const STUDY_CODE = `{
     name: "${STUDY_NAME}",
-    version: "1.0.0",
+    version: "${STUDY_VER}",
     metainfo: {
         _metainfoVersion: 52,
         isTVScript: false,
@@ -35,17 +36,17 @@
         id: "${STUDY_ID}",
         scriptIdPart: "",
         name: "${STUDY_NAME}",
-        description: "${STUDY_NAME} (v1.0.0)",
+        description: "${STUDY_NAME}",
         shortDescription: "EMA 3/30/200 Strat",
         defaults: {
             styles: {
-                plot_ema3: { plottype: 0, linewidth: 1, color: "#2962FF", linestyle: 0, visible: true, trackPrice: false },
-                plot_ema30: { plottype: 0, linewidth: 2, color: "#FF9800", linestyle: 0, visible: true, trackPrice: false },
-                plot_ema200: { plottype: 0, linewidth: 2, color: "#E91E63", linestyle: 0, visible: true, trackPrice: false },
-                plot_buy: { plottype: "shape_label_up", location: "BelowBar", color: "#089981", textColor: "#FFFFFF", size: "small", text: "BUY", visible: true },
-                plot_sell: { plottype: "shape_label_down", location: "AboveBar", color: "#F23645", textColor: "#FFFFFF", size: "small", text: "SELL", visible: true },
-                plot_sl_buy: { plottype: "shape_xcross", location: "AboveBar", color: "#F59E0B", size: "tiny", text: "SL", visible: true },
-                plot_sl_sell: { plottype: "shape_xcross", location: "BelowBar", color: "#F59E0B", size: "tiny", text: "SL", visible: true }
+                plot_ema3: { plottype: 0, linewidth: 1, color: "#2962FF" },
+                plot_ema30: { plottype: 0, linewidth: 2, color: "#FF9800" },
+                plot_ema200: { plottype: 0, linewidth: 2, color: "#E91E63" },
+                plot_buy: { plottype: "shape_label_up", location: "BelowBar", color: "#089981", textColor: "#ffffff", size: "auto" },
+                plot_sell: { plottype: "shape_label_down", location: "AboveBar", color: "#f23645", textColor: "#ffffff", size: "auto" },
+                plot_sl_buy: { plottype: "shape_circle", location: "AboveBar", color: "#F59E0B", size: "auto" },
+                plot_sl_sell: { plottype: "shape_circle", location: "BelowBar", color: "#F59E0B", size: "auto" }
             },
             inputs: { lenFast: 3, lenMid: 30, lenTrend: 200 }
         },
@@ -59,13 +60,13 @@
             { id: "plot_sl_sell", type: "shapes" }
         ],
         styles: {
-            plot_ema3: { title: "EMA 3", isHidden: false },
-            plot_ema30: { title: "EMA 30", isHidden: false },
-            plot_ema200: { title: "EMA 200", isHidden: false },
-            plot_buy: { title: "BUY Entry", isHidden: false, size: "small", text: "BUY" },
-            plot_sell: { title: "SELL Entry", isHidden: false, size: "small", text: "SELL" },
-            plot_sl_buy: { title: "BUY SL/Exit", isHidden: false, size: "tiny", text: "SL" },
-            plot_sl_sell: { title: "SELL SL/Exit", isHidden: false, size: "tiny", text: "SL" }
+            plot_ema3: { title: "EMA 3", histogramBase: 0, joinPoints: false },
+            plot_ema30: { title: "EMA 30", histogramBase: 0, joinPoints: false },
+            plot_ema200: { title: "EMA 200", histogramBase: 0, joinPoints: false },
+            plot_buy: { title: "BUY Signal", isHidden: false, text: "BUY" },
+            plot_sell: { title: "SELL Signal", isHidden: false, text: "SELL" },
+            plot_sl_buy: { title: "BUY SL/Exit", isHidden: false, text: "SL" },
+            plot_sl_sell: { title: "SELL SL/Exit", isHidden: false, text: "SL" }
         },
         inputs: [
             { id: "lenFast", name: "Fast EMA (3)", defval: 3, type: "integer", min: 1 },
@@ -178,6 +179,12 @@
         try {
             const all = ls.getIndicators() || {};
             if (Object.prototype.hasOwnProperty.call(all, STUDY_NAME)) {
+                const cur = String(all[STUDY_NAME] || '');
+                // Auto-upgrade our own v1.0.0 seed that used invalid shape_xcross plottype
+                if (cur.includes('version: "1.0.0"') && cur.includes('shape_xcross')) {
+                    ls.saveIndicator(STUDY_NAME, STUDY_CODE, STUDY_NAME);
+                    return { seeded: true, upgraded: true, name: STUDY_NAME };
+                }
                 return { seeded: false, reason: 'exists' };
             }
             ls.saveIndicator(STUDY_NAME, STUDY_CODE, null);
@@ -187,7 +194,7 @@
         }
     }
 
-    const api = { STUDY_NAME, STUDY_ID, STUDY_CODE, seedLocalStudyIfMissing };
+    const api = { STUDY_NAME, STUDY_ID, STUDY_VER, STUDY_CODE, seedLocalStudyIfMissing };
     if (root) root.TVEma330200Study = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

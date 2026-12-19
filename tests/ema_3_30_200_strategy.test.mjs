@@ -125,6 +125,11 @@ test('plottable TradingView study parses cleanly, plots 7 series, emits BUY/SL/S
         assert.equal(studyMod.seedLocalStudyIfMissing().seeded, true);
         assert.equal(studyMod.seedLocalStudyIfMissing().seeded, false, 'must NOT overwrite existing user script');
         assert.ok(saved[studyMod.STUDY_NAME]);
+        assert.ok(!saved[studyMod.STUDY_NAME].includes('shape_xcross'), 'must not use invalid shape_xcross plottype');
+        // Verify auto-upgrade of v1.0.0 shape_xcross seed
+        saved[studyMod.STUDY_NAME] = 'version: "1.0.0" shape_xcross';
+        assert.equal(studyMod.seedLocalStudyIfMissing().upgraded, true);
+        assert.ok(saved[studyMod.STUDY_NAME].includes('shape_circle'));
     } finally {
         globalThis.TVLocalStore = origStore;
     }
