@@ -266,3 +266,18 @@ test('Backtest/Paper Live/Paper Replay are mutually exclusive, Temp Paper config
     assert.equal(M.normalizeConfig({ enabled: true, runMode: 'live' }).runMode, 'live', 'normalizeConfig must preserve runMode=live');
     assert.equal(M.normalizeConfig({ enabled: false, runMode: 'backtest' }).runMode, 'backtest', 'normalizeConfig must preserve runMode=backtest');
 });
+
+test('Strategy Launcher defaults Plot OFF for Backtest / ON for Live & Replay and invokes real Bar Replay / Paper Live actions', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const launcher = require('../public/features/indicator_strategy/launcher.js');
+    assert.equal(launcher.MODE_META.backtest.defaultPlot, false);
+    assert.equal(launcher.MODE_META.live.defaultPlot, true);
+    assert.equal(launcher.MODE_META.replay.defaultPlot, true);
+    const lSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/launcher.js'), 'utf8');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(lSrc.includes('TVBarReplay?.openPanel?.()'), 'launcher must open Bar Replay panel cleanly');
+    assert.ok(pstSrc.includes('TVBarReplay?.openPanel?.()') && !pstSrc.includes('toggleReplay'), 'paper_strategy_tabs must call openPanel() not nonexistent toggleReplay()');
+    assert.ok(lSrc.includes("startsWith('paper_')"), 'launcher account list must strictly allow paper_* only');
+    assert.ok(lSrc.includes('pt.selectTabAccount(paperAccId, false)'), 'launcher must activate selected Paper account on this tab');
+});

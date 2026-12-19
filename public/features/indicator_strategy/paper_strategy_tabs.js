@@ -304,7 +304,7 @@
             setTimeout(() => renderPane(stratName), 200);
         });
         modeBar.querySelector('#tv-pst-start-replay')?.addEventListener('click', () => {
-            root.TVBarReplay?.toggleReplay?.();
+            root.TVBarReplay?.openPanel?.();
         });
         modeBar.querySelector('#tv-pst-save-live')?.addEventListener('click', () => {
             br.saveSandboxAsPaperAccount?.(stratName);

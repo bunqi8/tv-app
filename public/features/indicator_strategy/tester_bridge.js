@@ -207,12 +207,13 @@
         return String(opts.runMode || 'backtest').toLowerCase();
     }
 
-    async function setRunMode(strategyName, mode) {
+    async function setRunMode(strategyName, mode, explicitAccountId) {
         const name = strategyName || getActiveStrategyName();
         const rm = ['backtest', 'live', 'replay'].includes(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'backtest';
         const opts = getViewOpts(name);
         opts.runMode = rm;
-        const selId = getSelectedAccountId(name);
+        const selId = explicitAccountId && String(explicitAccountId).startsWith('paper_') ? String(explicitAccountId) : getSelectedAccountId(name);
+        if (explicitAccountId && selId.startsWith('paper_')) _accountModeByStrat.set(normKey(name), selId.startsWith('paper_temp_') ? SANDBOX_ID : selId);
         const store = getStore();
         const cfgId = selId === SANDBOX_ID ? (getTempPaper()?.getTempAccountId?.(name) || '') : String(selId || '');
         if (cfgId.startsWith('paper_') && store && typeof store.saveConfig === 'function') {
