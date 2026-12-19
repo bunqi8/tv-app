@@ -168,7 +168,7 @@
                 step: (dir) => stepChain(dir),
                 extraLabel: (() => {
                     const ch = _chainNav.list[_chainNav.idx];
-                    return ch ? `#${ch.chainNumber || (_chainNav.idx + 1)}${ch.chainId ? ' ' + ch.chainId : ''}` : '';
+                    return ch?.chainId ? String(ch.chainId) : '';
                 })(),
             };
         }
@@ -220,7 +220,7 @@
         if (_keyWired || typeof window === 'undefined') return;
         _keyWired = true;
         window.addEventListener('keydown', (e) => {
-            const map = { '[': '[data-tmn-act="prev"]', ']': '[data-tmn-act="next"]', Home: '[data-tmn-act="first"]', End: '[data-tmn-act="last"]' };
+            const map = { '[': '[data-tmn-act="older"]', ']': '[data-tmn-act="newer"]', Home: '[data-tmn-act="oldest"]', End: '[data-tmn-act="newest"]' };
             const sel = map[e.key];
             if (!sel) return;
             const tg = e.target;
@@ -248,27 +248,31 @@
         overlayEl.querySelector(`#${NAV_ID}`)?.remove();
         const nav = getNavContext(flowMeta, brokerKey);
         if (!nav || (nav.total < 2 && !nav.canLoadOlder)) return false;
+        // Unified chronological numbering matching chart X-axis & Chains table:
+        // list[0] = Newest (#N), list[total-1] = Oldest (#1).
+        const rank = nav.total - nav.idx;
+        const posTag = nav.idx === 0 ? ' · Newest' : (nav.idx === nav.total - 1 ? ' · Oldest' : '');
         const bs = 'height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;font-weight:700;border-radius:5px;cursor:pointer;';
         const row = document.createElement('div');
         row.id = NAV_ID;
         row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(128,134,155,0.22);font-size:10.5px;flex-wrap:wrap;';
         row.innerHTML = `
             <span style="display:inline-flex;gap:3px;">
-                <button type="button" class="tv-bp-btn" data-tmn-act="first" title="Jump to First / Newest ${nav.label} (Home)" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>⏮ First</button>
-                <button type="button" class="tv-bp-btn" data-tmn-act="prev" title="Previous ${nav.label} ([)" style="${bs}">◀ Prev</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="oldest" title="Jump to Oldest loaded ${nav.label} #1 (Home)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>⏮ #1</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="older" title="Step Older / Left on chart ([)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>◀ Older</button>
             </span>
-            <span style="font-weight:700;font-variant-numeric:tabular-nums;opacity:0.88;padding:0 4px;">${nav.label} ${nav.idx + 1} / ${nav.total}${nav.extraLabel ? ` · ${nav.extraLabel}` : ''}</span>
+            <span style="font-weight:700;font-variant-numeric:tabular-nums;opacity:0.9;padding:0 4px;">${nav.label} #${rank} / ${nav.total}${posTag}${nav.extraLabel ? ` · ${nav.extraLabel}` : ''}</span>
             <span style="display:inline-flex;gap:3px;">
-                <button type="button" class="tv-bp-btn" data-tmn-act="next" title="Next ${nav.label} (])" style="${bs}">Next ▶</button>
-                <button type="button" class="tv-bp-btn" data-tmn-act="last" title="Jump to Last / Oldest loaded ${nav.label} (End)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>Last ⏭</button>
-                ${nav.canLoadOlder ? `<button type="button" class="tv-bp-btn" data-tmn-act="older" title="Scroll chart left to lazy-load older candles & plotted strategy signals" style="${bs}color:#1d4ed8;border-color:rgba(37,99,235,0.35);">« Load Older</button>` : ''}
+                <button type="button" class="tv-bp-btn" data-tmn-act="newer" title="Step Newer / Right on chart (])" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>Newer ▶</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="newest" title="Jump to Newest ${nav.label} #${nav.total} (End)" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>#${nav.total} ⏭</button>
+                ${nav.canLoadOlder ? `<button type="button" class="tv-bp-btn" data-tmn-act="load-older" title="Scroll chart left to lazy-load older candles & plotted strategy signals" style="${bs}color:#1d4ed8;border-color:rgba(37,99,235,0.35);">« Load Older</button>` : ''}
             </span>
         `;
-        row.querySelector('[data-tmn-act="first"]').onclick = (e) => { e.stopPropagation(); nav.jump(0); };
-        row.querySelector('[data-tmn-act="prev"]').onclick = (e) => { e.stopPropagation(); nav.step(-1); };
-        row.querySelector('[data-tmn-act="next"]').onclick = (e) => { e.stopPropagation(); nav.step(1); };
-        row.querySelector('[data-tmn-act="last"]').onclick = (e) => { e.stopPropagation(); nav.jump(nav.total - 1); };
-        const olderBtn = row.querySelector('[data-tmn-act="older"]');
+        row.querySelector('[data-tmn-act="oldest"]').onclick = (e) => { e.stopPropagation(); nav.jump(nav.total - 1); };
+        row.querySelector('[data-tmn-act="older"]').onclick = (e) => { e.stopPropagation(); if (nav.idx < nav.total - 1) nav.jump(nav.idx + 1); };
+        row.querySelector('[data-tmn-act="newer"]').onclick = (e) => { e.stopPropagation(); if (nav.idx > 0) nav.jump(nav.idx - 1); };
+        row.querySelector('[data-tmn-act="newest"]').onclick = (e) => { e.stopPropagation(); nav.jump(0); };
+        const olderBtn = row.querySelector('[data-tmn-act="load-older"]');
         if (olderBtn) olderBtn.onclick = (e) => { e.stopPropagation(); loadOlderChartChains(olderBtn); };
         overlayEl.appendChild(row);
         return true;

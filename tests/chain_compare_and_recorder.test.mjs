@@ -228,7 +228,7 @@ test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History 
     assert.equal(openItem.closeTime, 0, 'OPEN chain must not emit a fake exit marker at entry time');
     assert.equal(openItem.close_price, 0);
     const tmnSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/trade_mark_nav.js'), 'utf8');
-    assert.ok(tmnSrc.includes('syncLatestChains()') && tmnSrc.includes('⏮ First') && tmnSrc.includes('Last ⏭'), 'must auto-sync newly loaded chains and clearly label First/Last');
+    assert.ok(tmnSrc.includes('syncLatestChains()') && tmnSrc.includes('⏮ #1') && tmnSrc.includes('◀ Older') && tmnSrc.includes('Newer ▶') && tmnSrc.includes('#${nav.total} ⏭'), 'must auto-sync newly loaded chains and use unified chronological Oldest #1 <-> Newest #N controls');
     assert.ok(tmnSrc.includes("window.addEventListener('strategy_performance_updated'"), 'must live-refresh HUD counter and re-enable Last when older chains arrive');
 
     const rows = [

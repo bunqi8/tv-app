@@ -255,8 +255,9 @@
                             ${slice.length ? slice.map((c, idxInSlice) => {
                                 const isOpen = c.status === 'OPEN';
                                 const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+                                const dispNum = all.length - (_chainsPage * PAGE + idxInSlice);
                                 return `<tr>
-                                    <td><b>#${c.chainNumber}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
+                                    <td><b>#${dispNum}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
                                     <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
                                     <td>${esc(fmtTime(c.startTime))}</td>
                                     <td>${isOpen ? '<b style="color:#047857;">Open (Live)</b>' : esc(fmtTime(c.endTime))}</td>
