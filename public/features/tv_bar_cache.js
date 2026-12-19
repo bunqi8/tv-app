@@ -603,7 +603,7 @@
             const overlapSec = calcSpanOverlapSec(meta.ranges || [], fSec, tSec);
             const newSec = Math.max(0, reqSec - overlapSec), overlapPct = reqSec > 0 ? Math.round((overlapSec / reqSec) * 100) : 0;
             const coverageState = overlapPct >= 99 ? 'duplicate' : (overlapPct > 0 ? 'partial' : 'new');
-            const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, reqSec, overlapSec, newSec, overlapPct, coverageState, reason: String(entry.reason || 'auto'), endpoint: String(entry.endpoint || ''), status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90) };
+            const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, reqSec, overlapSec, newSec, overlapPct, coverageState, reason: String(entry.reason || 'auto'), endpoint: String(entry.endpoint || ''), status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90), tvFromSec: Number(entry.tvFromSec || 0), tvToSec: Number(entry.tvToSec || 0), gotFromSec: Number(entry.gotFromSec || 0), gotToSec: Number(entry.gotToSec || 0), rawBytes: Number(entry.rawBytes || 0), spanNote: String(entry.spanNote || ''), fallbackFrom: String(entry.fallbackFrom || '').slice(0, 90), completeness: String(entry.completeness || (ok ? 'full' : 'failed')) };
             const callHistory = Array.isArray(meta.callHistory) ? meta.callHistory.slice(-29) : [];
             callHistory.push(logItem);
             const ws = { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0, ...(meta.wasteStats || {}) };

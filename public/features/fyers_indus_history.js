@@ -436,31 +436,36 @@
                     const url = buildIndusUrl({ ...opts, tokenId, baseOverride: tr.base, omitTokenId });
                     const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
                     if (Object.keys(hdrs).length) fetchOpts.headers = hdrs;
-                    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-                        fetchOpts.signal = AbortSignal.timeout(15000);
-                    }
+                    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') fetchOpts.signal = AbortSignal.timeout(30000);
                     const res = await fetch(url, fetchOpts);
-                    const json = await res.json().catch(() => null);
+                    let json = null, rawBytes = Number(res?.headers?.get?.('x-relay-upstream-bytes') || 0), truncated = Boolean(res?.headers?.get?.('x-relay-truncated') === '1');
+                    if (res && typeof res.text === 'function') {
+                        const txt = await res.text().catch(() => '');
+                        if (!rawBytes) rawBytes = txt.length;
+                        if (txt) { try { json = JSON.parse(txt); } catch (_) { truncated = true; } }
+                    } else if (res && typeof res.json === 'function') {
+                        json = await res.json().catch(() => { truncated = true; return null; });
+                    }
                     const isFyersTokenErr = res && (res.status === 401 || res.status === 403 || (json && /token|expired|unauthori/i.test(String(json.message || '')))) && !(tr.kind === 'bridge' && res.status === 403);
                     if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status === 502 || res.status === 503)) {
+                        if (json?.message === 'upstream_json_truncated' || json?.message === 'upstream_response_too_large') lastErr = { ok: false, bars: [], verifiedHttp200: false, status: res.status, rawBytes, truncated: true, error: json.message };
                         noteBridgeRelayFail(tr);
                         break; // Fall over cleanly to Worker / Direct
                     }
                     if (isFyersTokenErr && !authRetried) {
                         authRetried = true;
                         const refreshed = await resolveWebuiAuth(api, true);
-                        if (refreshed.tokenId && (refreshed.tokenId !== tokenId || refreshed.rawWebui !== rawWebui)) {
-                            tokenId = refreshed.tokenId;
-                            rawWebui = refreshed.rawWebui;
-                            continue;
-                        }
+                        if (refreshed.tokenId && (refreshed.tokenId !== tokenId || refreshed.rawWebui !== rawWebui)) { tokenId = refreshed.tokenId; rawWebui = refreshed.rawWebui; continue; }
                     }
                     if (!res || res.status !== 200) {
                         if (res && res.status === 429 && !authRetried) { authRetried = true; await new Promise((r) => setTimeout(r, 400)); continue; }
-                        return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
+                        return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, rawBytes, truncated, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
+                    }
+                    if (truncated || !json) {
+                        return { ok: false, bars: [], verifiedHttp200: false, status: res.status, rawBytes, truncated: true, error: `json_truncated${rawBytes ? ` (${(rawBytes / 1048576).toFixed(1)} MB)` : ''}` };
                     }
                     const parsed = parseIndusHistoryPayload(json, Number(opts.toSec || 0) - Number(opts.fromSec || 0), Number(opts.minCoverageForEnd || 0));
-                    return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
+                    return { ...parsed, rawBytes, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
                 } catch (e) {
                     if (tr.kind === 'bridge') {
                         noteBridgeRelayFail(tr);
@@ -536,19 +541,21 @@
                     const maxCoveredEnd = sortedRanges.length ? sortedRanges[sortedRanges.length - 1].end : 0;
                     const minCoverageForEnd = Math.min(windowSec * 0.5, /^\d*(S|T)$/.test(String(resolution || '').toUpperCase()) ? 7 * SEC_PER_DAY : 30 * SEC_PER_DAY);
                     for (let gi = gaps.length - 1; gi >= 0; gi--) {
-                        let curTo = gaps[gi].to, gapFrom = gaps[gi].from, prevCoveredEnd = 0;
-                        for (const sr of sortedRanges) { if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end); }
+                        let curTo = gaps[gi].to, gapFrom = gaps[gi].from, prevCoveredEnd = 0, nextCoveredStart = 0;
+                        for (const sr of sortedRanges) { if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end); if (sr.start >= curTo && (!nextCoveredStart || sr.start < nextCoveredStart)) nextCoveredStart = sr.start; }
+                        const isLiveTailOnly = rawGaps.length === 1 && rawGaps[0].from >= tNow - intervalSec * 4;
+                        if (!isLiveTailOnly && nextCoveredStart > curTo && (nextCoveredStart - curTo) <= 14 * SEC_PER_DAY) curTo = nextCoveredStart;
                         const approxExpEnd = isFno && expMod ? expMod.inferFnoApproxEndSec(normSym) : 0;
-                        const isInteriorGap = prevCoveredEnd > 0 && gaps[gi].to <= maxCoveredEnd;
+                        const isInteriorGap = prevCoveredEnd > 0 && curTo <= maxCoveredEnd;
                         const effectiveFrom = (useExpiredFno || isInteriorGap) ? gapFrom : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin));
                         let jumpedToExpiry = false, emptyExpChunks = 0, loopCount = 0;
 
                         while (curTo > effectiveFrom && (!isBgFill || loopCount < 5)) {
                             loopCount++;
                             const chunkWin = useExpiredFno && expMod ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
-                            let curFrom = Math.max(effectiveFrom, curTo - chunkWin);
-                            let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false, lastCallHttpStatus = 0, usedEndpoint = '';
-                            const callReason = (opts && opts.reason) || (isBgFill ? 'bg_fill' : (isInteriorGap ? 'gap_fill' : (rawGaps.length === 1 && rawGaps[0].from >= tNow - intervalSec * 4 ? 'live_tail' : (existing.ranges?.length ? 'scroll_back' : 'initial_load'))));
+                            let curFrom = Math.max(effectiveFrom, curTo - chunkWin), shrunk100d = false;
+                            let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false, lastCallHttpStatus = 0, usedEndpoint = '', rawBytes = 0, indusFailNote = '';
+                            const callReason = (opts && opts.reason) || (isBgFill ? 'bg_fill' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : (existing.ranges?.length ? 'scroll_back' : 'initial_load'))));
 
                             if (canIndus && canUseIndusDirect() && !useExpiredFno) {
                                 const indusAttempt = async (fSec, tSec) => {
@@ -556,16 +563,14 @@
                                     return fetchIndusChunk({ symbol: normSym, resolution, fromSec: fSec, toSec: tSec, countback: cb, minCoverageForEnd: isInteriorGap ? 0 : minCoverageForEnd }, api);
                                 };
                                 let r = await indusAttempt(curFrom, curTo);
-                                if (!r.ok && (r.status === 200 || r.status === 422) && !r.corsBlocked && !r.noAuth && (curTo - curFrom) > 100 * SEC_PER_DAY && !isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
-                                    const shrunkFrom = Math.max(curFrom, curTo - 100 * SEC_PER_DAY);
-                                    const r2 = await indusAttempt(shrunkFrom, curTo);
-                                    if (r2.ok && r2.verifiedHttp200) { r = r2; curFrom = shrunkFrom; verifiedStartSec = shrunkFrom; }
+                                if (!r.ok && (r.status === 200 || r.status === 422) && !r.corsBlocked && !r.noAuth && !r.truncated && (curTo - curFrom) > 100 * SEC_PER_DAY && !isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
+                                    const shrunkFrom = Math.max(curFrom, curTo - 100 * SEC_PER_DAY), r2 = await indusAttempt(shrunkFrom, curTo);
+                                    if (r2.ok && r2.verifiedHttp200) { r = r2; curFrom = shrunkFrom; verifiedStartSec = shrunkFrom; shrunk100d = true; }
                                 }
-                                lastCallHttpStatus = Number(r.status || 0);
+                                lastCallHttpStatus = Number(r.status || 0); rawBytes = Number(r.rawBytes || 0);
                                 if (r.ok && r.verifiedHttp200) {
                                     if (isFno && expMod && api.token && r.noData && r.bars.length === 0 && !(existing.allBars || []).length && (!approxExpEnd || tNow > approxExpEnd - 7 * SEC_PER_DAY)) {
-                                        useExpiredFno = true;
-                                        expMod.markExpiredFnoSymbol(normSym);
+                                        useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
                                     } else {
                                         chunkOk = true; chunkHttp200 = true; usedEndpoint = 'indus'; chunkBars = r.bars; chunkIsEnd = isInteriorGap ? false : Boolean(r.isEnd);
                                         if (r.noData && r.nextTime) {
@@ -578,7 +583,7 @@
                                     }
                                 } else {
                                     if (r.corsBlocked) indusCorsFail = true;
-                                    errorMsg = r.error || errorMsg;
+                                    errorMsg = r.error || errorMsg; indusFailNote = `indus: ${r.error || `HTTP ${lastCallHttpStatus}`}`;
                                     if (isFno && expMod && api.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
                                         useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
                                     } else if (markInvalidSymbol(api, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
@@ -629,20 +634,23 @@
                             if (isEnd) break;
                             if (!chunkOk) {
                                 if (bc && bc.recordCallAttempt && !(curFrom < gapFrom && curTo <= gapFrom)) {
-                                    await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: false, status: lastCallHttpStatus, fromSec: curFrom, toSec: coverageToSec, outcome: 'failed', reason: callReason, endpoint: usedEndpoint || 'indus', error: errorMsg || 'request_failed' });
+                                    await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: false, status: lastCallHttpStatus, fromSec: curFrom, toSec: coverageToSec, tvFromSec: from, tvToSec: to, rawBytes, completeness: indusFailNote.includes('truncat') ? 'json_truncated' : 'failed', outcome: 'failed', reason: callReason, endpoint: usedEndpoint || 'indus', error: errorMsg || 'request_failed' });
                                 }
                                 if (curFrom < gapFrom && curTo <= gapFrom) break;
                                 hadError = true; break;
                             }
 
                             if (bc && (chunkHttp200 || chunkBars.length > 0)) {
-                                // Record pre-save overlap against existing meta.ranges BEFORE merging new covered span
                                 if (chunkHttp200 && bc.recordCallAttempt) {
-                                    await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: true, status: 200, fromSec: curFrom, toSec: coverageToSec, outcome: chunkBars.length ? 'ok' : 'no_data', barsCount: chunkBars.length, reason: callReason, endpoint: usedEndpoint });
+                                    const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
+                                    const gotFromSec = chunkBars.length ? Math.floor(Number(chunkBars[0].time) / 1000) : 0;
+                                    const gotToSec = chunkBars.length ? Math.ceil(Number(chunkBars[chunkBars.length - 1].time) / 1000) : 0;
+                                    const spanNote = callReason === 'manual' || callReason === 'force_refresh' ? callReason : (usedEndpoint === 'data' ? 'data_api_cap_95d' : (usedEndpoint === 'expired_fno' ? 'expired_fno_cap' : (shrunk100d ? 'shrunk_100d' : (isInteriorGap ? 'gap_fill' : (isLiveTailOnly ? 'live_tail' : ((prevCoveredEnd > 0 && apiFromSec <= prevCoveredEnd) ? 'prev_covered_bound' : (windowSec >= 365 * SEC_PER_DAY * 10 ? 'full_20y' : (windowSec >= 360 * SEC_PER_DAY ? 'full_1y' : 'full_30d'))))))));
+                                    const headGapTrunc = chunkBars.length >= 400 && !chunkIsEnd && gotFromSec > apiFromSec + Math.max(7 * SEC_PER_DAY, intervalSec * 200);
+                                    const completeness = chunkIsEnd ? 'end_reached' : (!chunkBars.length ? 'no_data' : (headGapTrunc ? 'truncated' : 'full'));
+                                    await bc.recordCallAttempt('FYERS', normSym, resolution, { ok: true, status: 200, fromSec: apiFromSec, toSec: coverageToSec, tvFromSec: from, tvToSec: to, gotFromSec, gotToSec, rawBytes, spanNote, fallbackFrom: usedEndpoint !== 'indus' ? indusFailNote : '', completeness, outcome: chunkBars.length ? 'ok' : 'no_data', barsCount: chunkBars.length, reason: callReason, endpoint: usedEndpoint });
                                 }
-                                await bc.saveBars('FYERS', normSym, resolution, chunkBars, {
-                                    fromSec: verifiedStartSec, toSec: coverageToSec, isEnd: chunkIsEnd, verifiedHttp200: chunkHttp200, maxBarsInChunk: 50000
-                                });
+                                await bc.saveBars('FYERS', normSym, resolution, chunkBars, { fromSec: verifiedStartSec, toSec: coverageToSec, isEnd: chunkIsEnd, verifiedHttp200: chunkHttp200, maxBarsInChunk: 50000 });
                             }
                             if (chunkIsEnd) { isEnd = true; break; }
                             curTo = nextJumpToSec > 0 ? Math.min(curFrom, nextJumpToSec) : (verifiedStartSec > curFrom ? verifiedStartSec : curFrom);

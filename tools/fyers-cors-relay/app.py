@@ -14,7 +14,7 @@ FYERS_ORIGIN = "https://trade.fyers.in"
 FYERS_REFERER = "https://trade.fyers.in/"
 
 MAX_QUERY_LEN = 4096
-MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_BODY_BYTES = 32 * 1024 * 1024
 RATE_WINDOW_SEC = 10.0
 RATE_MAX_REQ = 45
 RATE_MAX_IPS = 2048
@@ -229,15 +229,19 @@ async def relay_endpoint(full_path: str, request: Request) -> Response:
     target_url = f"{UPSTREAM_BASE}{spec['upstream']}" + (f"?{qs_encoded}" if qs_encoded else "")
 
     try:
-        client = _HTTP_CLIENT or httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=6.0), follow_redirects=False)
+        client = _HTTP_CLIENT or httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=6.0), follow_redirects=False)
         up = await client.get(target_url, headers=upstream_headers)
         if _HTTP_CLIENT is None:
             await client.aclose()
     except Exception:
         return JSONResponse({"s": "error", "message": "upstream_unreachable"}, status_code=502, headers=cors_headers)
 
-    body = up.content[:MAX_BODY_BYTES]
+    body = up.content
+    if len(body) > MAX_BODY_BYTES:
+        return JSONResponse({"s": "error", "code": -999, "message": "upstream_response_too_large", "limit": MAX_BODY_BYTES}, status_code=502, headers={**cors_headers, "X-Relay-Truncated": "1"})
     ctype = up.headers.get("content-type", "application/json; charset=utf-8")
     out_headers = dict(cors_headers)
     out_headers["Content-Type"] = ctype
+    out_headers["X-Relay-Upstream-Bytes"] = str(len(body))
+    out_headers["X-Relay-Truncated"] = "0"
     return Response(content=body, status_code=up.status_code, headers=out_headers)

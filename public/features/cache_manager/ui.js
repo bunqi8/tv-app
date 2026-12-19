@@ -60,7 +60,9 @@
 
     const fmtCodec = (c) => (!c || c === 'none') ? 'raw' : (c === 'parquet_zstd_7' ? 'zstd lvl-7' : (c === 'tvpq_gzip' ? 'gzip binary' : c));
     const REASON_LABELS = { initial_load: 'Initial Load', initial: 'Initial Load', scroll_back: 'Scroll Back', gap_fill: 'Gap Fill', bg_fill: 'Auto Preload', bg_extend: 'Auto Preload', live_tail: 'Live Tail', manual: 'Manual Fetch', force_refresh: 'Force Refresh' };
+    const SPAN_NOTE_LABELS = { full_1y: 'Full 1y window', full_20y: 'Full 20y window', full_30d: 'Full 30d window', gap_fill: 'Bounded gap fill (<1y)', live_tail: 'Live tail check (<1y)', prev_covered_bound: 'Bounded by cache (<1y)', data_api_cap_95d: 'Data API cap (95d)', shrunk_100d: 'Retried 100d (API limit)', expired_fno_cap: 'Expired F&O window', manual: 'Manual range', force_refresh: 'Force refresh' };
     const fmtReason = (r) => REASON_LABELS[String(r || 'auto').toLowerCase()] || String(r || 'auto').replace(/_/g, ' ');
+    const fmtSpanNote = (n) => SPAN_NOTE_LABELS[String(n || '')] || (n ? String(n).replace(/_/g, ' ') : '');
 
     function getCurrentChartTarget() {
         try {
@@ -136,16 +138,20 @@
     }
 
     function formatCallOutcome(c) {
-        if (!c.ok) return { cls: 'err', text: `Failed${c.status ? ` (HTTP ${c.status})` : ''}`, sub: c.error || 'retry pending' };
-        if (c.outcome === 'end_reached') return { cls: 'info', text: 'Server Start Reached', sub: 'No older data exists' };
-        if (c.outcome === 'no_data_200') return { cls: 'ok', text: 'Empty Span (200 OK)', sub: 'Verified closed/holiday' };
+        if (!c.ok) return { cls: 'err', text: c.completeness === 'json_truncated' ? 'JSON Truncated' : `Failed${c.status ? ` (HTTP ${c.status})` : ''}`, sub: c.error || 'retry pending' };
+        if (c.outcome === 'end_reached' || c.completeness === 'end_reached') return { cls: 'info', text: 'Server Start Reached', sub: 'No older data exists' };
+        if (c.outcome === 'no_data_200' || c.completeness === 'no_data') return { cls: 'ok', text: 'Empty Span (200 OK)', sub: 'Verified closed/holiday' };
+        if (c.completeness === 'truncated') {
+            const gotSpan = c.gotFromSec && c.gotToSec ? fmtDur(c.gotToSec - c.gotFromSec) : '?';
+            return { cls: 'warn', text: `Truncated (${gotSpan} / ${fmtDur(c.reqSec)})`, sub: 'API stopped early' };
+        }
         if (c.coverageState === 'duplicate') {
             return c.reason === 'force_refresh'
                 ? { cls: 'info', text: 'Force Refreshed', sub: `${c.bars.toLocaleString()} bars` }
                 : { cls: 'err', text: 'Duplicate (100% Wasted)', sub: 'Already in DB' };
         }
-        if (c.coverageState === 'partial') return { cls: 'warn', text: `Partial (${c.overlapPct}% overlap)`, sub: `+${fmtDur(c.newSec)} new` };
-        return { cls: 'ok', text: 'New Data (100%)', sub: `+${fmtDur(c.reqSec)} cached` };
+        if (c.coverageState === 'partial') return { cls: 'warn', text: `Full · ${c.overlapPct}% overlap`, sub: `+${fmtDur(c.newSec)} new` };
+        return { cls: 'ok', text: 'Full · New (100%)', sub: `+${fmtDur(c.reqSec)} cached` };
     }
 
     const retentionLabel = (it) => it.tier === 'daily' ? 'Permanent (never expires)' : (it.tier === 'seconds' ? `30d cap · ${it.ttlInfo?.label || '30d left'}` : `7d idle · ${it.ttlInfo?.label || '7d left'}`);
@@ -226,14 +232,20 @@
                 <button type="button" data-cm-action="fill-gaps" class="fr-btn-pri">Fill ${todos.length} Now</button>
             </div>` : '';
             const callsHtml = sel.callHistory?.length ? `<div class="tv-cm-calls"><table class="tv-cm-t">
-                <thead><tr><th>Time (IST)</th><th>Trigger</th><th>Requested Span</th><th>Bars</th><th>Efficiency vs DB</th></tr></thead>
+                <thead><tr><th>Time (IST)</th><th>Trigger &amp; Source</th><th>Chart Asked → API Asked</th><th>Received Range &amp; Size</th><th>Completeness &amp; Efficiency</th></tr></thead>
                 <tbody>${sel.callHistory.slice(0, 12).map((c) => {
                     const out = formatCallOutcome(c);
+                    const chartAsk = c.tvFromSec && c.tvToSec ? `<div style="font-size:10px;color:var(--fr-mut);">Chart: ${esc(fmtIst(c.tvFromSec))} → ${esc(fmtIst(c.tvToSec))} (${fmtDur(c.tvToSec - c.tvFromSec)})</div>` : '';
+                    const noteLbl = fmtSpanNote(c.spanNote);
+                    const notePill = noteLbl ? `<span class="tv-cm-p ${c.spanNote?.startsWith('full_') ? 'ok' : (c.spanNote === 'data_api_cap_95d' ? 'warn' : 'mut')}" style="font-size:9.5px;padding:1px 6px;margin-top:2px;">${esc(noteLbl)}</span>` : '';
+                    const fbBadge = c.fallbackFrom ? `<div style="font-size:9.5px;color:var(--fr-warn);margin-top:2px;">Fallback: ${esc(c.fallbackFrom)}</div>` : '';
+                    const gotRange = c.gotFromSec && c.gotToSec ? `<div>${esc(fmtIst(c.gotFromSec))} → ${esc(fmtIst(c.gotToSec))} <span style="color:var(--fr-mut);">(${fmtDur(c.gotToSec - c.gotFromSec)})</span></div>` : '<div style="color:var(--fr-mut);">—</div>';
+                    const sizeSub = `${Number(c.bars || 0).toLocaleString()} bars${c.rawBytes ? ` · ${fmtBytes(c.rawBytes)}` : ''}`;
                     return `<tr><td style="white-space:nowrap;color:var(--fr-mut);">${esc(fmtIst(Math.floor((c.atMs || 0) / 1000), true))}</td>
-                        <td><strong>${esc(fmtReason(c.reason))}</strong>${c.endpoint ? ` <span style="color:var(--fr-mut);">· ${esc(c.endpoint)}</span>` : ''}</td>
-                        <td style="white-space:nowrap;">${esc(fmtIst(c.fromSec))} → ${esc(fmtIst(c.toSec))} <span style="color:var(--fr-mut);">(${fmtDur(c.reqSec)})</span></td>
-                        <td>${Number(c.bars || 0).toLocaleString()}</td>
-                        <td><span class="tv-cm-p ${out.cls}">${esc(out.text)}</span> <span style="color:var(--fr-mut);font-size:10px;">${esc(out.sub)}</span></td></tr>`;
+                        <td><strong>${esc(fmtReason(c.reason))}</strong>${c.endpoint ? ` <span style="color:var(--fr-mut);">· ${esc(c.endpoint)}</span>` : ''}${fbBadge}</td>
+                        <td style="white-space:nowrap;">${chartAsk}<div>API: <strong>${esc(fmtIst(c.fromSec))} → ${esc(fmtIst(c.toSec))}</strong> <span style="color:var(--fr-mut);">(${fmtDur(c.reqSec)})</span></div>${notePill}</td>
+                        <td style="white-space:nowrap;">${gotRange}<div style="font-size:10px;color:var(--fr-mut);">${sizeSub}</div></td>
+                        <td><span class="tv-cm-p ${out.cls}">${esc(out.text)}</span><div style="color:var(--fr-mut);font-size:10px;margin-top:1px;">${esc(out.sub)}</div></td></tr>`;
                 }).join('')}</tbody></table></div>` : `<div style="font-size:10.5px;color:var(--fr-mut);">No API requests recorded this session (loaded cleanly from IndexedDB).</div>`;
 
             return `<div class="tv-cm-card">

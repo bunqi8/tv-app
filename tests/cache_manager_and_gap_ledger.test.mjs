@@ -260,3 +260,55 @@ test('Hot RAM cache binary-search read, zero-bar meta-only save fast-path, marke
     assert.equal(s.chartRes, '5');
     assert.equal(encodeCalls + decodeCalls, 0);
 });
+
+test('Truncated HTTP 200 JSON from relay is flagged json_truncated, Data API fallback records true 95d span + fallbackFrom + received range, and <=14d gap snaps closed', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const jwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_TRUNC_TID', exp: nowSec + 10800 });
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        URL, URLSearchParams,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        MT5API: { getActiveEndpoint: () => ({ url: 'https://br.example.com/gw_1', status: 'online', enabled: true, apiKey: 'k' }), getReqHeaders: (ep) => ({ 'X-Bridge-Key': ep.apiKey }) },
+        FyersAPI: {
+            token: 'APP:TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }],
+            getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }),
+            isWebuiExpired: () => false, isRefreshExpired: () => false,
+            getHistory: async () => [],
+            getDeepHistory: async (_s, _r, _f, t) => ({
+                data: [
+                    { time: (t - 95 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1 },
+                    { time: (t - 3600) * 1000, open: 105, high: 106, low: 104, close: 105, volume: 1 }
+                ],
+                fetchedFromSec: t - 95 * 86400, verifiedHttp200: true, hadError: false, isEnd: false
+            })
+        },
+        fetch: async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{"s":"ok","candles":[[1759205400,24654.' }),
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // Direct fetchIndusChunk detects cut-off HTTP 200 JSON cleanly
+    const cRes = await sb.FyersIndusHistory.fetchIndusChunk({ symbol: 'NSE:NIFTY50-INDEX', resolution: '1', fromSec: nowSec - 365 * 86400, toSec: nowSec }, sb.FyersAPI);
+    assert.equal(cRes.ok, false);
+    assert.equal(cRes.truncated, true);
+    assert.match(cRes.error, /json_truncated/);
+
+    // TV asks 4d [now-4d..now] -> Indus truncates -> Data API returns 95d -> audit captures TV 4d vs API 95d vs Received + fallbackFrom
+    await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '1', nowSec - 4 * 86400, nowSec);
+    let rep = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '1'));
+    const last = rep.callHistory[0];
+    assert.equal(last.endpoint, 'data');
+    assert.equal(last.spanNote, 'data_api_cap_95d');
+    assert.match(last.fallbackFrom, /json_truncated/);
+    assert.ok((last.tvToSec - last.tvFromSec) <= 5 * 86400);
+    assert.ok((last.toSec - last.fromSec) >= 94 * 86400);
+    assert.ok(last.gotFromSec > 0 && last.gotToSec > last.gotFromSec);
+});
