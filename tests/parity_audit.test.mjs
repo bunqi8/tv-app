@@ -366,3 +366,54 @@ test('signalDedupKey ignores shifting chainId and summarizeSignals computes real
     const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
     assert.ok(ssSrc.includes('ls.filterChains(') && ssSrc.includes('Live Chains'), 'Strategy tab Card 1 must filter chains cleanly in Live/Replay mode');
 });
+
+test('Strategy-Only lock blocks manual orders and enforces strict indicator/symbol/broker/server/TF combo', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const Runner = require('../public/features/indicator_strategy/runner.js');
+    const Store = require('../public/features/indicator_strategy/store.js');
+    const prevStore = globalThis.TVIndicatorStrategyStore;
+    const prevTE = globalThis.TradingEngine;
+    try {
+        globalThis.TVIndicatorStrategyStore = Store;
+        // 1. Temp account always blocks manual orders
+        assert.equal(Runner.checkManualOrderGuard('paper_temp_demo', {}).ok, false);
+        assert.equal(Runner.checkManualOrderGuard('paper_temp_demo', { _strategyExec: true }).ok, true);
+        // 2. Saved strategy-bound account blocks manual orders & rejects mismatched combos
+        const cfg = {
+            accountId: 'paper_strat_1',
+            indicatorName: 'EMA Strat',
+            enabled: true,
+            runMode: 'live',
+            strategyOnlyLock: true,
+            boundSymbol: 'BTCUSD',
+            boundRes: 'D',
+            boundBroker: 'mt5',
+            boundServer: 'Deriv-Demo',
+        };
+        await Store.saveConfig('paper_strat_1', cfg);
+        assert.equal(Runner.checkManualOrderGuard('paper_strat_1', {}).ok, false);
+        assert.equal(Runner.checkManualOrderGuard('paper_default', {}).ok, true);
+        assert.equal(Runner.checkStrategyCombo(cfg, { indicatorName: 'EMA Strat', symbol: 'DERIV:BTCUSD', resolution: '1D', broker: 'mt5', server: 'Deriv-Demo' }), true);
+        assert.equal(Runner.checkStrategyCombo(cfg, { indicatorName: 'Other Strat', symbol: 'DERIV:BTCUSD', resolution: '1D', broker: 'mt5', server: 'Deriv-Demo' }), false);
+        assert.equal(Runner.checkStrategyCombo(cfg, { indicatorName: 'EMA Strat', symbol: 'DERIV:XAUUSD', resolution: '1D', broker: 'mt5', server: 'Deriv-Demo' }), false);
+        assert.equal(Runner.checkStrategyCombo(cfg, { indicatorName: 'EMA Strat', symbol: 'DERIV:BTCUSD', resolution: '15', broker: 'mt5', server: 'Deriv-Demo' }), false);
+        assert.equal(Runner.checkStrategyCombo(cfg, { indicatorName: 'EMA Strat', symbol: 'DERIV:BTCUSD', resolution: '1D', broker: 'mt5', server: 'Deriv-Real' }), false);
+        await Store.deleteConfig('paper_strat_1');
+
+        // 3. activatePaperModeForStrategy invokes TradingEngine.setBrokerMode('paper', id)
+        let called = null;
+        globalThis.TradingEngine = { setBrokerMode: (b, id) => { called = { b, id }; } };
+        Runner.activatePaperModeForStrategy('paper_temp_ema');
+        assert.deepEqual(called, { b: 'paper', id: 'paper_temp_ema' });
+    } finally {
+        globalThis.TVIndicatorStrategyStore = prevStore;
+        globalThis.TradingEngine = prevTE;
+    }
+
+    const paSrc = fs.readFileSync(path.resolve('public/features/paper_accounts.js'), 'utf8');
+    const guardMatches = (paSrc.match(/checkManualOrderGuard/g) || []).length;
+    assert.ok(guardMatches >= 5, `paper_accounts.js must guard all 5 order/position mutation methods (found ${guardMatches})`);
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('Strategy-Only'), 'Paper bar must display Strategy-Only lock badge');
+});

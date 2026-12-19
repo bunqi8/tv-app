@@ -330,9 +330,25 @@
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
                 paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
             }
-            // Set runMode, signalSource & live watermark BEFORE plotting so initial pass respects all 3
+            // Set runMode, signalSource, combo lock & live watermark BEFORE plotting
+            const runner = root.TVIndicatorStrategyRunner;
+            const feed = runner?.getCurrentFeedMeta?.(symbol) || { broker: '', server: '' };
             if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
+            if (paperAccId && root.TVIndicatorStrategyStore?.saveConfig) {
+                const curCfg = root.TVIndicatorStrategyStore.getConfigSync?.(paperAccId) || {};
+                await root.TVIndicatorStrategyStore.saveConfig(paperAccId, {
+                    ...curCfg,
+                    indicatorName: stratName,
+                    enabled: chosenMode !== 'backtest',
+                    runMode: chosenMode,
+                    strategyOnlyLock: true,
+                    boundSymbol: runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase(),
+                    boundRes: runner?.normResToken ? runner.normResToken(resolution) : String(resolution).toUpperCase(),
+                    boundBroker: feed.broker || '',
+                    boundServer: feed.server || '',
+                });
+            }
             if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
             else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false });
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
@@ -348,10 +364,12 @@
                 return;
             }
 
-            // Live / Replay: activate chosen Paper account on this tab & open Positions
-            if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
-            if (paperAccId && root.TVBrokerPanel) {
-                root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
+            // Live / Replay: ACTUALLY switch chart's active broker mode to Paper for this account!
+            if (paperAccId) {
+                if (runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(paperAccId);
+                else pt?.selectTabAccount?.(paperAccId, true);
+            }
+            if (root.TVBrokerPanel) {
                 root.TVBrokerPanel.subTabs.paper = 'positions';
                 root.TVBrokerPanel.renderOrPatch?.('paper', true);
             }

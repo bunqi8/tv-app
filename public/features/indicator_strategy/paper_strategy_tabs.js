@@ -430,6 +430,37 @@
         badge.className = `tv-pst-mode-badge tv-pst-mb-${mode}`;
         badge.textContent = modeBadgeLabel(mode);
         badge.title = `Paper-only Strategy Run Mode: ${mode.toUpperCase()} — never sends real broker orders (change in Strategy sub-tab)`;
+        // Visual Strategy-Only lock badge + disable manual order toolbar buttons on strategy accounts
+        const accId = getInspectedAccountId();
+        const isLocked = Boolean(root.TVIndicatorStrategyRunner?.isStrategyOnlyAccount?.(accId));
+        let lockEl = tabsBar.querySelector('#tv-pst-lock-badge');
+        if (isLocked) {
+            if (!lockEl) {
+                lockEl = document.createElement('span');
+                lockEl.id = 'tv-pst-lock-badge';
+                lockEl.className = 'tv-pst-mode-badge';
+                lockEl.style.cssText = 'background:rgba(15,23,42,0.08);color:#334155;border:1px solid rgba(15,23,42,0.18);';
+                tabsBar.appendChild(lockEl);
+            }
+            const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
+            const combo = [cfg?.boundSymbol, cfg?.boundRes, cfg?.boundServer].filter(Boolean).join(' · ');
+            lockEl.textContent = '🔒 Strategy-Only';
+            lockEl.title = `Manual orders blocked on this Paper account${combo ? ` · Locked to ${combo}` : ''}`;
+        } else if (lockEl) {
+            lockEl.remove();
+        }
+        slot.querySelectorAll('.tv-bp-new-order, .tv-bp-paper-fund, .tv-bp-clean-btn, .tv-bp-exit-all').forEach((btn) => {
+            if (isLocked) {
+                btn.disabled = true;
+                btn.style.opacity = '0.45';
+                btn.style.cursor = 'not-allowed';
+                btn.title = 'Manual orders are blocked on Strategy-Only Paper accounts';
+            } else {
+                btn.disabled = false;
+                btn.style.opacity = '';
+                btn.style.cursor = '';
+            }
+        });
     }
 
     let _lastStratName = '';

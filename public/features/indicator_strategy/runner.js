@@ -70,12 +70,72 @@
         return id.startsWith('paper_');
     }
 
-    function executeIntents(accountId, cfg, symbol, price, intents, barTimeMs) {
+    function normBaseSym(s) { return String(s || '').split(':').pop().trim().toUpperCase(); }
+    function normResToken(r) {
+        const u = String(r || '').trim().toUpperCase();
+        if (u === '1D' || u === 'D1' || u === 'DAY') return 'D';
+        if (u === '1W' || u === 'W1' || u === 'WEEK') return 'W';
+        if (u === '1MO' || u === 'MN' || u === 'MN1' || u === 'MONTH') return 'M';
+        return u;
+    }
+    function getCurrentFeedMeta(symbol) {
+        try {
+            const fc = getPaper()?.getUnderlyingFeedContext?.(symbol || '') || {};
+            return { broker: String(fc.brokerKey || '').trim().toLowerCase(), server: String(fc.server || '').trim() };
+        } catch (_) { return { broker: '', server: '' }; }
+    }
+    function isStrategyOnlyAccount(accountId) {
+        const id = String(accountId || '').trim();
+        if (!id.startsWith('paper_')) return false;
+        if (id.startsWith('paper_temp_')) return true;
+        const cfg = getStore()?.getConfigSync?.(id);
+        return Boolean(cfg && cfg.strategyOnlyLock !== false && (cfg.enabled || cfg.runMode === 'live' || cfg.runMode === 'replay'));
+    }
+    function checkManualOrderGuard(accountId, opts = null) {
+        if (opts && (opts._strategyExec || opts._internalBypass || opts._replayRebuild)) return { ok: true };
+        if (!isStrategyOnlyAccount(accountId)) return { ok: true };
+        return {
+            ok: false,
+            code: 'STRATEGY_ONLY_LOCK',
+            error: 'Strategy-only Paper account — manual orders are blocked to keep strategy records clean.',
+        };
+    }
+    function checkStrategyCombo(cfg, ctx = {}) {
+        if (!cfg || !isPaperOnlyAccount(cfg.accountId)) return false;
+        if (ctx.indicatorName && cfg.indicatorName && String(cfg.indicatorName).trim().toLowerCase() !== String(ctx.indicatorName).trim().toLowerCase()) return false;
+        if (cfg.boundSymbol && ctx.symbol && normBaseSym(cfg.boundSymbol) !== normBaseSym(ctx.symbol)) return false;
+        if (cfg.boundRes && ctx.resolution && normResToken(cfg.boundRes) !== normResToken(ctx.resolution)) return false;
+        if (cfg.boundBroker && ctx.broker && String(cfg.boundBroker).toLowerCase() !== String(ctx.broker).toLowerCase()) return false;
+        if (cfg.boundServer && ctx.server && String(cfg.boundServer).trim().toLowerCase() !== String(ctx.server).trim().toLowerCase()) return false;
+        return true;
+    }
+    function activatePaperModeForStrategy(paperAccId) {
+        const id = String(paperAccId || '').trim();
+        if (!id.startsWith('paper_')) return false;
+        const pt = getPaper();
+        try {
+            if (root.TradingEngine && typeof root.TradingEngine.setBrokerMode === 'function') root.TradingEngine.setBrokerMode('paper', id);
+            else if (pt && typeof pt.setTabPaperMode === 'function') pt.setTabPaperMode(true, id);
+            else if (pt && typeof pt.selectTabAccount === 'function') pt.selectTabAccount(id, true);
+            if (root.TVBrokerPanel) {
+                root.TVBrokerPanel.inspectedPaperAccountId = null;
+                root.TVBrokerPanel.renderOrPatch?.('paper', true);
+                root.TVBrokerPanel.syncBadgesToDock?.();
+            }
+            return true;
+        } catch (_) { return false; }
+    }
+
+    function executeIntents(accountId, cfg, symbol, price, intents, barTimeMs, meta = {}) {
         const pt = getPaper();
         const M = getMath();
         if (!pt || !M || !Array.isArray(intents) || !intents.length) return [];
         if (!isPaperOnlyAccount(accountId)) {
             console.warn('[IndicatorStrategy] Blocked non-Paper account execution:', accountId);
+            return [];
+        }
+        const feed = getCurrentFeedMeta(symbol);
+        if (!checkStrategyCombo(cfg, { indicatorName: meta.indicatorName || cfg.indicatorName, symbol, resolution: meta.resolution || '', broker: feed.broker, server: feed.server })) {
             return [];
         }
         const acc = typeof pt.getAccountById === 'function' ? pt.getAccountById(accountId) : null;
@@ -90,11 +150,10 @@
         for (const it of intents) {
             if (it.action === 'CLOSE') {
                 const positions = (typeof pt.getPositions === 'function' ? pt.getPositions(accountId) : []) || [];
-                const symClean = String(sym).split(':').pop().toUpperCase();
+                const symClean = normBaseSym(sym);
                 for (const p of positions) {
                     if (!p) continue;
-                    const pSym = String(p.symbol || '').split(':').pop().toUpperCase();
-                    if (symClean && pSym !== symClean) continue;
+                    if (symClean && normBaseSym(p.symbol) !== symClean) continue;
                     const parsed = M.parseChainComment(p.comment);
                     if (!parsed) continue;
                     if (it.chainId && parsed.chainId !== it.chainId && it.tag !== 'reverse' && it.tag !== 'exit_rule') continue;
@@ -103,6 +162,7 @@
                             accountId,
                             requestedPrice: px,
                             reason: `Strategy ${it.tag || 'Exit'} (${parsed.chainId})`,
+                            _strategyExec: true,
                             _replayExecTs: barTimeMs || undefined,
                         }));
                     } catch (_) {}
@@ -124,6 +184,7 @@
                         sl,
                         tp,
                         comment,
+                        _strategyExec: true,
                         _internalBypass: true,
                         _replayExecTs: barTimeMs || undefined,
                     }));
@@ -208,10 +269,11 @@
         const px = Number((rawIntent && rawIntent.price) || (bar && bar.close) || 0);
         let dispatched = 0;
 
+        const feedNow = getCurrentFeedMeta(symbol);
+        const curRes = opts.resolution || (root.tvWidget?.activeChart?.()?.resolution?.() || '');
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'hook') continue;
-            if (!isPaperOnlyAccount(cfg.accountId)) continue;
-            if (String(cfg.indicatorName || '').trim().toLowerCase() !== normName) continue;
+            if (!checkStrategyCombo(cfg, { indicatorName, symbol, resolution: curRes, broker: feedNow.broker, server: feedNow.server })) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
             if (rm === 'live' && inReplay) continue;
@@ -227,7 +289,7 @@
             rt.lastExecKey = execKey;
             const intents = M.applyChainPolicy(cfg, rawIntent, rt.state);
             if (intents.length) {
-                executeIntents(cfg.accountId, cfg, symbol, px, intents, barTimeMs);
+                executeIntents(cfg.accountId, cfg, symbol, px, intents, barTimeMs, { indicatorName, resolution: curRes });
                 dispatched += intents.length;
             }
         }
@@ -246,9 +308,10 @@
         const activePaperId = pt && typeof pt.getActiveAccountId === 'function' ? pt.getActiveAccountId() : null;
 
         const inReplay = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
+        const feedNow = getCurrentFeedMeta(symbol);
         for (const cfg of store.listAllConfigsSync()) {
             if (!cfg || !cfg.enabled || cfg.ruleMode !== 'plot_rule') continue;
-            if (!isPaperOnlyAccount(cfg.accountId)) continue;
+            if (!checkStrategyCombo(cfg, { symbol, resolution, broker: feedNow.broker, server: feedNow.server })) continue;
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
             if (rm === 'live' && inReplay) continue;
@@ -268,7 +331,7 @@
                 rt.barIndex += 1;
             }
             if (intents.length) {
-                executeIntents(cfg.accountId, cfg, symbol, Number(bar.close || 0), intents, barTimeMs);
+                executeIntents(cfg.accountId, cfg, symbol, Number(bar.close || 0), intents, barTimeMs, { resolution });
             }
         }
     }
@@ -554,6 +617,14 @@
         runInstantBacktest,
         aggregateBars,
         loadCachedBarsForBacktest,
+        isPaperOnlyAccount,
+        isStrategyOnlyAccount,
+        checkManualOrderGuard,
+        checkStrategyCombo,
+        activatePaperModeForStrategy,
+        getCurrentFeedMeta,
+        normResToken,
+        normBaseSym,
     };
 
     if (root) root.TVIndicatorStrategyRunner = api;

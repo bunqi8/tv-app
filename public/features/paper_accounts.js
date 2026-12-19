@@ -6299,6 +6299,8 @@
     engine.placeOrder = function (params = {}) {
         const acc = this.getAccountById(params.accountId || null);
         if (!acc) return { success: false, error: 'No active paper account' };
+        const sg = window.TVIndicatorStrategyRunner?.checkManualOrderGuard?.(acc.id, params);
+        if (sg && !sg.ok) return { success: false, blocked: true, code: sg.code, error: sg.error };
         const symCheck = this.canTradeSymbol(params.symbol, acc.id);
         if (!symCheck.ok) return { success: false, error: symCheck.reason };
 
@@ -6523,6 +6525,8 @@
     engine.closePosition = function (ticket, closeLots = null, closeOpts = null) {
         const opts = (closeOpts && typeof closeOpts === 'object') ? closeOpts : {};
         const acc = this.getAccountById(opts?.accountId || null);
+        const sg = window.TVIndicatorStrategyRunner?.checkManualOrderGuard?.(acc?.id, opts);
+        if (sg && !sg.ok) return { success: false, blocked: true, code: sg.code, error: sg.error };
         const sc = (opts && opts._scopeOverride) || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.positions || []).findIndex(p => Number(p.ticket) === Number(ticket));
@@ -6616,6 +6620,8 @@
         const execTs = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._replayExecTs : null;
         const scopeOv = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._scopeOverride : null;
         const acc = this.getAccountById(accParam);
+        const sg = window.TVIndicatorStrategyRunner?.checkManualOrderGuard?.(acc?.id, (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams : null);
+        if (sg && !sg.ok) return { success: false, blocked: true, code: sg.code, error: sg.error };
         const sc = scopeOv || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
@@ -6818,8 +6824,10 @@
         return (hot && hot.entryTimeframes && hot.entryTimeframes[String(ticket)]) || (item && item.entryTimeframe) || null;
     };
 
-    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
+    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null, _strategyExec = false, _internalBypass = false }) {
         const acc = this.getAccountById(accountId);
+        const sg = window.TVIndicatorStrategyRunner?.checkManualOrderGuard?.(acc?.id, { _strategyExec, _internalBypass });
+        if (sg && !sg.ok) return { success: false, blocked: true, code: sg.code, error: sg.error };
         const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
@@ -6903,8 +6911,10 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, reduceOnly, _replayExecTs = null, _scopeOverride = null }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, reduceOnly, _replayExecTs = null, _scopeOverride = null, _strategyExec = false, _internalBypass = false }) {
         const acc = this.getAccountById(accountId);
+        const sg = window.TVIndicatorStrategyRunner?.checkManualOrderGuard?.(acc?.id, { _strategyExec, _internalBypass });
+        if (sg && !sg.ok) return { success: false, blocked: true, code: sg.code, error: sg.error };
         const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
