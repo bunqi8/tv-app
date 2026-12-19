@@ -390,6 +390,7 @@
                 tabsBar.appendChild(btn);
             });
             tabsBar.querySelectorAll('.tv-bp-subtab:not(.tv-pst-subtab)').forEach((nat) => {
+                nat.addEventListener('pointerdown', () => { _activeSub = ''; hidePane(); });
                 nat.addEventListener('click', () => { _activeSub = ''; hidePane(); });
             });
         }
