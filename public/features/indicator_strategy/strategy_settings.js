@@ -1,0 +1,175 @@
+/**
+ * Working Strategy Settings Tab (Zero `<head>` Bytes)
+ * ---------------------------------------------------
+ * Replaces the legacy read-only Settings dump with real interactive controls:
+ *   - Execution Mode (Sequential / Overlapping) — synced with header toggle
+ *   - Capital, Fixed Lots & Commission / Lot — live recalculate
+ *   - Script Inputs (parsed from local `metainfo.inputs`) — Apply & Re-run
+ *   - Target Lock, Range Preset, Reset Defaults, Save to Paper & Parity Audit
+ */
+(function (root) {
+    'use strict';
+
+    function esc(v) {
+        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+
+    function parseScriptInputs(strategyName) {
+        const hp = root.TVHeadlessPine;
+        if (!hp || typeof hp.findLocalScriptSource !== 'function') return [];
+        const src = hp.findLocalScriptSource(strategyName);
+        if (!src) return [];
+        try {
+            const m = /inputs\s*:\s*(\[[\s\S]*?\])\s*(?:,|\})/.exec(src);
+            if (!m) return [];
+            const raw = Function(`"use strict"; return (${m[1]});`)();
+            return Array.isArray(raw) ? raw.filter((x) => x && x.id && (x.type === 'integer' || x.type === 'float' || x.defval !== undefined)) : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function render(body, bridge) {
+        if (!body || !bridge) return;
+        const name = bridge.getActiveStrategyName?.() || '';
+        const buf = bridge.getBuffer?.(name);
+        const opts = bridge.getViewOpts?.(name) || { allowConcurrentChains: false, rangePreset: 'default', initialCapital: 100000, fixedLots: 0.01, commissionPerLot: 0, inputs: {} };
+        const scriptInputs = parseScriptInputs(name);
+        const isTemp = bridge.getSelectedAccountId?.(name) === bridge.SANDBOX_ID;
+        const locked = Boolean(buf && (buf.locked || buf.standalone));
+        const curMode = opts.allowConcurrentChains ? 'concurrent' : 'sequential';
+
+        const inputsHtml = scriptInputs.length ? `
+            <div class="tvss-card">
+                <div class="tvss-title">Script Parameters <span class="tvss-sub">${esc(name)}</span></div>
+                <div class="tvss-grid">
+                    ${scriptInputs.map((inp, i) => {
+                        const val = (opts.inputs && opts.inputs[i] !== undefined) ? opts.inputs[i] : inp.defval;
+                        const step = inp.type === 'integer' ? '1' : 'any';
+                        return `<label class="tvss-field"><span>${esc(inp.name || inp.id)}</span><input type="number" step="${step}" data-sinp-idx="${i}" value="${esc(val)}" /></label>`;
+                    }).join('')}
+                </div>
+            </div>` : '';
+
+        body.innerHTML = `
+            <div class="tvss-wrap">
+                <div class="tvss-card">
+                    <div class="tvss-title">Execution Mode</div>
+                    <div class="tvss-seg">
+                        <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain at a time)</button>
+                        <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel chains)</button>
+                    </div>
+                </div>
+
+                <div class="tvss-card">
+                    <div class="tvss-title">Capital, Size &amp; Costs</div>
+                    <div class="tvss-grid">
+                        <label class="tvss-field"><span>Initial Capital</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(opts.initialCapital || 100000)}" /></label>
+                        <label class="tvss-field"><span>Fixed Lots</span><input id="tvss-lots" type="number" min="0.0001" step="0.01" value="${Number(opts.fixedLots || 0.01)}" /></label>
+                        <label class="tvss-field"><span>Commission / Lot</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${Number(opts.commissionPerLot || 0)}" /></label>
+                    </div>
+                </div>
+
+                ${inputsHtml}
+
+                <div class="tvss-card">
+                    <div class="tvss-title">Target &amp; Actions</div>
+                    <div class="tvss-actions">
+                        <button type="button" id="tvss-apply" class="tvss-btn primary">Apply &amp; Re-run</button>
+                        <button type="button" id="tvss-lock" class="tvss-btn">${locked ? '\u{1F512} Locked to ' + esc((buf?.targetSym || '').split(':').pop()) : '\u{21BB} Following Active Chart'}</button>
+                        <button type="button" id="tvss-reset" class="tvss-btn">Reset Defaults</button>
+                        ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
+                        <button type="button" id="tvss-open-paper" class="tvss-btn">Open in Paper ↗</button>
+                        <button type="button" id="tvss-parity" class="tvss-btn">Parity Audit</button>
+                    </div>
+                    <div class="tvss-hint" id="tvss-status">Changes update Strategy Tester &amp; Temp Paper immediately (zero chart flicker).</div>
+                </div>
+            </div>
+        `;
+
+        const syncModeBtns = (isCon) => {
+            body.querySelectorAll('.tvss-seg button').forEach((b) => {
+                b.classList.toggle('active', (b.getAttribute('data-mode') === 'concurrent') === isCon);
+            });
+            document.getElementById('st-mode-btn-seq')?.classList.toggle('active', !isCon);
+            document.getElementById('st-mode-btn-seq')?.classList.toggle('seq', !isCon);
+            document.getElementById('st-mode-btn-con')?.classList.toggle('active', isCon);
+        };
+
+        body.querySelectorAll('.tvss-seg button').forEach((btn) => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                opts.allowConcurrentChains = btn.getAttribute('data-mode') === 'concurrent';
+                syncModeBtns(opts.allowConcurrentChains);
+                if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
+                bridge.recalculate(name);
+                root.FyersAPI?.showToast?.(`Mode: ${opts.allowConcurrentChains ? 'Overlapping' : 'Sequential'}`, 'info', 2000);
+            };
+        });
+
+        body.querySelector('#tvss-apply').onclick = (e) => {
+            e.stopPropagation();
+            opts.initialCapital = Math.max(10, Number(body.querySelector('#tvss-cap').value) || 100000);
+            opts.fixedLots = Math.max(0.0001, Number(body.querySelector('#tvss-lots').value) || 0.01);
+            opts.commissionPerLot = Math.max(0, Number(body.querySelector('#tvss-comm').value) || 0);
+            const nextInputs = {};
+            let inputsChanged = false;
+            body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
+                const idx = Number(el.getAttribute('data-sinp-idx'));
+                const val = Number(el.value);
+                if (Number.isFinite(val)) {
+                    nextInputs[idx] = val;
+                    if (!opts.inputs || opts.inputs[idx] !== val) inputsChanged = true;
+                }
+            });
+            opts.inputs = nextInputs;
+            const stEl = body.querySelector('#tvss-status');
+            if (inputsChanged && isTemp) {
+                if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
+                bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {
+                    if (stEl) stEl.textContent = 'Updated & re-run complete.';
+                });
+            } else {
+                bridge.recalculate(name);
+                if (stEl) stEl.textContent = `Applied (Capital ${opts.initialCapital.toLocaleString()}, Lots ${opts.fixedLots}, Comm ${opts.commissionPerLot}).`;
+            }
+            root.FyersAPI?.showToast?.('Strategy settings applied', 'success', 2000);
+        };
+
+        body.querySelector('#tvss-lock').onclick = (e) => {
+            e.stopPropagation();
+            bridge.toggleTargetLock?.(name);
+            render(body, bridge);
+        };
+        body.querySelector('#tvss-reset').onclick = (e) => {
+            e.stopPropagation();
+            opts.allowConcurrentChains = false;
+            opts.initialCapital = 100000;
+            opts.fixedLots = 0.01;
+            opts.commissionPerLot = 0;
+            opts.inputs = {};
+            opts.rangePreset = 'default';
+            opts.isLiveEnd = true;
+            syncModeBtns(false);
+            bridge.runAllCachedForStrategy(name, { force: true, inputs: {} });
+            render(body, bridge);
+            root.FyersAPI?.showToast?.('Strategy settings reset to defaults', 'info', 2200);
+        };
+        body.querySelector('#tvss-save-paper')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            bridge.saveSandboxAsPaperAccount(name);
+        });
+        body.querySelector('#tvss-open-paper').onclick = (e) => {
+            e.stopPropagation();
+            bridge.openInPaper?.(name);
+        };
+        body.querySelector('#tvss-parity').onclick = (e) => {
+            e.stopPropagation();
+            bridge.openParityAudit?.(name);
+        };
+    }
+
+    const api = { parseScriptInputs, render };
+    if (root) root.TVStrategySettings = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

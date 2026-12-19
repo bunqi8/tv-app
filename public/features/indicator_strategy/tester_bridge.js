@@ -255,6 +255,7 @@
                 ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, {
                     symbol: sym,
                     code,
+                    inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}),
                     chunkSize: 12000,
                     onProgress: (pct) => {
                         const uiPct = 15 + Math.round(pct * 0.72);
@@ -504,19 +505,19 @@
             : null;
         const res = M.simulateSignals(buf.name, buf.signals, {
             ...opts,
-            initialCapital: 100000,
-            fixedLots: 0.01,
+            initialCapital: Math.max(10, Number(opts.initialCapital) || 100000),
+            fixedLots: Math.max(0.0001, Number(opts.fixedLots) || 0.01),
+            commissionPerLot: Math.max(0, Number(opts.commissionPerLot) || 0),
             markPrice: markPx,
             barWindow,
         });
-        // Mirror into the REAL ephemeral Temp Paper Account visible in the Paper tab
         const tp = getTempPaper();
         if (tp && res) {
             const { symbol } = resolveChartTarget();
             tp.syncSimResult(buf.name, res, {
-                symbol: symbol || _lastSymbol || 'BTCUSD',
+                symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD',
                 currency: resolveDisplayCurrency(buf.name),
-                initialBalance: 100000,
+                initialBalance: Math.max(10, Number(opts.initialCapital) || 100000),
                 markPrice: markPx,
             });
         }

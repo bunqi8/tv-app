@@ -109,6 +109,21 @@ test('tester_bridge and launcher support standalone backtest, target lock, chart
     assert.ok(ln.includes('openModal') && ln.includes('listLocalStrategies') && ln.includes('listCachedTargets'));
 });
 
+test('bridge_ui formats DD/MM/YY table dates with auto-year, hides duplicate docked actions, and enables scroll-collapse', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const bui = require('../public/features/indicator_strategy/bridge_ui.js');
+    assert.equal(bui.fmtTableDate('10/12/26, 5:30 am'), 'Dec 10, 5:30 AM');
+    assert.equal(bui.fmtTableDate('21/07/21, 5:30 am'), 'Jul 21, 2021, 5:30 AM');
+    const src = fs.readFileSync(path.resolve('public/features/indicator_strategy/bridge_ui.js'), 'utf8');
+    assert.ok(src.includes(':not(.detached) .st-actions'), 'must hide duplicate inner Popout/Maximize buttons when docked');
+    assert.ok(src.includes('tv-st-scrolled'), 'must collapse toolbar smoothly on scroll');
+    const popSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/dock_popout.js'), 'utf8');
+    assert.ok(popSrc.includes("['mt5', 'fyers', 'paper']"), 'universal popout must cover mt5, fyers, and paper');
+    const setSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
+    assert.ok(setSrc.includes('parseScriptInputs') && setSrc.includes('tvss-cap') && setSrc.includes('tvss-lots'));
+});
+
 test('compareSignals matches daily bars by UTC trading date (00:00Z cache vs 23:05Z TV stamp)', () => {
     const chart = [
         { time: Date.parse('2026-09-08T23:05:00.000Z'), action: 'SELL', price: 4349.91 },
