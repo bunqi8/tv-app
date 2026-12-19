@@ -177,6 +177,8 @@ test('tester_bridge formats USD symbols with $ and Indian symbols with ₹ witho
             formatCurrency: (n, plus) => `${n < 0 ? '\u2212' : (plus && n > 0 ? '+' : '')}₹${Math.abs(n).toFixed(2)}`,
             formatCurrencyCompact: (n) => `₹${n}`,
         };
+        const patches = require('../public/features/indicator_strategy/tester_patches.js');
+        globalThis.TVStrategyTesterPatches = patches;
         globalThis.StrategyTesterUI = mockUi;
         globalThis.tvWidget = { activeChart: () => ({ symbol: () => 'DERIV:BTCUSD' }) };
         tb.patchStrategyTesterCurrency();

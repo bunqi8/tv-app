@@ -195,11 +195,13 @@
                     style="height:22px;padding:0 6px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:10.5px;font-weight:600;cursor:pointer;">
                     <option value="__sandbox__">\u{1F9EA} Temp Paper</option>
                 </select>
+                <button type="button" id="st-target-lock-btn" class="stb-btn" title="Click to toggle target lock (pinned to symbol/TF vs follow active chart)">\u{1F4CC} —</button>
                 <button type="button" id="st-paper-open-btn" class="stb-btn" title="Open in Paper tab for Positions, History, P&amp;L &amp; Ledger">Paper ↗</button>
                 <button type="button" id="st-paper-save-btn" class="stb-btn" style="border-color:rgba(37,99,235,0.45);background:rgba(37,99,235,0.08);color:#2563eb;" title="Save into a permanent Paper Account">+ Save</button>
                 <button type="button" id="st-run-all-btn" class="stb-btn" style="border-color:rgba(8,153,129,0.45);background:rgba(8,153,129,0.08);color:#0f766e;" title="Re-run local script over ALL cached bars">⟳ Run All</button>
                 <span id="st-prog-wrap" style="display:none;align-items:center;width:72px;height:5px;border-radius:999px;background:#e2e8f0;overflow:hidden;"><span id="st-prog-fill" style="display:block;height:100%;width:0%;background:#059669;transition:width .12s linear;"></span></span>
                 <button type="button" id="st-parity-btn" class="stb-btn" title="Compare chart-deployed signals vs All-Cached headless calculation">Parity</button>
+                <button type="button" id="st-close-standalone-btn" class="stb-btn" style="display:none;border-color:rgba(239,68,68,0.4);color:#dc2626;" title="Close this standalone backtest and delete its Temp Paper account">✕ Close</button>
             </div>
             <div class="stb-grp">
                 <div id="st-ui-presets" style="display:inline-flex;gap:2px;">
@@ -244,6 +246,21 @@
             e.stopPropagation();
             bridge.openInPaper?.(bridge.getActiveStrategyName());
         });
+        bar.querySelector('#st-target-lock-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            bridge.toggleTargetLock?.(bridge.getActiveStrategyName());
+        });
+        bar.querySelector('#st-close-standalone-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            bridge.closeStrategy?.(bridge.getActiveStrategyName());
+        });
+        const stratSel = document.getElementById('st-strategy-select');
+        if (stratSel && !stratSel.getAttribute('data-stb-wired')) {
+            stratSel.setAttribute('data-stb-wired', '1');
+            stratSel.addEventListener('change', (e) => {
+                bridge.switchStrategy?.(e.target.value);
+            });
+        }
         bar.querySelectorAll('.stb-range-btn').forEach((btn) => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -305,6 +322,20 @@
 
         const buf = bridge.getBuffer?.(name);
         const info = buf && buf.cachedInfo;
+        const lockBtn = document.getElementById('st-target-lock-btn');
+        if (lockBtn) {
+            const symShort = String((buf && buf.targetSym) || '').split(':').pop() || '—';
+            const resShort = String((buf && buf.targetRes) || '').toUpperCase() || '';
+            const locked = Boolean(buf && (buf.locked || buf.standalone));
+            lockBtn.textContent = `${locked ? '\u{1F512}' : '\u{21BB}'} ${symShort}${resShort ? ` · ${resShort}` : ''}`;
+            lockBtn.style.borderColor = locked ? 'rgba(37,99,235,0.45)' : '#cbd5e1';
+            lockBtn.style.color = locked ? '#1d4ed8' : '#475569';
+            lockBtn.title = locked
+                ? 'Locked to this symbol/TF (click to follow active chart)'
+                : 'Following active chart symbol/TF (click to lock)';
+        }
+        const closeBtn = document.getElementById('st-close-standalone-btn');
+        if (closeBtn) closeBtn.style.display = (buf && buf.standalone) ? 'inline-flex' : 'none';
         const opts = bridge.getViewOpts?.(name) || { rangePreset: 'default' };
         document.querySelectorAll('#st-ui-presets .stb-range-btn').forEach((b) => {
             b.classList.toggle('active', b.getAttribute('data-preset') === (opts.rangePreset || 'default'));

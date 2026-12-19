@@ -31,7 +31,10 @@
     function _fmtTime(ms) {
         if (!ms) return '—';
         try {
-            return new Date(ms).toLocaleString('en-IN', {
+            const d = new Date(ms);
+            const showYear = d.getFullYear() !== new Date().getFullYear();
+            return d.toLocaleString('en-IN', {
+                ...(showYear ? { year: 'numeric' } : {}),
                 month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
             });
         } catch (_) {

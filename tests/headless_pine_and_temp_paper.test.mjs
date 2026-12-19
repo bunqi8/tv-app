@@ -156,9 +156,9 @@ test('headless_pine uses bounded ring buffer and runScriptOnBarsAsync yields wit
     assert.equal(res.signals.length, 2);
     assert.equal(pcts[pcts.length - 1], 100);
 
-    // tester_bridge must paginate large StrategyTesterUI tables without modifying <head> strategy_tester_ui.js
-    const tbSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
-    assert.ok(tbSrc.includes('patchStrategyTesterPagination') && tbSrc.includes('PAGE_SIZE = 100'), 'tester_bridge must paginate');
+    // tester_patches must paginate large StrategyTesterUI tables without modifying <head> strategy_tester_ui.js
+    const tpPatchSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_patches.js'), 'utf8');
+    assert.ok(tpPatchSrc.includes('patchPagination') && tpPatchSrc.includes('PAGE_SIZE = 100'), 'tester_patches must paginate');
     // index.js must load immediately post-chartReady (no 1800ms blind spot)
     const idxSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/index.js'), 'utf8');
     assert.ok(!idxSrc.includes('}, 1800);'), 'index.js must not delay submodule init by 1800ms');

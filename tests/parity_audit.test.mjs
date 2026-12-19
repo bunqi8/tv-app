@@ -80,12 +80,33 @@ test('resolveDateWindow handles 200,000+ signal timestamps without stack overflo
     assert.ok(win1y.startMs > win.startMs);
 });
 
-test('tester_bridge patches checkStrategyPresence so legacy instances.size === 0 never destroys live signals() studies', () => {
+test('tester_patches wraps checkStrategyPresence so legacy instances.size === 0 never destroys live signals() studies', () => {
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
-    assert.ok(src.includes('function patchStrategyTesterPresence()'), 'must wrap StrategyTesterUI.checkStrategyPresence');
-    assert.ok(src.includes('if (_signalBuffers.size > 0) return;'), 'must skip legacy destroyAll when bridge-managed study is active');
+    const src = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_patches.js'), 'utf8');
+    assert.ok(src.includes('function patchPresence(bridge)'), 'must wrap StrategyTesterUI.checkStrategyPresence');
+    assert.ok(src.includes('if (bridge.hasActiveBuffer?.()) return;'), 'must skip legacy destroyAll when bridge-managed study is active');
+});
+
+test('broker_panel and bulk_order_ledger show year when timestamp year differs from current year', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const bp = fs.readFileSync(path.resolve('public/features/broker_panel.js'), 'utf8');
+    const blk = fs.readFileSync(path.resolve('public/features/bulk_order_ledger.js'), 'utf8');
+    assert.ok(bp.includes('const showYear = yrFmt.format(new Date(effMs)) !== curYr;'), 'formatHistoryTime must include year when different from current year');
+    assert.ok(bp.includes('const showYear = d.getFullYear() !== new Date().getFullYear();'), 'fmtTimeCell must include year when different');
+    assert.ok(blk.includes('const showYear = d.getFullYear() !== new Date().getFullYear();'), 'bulk_order_ledger _fmtTime must include year when different');
+});
+
+test('tester_bridge and launcher support standalone backtest, target lock, chart events, and clean multi-strategy exit', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const tb = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    const ln = fs.readFileSync(path.resolve('public/features/indicator_strategy/launcher.js'), 'utf8');
+    assert.ok(tb.includes('if (buf && buf.standalone) continue;'), 'standalone backtests must survive chart removal purge');
+    assert.ok(tb.includes('onSymbolChanged') && tb.includes('onIntervalChanged'), 'bridge must subscribe to symbol/interval changes');
+    assert.ok(tb.includes('toggleTargetLock') && tb.includes('closeStrategy') && tb.includes('switchStrategy'));
+    assert.ok(ln.includes('openModal') && ln.includes('listLocalStrategies') && ln.includes('listCachedTargets'));
 });
 
 test('compareSignals matches daily bars by UTC trading date (00:00Z cache vs 23:05Z TV stamp)', () => {

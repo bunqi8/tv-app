@@ -86,7 +86,9 @@
             const ms = num < 1e12 ? num * 1000 : num;
             const d = new Date(ms);
             if (!isNaN(d.getTime())) {
+                const showYear = d.getFullYear() !== new Date().getFullYear();
                 return d.toLocaleString(undefined, {
+                    ...(showYear ? { year: 'numeric' } : {}),
                     month: 'short',
                     day: 'numeric',
                     hour: '2-digit',
@@ -3924,24 +3926,29 @@
             if (rawTime == null || rawTime === '') return '—';
             const ms = toEpochMs(rawTime);
             if (!(ms > 0)) return '—';
-            const opts = {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: true
-            };
-            if (this.historyTzMode === 'ist') {
-                return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'Asia/Kolkata' }).format(new Date(ms));
+            const isServer = this.historyTzMode === 'server';
+            const targetTz = this.historyTzMode === 'ist' ? 'Asia/Kolkata' : 'UTC';
+            const effMs = isServer
+                ? ((leg && Number(leg.time_server_ms) > 0) ? Number(leg.time_server_ms) : (ms + this.getServerOffsetSec(snap, leg) * 1000))
+                : ms;
+            if (!this._histFmtCache) this._histFmtCache = new Map();
+            const yrKey = `yr|${targetTz}`;
+            let yrFmt = this._histFmtCache.get(yrKey);
+            if (!yrFmt) { yrFmt = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: targetTz }); this._histFmtCache.set(yrKey, yrFmt); }
+            const nowYear = this._histNowYear && (Date.now() - (this._histNowYearAt || 0) < 60000) ? this._histNowYear : (this._histNowYearAt = Date.now(), this._histNowYear = new Map());
+            let curYr = nowYear.get(targetTz);
+            if (!curYr) { curYr = yrFmt.format(new Date()); nowYear.set(targetTz, curYr); }
+            const showYear = yrFmt.format(new Date(effMs)) !== curYr;
+            const fKey = `${targetTz}|${showYear ? 1 : 0}`;
+            let fmt = this._histFmtCache.get(fKey);
+            if (!fmt) {
+                fmt = new Intl.DateTimeFormat('en-US', {
+                    ...(showYear ? { year: 'numeric' } : {}),
+                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: targetTz
+                });
+                this._histFmtCache.set(fKey, fmt);
             }
-            if (this.historyTzMode === 'server') {
-                const srvMs = (leg && Number(leg.time_server_ms) > 0)
-                    ? Number(leg.time_server_ms)
-                    : (ms + this.getServerOffsetSec(snap, leg) * 1000);
-                return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(srvMs));
-            }
-            return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(ms));
+            return fmt.format(new Date(effMs));
         }
 
         renderUpdatedHeaderBtnHtml(snap, theme, label = 'Updated') {

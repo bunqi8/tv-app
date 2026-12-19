@@ -19,75 +19,11 @@
     const _accountModeByStrat = new Map(); // normStratName -> SANDBOX_ID | paperAccountId
     const _viewOptsByStrat = new Map();
     let _uiWired = false;
-    let _currencyPatched = false;
-    let _paginationPatched = false;
-    let _presencePatched = false;
     let _lastActiveStrat = '';
     let _lastSymbol = '';
 
-    function patchStrategyTesterPresence() {
-        const ui = root.StrategyTesterUI;
-        if (_presencePatched || !ui || typeof ui.checkStrategyPresence !== 'function') return false;
-        _presencePatched = true;
-        const origCheck = ui.checkStrategyPresence.bind(ui);
-        ui.checkStrategyPresence = function () { purgeRemovedStrategies(); if (_signalBuffers.size > 0) return; return origCheck(); };
-        return true;
-    }
-
-    function patchStrategyTesterPagination() {
-        const ui = root.StrategyTesterUI;
-        if (_paginationPatched || !ui) return false;
-        _paginationPatched = true;
-        const PAGE_SIZE = 100;
-        const makePager = (label, pageProp, total, page, totalPages) => {
-            if (totalPages <= 1) return null;
-            const d = document.createElement('div');
-            d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:8px 10px;font-size:11px;color:#475569;border-top:1px solid #e2e8f0;';
-            const s = page * PAGE_SIZE + 1, e = Math.min(total, (page + 1) * PAGE_SIZE);
-            d.innerHTML = `<span>Showing ${s.toLocaleString()}–${e.toLocaleString()} of ${total.toLocaleString()} ${label}</span><div style="display:flex;gap:6px;align-items:center;"><button type="button" data-dir="-1" ${page <= 0 ? 'disabled' : ''} style="padding:3px 9px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;font-size:11px;">← Prev</button><span>Page ${page + 1} / ${totalPages}</span><button type="button" data-dir="1" ${page >= totalPages - 1 ? 'disabled' : ''} style="padding:3px 9px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;font-size:11px;">Next →</button></div>`;
-            d.querySelectorAll('button').forEach((b) => b.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                ui[pageProp] = Math.max(0, Math.min(totalPages - 1, page + Number(b.getAttribute('data-dir'))));
-                ui.renderActiveTab?.();
-            }));
-            return d;
-        };
-        if (typeof ui.renderTradeChains === 'function') {
-            const origChains = ui.renderTradeChains.bind(ui);
-            ui.renderTradeChains = function (body) {
-                const cd = this.currentData;
-                const closed = (cd && Array.isArray(cd.closedChains)) ? cd.closedChains : [];
-                const open = (cd && Array.isArray(cd.openChains)) ? cd.openChains : [];
-                const total = open.length + closed.length;
-                if (!cd || total <= PAGE_SIZE) return origChains(body);
-                const totalPages = Math.ceil(total / PAGE_SIZE);
-                const page = Math.max(0, Math.min(totalPages - 1, Number(this._chainsPage || 0)));
-                this._chainsPage = page;
-                const slice = [...open, ...closed].slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-                this.currentData = { ...cd, openChains: slice.filter((c) => c && c.status === 'OPEN'), closedChains: slice.filter((c) => c && c.status !== 'OPEN') };
-                try { origChains(body); } finally { this.currentData = cd; }
-                const pager = makePager('chains', '_chainsPage', total, page, totalPages);
-                if (pager && body && typeof body.appendChild === 'function') body.appendChild(pager);
-            };
-        }
-        if (typeof ui.renderTradesList === 'function') {
-            const origTrades = ui.renderTradesList.bind(ui);
-            ui.renderTradesList = function (body) {
-                const cd = this.currentData;
-                const all = (cd && Array.isArray(cd.executedTrades)) ? cd.executedTrades : [];
-                if (!cd || all.length <= PAGE_SIZE) return origTrades(body);
-                const totalPages = Math.ceil(all.length / PAGE_SIZE);
-                const page = Math.max(0, Math.min(totalPages - 1, Number(this._tradesPage || 0)));
-                this._tradesPage = page;
-                const slice = all.slice().reverse().slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-                this.currentData = { ...cd, executedTrades: slice };
-                try { origTrades(body); } finally { this.currentData = cd; }
-                const pager = makePager('trades (newest first)', '_tradesPage', all.length, page, totalPages);
-                if (pager && body && typeof body.appendChild === 'function') body.appendChild(pager);
-            };
-        }
-        return true;
-    }
+    function patchStrategyTesterPresence() { return Boolean(root.TVStrategyTesterPatches?.patchPresence?.(api)); }
+    function patchStrategyTesterPagination() { return Boolean(root.TVStrategyTesterPatches?.patchPagination?.()); }
 
     function getMath() { return root.TVStrategyTesterMath; }
     function getPaper() { return root.PaperTrading; }
@@ -150,51 +86,18 @@
         return up ? 'USD' : 'INR';
     }
 
-    function patchStrategyTesterCurrency() {
-        const ui = root.StrategyTesterUI;
-        if (_currencyPatched || !ui || typeof ui.formatCurrency !== 'function') return false;
-        _currencyPatched = true;
-        const origFmt = ui.formatCurrency.bind(ui);
-        const origCompact = typeof ui.formatCurrencyCompact === 'function' ? ui.formatCurrencyCompact.bind(ui) : null;
-        ui.formatCurrency = function (num, showPlus = false) {
-            if (resolveDisplayCurrency() === 'INR') return origFmt(num, showPlus);
-            if (num === null || num === undefined || isNaN(num)) return '$0.00';
-            const val = Number(num);
-            const absStr = Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            if (val < 0) return `\u2212$${absStr}`;
-            if (showPlus && val > 0) return `+$${absStr}`;
-            return `$${absStr}`;
-        };
-        if (origCompact) {
-            ui.formatCurrencyCompact = function (num) {
-                if (resolveDisplayCurrency() === 'INR') return origCompact(num);
-                if (num === null || num === undefined || isNaN(num)) return '$0';
-                return `$${Number(num).toLocaleString('en-US')}`;
-            };
-        }
-        return true;
-    }
+    function patchStrategyTesterCurrency() { return Boolean(root.TVStrategyTesterPatches?.patchCurrency?.(api)); }
 
     function getOrCreateBuffer(strategyName) {
         const key = normKey(strategyName);
         if (!key) return null;
         if (!_signalBuffers.has(key)) {
             _signalBuffers.set(key, {
-                name: String(strategyName).trim(),
-                signals: [],
-                chartSignals: [],
-                chartSeen: new Set(),
-                headlessSignals: [],
-                headlessActive: false,
-                activeTargetKey: '',
-                seen: new Set(),
-                timerId: null,
-                cachedTimerId: null,
-                cachedRunKey: '',
-                cachedBusy: false,
-                cachedInfo: null,
-                lastParity: null,
-                lastInsights: null,
+                name: String(strategyName).trim(), signals: [], chartSignals: [], chartSeen: new Set(),
+                headlessSignals: [], headlessActive: false, activeTargetKey: '', seen: new Set(),
+                targetSym: '', targetRes: '', locked: true, standalone: false,
+                timerId: null, cachedTimerId: null, cachedRunKey: '', cachedBusy: false,
+                cachedInfo: null, lastParity: null, lastInsights: null,
             });
         }
         return _signalBuffers.get(key);
@@ -316,10 +219,13 @@
         if (buf.cachedBusy) return null;
 
         const target = resolveChartTarget();
-        const sym = String(opts.symbol || target.symbol || _lastSymbol || '').trim();
-        const res = String(opts.resolution || target.resolution || '5').trim();
+        const useLocked = Boolean((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes && !opts.symbol && !opts.resolution);
+        const sym = String(opts.symbol || (useLocked ? buf.targetSym : target.symbol) || _lastSymbol || '').trim();
+        const res = String(opts.resolution || (useLocked ? buf.targetRes : target.resolution) || '5').trim();
         if (!sym) return null;
         resetBufferForTarget(buf, sym, res);
+        buf.targetSym = sym;
+        buf.targetRes = normRes(res);
         const runKey = `${normKey(buf.name)}|${targetKey(sym, res)}`;
         if (!opts.force && buf.cachedRunKey === runKey) return buf.cachedInfo;
 
@@ -416,7 +322,13 @@
         const buf = getOrCreateBuffer(strategyName);
         if (!buf) return false;
         const target = resolveChartTarget();
+        // Respect locked/standalone target: ignore live chart ticks from unrelated panes/symbols
+        if ((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes && targetKey(sig.symbol || target.symbol, target.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
+            return false;
+        }
         resetBufferForTarget(buf, sig.symbol || target.symbol, target.resolution);
+        if (!buf.targetSym) buf.targetSym = sig.symbol || target.symbol;
+        if (!buf.targetRes) buf.targetRes = normRes(target.resolution);
         const dk = M.signalDedupKey(sig);
         if (!buf.chartSeen.has(dk)) {
             buf.chartSeen.add(dk);
@@ -451,32 +363,105 @@
         return true;
     }
 
+    function removeBufferInternal(k, buf, notifyDetached = false) {
+        if (buf && buf.timerId) clearTimeout(buf.timerId);
+        if (buf && buf.cachedTimerId) clearTimeout(buf.cachedTimerId);
+        const selId = _accountModeByStrat.get(k) || SANDBOX_ID;
+        if (selId === SANDBOX_ID) getTempPaper()?.removeTempAccount?.(buf.name);
+        else if (notifyDetached) root.FyersAPI?.showToast?.(`${buf.name} detached from chart — Saved Paper account & history kept`, 'info', 4000);
+        _signalBuffers.delete(k);
+        _accountModeByStrat.delete(k);
+        _viewOptsByStrat.delete(k);
+    }
+
     function purgeRemovedStrategies() {
         const eng = root.StrategyEngine;
-        if (!eng || !eng.instances) return 0;
-        const alive = new Set(Array.from(eng.instances.keys()).map(normKey));
+        const alive = new Set((eng && eng.instances) ? Array.from(eng.instances.keys()).map(normKey) : []);
         try {
             const ch = root.tvWidget?.activeChart?.();
             const studies = (ch && typeof ch.getAllStudies === 'function') ? (ch.getAllStudies() || []) : [];
-            for (const st of studies) {
-                if (st && st.name) alive.add(normKey(st.name));
-            }
+            for (const st of studies) if (st && st.name) alive.add(normKey(st.name));
         } catch (_) {}
-        const tp = getTempPaper();
         let purged = 0;
+        let removedActive = false;
         for (const [k, buf] of Array.from(_signalBuffers.entries())) {
+            if (buf && buf.standalone) continue;
             if (alive.size === 0 || !alive.has(k)) {
-                if (buf && buf.timerId) clearTimeout(buf.timerId);
-                if (buf && buf.cachedTimerId) clearTimeout(buf.cachedTimerId);
-                if (tp && buf && buf.name) tp.removeTempAccount(buf.name);
-                _signalBuffers.delete(k);
-                _accountModeByStrat.delete(k);
-                _viewOptsByStrat.delete(k);
+                if (normKey(_lastActiveStrat) === k) removedActive = true;
+                removeBufferInternal(k, buf, true);
                 purged++;
             }
         }
-        if (purged > 0 && alive.size === 0) _lastActiveStrat = '';
+        if (purged > 0) {
+            const next = _signalBuffers.values().next().value;
+            if (removedActive || !next) {
+                _lastActiveStrat = next ? next.name : '';
+                if (!_lastActiveStrat) { try { root.localStorage?.removeItem('tv_active_strategy'); } catch (_) {} }
+                if (next) switchStrategy(next.name);
+                else if (root.StrategyTesterUI && (!eng?.instances || eng.instances.size === 0)) root.StrategyTesterUI.destroyAll?.();
+            }
+        }
         return purged;
+    }
+
+    function closeStrategy(strategyName) {
+        const k = normKey(strategyName || getActiveStrategyName());
+        const buf = _signalBuffers.get(k);
+        if (!buf) return false;
+        removeBufferInternal(k, buf, false);
+        const next = _signalBuffers.values().next().value;
+        _lastActiveStrat = next ? next.name : '';
+        if (next) switchStrategy(next.name);
+        else {
+            try { root.localStorage?.removeItem('tv_active_strategy'); } catch (_) {}
+            root.StrategyTesterUI?.destroyAll?.();
+        }
+        return true;
+    }
+
+    function switchStrategy(strategyName) {
+        const nm = String(strategyName || '').trim();
+        if (!nm) return false;
+        _lastActiveStrat = nm;
+        if (root.StrategyEngine) root.StrategyEngine.activeStrategyName = nm;
+        ensureStrategyTabVisible(nm);
+        recalculate(nm);
+        syncControlsUI(nm);
+        return true;
+    }
+
+    function toggleTargetLock(strategyName) {
+        const buf = _signalBuffers.get(normKey(strategyName || getActiveStrategyName()));
+        if (!buf) return false;
+        buf.locked = !buf.locked;
+        if (!buf.locked) {
+            const t = resolveChartTarget();
+            if (t.symbol && targetKey(t.symbol, t.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
+                buf.standalone = false;
+                runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
+            }
+        }
+        syncControlsUI(buf.name);
+        return buf.locked;
+    }
+
+    async function openStandaloneTest(strategyName, symbol, resolution, opts = {}) {
+        const buf = getOrCreateBuffer(strategyName);
+        if (!buf) return null;
+        buf.standalone = !opts.plotted;
+        buf.locked = true;
+        buf.targetSym = String(symbol || '').trim();
+        buf.targetRes = normRes(resolution || '5');
+        _lastSymbol = buf.targetSym;
+        _lastActiveStrat = buf.name;
+        ensureStrategyTabVisible(buf.name);
+        const tp = getTempPaper();
+        if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID) {
+            tp.ensureTempAccount(buf.name, { currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
+        }
+        root.StrategyTesterUI?.show?.();
+        root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
+        return runAllCachedForStrategy(buf.name, { symbol: buf.targetSym, resolution: buf.targetRes, force: true });
     }
 
     function getMarkPrice() {
@@ -710,13 +695,37 @@
         });
     }
 
+    let _chartSubWired = false;
+    function bindChartChangeEvents() {
+        if (_chartSubWired) return;
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch || typeof ch.onSymbolChanged !== 'function') return;
+            _chartSubWired = true;
+            const onTargetChange = () => {
+                const t = resolveChartTarget();
+                if (!t.symbol) return;
+                for (const buf of _signalBuffers.values()) {
+                    if (buf.locked || buf.standalone) continue;
+                    if (targetKey(t.symbol, t.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
+                        runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
+                    }
+                }
+            };
+            ch.onSymbolChanged().subscribe(null, onTargetChange);
+            if (typeof ch.onIntervalChanged === 'function') ch.onIntervalChanged().subscribe(null, onTargetChange);
+        } catch (_) {}
+    }
+
     function init() {
         patchStrategyTesterCurrency();
         patchStrategyTesterPagination();
         patchStrategyTesterPresence();
         bindHeaderOverrides();
+        bindChartChangeEvents();
         injectHeaderControls();
         const tryScan = (idx) => {
+            bindChartChangeEvents();
             if (scanAttachedChartStrategies() > 0) return;
             const delays = [700, 1500, 2800, 5000, 8000];
             if (idx < delays.length) setTimeout(() => tryScan(idx + 1), delays[idx]);
@@ -728,28 +737,14 @@
     }
 
     const api = {
-        SANDBOX_ID,
-        hasAttachedStrategy: () => _signalBuffers.size > 0 || Boolean(_lastActiveStrat),
-        getActiveStrategyName,
-        getBuffer: (name) => _signalBuffers.get(normKey(name || getActiveStrategyName())) || null,
-        getViewOpts,
-        openInPaper,
-        openParityAudit,
-        resolveDisplayCurrency,
-        patchStrategyTesterCurrency,
-        patchStrategyTesterPagination,
-        scanAttachedChartStrategies,
-        recordStudySignal,
-        runAllCachedForStrategy,
-        purgeRemovedStrategies,
-        getSelectedAccountId,
-        setAccountMode,
-        saveSandboxAsPaperAccount,
-        computeResults,
-        recalculate,
-        injectHeaderControls,
-        syncControlsUI,
-        init,
+        SANDBOX_ID, hasAttachedStrategy: () => _signalBuffers.size > 0 || Boolean(_lastActiveStrat),
+        hasActiveBuffer: () => _signalBuffers.size > 0,
+        getActiveStrategyName, getBuffer: (name) => _signalBuffers.get(normKey(name || getActiveStrategyName())) || null,
+        getViewOpts, openInPaper, openParityAudit, openStandaloneTest, closeStrategy, switchStrategy, toggleTargetLock,
+        resolveDisplayCurrency, patchStrategyTesterCurrency, patchStrategyTesterPagination,
+        scanAttachedChartStrategies, recordStudySignal, runAllCachedForStrategy, purgeRemovedStrategies,
+        getSelectedAccountId, setAccountMode, saveSandboxAsPaperAccount, computeResults, recalculate,
+        injectHeaderControls, syncControlsUI, init,
     };
     if (root) root.TVStrategyTesterBridge = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
