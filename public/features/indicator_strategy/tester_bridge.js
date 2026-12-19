@@ -167,7 +167,7 @@
     }
     function scheduleAutoAllCachedRun(strategyName) {
         const buf = getOrCreateBuffer(strategyName);
-        if (!buf || buf.cachedBusy || getSignalSource(buf.name) === 'tv_chart') return;
+        if (!buf || buf.cachedBusy || getSignalSource(buf.name) === 'tv_chart' || root.TVLiveSession?.getSession?.(buf.name)) return;
         const { symbol, resolution } = resolveChartTarget();
         if (!symbol) return;
         const runKey = `${normKey(buf.name)}|${symbol.toUpperCase()}|${resolution}`;
@@ -585,12 +585,9 @@
         // NEVER overwrite Temp Paper's live/replay ledger with historical chart-backtest trades!
         if (tp && res && curRm === 'backtest') {
             const { symbol } = resolveChartTarget();
-            tp.syncSimResult(buf.name, res, {
-                symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD',
-                currency: resolveDisplayCurrency(buf.name),
-                initialBalance: Math.max(10, Number(opts.initialCapital) || 100000),
-                markPrice: markPx,
-            });
+            tp.syncSimResult(buf.name, res, { symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
+        } else if (curRm !== 'backtest') {
+            root.TVLiveSession?.syncLiveCatchUp?.(buf.name);
         }
         return res;
     }

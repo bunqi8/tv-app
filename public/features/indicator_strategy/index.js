@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261219isZB';
+    const VER = '20261219isZC';
     let _readyPromise = null;
 
     async function loadSubmodules() {
@@ -36,12 +36,14 @@
                 root.TVLazyLoadFeature(`${BASE}tester_bridge.js?v=${VER}`, { immediate: true }),
             ]);
             await root.TVIndicatorStrategyStore?.hydrate?.();
+            await root.TVLiveSession?.hydrateSessions?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
             root.TVStrategyTesterBridge?.init?.();
             root.TVStrategyLauncher?.init?.();
             root.TVDockPopout?.init?.();
             root.TVPaperStrategyTabs?.init?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: false });
+            root.TVLiveSession?.restoreSessionsIntoRuntime?.();
         })().catch((err) => {
             console.warn('[IndicatorStrategy] init warning:', err);
         });

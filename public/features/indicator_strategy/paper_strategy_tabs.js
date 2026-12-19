@@ -197,7 +197,7 @@
                 <div class="tv-pst-grp">
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
                     <span class="tv-pst-pill" style="color:#047857;background:rgba(8,153,129,0.08);border-color:rgba(8,153,129,0.28);">${closed.length}${open.length ? `+${open.length} open` : ''} chains</span>
-                    ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
+                    ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
@@ -230,7 +230,8 @@
         `;
         pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
-        pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); _chainsPage = 0; renderPane(stratName); });
+        pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
+        pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); ls?.syncLiveCatchUp?.(stratName); _chainsPage = 0; renderPane(stratName); });
         pane.querySelector('[data-pst-act="toggle-pre"]')?.addEventListener('click', () => { ls?.setShowPreStart?.(stratName, !sess?.showPreStart); _chainsPage = 0; renderPane(stratName); });
         pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
     }
@@ -449,7 +450,9 @@
         } else if (lockEl) {
             lockEl.remove();
         }
-        slot.querySelectorAll('.tv-bp-new-order, .tv-bp-paper-fund, .tv-bp-clean-btn, .tv-bp-exit-all').forEach((btn) => {
+        slot.querySelectorAll('.tv-bp-new-order, .tv-bp-fund-btn, .tv-bp-fund-add, .tv-bp-fund-sub, .tv-bp-paper-dep-in, .tv-bp-paper-clean, .tv-bp-confirm-arm').forEach((btn) => {
+            const isCleanOrExit = btn.classList.contains('tv-bp-paper-clean') || btn.classList.contains('tv-bp-confirm-arm') || /new|add|sub|clean|exit/i.test(btn.textContent || '');
+            if (!isCleanOrExit && btn.tagName !== 'INPUT') return;
             if (isLocked) {
                 btn.disabled = true;
                 btn.style.opacity = '0.45';

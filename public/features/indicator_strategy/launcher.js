@@ -253,7 +253,10 @@
                 </div>
                 <label class="tvsl-lbl" id="tv-sl-start-wrap" style="display:${mode === 'live' ? 'flex' : 'none'};">
                     <span>Start Tracking From <span style="font-weight:400;">(blank = Now: ${esc(root.TVLiveSession?.formatStartLabel?.(Date.now()) || 'Now')})</span></span>
-                    <input type="datetime-local" id="tv-sl-start" class="tvsl-sel" />
+                    <div style="display:flex;gap:6px;">
+                        <input type="datetime-local" id="tv-sl-start" class="tvsl-sel" style="flex:1;" />
+                        <button type="button" class="tvsl-btn" id="tv-sl-pick-bar" style="height:32px;padding:0 10px;white-space:nowrap;border-color:rgba(8,153,129,0.45);color:#047857;">Pick on Chart</button>
+                    </div>
                 </label>
                 <label class="tvsl-plot">
                     <input type="checkbox" id="tv-sl-plot" ${MODE_META[mode].defaultPlot ? 'checked' : ''} />
@@ -301,22 +304,22 @@
         });
         ov.querySelector('#tv-sl-close').onclick = close;
         ov.querySelector('#tv-sl-cancel').onclick = close;
-        ov.onclick = (e) => { if (e.target === ov) close(); };
-
-        ov.querySelector('#tv-sl-run').onclick = async () => {
+        ov.querySelector('#tv-sl-pick-bar')?.addEventListener('click', () => {
             const stratName = ov.querySelector('#tv-sl-script').value;
             const targetVal = ov.querySelector('#tv-sl-target').value;
             const accPick = ov.querySelector('#tv-sl-acc').value;
             const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
-            const startRaw = ov.querySelector('#tv-sl-start')?.value || '';
-            const parsedStart = startRaw ? Date.parse(startRaw) : NaN;
-            const startedAtMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
             if (!stratName || !targetVal) return;
             const [symbol, resolution] = targetVal.split('|');
-            const chosenMode = mode;
             close();
+            root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, async (pickedMs) => {
+                await launchSelected(stratName, symbol, resolution, accPick, chosenSource, mode, shouldPlot, pickedMs);
+            });
+        });
+        ov.onclick = (e) => { if (e.target === ov) close(); };
 
+        async function launchSelected(stratName, symbol, resolution, accPick, chosenSource, chosenMode, shouldPlot, startedAtMs) {
             const br = root.TVStrategyTesterBridge;
             const pt = root.PaperTrading;
             const tp = root.TVTempPaper;
@@ -330,58 +333,48 @@
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
                 paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
             }
-            // Set runMode, signalSource, combo lock & live watermark BEFORE plotting
             const runner = root.TVIndicatorStrategyRunner;
             const feed = runner?.getCurrentFeedMeta?.(symbol) || { broker: '', server: '' };
+            const baseSym = runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase();
+            const nRes = runner?.normResToken ? runner.normResToken(resolution) : String(resolution).toUpperCase();
             if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
             if (paperAccId && root.TVIndicatorStrategyStore?.saveConfig) {
                 const curCfg = root.TVIndicatorStrategyStore.getConfigSync?.(paperAccId) || {};
-                await root.TVIndicatorStrategyStore.saveConfig(paperAccId, {
-                    ...curCfg,
-                    indicatorName: stratName,
-                    enabled: chosenMode !== 'backtest',
-                    runMode: chosenMode,
-                    strategyOnlyLock: true,
-                    boundSymbol: runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase(),
-                    boundRes: runner?.normResToken ? runner.normResToken(resolution) : String(resolution).toUpperCase(),
-                    boundBroker: feed.broker || '',
-                    boundServer: feed.server || '',
-                });
+                await root.TVIndicatorStrategyStore.saveConfig(paperAccId, { ...curCfg, indicatorName: stratName, enabled: chosenMode !== 'backtest', runMode: chosenMode, strategyOnlyLock: true, boundSymbol: baseSym, boundRes: nRes, boundBroker: feed.broker || '', boundServer: feed.server || '' });
             }
             if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
-            else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false });
+            else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false, signalSource: chosenSource, accountId: paperAccId, symbol, res: nRes, broker: feed.broker || '', server: feed.server || '' });
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
-            if (chosenMode !== 'backtest') root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode);
-
+            if (chosenMode !== 'backtest') { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {
-                if (br?.openStandaloneTest) {
-                    await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot });
-                }
+                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot });
                 if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
                 if (paperAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
-                root.FyersAPI?.showToast?.(`Backtest complete — Paper only (no broker orders)`, 'info', 2600);
+                root.FyersAPI?.showToast?.('Backtest complete — Paper only (no broker orders)', 'info', 2600);
                 return;
             }
-
-            // Live / Replay: ACTUALLY switch chart's active broker mode to Paper for this account!
-            if (paperAccId) {
-                if (runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(paperAccId);
-                else pt?.selectTabAccount?.(paperAccId, true);
-            }
-            if (root.TVBrokerPanel) {
-                root.TVBrokerPanel.subTabs.paper = 'positions';
-                root.TVBrokerPanel.renderOrPatch?.('paper', true);
-            }
+            if (paperAccId) { if (runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(paperAccId); else pt?.selectTabAccount?.(paperAccId, true); }
+            if (root.TVBrokerPanel) { root.TVBrokerPanel.subTabs.paper = 'positions'; root.TVBrokerPanel.renderOrPatch?.('paper', true); }
             root.TVBottomDock?.openTab?.('paper');
             root.TVPaperStrategyTabs?.injectSubTabs?.();
+            if (chosenMode === 'replay') { root.TVBarReplay?.openPanel?.(); root.FyersAPI?.showToast?.('Paper Replay active — select starting bar on chart (Paper only)', 'success', 3400); }
+            else root.FyersAPI?.showToast?.('Paper Live started — persisted across reloads (no broker orders)', 'success', 3400);
+        }
 
-            if (chosenMode === 'replay') {
-                root.TVBarReplay?.openPanel?.();
-                root.FyersAPI?.showToast?.(`Paper Replay active — select starting bar on chart (Paper only)`, 'success', 3400);
-            } else {
-                root.FyersAPI?.showToast?.(`Paper Live started — simulated orders only (no broker orders)`, 'success', 3400);
-            }
+        ov.querySelector('#tv-sl-run').onclick = async () => {
+            const stratName = ov.querySelector('#tv-sl-script').value;
+            const targetVal = ov.querySelector('#tv-sl-target').value;
+            const accPick = ov.querySelector('#tv-sl-acc').value;
+            const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
+            const startRaw = ov.querySelector('#tv-sl-start')?.value || '';
+            const parsedStart = startRaw ? Date.parse(startRaw) : NaN;
+            const startedAtMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
+            const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
+            if (!stratName || !targetVal) return;
+            const [symbol, resolution] = targetVal.split('|');
+            close();
+            await launchSelected(stratName, symbol, resolution, accPick, chosenSource, mode, shouldPlot, startedAtMs);
         };
         return ov;
     }

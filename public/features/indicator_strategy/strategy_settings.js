@@ -86,7 +86,7 @@
                         <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
                         <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
                     </div>
-                    <div class="tvss-ranges">${rangeBtns}${isLiveOrRep ? '<button type="button" id="tvss-reset-start" class="tvss-rbtn" style="margin-left:auto;color:#047857;border-color:rgba(8,153,129,0.35);">↺ Start from Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
+                    <div class="tvss-ranges">${rangeBtns}${isLiveOrRep ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="margin-left:auto;color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
                     <div class="tvss-kpis">
                         <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
                         <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
@@ -205,9 +205,14 @@
                 render(body, bridge, name);
             });
         });
+        body.querySelector('#tvss-pick-start')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            root.TVLiveSession?.startSelectBarOnChart?.(name, runMode, () => render(body, bridge, name));
+        });
         body.querySelector('#tvss-reset-start')?.addEventListener('click', (e) => {
             e.stopPropagation();
             root.TVLiveSession?.startSession?.(name, runMode, Date.now());
+            root.TVLiveSession?.syncLiveCatchUp?.(name);
             render(body, bridge, name);
         });
         body.querySelector('#tvss-save-paper')?.addEventListener('click', (e) => {

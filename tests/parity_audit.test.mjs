@@ -417,3 +417,52 @@ test('Strategy-Only lock blocks manual orders and enforces strict indicator/symb
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
     assert.ok(pstSrc.includes('Strategy-Only'), 'Paper bar must display Strategy-Only lock badge');
 });
+
+test('TVLiveSession persists Live mode across reloads, runs deterministic offline catch-up, and exposes chart bar picker', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const LS = require('../public/features/indicator_strategy/live_session.js');
+    const idxSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/index.js'), 'utf8');
+    assert.ok(idxSrc.includes('hydrateSessions') && idxSrc.indexOf('hydrateSessions') < idxSrc.indexOf('TVStrategyTesterBridge?.init'), 'must hydrate live sessions BEFORE tester_bridge init');
+    assert.ok(idxSrc.includes('restoreSessionsIntoRuntime'), 'must restore Live/Replay sessions into runtime on boot');
+
+    const prevTM = globalThis.TVStrategyTesterMath;
+    const prevTP = globalThis.TVTempPaper;
+    const prevBr = globalThis.TVStrategyTesterBridge;
+    const synced = [];
+    try {
+        globalThis.TVStrategyTesterMath = TM;
+        globalThis.TVTempPaper = {
+            getTempAccountId: () => 'paper_temp_catchup',
+            syncSimResult: (name, sim) => synced.push({ name, closed: sim.closedChains.length, open: sim.openChains.length, net: sim.summary.netProfit }),
+        };
+        globalThis.TVStrategyTesterBridge = {
+            getBuffer: () => ({ targetSym: 'BTCUSD', chartSignals: [] }),
+            getViewOpts: () => ({ allowConcurrentChains: false, initialCapital: 100000, fixedLots: 1 }),
+            resolveDisplayCurrency: () => 'USD',
+        };
+        const cut = Date.parse('2026-12-10T00:00:00Z');
+        LS.startSession('CatchUp Strat', 'live', cut, { drawMarker: false, accountId: 'paper_temp_catchup', symbol: 'BTCUSD', res: 'D' });
+        const raw = [
+            { time: Date.parse('2026-12-01T00:00:00Z'), action: 'BUY', chainId: 'OLD', tag: 't', price: 90 },
+            { time: Date.parse('2026-12-05T00:00:00Z'), action: 'CLOSE', chainId: 'OLD', tag: 't', price: 95 },
+            { time: Date.parse('2026-12-12T00:00:00Z'), action: 'BUY', chainId: 'L1', tag: 't', price: 100 },
+            { time: Date.parse('2026-12-15T00:00:00Z'), action: 'CLOSE', chainId: 'L1', tag: 't', price: 125 },
+        ];
+        const res = LS.syncLiveCatchUp('CatchUp Strat', raw);
+        assert.deepEqual(res, { signals: 2, closed: 1, open: 0 }, 'catch-up must replay ONLY missed post-start signals');
+        assert.equal(synced.length, 1);
+        assert.equal(synced[0].net, 25);
+        LS.clearSession('CatchUp Strat');
+    } finally {
+        globalThis.TVStrategyTesterMath = prevTM;
+        globalThis.TVTempPaper = prevTP;
+        globalThis.TVStrategyTesterBridge = prevBr;
+    }
+
+    assert.equal(typeof LS.startSelectBarOnChart, 'function');
+    const lSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/launcher.js'), 'utf8');
+    assert.ok(lSrc.includes('tv-sl-pick-bar') && lSrc.includes('startSelectBarOnChart'), 'launcher must expose Pick on Chart alongside date picker');
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('tv-bp-fund-btn') && pstSrc.includes('tv-bp-paper-dep-in'), 'must disable exact broker_panel Paper fund/order buttons');
+});
