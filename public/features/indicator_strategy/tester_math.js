@@ -62,7 +62,8 @@
     }
 
     function signalDedupKey(sig) {
-        return `${sig.time}|${sig.action}|${sig.chainId}|${sig.tag}`;
+        // Omit chainId because TradingView lazy-loads older bars and restarts study chain numbering
+        return `${sig.time}|${sig.action}|${sig.tag || ''}`;
     }
 
     function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes, barWindow = null) {

@@ -252,7 +252,7 @@
                     </label>
                 </div>
                 <label class="tvsl-lbl" id="tv-sl-start-wrap" style="display:${mode === 'live' ? 'flex' : 'none'};">
-                    <span>Start Tracking From <span style="font-weight:400;">(leave blank = Now · draws green line on chart)</span></span>
+                    <span>Start Tracking From <span style="font-weight:400;">(blank = Now: ${esc(root.TVLiveSession?.formatStartLabel?.(Date.now()) || 'Now')})</span></span>
                     <input type="datetime-local" id="tv-sl-start" class="tvsl-sel" />
                 </label>
                 <label class="tvsl-plot">

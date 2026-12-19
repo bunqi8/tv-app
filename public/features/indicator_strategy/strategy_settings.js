@@ -40,22 +40,34 @@
         const curMode = opts.allowConcurrentChains ? 'concurrent' : 'sequential';
 
         const sim = root.StrategyEngine?.resultsByStrategy?.get?.(name) || null;
+        const runMode = (bridge.getRunMode && bridge.getRunMode(name)) || 'backtest';
+        const isLiveOrRep = runMode === 'live' || runMode === 'replay';
+        const ls = root.TVLiveSession;
+        const sess = isLiveOrRep ? (ls?.getSession?.(name) || null) : null;
         const dr = sim?.dateRange || null;
         const barCnt = Number(buf?.cachedInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
-        const spanTxt = (dr && dr.firstBarDateStr)
-            ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
-            : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet');
+        const spanTxt = (isLiveOrRep && sess)
+            ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
+            : ((dr && dr.firstBarDateStr)
+                ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
+                : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet'));
         const curRange = String(opts.rangePreset || 'default');
         const rangeBtns = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
             return `<button type="button" class="tvss-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
         }).join('');
-        const totTrades = sim ? ((sim.closedChains?.length || 0) + (sim.openChains?.length || 0)) : 0;
+        const filtered = (isLiveOrRep && ls && sim)
+            ? ls.filterChains(name, sim.openChains, sim.closedChains)
+            : { open: sim?.openChains || [], closed: sim?.closedChains || [], hiddenCount: 0 };
+        const totTrades = filtered.closed.length + filtered.open.length;
         const sum = sim?.summary || {};
-        const wrVal = sum.winRate ?? sim?.metrics?.winRatePct;
-        const pfVal = sum.profitFactor ?? sim?.metrics?.profitFactor;
+        const showHistKpis = !isLiveOrRep || totTrades > 0;
+        const wrVal = showHistKpis ? (sum.winRate ?? sim?.metrics?.winRatePct) : null;
+        const pfVal = showHistKpis ? (sum.profitFactor ?? sim?.metrics?.profitFactor) : null;
         const wr = wrVal != null ? `${Number(wrVal).toFixed(1)}%` : '—';
         const pf = pfVal != null ? Number(pfVal).toFixed(2) : '—';
+        const chainsKpi = sim ? `${filtered.closed.length}${filtered.open.length ? `+${filtered.open.length}` : ''}` : '—';
+        const preNote = (isLiveOrRep && filtered.hiddenCount > 0) ? ` · ${filtered.hiddenCount} pre-start` : '';
 
         const inputsHtml = scriptInputs.length ? `
             <div class="tvss-grid">
@@ -74,16 +86,16 @@
                         <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
                         <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
                     </div>
-                    <div class="tvss-ranges">${rangeBtns}<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button></div>
+                    <div class="tvss-ranges">${rangeBtns}${isLiveOrRep ? '<button type="button" id="tvss-reset-start" class="tvss-rbtn" style="margin-left:auto;color:#047857;border-color:rgba(8,153,129,0.35);">↺ Start from Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
                     <div class="tvss-kpis">
-                        <div class="tvss-kpi"><div class="kl">Chains</div><div class="kv">${sim ? `${sim.closedChains?.length || 0}${(sim.openChains?.length || 0) ? `+${sim.openChains.length}` : ''}` : '—'}</div></div>
+                        <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
                         <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
                         <div class="tvss-kpi"><div class="kl">Profit Factor</div><div class="kv">${pf}</div></div>
                     </div>
                 </div>
 
                 <div class="tvss-card">
-                    <div class="tvss-title"><span>Capital, Size &amp; Costs</span><span class="tvss-sub">${totTrades} total</span></div>
+                    <div class="tvss-title"><span>Capital, Size &amp; Costs</span><span class="tvss-sub">${totTrades} ${isLiveOrRep ? 'live' : 'total'}${esc(preNote)}</span></div>
                     <div class="tvss-grid">
                         <label class="tvss-field"><span>Initial Capital</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(opts.initialCapital || 100000)}" /></label>
                         <label class="tvss-field"><span>Fixed Lots</span><input id="tvss-lots" type="number" min="0.0001" step="0.01" value="${Number(opts.fixedLots || 0.01)}" /></label>
@@ -100,7 +112,6 @@
                     ${inputsHtml}
                     <div class="tvss-actions" style="margin-top:auto;">
                         <button type="button" id="tvss-lock" class="tvss-btn">${locked ? '\u{1F512} Locked: ' + esc((buf?.targetSym || '').split(':').pop()) : '\u{21BB} Follow Chart'}</button>
-                        <button type="button" id="tvss-parity" class="tvss-btn">Parity Audit</button>
                         ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
                     </div>
                     <div class="tvss-hint" id="tvss-status">Updates Paper account &amp; Chains live (zero broker orders).</div>
@@ -194,14 +205,19 @@
                 render(body, bridge, name);
             });
         });
+        body.querySelector('#tvss-reset-start')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            root.TVLiveSession?.startSession?.(name, runMode, Date.now());
+            render(body, bridge, name);
+        });
         body.querySelector('#tvss-save-paper')?.addEventListener('click', (e) => {
             e.stopPropagation();
             bridge.saveSandboxAsPaperAccount(name);
         });
-        body.querySelector('#tvss-parity').onclick = (e) => {
+        body.querySelector('#tvss-parity')?.addEventListener('click', (e) => {
             e.stopPropagation();
             bridge.openParityAudit?.(name);
-        };
+        });
     }
 
     const api = { parseScriptInputs, render };

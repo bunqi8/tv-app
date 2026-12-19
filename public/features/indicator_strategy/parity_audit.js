@@ -213,11 +213,18 @@
         };
     }
 
-    function summarizeSignals(signals, simOpts = null) {
+    function summarizeSignals(signals, simOpts = null, strategyName = '') {
         const list = Array.isArray(signals) ? signals.filter((s) => s && Number(s.time) > 0) : [];
         let buy = 0, sell = 0, close = 0;
         let firstMs = Infinity, lastMs = 0;
+        const dedup = new Map();
         for (const s of list) {
+            const k = `${Math.floor(Number(s.time))}|${String(s.action || '').toUpperCase()}|${s.tag || ''}`;
+            // Keep first emission so BUY/CLOSE pairs sharing a TV chainId stay aligned across lazy-load re-runs
+            if (!dedup.has(k)) dedup.set(k, s);
+        }
+        const clean = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
+        for (const s of clean) {
             const a = String(s.action || '').toUpperCase();
             if (a === 'BUY') buy++; else if (a === 'SELL') sell++; else if (a === 'CLOSE' || a === 'EXIT') close++;
             const t = Number(s.time);
@@ -226,14 +233,14 @@
         }
         let chains = null, netPnL = null;
         const TM = root.TVStrategyTesterMath;
-        if (TM && typeof TM.simulateSignals === 'function' && list.length) {
+        if (TM && typeof TM.simulateSignals === 'function' && clean.length) {
             try {
-                const sim = TM.simulateSignals(list, simOpts || { allowConcurrentChains: false, initialCapital: 100000, fixedLots: 0.01 });
+                const sim = TM.simulateSignals(String(strategyName || 'Compare'), clean, simOpts || { allowConcurrentChains: false, initialCapital: 100000, fixedLots: 0.01 });
                 chains = (sim?.closedChains?.length || 0) + (sim?.openChains?.length || 0);
-                netPnL = Number(sim?.summary?.netPnL ?? 0);
+                netPnL = Number(sim?.summary?.netProfit ?? sim?.summary?.netPnL ?? 0);
             } catch (_) {}
         }
-        return { count: list.length, buy, sell, close, firstMs: firstMs === Infinity ? 0 : firstMs, lastMs, chains, netPnL };
+        return { count: clean.length, rawCount: list.length, dupes: list.length - clean.length, buy, sell, close, firstMs: firstMs === Infinity ? 0 : firstMs, lastMs, chains, netPnL };
     }
 
     function openParityModal(strategyName, parity, insights, compareCtx = null) {
@@ -245,14 +252,15 @@
         ov.id = id;
         ov.style.cssText = 'position:fixed;inset:0;z-index:100120;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,Roboto,sans-serif;';
         const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-        const cSum = compareCtx ? summarizeSignals(compareCtx.chartSignals, compareCtx.simOpts) : null;
-        const hSum = compareCtx ? summarizeSignals(compareCtx.headlessSignals, compareCtx.simOpts) : null;
+        const cSum = compareCtx ? summarizeSignals(compareCtx.chartSignals, compareCtx.simOpts, strategyName) : null;
+        const hSum = compareCtx ? summarizeSignals(compareCtx.headlessSignals, compareCtx.simOpts, strategyName) : null;
         const fmtPnl = (v) => v == null ? '—' : `${v >= 0 ? '+' : '−'}${compareCtx?.curSym || '$'}${Math.abs(v).toFixed(2)}`;
+        const fmtCnt = (s) => `<b>${s.count}</b> (${s.buy}B/${s.sell}S/${s.close}X)${s.dupes > 0 ? ` <span style="color:#64748b;font-size:10px;">· ${s.dupes} dupes removed</span>` : ''}`;
         const cmpHtml = (cSum && hSum) ? `
             <table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #e2e8f0;">
                 <thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:5px 7px;">Metric</th><th style="padding:5px 7px;text-align:right;color:#1d4ed8;">TV Chart Rendered</th><th style="padding:5px 7px;text-align:right;color:#0f766e;">Headless Internal</th></tr></thead>
                 <tbody>
-                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Total Signals</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${cSum.count}</b> (${cSum.buy}B/${cSum.sell}S/${cSum.close}X)</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${hSum.count}</b> (${hSum.buy}B/${hSum.sell}S/${hSum.close}X)</td></tr>
+                    <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Unique Signals</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtCnt(cSum)}</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtCnt(hSum)}</td></tr>
                     <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Signal Span</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtDate(cSum.firstMs)} → ${fmtDate(cSum.lastMs)}</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;">${fmtDate(hSum.firstMs)} → ${fmtDate(hSum.lastMs)}</td></tr>
                     <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Simulated Chains</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${cSum.chains ?? '—'}</b></td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${hSum.chains ?? '—'}</b></td></tr>
                     <tr><td style="padding:4px 7px;border-top:1px solid #e2e8f0;">Simulated Net P&amp;L</td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${fmtPnl(cSum.netPnL)}</b></td><td style="padding:4px 7px;text-align:right;border-top:1px solid #e2e8f0;"><b>${fmtPnl(hSum.netPnL)}</b></td></tr>
@@ -291,8 +299,8 @@
                     <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;"><div style="color:#64748b;font-size:10px;">Long vs Short WR</div><b>${insights.longWinRate}% / ${insights.shortWinRate}%</b><div style="font-size:10px;color:#64748b;">${insights.longCount}L / ${insights.shortCount}S chains</div></div>
                     <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;"><div style="color:#64748b;font-size:10px;">Max DD Duration</div><b>${fmtDuration(insights.maxDdDurationMs)}</b><div style="font-size:10px;color:#64748b;">${insights.signalsPerDay} sig/day · exp ${insights.expectancy}</div></div>
                 </div>
-                <div style="color:#475569;font-size:11px;"><b>Data Alignment:</b> Bars ${fmtDate(insights.firstBarMs)} → ${fmtDate(insights.lastBarMs)} (${insights.barsEvaluated.toLocaleString()} bars) &nbsp;|&nbsp; Trades ${fmtDate(insights.firstSignalMs)} → ${fmtDate(insights.lastSignalMs)}${insights.idleWarmupDays > 0 ? ` (${insights.idleWarmupDays}d before first valid signal)` : ''}</div>
-                ${rows ? `<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #e2e8f0;"><thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:4px 6px;">Type</th><th style="padding:4px 6px;">UTC Time</th><th style="padding:4px 6px;">Action</th><th style="padding:4px 6px;text-align:right;">Chart Px</th><th style="padding:4px 6px;text-align:right;">Headless Px</th></tr></thead><tbody>${rows}</tbody></table>` : '<div style="color:#059669;font-weight:600;">Zero mismatches in the overlapping window.</div>'}
+                <div style="color:#475569;font-size:11px;"><b>Data Alignment:</b> ${insights.barsEvaluated > 0 ? `Bars ${fmtDate(insights.firstBarMs)} → ${fmtDate(insights.lastBarMs)} (${insights.barsEvaluated.toLocaleString()} bars)` : 'Bars: TV Chart only (click ⟳ Run Headless Snapshot for cache count)'} &nbsp;|&nbsp; Trades ${fmtDate(insights.firstSignalMs || cSum?.firstMs)} → ${fmtDate(insights.lastSignalMs || cSum?.lastMs)}${insights.idleWarmupDays > 0 ? ` (${insights.idleWarmupDays}d before first valid signal)` : ''}</div>
+                ${rows ? `<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #e2e8f0;"><thead><tr style="background:#f1f5f9;text-align:left;"><th style="padding:4px 6px;">Type</th><th style="padding:4px 6px;">UTC Time</th><th style="padding:4px 6px;">Action</th><th style="padding:4px 6px;text-align:right;">Chart Px</th><th style="padding:4px 6px;text-align:right;">Headless Px</th></tr></thead><tbody>${rows}</tbody></table>` : (parity.status === 'pending' ? '<div style="color:#64748b;font-weight:600;">No overlap yet — click ⟳ Run Headless Snapshot above to compare TV Chart vs Headless.</div>' : '<div style="color:#059669;font-weight:600;">Zero mismatches in the overlapping window.</div>')}
             </div>
         </div>`;
         document.body.appendChild(ov);

@@ -115,8 +115,8 @@
                 padding:5px 9px; margin-bottom:6px; border-radius:6px; border:1px solid rgba(37,99,235,0.22);
                 background:rgba(37,99,235,0.05); font-size:11px; color:#1e3a8a;
             }
-            .tvss-wrap { display:grid; grid-template-columns:repeat(auto-fit,minmax(275px,1fr)); gap:10px; width:100%; align-items:stretch; }
-            .tvss-card { border:1px solid #e2e8f0; border-radius:9px; background:#f8fafc; padding:10px 12px; display:flex; flex-direction:column; gap:8px; box-sizing:border-box; }
+            .tvss-wrap { display:grid; grid-template-columns:repeat(auto-fit,minmax(275px,1fr)); gap:8px; width:100%; align-items:stretch; }
+            .tvss-card { border:1px solid #e2e8f0; border-radius:9px; background:#f8fafc; padding:8px 10px; display:flex; flex-direction:column; gap:6px; box-sizing:border-box; }
             .tvss-title { font-size:11.5px; font-weight:700; color:#0f172a; display:flex; align-items:center; justify-content:space-between; gap:6px; }
             .tvss-sub { font-size:10px; font-weight:600; color:#64748b; font-variant-numeric:tabular-nums; }
             .tvss-seg { display:flex; flex-wrap:wrap; gap:5px; }

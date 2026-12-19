@@ -337,3 +337,32 @@ test('TVLiveSession hides pre-start chains in Live/Replay and draws a disableUnd
     assert.deepEqual(removed, ['shp_1']);
     delete globalThis.tvWidget;
 });
+
+test('signalDedupKey ignores shifting chainId and summarizeSignals computes real chains and netProfit', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const k1 = TM.signalDedupKey({ time: 1700000000000, action: 'BUY', chainId: 'EMA1', tag: 'x' });
+    const k2 = TM.signalDedupKey({ time: 1700000000000, action: 'BUY', chainId: 'EMA42', tag: 'x' });
+    assert.equal(k1, k2, 'TV lazy-load chainId renumbering must deduplicate');
+
+    const prevTM = globalThis.TVStrategyTesterMath;
+    try {
+        globalThis.TVStrategyTesterMath = TM;
+        const s = PA.summarizeSignals([
+            { time: Date.parse('2025-01-01T00:00:00Z'), action: 'BUY', chainId: 'E1', tag: 't', price: 100 },
+            { time: Date.parse('2025-01-01T00:00:00Z'), action: 'BUY', chainId: 'E9', tag: 't', price: 100 },
+            { time: Date.parse('2025-01-05T00:00:00Z'), action: 'CLOSE', chainId: 'E1', tag: 't', price: 150 },
+        ], { allowConcurrentChains: false, initialCapital: 100000, fixedLots: 1 }, 'TestStrat');
+        assert.equal(s.count, 2, 'duplicate BUY must be removed');
+        assert.equal(s.dupes, 1);
+        assert.equal(s.chains, 1, 'summarizeSignals must pass strategyName and return 1 real chain');
+        assert.equal(s.netPnL, 50, 'summarizeSignals must read summary.netProfit (+50)');
+    } finally {
+        globalThis.TVStrategyTesterMath = prevTM;
+    }
+
+    const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
+    assert.ok(paSrc.includes("parity.status === 'pending' ?"), 'must not claim Zero mismatches when headless has 0 signals');
+    const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
+    assert.ok(ssSrc.includes('ls.filterChains(') && ssSrc.includes('Live Chains'), 'Strategy tab Card 1 must filter chains cleanly in Live/Replay mode');
+});
