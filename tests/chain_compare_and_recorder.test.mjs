@@ -210,13 +210,18 @@ test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History 
     };
     const item = TMN.chainToTradeItem(chain, 'DERIV:BTCUSD', 'EMA Test');
     assert.equal(item.kind, 'trade');
+    assert.equal(item.type, 'SELL');
     assert.equal(item.side, 'SELL');
+    assert.equal(item.action, 'SELL');
+    assert.equal(item.direction, 'SHORT');
     assert.equal(item.open_price, 46800);
     assert.equal(item.close_price, 46750);
     assert.equal(item.profit, 0.5);
     assert.equal(item.openTime, 1700000000000);
     assert.equal(item.closeTime, 1700003600000);
     assert.equal(item._fromChain, chain);
+    assert.equal(typeof TMN.loadOlderChartChains, 'function');
+    assert.equal(typeof TMN.jumpToChainIndex, 'function');
 
     const rows = [
         { symbol: 'BTCUSD', openTime: 100, closeTime: 200, ticket: 'T1' },

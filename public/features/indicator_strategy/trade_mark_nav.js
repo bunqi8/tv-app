@@ -1,15 +1,17 @@
 /**
- * Trade Mark HUD Prev/Next Order & Chain Navigator (`window.TVTradeMarkNav`)
- * --------------------------------------------------------------------------
+ * Trade Mark HUD Prev/Next/First/Last Navigator (`window.TVTradeMarkNav`)
+ * -----------------------------------------------------------------------
  * Extends `#tv-hist-clear-overlay` (zero duplication of chart drawing code) with:
- *   - `◀ Prev Order` / `#i / N` / `Next Order ▶` for History trades
- *   - `◀ Prev Chain` / `#i / N` / `Next Chain ▶` for Strategy Chains (Single & Compare)
- *   - Optional keyboard shortcuts: `[` (prev) / `]` (next) when overlay is open
+ *   - Full pagination: `⏮` (First), `◀ Prev`, `i / N`, `Next ▶`, `⏭` (Last)
+ *   - Cross-page History stepping when viewing paginated Paper/MT5/Fyers tables
+ *   - `« Load Older` button for TV Chart Only chains: shifts chart left like manual
+ *     scroll so TradingView lazy-loads older candles & plotted strategy signals
+ *   - Keyboard shortcuts: `Home` (first), `End` (last), `[` (prev), `]` (next)
  */
 (function (root) {
     'use strict';
 
-    let _chainNav = null; // { list: [], idx: 0, symbol: '', stratName: '', brokerKey: 'paper', snap: null, isCompare: false }
+    let _chainNav = null; // { list, idx, symbol, stratName, brokerKey, snap, loadingOlder }
     let _keyWired = false;
     const NAV_ID = 'tv-tmn-row';
 
@@ -20,6 +22,7 @@
         const firstEn = entries[0] || {};
         const lastEx = exits.length ? exits[exits.length - 1] : null;
         const isLong = String(chain.direction || '').toUpperCase() === 'LONG';
+        const sideTok = isLong ? 'BUY' : 'SELL';
         const openMs = Number(chain.startTime || firstEn.time || 0);
         const closeMs = Number((chain.status === 'OPEN' ? 0 : (chain.endTime || lastEx?.time)) || 0);
         const sym = String(chain.symbol || fallbackSym || '').trim();
@@ -29,7 +32,10 @@
             kind: 'trade',
             symbol: sym,
             rawSymbol: sym,
-            side: isLong ? 'BUY' : 'SELL',
+            type: sideTok,
+            side: sideTok,
+            action: sideTok,
+            direction: isLong ? 'LONG' : 'SHORT',
             openTime: openMs,
             closeTime: closeMs || openMs,
             time: closeMs || openMs,
@@ -38,6 +44,7 @@
             volume: qty,
             lots: qty,
             qty,
+            tradedQty: qty,
             profit: pnl,
             ticket: chain.chainId || `C${chain.chainNumber || ''}`,
             comment: `[CHAIN #${chain.chainNumber || ''}${chain.chainId ? ' ' + chain.chainId : ''}]${stratName ? ' ' + stratName : ''}`,
@@ -61,15 +68,85 @@
         });
     }
 
+    function jumpToChainIndex(targetIdx) {
+        if (!_chainNav || !_chainNav.list.length) return false;
+        const bp = root.TVBrokerPanel;
+        if (!bp?.jumpChartToTrade) return false;
+        const safe = Math.max(0, Math.min(_chainNav.list.length - 1, Math.floor(Number(targetIdx || 0))));
+        _chainNav.idx = safe;
+        const ch = _chainNav.list[safe];
+        const item = chainToTradeItem(ch, _chainNav.symbol, _chainNav.stratName);
+        if (!item) return false;
+        const snap = _chainNav.snap || bp.getBrokerSnapshot?.(_chainNav.brokerKey || 'paper');
+        bp.jumpChartToTrade(item, true, snap, null);
+        return true;
+    }
+
+    function stepChain(dir) {
+        if (!_chainNav || !_chainNav.list.length) return false;
+        return jumpToChainIndex((_chainNav.idx + dir + _chainNav.list.length) % _chainNav.list.length);
+    }
+
+    async function loadOlderChartChains(btnEl) {
+        if (!_chainNav || _chainNav.loadingOlder) return false;
+        const ch = root.tvWidget?.activeChart?.();
+        const br = root.TVStrategyTesterBridge;
+        const stratName = _chainNav.stratName;
+        if (!ch || typeof ch.getVisibleRange !== 'function' || typeof ch.setVisibleRange !== 'function') {
+            root.FyersAPI?.showToast?.('Chart viewport unavailable for loading older bars', 'warning', 2200);
+            return false;
+        }
+        _chainNav.loadingOlder = true;
+        if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Loading…'; }
+        const buf = stratName ? br?.getBuffer?.(stratName) : null;
+        const prevSigCnt = buf?.chartSignals?.length || 0;
+        const prevChainCnt = _chainNav.list.length;
+        try {
+            const vr = ch.getVisibleRange() || {};
+            const spanSec = Math.max(3600, Math.round(Number(vr.to || 0) - Number(vr.from || 0)) || 86400);
+            const oldestChain = _chainNav.list[_chainNav.list.length - 1];
+            const oldestSec = Math.floor(Number(oldestChain?.startTime || 0) / 1000) || Number(vr.from || 0);
+            const targetTo = Math.max(60, Math.min(Number(vr.from || oldestSec), oldestSec));
+            const targetFrom = Math.max(0, targetTo - Math.max(spanSec * 2, 86400));
+            // Shift viewport past left edge to trigger TradingView's native scroll lazy-load
+            ch.setVisibleRange({ from: targetFrom, to: targetTo });
+            const t0 = Date.now();
+            while (Date.now() - t0 < 8000) {
+                await new Promise((r) => setTimeout(r, 300));
+                const inFlight = Number(root._tvGetBarsInFlight || 0);
+                const nowSigCnt = buf?.chartSignals?.length || 0;
+                if (nowSigCnt > prevSigCnt && inFlight === 0 && Date.now() - t0 > 900) break;
+                if (inFlight === 0 && Date.now() - t0 > 2400) break;
+            }
+            const sim = stratName ? root.StrategyEngine?.resultsByStrategy?.get?.(stratName) : null;
+            const rebuilt = sim ? [...(sim.openChains || []), ...(sim.closedChains || [])] : [];
+            if (rebuilt.length > prevChainCnt) {
+                _chainNav.list = rebuilt;
+                const delta = rebuilt.length - prevChainCnt;
+                root.FyersAPI?.showToast?.(`Loaded +${delta} older chain(s) (${rebuilt.length} total)`, 'success', 2600);
+                jumpToChainIndex(Math.min(rebuilt.length - 1, prevChainCnt));
+                return true;
+            }
+            root.FyersAPI?.showToast?.('Reached oldest loaded chart data (or try Load Older again to scroll further)', 'info', 2600);
+            return false;
+        } finally {
+            _chainNav.loadingOlder = false;
+            if (btnEl && btnEl.isConnected) { btnEl.disabled = false; btnEl.textContent = '« Load Older'; }
+        }
+    }
+
     function getNavContext(flowMeta, brokerKey) {
         const bp = root.TVBrokerPanel;
         const item = flowMeta?.tradeItem || null;
         if (_chainNav && item && item._fromChain && _chainNav.list.length > 0) {
+            const canLoadOlder = Boolean(_chainNav.stratName && root.TVStrategyTesterBridge?.getSignalSource?.(_chainNav.stratName) === 'tv_chart');
             return {
                 mode: 'chain',
                 label: 'Chain',
                 idx: _chainNav.idx,
                 total: _chainNav.list.length,
+                canLoadOlder,
+                jump: (i) => jumpToChainIndex(i),
                 step: (dir) => stepChain(dir),
                 extraLabel: (() => {
                     const ch = _chainNav.list[_chainNav.idx];
@@ -77,41 +154,27 @@
                 })(),
             };
         }
-        // Clear stale chain mode when user jumps to a regular History order
         if (item && !item._fromChain) _chainNav = null;
         const rows = Array.isArray(bp?._renderedHistoryRows) ? bp._renderedHistoryRows : [];
         const idx = matchTradeIndex(rows, item);
-        if (idx >= 0 && rows.length > 1) {
+        if (idx >= 0 && rows.length > 0) {
             const snap = flowMeta?.snap || bp.getBrokerSnapshot?.(brokerKey);
+            const jumpOrder = (i) => {
+                const safe = Math.max(0, Math.min(rows.length - 1, i));
+                if (rows[safe]) bp.jumpChartToTrade(rows[safe], Boolean(bp._renderedHistoryIsPaired), snap, null);
+            };
             return {
                 mode: 'order',
                 label: 'Order',
                 idx,
                 total: rows.length,
+                canLoadOlder: false,
                 extraLabel: '',
-                step: (dir) => {
-                    const nextIdx = (idx + dir + rows.length) % rows.length;
-                    const nextItem = rows[nextIdx];
-                    if (nextItem) bp.jumpChartToTrade(nextItem, Boolean(bp._renderedHistoryIsPaired), snap, null);
-                },
+                jump: jumpOrder,
+                step: (dir) => jumpOrder((idx + dir + rows.length) % rows.length),
             };
         }
         return null;
-    }
-
-    function stepChain(dir) {
-        if (!_chainNav || !_chainNav.list.length) return false;
-        const bp = root.TVBrokerPanel;
-        if (!bp?.jumpChartToTrade) return false;
-        const total = _chainNav.list.length;
-        const nextIdx = (_chainNav.idx + dir + total) % total;
-        _chainNav.idx = nextIdx;
-        const ch = _chainNav.list[nextIdx];
-        const item = chainToTradeItem(ch, _chainNav.symbol, _chainNav.stratName);
-        if (!item) return false;
-        const snap = _chainNav.snap || bp.getBrokerSnapshot?.(_chainNav.brokerKey || 'paper');
-        bp.jumpChartToTrade(item, true, snap, null);
-        return true;
     }
 
     function openChainOnChart(chains, idx, opts = {}) {
@@ -128,24 +191,23 @@
             stratName: String(opts.stratName || '').trim(),
             brokerKey,
             snap: opts.snap || bp.getBrokerSnapshot?.(brokerKey) || null,
+            loadingOlder: false,
         };
-        const item = chainToTradeItem(list[safeIdx], _chainNav.symbol, _chainNav.stratName);
-        if (!item) return false;
-        bp.jumpChartToTrade(item, true, _chainNav.snap, null);
-        return true;
+        return jumpToChainIndex(safeIdx);
     }
 
     function wireKeys() {
         if (_keyWired || typeof window === 'undefined') return;
         _keyWired = true;
         window.addEventListener('keydown', (e) => {
-            if (e.key !== '[' && e.key !== ']') return;
+            const map = { '[': '[data-tmn-act="prev"]', ']': '[data-tmn-act="next"]', Home: '[data-tmn-act="first"]', End: '[data-tmn-act="last"]' };
+            const sel = map[e.key];
+            if (!sel) return;
             const tg = e.target;
             if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable)) return;
             const ov = document.getElementById('tv-hist-clear-overlay');
-            if (!ov) return;
-            const btn = ov.querySelector(e.key === '[' ? '[data-tmn-dir="-1"]' : '[data-tmn-dir="1"]');
-            if (btn) { e.preventDefault(); btn.click(); }
+            const btn = ov?.querySelector(sel);
+            if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
         });
     }
 
@@ -154,17 +216,29 @@
         wireKeys();
         overlayEl.querySelector(`#${NAV_ID}`)?.remove();
         const nav = getNavContext(flowMeta, brokerKey);
-        if (!nav || nav.total < 2) return false;
+        if (!nav || (nav.total < 2 && !nav.canLoadOlder)) return false;
+        const bs = 'height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;font-weight:700;border-radius:5px;cursor:pointer;';
         const row = document.createElement('div');
         row.id = NAV_ID;
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(128,134,155,0.22);font-size:10.5px;';
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(128,134,155,0.22);font-size:10.5px;flex-wrap:wrap;';
         row.innerHTML = `
-            <button type="button" class="tv-bp-btn" data-tmn-dir="-1" title="Previous ${nav.label} ([)" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;font-weight:700;border-radius:5px;cursor:pointer;">◀ Prev ${nav.label}</button>
-            <span style="font-weight:700;font-variant-numeric:tabular-nums;opacity:0.85;">${nav.label} ${nav.idx + 1} / ${nav.total}${nav.extraLabel ? ` · ${nav.extraLabel}` : ''}</span>
-            <button type="button" class="tv-bp-btn" data-tmn-dir="1" title="Next ${nav.label} (])" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;font-weight:700;border-radius:5px;cursor:pointer;">Next ${nav.label} ▶</button>
+            <span style="display:inline-flex;gap:3px;">
+                <button type="button" class="tv-bp-btn" data-tmn-act="first" title="First / Newest ${nav.label} (Home)" style="${bs}" ${nav.idx <= 0 ? 'disabled' : ''}>⏮</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="prev" title="Previous ${nav.label} ([)" style="${bs}">◀ Prev</button>
+            </span>
+            <span style="font-weight:700;font-variant-numeric:tabular-nums;opacity:0.88;padding:0 4px;">${nav.label} ${nav.idx + 1} / ${nav.total}${nav.extraLabel ? ` · ${nav.extraLabel}` : ''}</span>
+            <span style="display:inline-flex;gap:3px;">
+                <button type="button" class="tv-bp-btn" data-tmn-act="next" title="Next ${nav.label} (])" style="${bs}">Next ▶</button>
+                <button type="button" class="tv-bp-btn" data-tmn-act="last" title="Last / Oldest loaded ${nav.label} (End)" style="${bs}" ${nav.idx >= nav.total - 1 ? 'disabled' : ''}>⏭</button>
+                ${nav.canLoadOlder ? `<button type="button" class="tv-bp-btn" data-tmn-act="older" title="Scroll chart left to lazy-load older candles & plotted strategy signals" style="${bs}color:#1d4ed8;border-color:rgba(37,99,235,0.35);">« Load Older</button>` : ''}
+            </span>
         `;
-        row.querySelector('[data-tmn-dir="-1"]').onclick = (e) => { e.stopPropagation(); nav.step(-1); };
-        row.querySelector('[data-tmn-dir="1"]').onclick = (e) => { e.stopPropagation(); nav.step(1); };
+        row.querySelector('[data-tmn-act="first"]').onclick = (e) => { e.stopPropagation(); nav.jump(0); };
+        row.querySelector('[data-tmn-act="prev"]').onclick = (e) => { e.stopPropagation(); nav.step(-1); };
+        row.querySelector('[data-tmn-act="next"]').onclick = (e) => { e.stopPropagation(); nav.step(1); };
+        row.querySelector('[data-tmn-act="last"]').onclick = (e) => { e.stopPropagation(); nav.jump(nav.total - 1); };
+        const olderBtn = row.querySelector('[data-tmn-act="older"]');
+        if (olderBtn) olderBtn.onclick = (e) => { e.stopPropagation(); loadOlderChartChains(olderBtn); };
         overlayEl.appendChild(row);
         return true;
     }
@@ -173,7 +247,9 @@
         chainToTradeItem,
         matchTradeIndex,
         openChainOnChart,
+        jumpToChainIndex,
         stepChain,
+        loadOlderChartChains,
         clearChainNav: () => { _chainNav = null; },
         attach,
     };
