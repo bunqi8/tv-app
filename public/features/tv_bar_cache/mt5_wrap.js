@@ -308,6 +308,12 @@
         const origFetchBars = mt5Api._tvOrigFetchBars || mt5Api.fetchBars.bind(mt5Api);
         mt5Api._tvOrigFetchBars = origFetchBars;
 
+        const READ_BARS_TIMEOUT_MS = 4500;
+        const readBarsBounded = (brNs, sym, res, f, t) => Promise.race([
+            bc.readBars(brNs, sym, res, f, t),
+            new Promise((resolve) => setTimeout(() => resolve({ readFailed: true, readError: 'cache_read_timeout', covered: false, bars: [] }), READ_BARS_TIMEOUT_MS)),
+        ]);
+
         mt5Api.fetchBars = async function (symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
             const cleanSym = cleanSymToken(symbol);
             const acc = resolveMt5Account(mt5Api, accountId);
@@ -321,11 +327,12 @@
                     else from = Number(to) - maxSpan;
                 }
             }
+            const skipCacheRead = Boolean(opts && (opts.liveGap || opts.bypassCacheRead));
             const isRanged = Boolean(from != null && to != null && Number(to) > Number(from) && !(opts && opts.fastBoot));
             let cached = null;
 
-            if (isRanged && typeof bc.readBars === 'function') {
-                cached = await bc.readBars(brokerNs, cleanSym, resolution, Number(from), Number(to));
+            if (isRanged && !skipCacheRead && typeof bc.readBars === 'function') {
+                cached = await readBarsBounded(brokerNs, cleanSym, resolution, Number(from), Number(to));
                 if (cached && cached.readFailed && typeof bc.recordCallAttempt === 'function' && shouldLogCacheReadErr(`${brokerNs}:${cleanSym}::${resolution}`)) {
                     bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                         ok: false, outcome: 'cache_read_failed', status: 0,
@@ -370,7 +377,14 @@
                         try {
                             gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
                             gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
-                            await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
+                            if (cached && cached.isLargeParquet) {
+                                const saveNs = gMeta?.brokerNs || brokerNs;
+                                const bgGap = () => { persistFetchOutcome(bc, saveNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta).catch(() => {}); };
+                                if (typeof setTimeout === 'function') setTimeout(bgGap, 400);
+                                else Promise.resolve().then(bgGap);
+                            } else {
+                                await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
+                            }
                         } finally {
                             tsSync?.releaseFetch?.(sKey, g.from, g.to, Boolean(gMeta ? (gMeta.status !== 'error' && gMeta.status !== 'syncing') : Array.isArray(gBars)));
                         }
@@ -396,8 +410,8 @@
             const reqFrom = isRanged ? Number(from) : (liveBars && liveBars.length ? Math.floor(liveBars[0].time / 1000) : Math.floor(Date.now() / 1000));
             const reqTo = isRanged ? Number(to) : (liveBars && liveBars.length ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqFrom);
 
-            // Never block chart render/scroll-back on fastBoot OR on rewriting a large (>=2 MB / >=100k bar) Parquet blob
-            const deferPersist = Boolean((opts && opts.fastBoot) || (cached && cached.isLargeParquet));
+            // Never block chart render/scroll-back, live gap heals, or rewriting a large (>=2 MB / >=100k bar) Parquet blob
+            const deferPersist = Boolean((opts && (opts.fastBoot || opts.liveGap || opts.deferPersist)) || (cached && cached.isLargeParquet));
             if (deferPersist) {
                 if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
                 const bg = () => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); };
@@ -410,11 +424,11 @@
             if (Array.isArray(liveBars) && liveBars.length > 0) return liveBars;
 
             // Offline / error fallback strictly scoped to this MT5 server namespace
-            if (!(opts && opts.noCacheFallback) && typeof bc.readBars === 'function') {
+            if (!(opts && opts.noCacheFallback) && !skipCacheRead && typeof bc.readBars === 'function') {
                 const nowSec = Math.floor(Date.now() / 1000);
                 const cFrom = from != null ? Number(from) : (nowSec - 90 * 86400);
                 const cTo = to != null ? Number(to) : nowSec;
-                const fallback = cached || await bc.readBars(targetNs, cleanSym, resolution, cFrom, cTo);
+                const fallback = cached || await readBarsBounded(targetNs, cleanSym, resolution, cFrom, cTo);
                 if (fallback && Array.isArray(fallback.bars) && fallback.bars.length > 0) return fallback.bars;
             }
             return Array.isArray(liveBars) ? liveBars : [];
