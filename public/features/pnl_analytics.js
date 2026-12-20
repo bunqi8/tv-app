@@ -1602,7 +1602,9 @@
                                     ${selPeriod ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-period" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);">Showing: ${escHtml(selPeriod.label)} ✕</button>` : `<span style="font-size:10.5px;color:${theme.muted};">${agg.periodsAsc.length} periods${agg.periodsAsc.length > 180 ? ' (latest 180)' : ''}</span>`}
                                 </span>
                             </div>
-                            ${renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme, chartH)}
+                            ${(typeof window !== 'undefined' && window.TVEquityCurveInteractive && typeof window.TVEquityCurveInteractive.renderBarHtml === 'function')
+                                ? window.TVEquityCurveInteractive.renderBarHtml({ periodsAsc: agg.periodsAsc, selectedKey: selPeriodKey, sym, theme, chartH, instanceKey: brokerKey })
+                                : renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme, chartH)}
                         </div>
                         <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">

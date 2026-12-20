@@ -1133,9 +1133,9 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/mt5_batch_ticket.js?v=20261218batch1'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261218slip5'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
-            window.TVLazyLoadFeature('features/equity_curve_interactive.js?v=20261219eq1'),
+            window.TVLazyLoadFeature('features/equity_curve_interactive.js?v=20261220eq2'),
             window.TVLazyLoadFeature('features/mt5_ledger.js?v=20261219led2'),
-            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261219pnl19'),
+            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261220pnl20'),
             window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261219fhr5', { immediate: true })
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),

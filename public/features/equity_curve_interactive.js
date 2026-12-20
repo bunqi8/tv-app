@@ -12,6 +12,7 @@
 
     const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const _curveRegistry = new Map();
+    const _barRegistry = new Map();
     const MAX_CURVE_CACHE = 8;
 
     function escHtml(s) {
@@ -264,8 +265,182 @@
         return lo;
     }
 
+    function renderBarHtml(opts) {
+        const {
+            periodsAsc, selectedKey = '', sym = '$', theme, chartH = 180, instanceKey = 'default'
+        } = opts || {};
+        if (!Array.isArray(periodsAsc) || !periodsAsc.length) {
+            return `<div style="height:${chartH}px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">No closed trades in this range</div>`;
+        }
+        const W = 1000;
+        const H = 200;
+        const shown = periodsAsc.slice(-180);
+        const n = shown.length;
+        let maxPos = 0;
+        let minNeg = 0;
+        let bestIdx = 0;
+        let worstIdx = 0;
+        for (let i = 0; i < n; i++) {
+            const net = Number(shown[i].net || 0);
+            if (net > maxPos) maxPos = net;
+            if (net < minNeg) minNeg = net;
+            if (net > Number(shown[bestIdx].net || 0)) bestIdx = i;
+            if (net < Number(shown[worstIdx].net || 0)) worstIdx = i;
+        }
+        const yMax = maxPos > 0 ? maxPos : (minNeg < 0 ? Math.abs(minNeg) * 0.15 : 1);
+        const yMin = minNeg < 0 ? minNeg : (maxPos > 0 ? -maxPos * 0.08 : -1);
+        const span = Math.max(1e-6, yMax - yMin);
+        const yOf = (v) => 12 + ((yMax - v) / span) * (H - 24);
+        const zeroY = yOf(0);
+        const slotW = W / n;
+        const barW = Math.max(2.2, Math.min(44, slotW * 0.70));
+
+        const items = shown.map((b, i) => {
+            const net = Number(b.net || 0);
+            const gross = Number(b.gross || 0);
+            const charges = Number(b.charges || 0);
+            const count = Array.isArray(b.trades) ? b.trades.length : Number(b.tradeCount || 0);
+            const wins = Number(b.wins || 0);
+            const valY = yOf(net);
+            const cx = (i + 0.5) * slotW;
+            return {
+                key: String(b.key || ''),
+                label: String(b.label || b.shortLabel || ''),
+                shortLabel: String(b.shortLabel || b.label || ''),
+                net, gross, charges, count, wins,
+                isPos: net >= 0,
+                isSel: Boolean(selectedKey && b.key === selectedKey),
+                x: (i * slotW) + ((slotW - barW) / 2),
+                slotX: i * slotW,
+                cx,
+                y: net >= 0 ? valY : zeroY,
+                valY,
+                hPx: Math.max(3, Math.abs(valY - zeroY)),
+            };
+        });
+
+        const barsSvg = items.map((it) => {
+            const col = it.isPos ? '#089981' : '#f23645';
+            const op = selectedKey ? (it.isSel ? '1' : '0.38') : '0.9';
+            const stroke = it.isSel ? `stroke="${theme.accent}" stroke-width="2" vector-effect="non-scaling-stroke"` : '';
+            return `<g class="tv-bp-pnl-bar" data-period-key="${escHtml(it.key)}" style="cursor:pointer;">
+                <rect x="${it.slotX.toFixed(2)}" y="0" width="${slotW.toFixed(2)}" height="${H}" fill="transparent"></rect>
+                <rect class="tv-pnl-bar-fill" x="${it.x.toFixed(2)}" y="${it.y.toFixed(2)}" width="${barW.toFixed(2)}" height="${it.hPx.toFixed(2)}" fill="${col}" opacity="${op}" ${stroke}></rect>
+            </g>`;
+        }).join('');
+
+        const midY1 = yOf(yMax * 0.5);
+        const midY2 = yOf(yMin * 0.5);
+        const tickCount = Math.min(6, n);
+        const tickIdxs = tickCount === 1
+            ? [0]
+            : Array.from(new Set(Array.from({ length: tickCount }, (_, t) => Math.round((t / (tickCount - 1)) * (n - 1)))));
+        const xTicksHtml = tickIdxs.map((idx) => `<span>${escHtml(items[idx].shortLabel)}</span>`).join('');
+
+        const bestItem = items[bestIdx];
+        const worstItem = items[worstIdx];
+        const badgeRow = [];
+        if (bestItem && (bestItem.net > 0 || n === 1)) {
+            badgeRow.push(`<span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;color:${theme.muted};"><span style="width:6px;height:6px;border-radius:50%;background:#089981;"></span>Best <strong style="color:#089981;">${escHtml(fmtSigned(bestItem.net, sym, 0))}</strong> (${escHtml(bestItem.shortLabel)})</span>`);
+        }
+        if (worstItem && worstItem.net < 0 && worstIdx !== bestIdx) {
+            badgeRow.push(`<span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;color:${theme.muted};"><span style="width:6px;height:6px;border-radius:50%;background:#f23645;"></span>Worst <strong style="color:#f23645;">${escHtml(fmtSigned(worstItem.net, sym, 0))}</strong> (${escHtml(worstItem.shortLabel)})</span>`);
+        }
+
+        const barId = `bar_${instanceKey}`;
+        if (_barRegistry.size >= MAX_CURVE_CACHE && !_barRegistry.has(barId)) {
+            _barRegistry.delete(_barRegistry.keys().next().value);
+        }
+        _barRegistry.set(barId, { items, slotW, sym, W, H });
+
+        return `
+            <div class="tv-pnl-bar-wrap" data-bar-id="${escHtml(barId)}">
+                ${badgeRow.length ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-bottom:5px;">${badgeRow.join('')}</div>` : ''}
+                <div class="tv-pnl-chart-frame">
+                    <div class="tv-pnl-yaxis" style="height:${chartH}px;color:${theme.muted};">
+                        <span>${escHtml(fmtCompactTick(yMax, sym))}</span>
+                        <span>${escHtml(yMax > 0 && yMin < 0 ? `${sym}0` : fmtCompactTick((yMax + yMin) / 2, sym))}</span>
+                        <span>${escHtml(fmtCompactTick(yMin, sym))}</span>
+                    </div>
+                    <div class="tv-pnl-plot-col tv-pnl-bar-plot" style="position:relative;touch-action:pan-y;">
+                        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${chartH}px;display:block;cursor:pointer;">
+                            <line x1="0" y1="${midY1.toFixed(1)}" x2="${W}" y2="${midY1.toFixed(1)}" stroke="${theme.border}" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3,4" vector-effect="non-scaling-stroke"></line>
+                            <line x1="0" y1="${midY2.toFixed(1)}" x2="${W}" y2="${midY2.toFixed(1)}" stroke="${theme.border}" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3,4" vector-effect="non-scaling-stroke"></line>
+                            <line x1="0" y1="${zeroY.toFixed(1)}" x2="${W}" y2="${zeroY.toFixed(1)}" stroke="${theme.border}" stroke-width="1.2" stroke-dasharray="4,3" vector-effect="non-scaling-stroke"></line>
+                            <rect class="tv-pnl-bar-band" x="0" y="0" width="${slotW.toFixed(2)}" height="${H}" fill="${theme.accent}" fill-opacity="0.09" style="display:none;pointer-events:none;"></rect>
+                            ${barsSvg}
+                            <line class="tv-pnl-bar-xhair" x1="0" y1="0" x2="0" y2="${H}" stroke="${theme.accent}" stroke-width="1.2" stroke-dasharray="3,3" vector-effect="non-scaling-stroke" style="display:none;pointer-events:none;"></line>
+                            <circle class="tv-pnl-bar-dot" cx="0" cy="0" r="4.5" fill="${theme.accent}" stroke="${theme.bg}" stroke-width="2" vector-effect="non-scaling-stroke" style="display:none;pointer-events:none;"></circle>
+                        </svg>
+                        <div class="tv-pnl-bar-tip" style="display:none;position:absolute;top:6px;left:8px;z-index:5;pointer-events:none;background:${theme.isDark ? 'rgba(19,23,34,0.94)' : 'rgba(255,255,255,0.96)'};border:1px solid ${theme.border};border-radius:6px;padding:5px 8px;font-size:10.5px;line-height:1.4;box-shadow:0 4px 12px rgba(0,0,0,0.18);white-space:nowrap;color:${theme.text};font-variant-numeric:tabular-nums;"></div>
+                        <div class="tv-pnl-xaxis" style="color:${theme.muted};">${xTicksHtml}</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function bindBars(slot) {
+        if (!slot || typeof slot.querySelectorAll !== 'function') return;
+        slot.querySelectorAll('.tv-pnl-bar-wrap').forEach((wrap) => {
+            const bid = wrap.getAttribute('data-bar-id');
+            const entry = bid ? _barRegistry.get(bid) : null;
+            const plot = wrap.querySelector('.tv-pnl-bar-plot');
+            const svg = plot && plot.querySelector('svg');
+            const band = plot && plot.querySelector('.tv-pnl-bar-band');
+            const xhair = plot && plot.querySelector('.tv-pnl-bar-xhair');
+            const dot = plot && plot.querySelector('.tv-pnl-bar-dot');
+            const tip = plot && plot.querySelector('.tv-pnl-bar-tip');
+            if (!entry || !entry.items.length || !plot || !svg || !band || !xhair || !dot || !tip) return;
+
+            const updateAtClientX = (clientX) => {
+                const rect = svg.getBoundingClientRect();
+                if (!(rect.width > 0)) return;
+                const normX = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width));
+                const idx = Math.min(entry.items.length - 1, Math.max(0, Math.floor(normX * entry.items.length)));
+                const it = entry.items[idx];
+                if (!it) return;
+                const col = it.isPos ? '#089981' : '#f23645';
+                band.setAttribute('x', it.slotX.toFixed(2));
+                band.setAttribute('width', entry.slotW.toFixed(2));
+                band.style.display = '';
+                xhair.setAttribute('x1', it.cx.toFixed(2));
+                xhair.setAttribute('x2', it.cx.toFixed(2));
+                xhair.style.display = '';
+                dot.setAttribute('cx', it.cx.toFixed(2));
+                dot.setAttribute('cy', it.valY.toFixed(2));
+                dot.setAttribute('fill', col);
+                dot.style.display = '';
+
+                const wr = it.count > 0 ? Math.round((it.wins / it.count) * 100) : 0;
+                const gCol = it.gross >= 0 ? '#089981' : '#f23645';
+                const chgTxt = Math.abs(it.charges).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const hint = it.isSel ? 'Selected · click to clear' : 'Click bar to filter';
+                tip.innerHTML = `<div style="font-weight:700;">${escHtml(it.label)} · <span style="color:${col};">${escHtml(fmtSigned(it.net, entry.sym))}</span></div><div style="color:#8b95a5;">${it.count} trade${it.count === 1 ? '' : 's'} · Win ${wr}% · Gross <span style="color:${gCol};">${escHtml(fmtSigned(it.gross, entry.sym, 0))}</span> · Chg -${escHtml(entry.sym)}${escHtml(chgTxt)}</div><div style="color:#8b95a5;font-size:9.5px;opacity:0.85;">${hint}</div>`;
+                tip.style.display = 'block';
+                const onLeft = normX > 0.55;
+                tip.style.left = onLeft ? '8px' : 'auto';
+                tip.style.right = onLeft ? 'auto' : '8px';
+            };
+
+            const hide = () => {
+                band.style.display = 'none';
+                xhair.style.display = 'none';
+                dot.style.display = 'none';
+                tip.style.display = 'none';
+            };
+
+            svg.onmousemove = (e) => updateAtClientX(e.clientX);
+            svg.onmouseleave = hide;
+            svg.ontouchstart = (e) => { if (e.touches && e.touches[0]) updateAtClientX(e.touches[0].clientX); };
+            svg.ontouchmove = (e) => { if (e.touches && e.touches[0]) updateAtClientX(e.touches[0].clientX); };
+            svg.ontouchend = hide;
+        });
+    }
+
     function bind(slot) {
         if (!slot || typeof slot.querySelectorAll !== 'function') return;
+        bindBars(slot);
         slot.querySelectorAll('.tv-pnl-eq-wrap').forEach((wrap) => {
             const cid = wrap.getAttribute('data-curve-id');
             const entry = cid ? _curveRegistry.get(cid) : null;
@@ -325,6 +500,8 @@
     global.TVEquityCurveInteractive = {
         buildCurveModel,
         renderHtml,
+        renderBarHtml,
+        bindBars,
         bind
     };
 })(typeof window !== 'undefined' ? window : globalThis);
