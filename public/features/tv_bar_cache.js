@@ -347,6 +347,7 @@
         } catch (_) { return null; }
     }
 
+    let _zstd7Ok = null;
     async function encodeWithDuckParquetZstd7(bars, keyHash) {
         const db = global.db;
         if (!db || typeof db.connect !== 'function' || typeof db.registerFileText !== 'function' || typeof db.copyFileToBuffer !== 'function') return null;
@@ -361,9 +362,10 @@
             await db.registerFileText(csvName, lines.join('\n'));
             conn = await db.connect();
             const baseSql = `SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high, CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume FROM read_csv_auto('${csvName}', header=true) ORDER BY time`;
-            try {
-                await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
-            } catch (_) {
+            if (_zstd7Ok !== false) {
+                try { await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`); _zstd7Ok = true; }
+                catch (_) { _zstd7Ok = false; await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD)`); }
+            } else {
                 await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
             }
             const u8 = await db.copyFileToBuffer(pqName);
@@ -454,7 +456,7 @@
             let existingBars = getHotBars(key);
             if (!existingBars) {
                 const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
-                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261219pmg3', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
+                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261220pmg4', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
                 existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
             }
 

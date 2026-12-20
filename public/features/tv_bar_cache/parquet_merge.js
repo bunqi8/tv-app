@@ -9,6 +9,21 @@
     'use strict';
 
     let _seq = 0;
+    let _zstd7Supported = null;
+
+    async function copyToParquet(conn, selectSql, outName) {
+        if (_zstd7Supported !== false) {
+            try {
+                await conn.query(`COPY (${selectSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
+                _zstd7Supported = true;
+                return 'parquet_zstd_7';
+            } catch (_) {
+                _zstd7Supported = false;
+            }
+        }
+        await conn.query(`COPY (${selectSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+        return 'parquet_zstd';
+    }
 
     function isIncomingSuperset(existingMeta, incomingInfo) {
         if (!existingMeta || !(Number(existingMeta.barCount) > 0)) return true;
@@ -66,7 +81,20 @@
             await db.registerFileBuffer(oldName, oldU8.slice());
             await db.registerFileBuffer(newName, incU8.slice());
             conn = await db.connect();
-            const unionSql = `
+            const oldLatest = Number(existingMeta && existingMeta.latestMs || 0);
+            const newEarliest = Number(incomingInfo && incomingInfo.earliestMs || 0);
+            const isDisjointNewer = oldLatest > 0 && newEarliest > oldLatest;
+            const unionSql = isDisjointNewer
+                ? `
+                SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high,
+                       CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume
+                FROM read_parquet('${oldName}')
+                UNION ALL
+                SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high,
+                       CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume
+                FROM read_parquet('${newName}')
+            `
+                : `
                 SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high,
                        CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume
                 FROM (
@@ -77,13 +105,7 @@
                 QUALIFY ROW_NUMBER() OVER (PARTITION BY time ORDER BY _pri DESC) = 1
                 ORDER BY time
             `;
-            let codec = 'parquet_zstd_7';
-            try {
-                await conn.query(`COPY (${unionSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
-            } catch (_) {
-                await conn.query(`COPY (${unionSql}) TO '${outName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
-                codec = 'parquet_zstd';
-            }
+            const codec = await copyToParquet(conn, unionSql, outName);
             const statRes = await conn.query(`SELECT COUNT(*) AS cnt, MIN(time) AS min_t, MAX(time) AS max_t FROM read_parquet('${outName}')`);
             const row = statRes && typeof statRes.toArray === 'function' ? statRes.toArray()[0] : null;
             const outBuf = await db.copyFileToBuffer(outName);
@@ -145,13 +167,7 @@
             await db.registerFileText(csvName, lines.join('\n'));
             conn = await db.connect();
             const dSql = `SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high, CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume FROM read_csv_auto('${csvName}', header=true) ORDER BY time`;
-            let codec = 'parquet_zstd_7';
-            try {
-                await conn.query(`COPY (${dSql}) TO '${deltaName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
-            } catch (_) {
-                await conn.query(`COPY (${dSql}) TO '${deltaName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
-                codec = 'parquet_zstd';
-            }
+            const codec = await copyToParquet(conn, dSql, deltaName);
             const deltaBuf = await db.copyFileToBuffer(deltaName);
             if (!deltaBuf || !deltaBuf.byteLength) return { refused: true, reason: 'DuckDB delta Parquet empty' };
             const deltaU8 = new Uint8Array(deltaBuf);
@@ -173,12 +189,14 @@
 
     const _mergeInFlight = new Set();
     const _lastLargeMergeAt = new Map();
-    const LARGE_MERGE_COOLDOWN_MS = 25000;
+    const LARGE_MERGE_COOLDOWN_MS = 120000;
 
     async function saveBarsIntoLargeParquet(deps, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) {
-        const isSmallTail = cleanIncoming.length < 200 && !coverageInfo?.isEnd;
+        // Never block interactive timeframe switches or stall DuckDB WASM for minutes rewriting a multi-million-bar blob
+        // just to append a small/medium live tail (< 5000 bars). Full historical writes (isEnd / >= 5000 bars) proceed.
+        const isInteractiveTail = cleanIncoming.length < 5000 && !coverageInfo?.isEnd;
         const prevAt = _lastLargeMergeAt.get(key) || 0;
-        if (_mergeInFlight.has(key) || (isSmallTail && root.TVParquetRead?.getActiveReadCount?.() > 0) || (isSmallTail && prevAt > 0 && (nowMs - prevAt) < LARGE_MERGE_COOLDOWN_MS)) {
+        if (_mergeInFlight.has(key) || (isInteractiveTail && root.TVParquetRead?.getActiveReadCount?.() > 0) || (isInteractiveTail && prevAt > 0 && (nowMs - prevAt) < LARGE_MERGE_COOLDOWN_MS)) {
             return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, deferredByRead: true };
         }
         _mergeInFlight.add(key);
