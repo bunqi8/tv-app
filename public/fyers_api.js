@@ -458,51 +458,11 @@ class FyersEngine {
         localStorage.setItem('tv_broker_accounts', JSON.stringify(accounts || []));
     }
 
-    _getTabPinnedAccountId() {
-        try {
-            const urlAcc = (typeof window !== 'undefined')
-                ? new URLSearchParams(window.location.search || '').get('account_id')
-                : null;
-            if (urlAcc && String(urlAcc).trim()) {
-                const trimId = String(urlAcc).trim();
-                const accs = this.getAccounts();
-                const hit = accs.find(a => a && (String(a.id) === trimId || (a.fyId && String(a.fyId).toUpperCase() === trimId.toUpperCase())));
-                if (hit) {
-                    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('tv_tab_active_fyers_account_id', String(hit.id));
-                    return hit.id;
-                }
-            }
-            if (typeof sessionStorage !== 'undefined') {
-                const sessAcc = sessionStorage.getItem('tv_tab_active_fyers_account_id');
-                if (sessAcc && String(sessAcc).trim()) return String(sessAcc).trim();
-            }
-        } catch (_) {}
-        return null;
-    }
+    _getTabPinnedAccountId(){try{const raw=typeof window!=='undefined'?String(new URLSearchParams(window.location.search||'').get('account_id')||'').trim():'';if(raw){const up=raw.toUpperCase(),h=this.getAccounts().find(a=>a&&(String(a.id)===raw||(a.fyId&&String(a.fyId).toUpperCase()===up)));if(h){if(typeof sessionStorage!=='undefined')sessionStorage.setItem('tv_tab_active_fyers_account_id',String(h.id));return h.id;}}const s=typeof sessionStorage!=='undefined'?String(sessionStorage.getItem('tv_tab_active_fyers_account_id')||'').trim():'';return s||null;}catch(_){return null;}}
 
-    _setTabPinnedAccountId(accountId) {
-        if (!accountId) return;
-        try {
-            if (typeof sessionStorage !== 'undefined') {
-                sessionStorage.setItem('tv_tab_active_fyers_account_id', String(accountId));
-            }
-        } catch (_) {}
-        try {
-            if (typeof window !== 'undefined' && typeof window.__tvUpdateUrlParams === 'function') {
-                window.__tvUpdateUrlParams();
-            }
-        } catch (_) {}
-    }
+    _setTabPinnedAccountId(id){if(!id)return;const s=String(id);try{if(typeof sessionStorage!=='undefined')sessionStorage.setItem('tv_tab_active_fyers_account_id',s);}catch(_){}try{if(typeof window!=='undefined'&&window.history?.replaceState){const accs=this.getAccounts(),raw=String(new URLSearchParams(window.location.search||'').get('account_id')||'').trim(),up=raw.toUpperCase(),t=accs.find(a=>a&&String(a.id)===s);if(t&&raw&&accs.some(a=>a&&(String(a.id)===raw||(a.fyId&&String(a.fyId).toUpperCase()===up)))){const u=new URL(window.location.href);u.searchParams.set('account_id',String(this.getUrlAccountKey(t)||s));window.history.replaceState({},'',u.toString());}}window?.__tvUpdateUrlParams?.();}catch(_){}}
 
-    getUrlAccountKey(account = null) {
-        const acc = account || this.getActiveAccount();
-        if (!acc) return null;
-        const fy = String(acc.fyId || acc.fy_id || (acc.profile && (acc.profile.fy_id || acc.profile.fyId)) || '').trim();
-        if (!fy) return String(acc.id || '');
-        const accs = this.getAccounts();
-        const sameFyCount = accs.filter(a => a && String(a.fyId || a.fy_id || (a.profile && (a.profile.fy_id || a.profile.fyId)) || '').trim().toUpperCase() === fy.toUpperCase()).length;
-        return sameFyCount > 1 ? String(acc.id || fy) : fy;
-    }
+    getUrlAccountKey(a=null){const c=a||this.getActiveAccount();if(!c)return null;const f=(x)=>String(x?.fyId||x?.fy_id||x?.profile?.fy_id||x?.profile?.fyId||'').trim(),fy=f(c);if(!fy)return String(c.id||'');const up=fy.toUpperCase();return this.getAccounts().filter(x=>f(x).toUpperCase()===up).length>1?String(c.id||fy):fy;}
 
     getActiveAccountId() {
         const accounts = this.getAccounts();

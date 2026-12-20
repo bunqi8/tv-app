@@ -19,7 +19,7 @@
     { src: 'cache.js?v=20261219sync4' },
     { src: 'script_repo_manager.js?v=20261207fastboot4' },
     { src: 'custom_indicators.js?v=20261210tfh1' },
-    { src: 'fyers_api.js?v=20261210fyers6' },
+    { src: 'fyers_api.js?v=20261220fyers7' },
     { src: 'mt5_api.js?v=20261210fyers4' },
     { src: 'main.js?v=20261210fyers9' }
   ];
