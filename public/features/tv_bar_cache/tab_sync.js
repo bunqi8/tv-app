@@ -20,17 +20,18 @@
     const _waiters = new Map();     // fetchKey -> Array<resolve>
     const _onUpdateCbs = new Set();
 
-    function filterClosedBars(bars, intervalSec, nowSec = Math.floor(Date.now() / 1000)) {
+    function filterClosedBars(bars, intervalSec, nowSec = Math.floor(Date.now() / 1000), skewMarginSec = 0) {
         if (!Array.isArray(bars) || !bars.length) return [];
         const iv = Math.max(1, Number(intervalSec) || 60);
         const now = Number(nowSec);
+        const skew = Math.max(0, Number(skewMarginSec) || 0);
         if (!Number.isFinite(now)) return bars.slice();
         return bars.filter((b) => {
             if (!b) return false;
             const rawT = Number(b.time ?? b.t ?? 0);
             if (!Number.isFinite(rawT) || rawT <= 0) return false;
             const openSec = rawT >= 1e10 ? Math.floor(rawT / 1000) : Math.floor(rawT);
-            return (openSec + iv) <= now;
+            return (openSec + iv + skew) <= now;
         });
     }
 

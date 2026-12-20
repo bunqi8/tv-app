@@ -297,7 +297,7 @@
         }
         if (!global.TVBarCacheTabSync && typeof global.TVLazyLoadFeature === 'function' && !global._tvTabSyncLoading) {
             global._tvTabSyncLoading = true;
-            global.TVLazyLoadFeature('features/tv_bar_cache/tab_sync.js?v=20261219ts1', { immediate: true })
+            global.TVLazyLoadFeature('features/tv_bar_cache/tab_sync.js?v=20261220ts2', { immediate: true })
                 .then(() => {
                     if (global.TVBarCacheTabSync && !bc._tvTabSyncBound) {
                         bc._tvTabSyncBound = true;

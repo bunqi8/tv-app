@@ -83,7 +83,7 @@
             conn = await db.connect();
             const oldLatest = Number(existingMeta && existingMeta.latestMs || 0);
             const newEarliest = Number(incomingInfo && incomingInfo.earliestMs || 0);
-            const isDisjointNewer = oldLatest > 0 && newEarliest > oldLatest;
+            const isDisjointNewer = Boolean(incomingInfo && incomingInfo.incomingPreSortedDeduped === true) && oldLatest > 0 && newEarliest > oldLatest;
             const unionSql = isDisjointNewer
                 ? `
                 SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high,
@@ -142,7 +142,15 @@
     }
 
     async function mergeBarsIntoParquetBlob(existingBlob, existingMeta, incomingBars) {
-        const clean = Array.isArray(incomingBars) ? incomingBars.filter((b) => b && Number.isFinite(Number(b.time)) && Number.isFinite(Number(b.close))).sort((a, b) => Number(a.time) - Number(b.time)) : [];
+        const dedup = new Map();
+        if (Array.isArray(incomingBars)) {
+            for (let i = 0; i < incomingBars.length; i++) {
+                const b = incomingBars[i];
+                const t = Number(b && b.time);
+                if (b && Number.isFinite(t) && Number.isFinite(Number(b.close))) dedup.set(Math.round(t), b);
+            }
+        }
+        const clean = Array.from(dedup.entries()).sort((a, b) => a[0] - b[0]).map(([, b]) => b);
         if (!clean.length) return { refused: true, reason: 'No incoming bars to merge' };
         if (!existingBlob || !existingBlob.payload || !isParquetCodec(existingBlob.codec)) {
             return { refused: true, reason: 'Existing cache is not a Parquet blob' };
@@ -175,7 +183,8 @@
                 codec,
                 barCount: clean.length,
                 earliestMs: Math.round(clean[0].time),
-                latestMs: Math.round(clean[clean.length - 1].time)
+                latestMs: Math.round(clean[clean.length - 1].time),
+                incomingPreSortedDeduped: true
             });
             return merged;
         } catch (err) {
