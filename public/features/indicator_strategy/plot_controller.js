@@ -347,7 +347,7 @@
 
     function scheduleSync(delayMs = 120) {
         if (_syncTimer) clearTimeout(_syncTimer);
-        _syncTimer = setTimeout(() => { _syncTimer = null; syncActiveChart().catch(() => {}); }, delayMs);
+        _syncTimer = setTimeout(() => { _syncTimer = null; syncActiveChart().catch(() => {}); root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed')); }, delayMs);
     }
 
     async function jumpToTarget(accountId) {

@@ -427,12 +427,15 @@
                 <span class="tv-pst-pill" style="color:#047857;">Broker: Blocked</span>
             </span>
         `;
+        const ss = root.TVStrategySettings;
+        const mmInfo = ss?.getTargetMismatchInfo?.(stratName, br, accId) || null;
+        const mmBannerHtml = mmInfo?.isMismatch ? ss.renderMismatchBanner(mmInfo, stratName, br, accId) : '';
+        const mmWrap = document.createElement('div');
+        if (mmBannerHtml) mmWrap.innerHTML = mmBannerHtml;
         const bodyWrap = document.createElement('div');
-        pane.innerHTML = '';
-        pane.appendChild(modeBar);
-        pane.appendChild(statusStrip);
-        pane.appendChild(bodyWrap);
-        if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br, stratName);
+        pane.innerHTML = ''; pane.appendChild(modeBar); if (mmBannerHtml) pane.appendChild(mmWrap); pane.appendChild(statusStrip); pane.appendChild(bodyWrap);
+        if (mmBannerHtml) ss.bindMismatchBanner(mmWrap, mmInfo, stratName, br, () => { syncModeBadge(stratName); renderPane(stratName); });
+        if (ss?.render) ss.render(bodyWrap, br, stratName);
 
         modeBar.querySelectorAll('[data-rm]').forEach((b) => {
             b.onclick = () => {
@@ -627,9 +630,12 @@
                 tabsBar.appendChild(lockEl);
             }
             const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
-            const combo = [cfg?.boundSymbol, cfg?.boundRes, cfg?.boundServer].filter(Boolean).join(' · ');
-            lockEl.textContent = '🔒 Strategy-Only';
-            lockEl.title = `Manual orders blocked on this Paper account${combo ? ` · Locked to ${combo}` : ''}`;
+            const ss = root.TVStrategySettings;
+            const mm = ss?.getTargetMismatchInfo?.(stratName, root.TVStrategyTesterBridge, accId);
+            const combo = mm?.hasTarget ? `${mm.stratBase}${mm.stratRes ? ` · ${ss.fmtTf(mm.stratRes)}` : ''}` : [cfg?.boundSymbol, cfg?.boundRes, cfg?.boundServer].filter(Boolean).join(' · ');
+            lockEl.textContent = mm?.isMismatch ? `⚠ ${combo} ≠ Chart` : (combo ? `🔒 ${combo}` : '🔒 Strategy-Only');
+            lockEl.style.cssText = mm?.isMismatch ? 'background:rgba(245,158,11,0.16);color:#92400e;border:1px solid rgba(217,119,6,0.45);' : 'background:rgba(15,23,42,0.08);color:#334155;border:1px solid rgba(15,23,42,0.18);';
+            lockEl.title = mm?.isMismatch ? `Chart ≠ Strategy Data (${mm.reasons.join('+')}) — Strategy: ${mm.stratLabel} | Chart: ${mm.chartLabel}` : `Manual orders blocked on this Paper account${combo ? ` · Locked to ${combo}` : ''}`;
         } else if (lockEl) {
             lockEl.remove();
         }
@@ -757,6 +763,7 @@
         watchSlot();
         root.addEventListener('tv_paper_state_updated', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
+        root.addEventListener('tv_strategy_chart_ctx_changed', () => { const nm = resolveStrategyForAccount(getInspectedAccountId()); if (nm) syncModeBadge(nm); if (_activeSub && nm) scheduleRenderPane(nm); });
         root.addEventListener('strategy_performance_updated', () => {
             if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
             else injectPnlDiagnostics();

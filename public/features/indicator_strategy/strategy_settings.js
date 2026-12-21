@@ -14,6 +14,152 @@
         return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     }
 
+    function normTf(r) {
+        const u = String(r || '').trim().toUpperCase();
+        if (u === '1D' || u === 'D1' || u === 'DAY' || u === 'DAILY') return 'D';
+        if (u === '1W' || u === 'W1' || u === 'WEEK' || u === 'WEEKLY') return 'W';
+        if (u === '1MO' || u === '1MN' || u === 'MN1' || u === 'MN' || u === 'MONTH' || u === 'MONTHLY') return 'M';
+        return u;
+    }
+
+    function fmtTf(r) {
+        const u = normTf(r);
+        if (!u) return '';
+        if (u === 'D') return '1D';
+        if (u === 'W') return '1W';
+        if (u === 'M') return '1M';
+        if (/^\d+$/.test(u)) {
+            const m = Number(u);
+            return m >= 60 && m % 60 === 0 ? `${m / 60}H` : `${m}m`;
+        }
+        return u;
+    }
+
+    function baseSym(s) {
+        return String(s || '').trim().split(':').pop().toUpperCase();
+    }
+
+    function getTargetMismatchInfo(stratName, bridge, accIdOverride = '') {
+        const accId = accIdOverride || bridge?.getSelectedAccountId?.(stratName) || '';
+        const buf = bridge?.getBuffer?.(stratName) || null;
+        const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
+        const sess = root.TVLiveSession?.getSession?.(stratName) || null;
+        const pcEntry = accId ? (root.TVStrategyPlotController?.getEntry?.(accId) || null) : null;
+        const stratSym = String(buf?.targetSym || pcEntry?.symbol || cfg?.boundSymbol || sess?.symbol || '').trim();
+        const stratBase = baseSym(stratSym);
+        const stratRes = normTf(buf?.targetRes || pcEntry?.res || cfg?.boundRes || sess?.res || '');
+        const stratBroker = String(cfg?.boundBroker || pcEntry?.broker || sess?.broker || '').trim().toLowerCase();
+        const stratServer = String(cfg?.boundServer || pcEntry?.server || sess?.server || '').trim();
+        let chartSym = '', chartRes = '';
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            chartSym = String(ch?.symbol?.() || '').trim();
+            chartRes = normTf(ch?.resolution?.() || '');
+        } catch (_) {}
+        const chartBase = baseSym(chartSym);
+        const feed = root.TVIndicatorStrategyRunner?.getCurrentFeedMeta?.(chartSym) || { broker: '', server: '' };
+        const diffSym = Boolean(stratBase && chartBase && stratBase !== chartBase);
+        const diffRes = Boolean(stratRes && chartRes && stratRes !== chartRes);
+        const diffServer = Boolean(stratServer && feed.server && stratServer.toLowerCase() !== String(feed.server).trim().toLowerCase());
+        const diffBroker = Boolean(stratBroker && feed.broker && stratBroker !== String(feed.broker).trim().toLowerCase());
+        const hasTarget = Boolean(stratBase || stratRes);
+        const isMismatch = hasTarget && (diffSym || diffRes || diffServer || diffBroker);
+        const reasons = [diffSym ? 'Symbol' : '', diffRes ? 'Timeframe' : '', (diffServer || diffBroker) ? 'Server' : ''].filter(Boolean);
+        const stratLabel = [stratBase || '—', fmtTf(stratRes)].filter(Boolean).join(' · ') + (stratServer ? ` (${stratServer})` : '');
+        const chartLabel = [chartBase || '—', fmtTf(chartRes)].filter(Boolean).join(' · ') + (feed.server ? ` (${feed.server})` : '');
+        return { accId, stratSym, stratBase, stratRes, stratBroker, stratServer, chartSym, chartBase, chartRes, chartBroker: feed.broker || '', chartServer: feed.server || '', diffSym, diffRes, diffServer, diffBroker, hasTarget, isMismatch, reasons, stratLabel, chartLabel };
+    }
+
+    async function applyTargetChange(stratName, bridge, next = {}, opts = {}) {
+        const name = stratName || bridge?.getActiveStrategyName?.() || '';
+        const buf = bridge?.getBuffer?.(name) || null;
+        const accId = opts.accountId || bridge?.getSelectedAccountId?.(name) || '';
+        const info = getTargetMismatchInfo(name, bridge, accId);
+        const symbol = String(next.symbol || info.stratSym || info.chartSym || '').trim();
+        const res = normTf(next.res || next.resolution || info.stratRes || info.chartRes || '5');
+        const broker = next.broker != null ? String(next.broker) : info.stratBroker;
+        const server = next.server != null ? String(next.server) : info.stratServer;
+        if (!symbol || !res) return false;
+        const base = baseSym(symbol);
+        const runMode = (bridge?.getRunMode?.(name)) || 'backtest';
+        const srcMode = (bridge?.getSignalSource?.(name)) || 'headless';
+        if (buf) {
+            buf.targetSym = symbol;
+            buf.targetRes = res;
+            if (broker || server) buf.targetBroker = server ? `MT5@${server}` : broker;
+            buf.locked = true;
+        }
+        if (accId && root.TVIndicatorStrategyStore?.saveConfig) {
+            const cur = root.TVIndicatorStrategyStore.getConfigSync?.(accId) || {};
+            await root.TVIndicatorStrategyStore.saveConfig(accId, { ...cur, indicatorName: name, boundSymbol: base, boundRes: res, boundBroker: broker || cur.boundBroker || '', boundServer: server || cur.boundServer || '' });
+        }
+        if (accId && root.TVStrategyPlotController?.register) {
+            const prevPlot = root.TVStrategyPlotController.getEntry?.(accId);
+            root.TVStrategyPlotController.register({ accountId: accId, strategyName: name, symbol, res, broker: server ? `MT5@${server}` : broker, server, plotEnabled: prevPlot ? prevPlot.plotEnabled : (runMode !== 'backtest') });
+        }
+        const ls = root.TVLiveSession;
+        if (runMode !== 'backtest' && ls?.getSession?.(name)) {
+            const s = ls.getSession(name);
+            ls.startSession?.(name, runMode, s.startedAtMs || Date.now(), { drawMarker: true, signalSource: srcMode, accountId: accId, symbol, res, broker, server });
+        } else if (runMode === 'backtest' && srcMode !== 'tv_chart') {
+            root.TVBacktestAutoSync?.register?.(name, { accountId: accId, symbol, res, signalSource: 'headless', lastBarCount: 0, lastSpanEndMs: 0 });
+        }
+        if (opts.switchChart) {
+            const ch = root.tvWidget?.activeChart?.();
+            if (ch) {
+                if (baseSym(ch.symbol?.() || '') !== base && typeof ch.setSymbol === 'function') {
+                    await new Promise((r) => { try { ch.setSymbol(symbol, () => r()); } catch (_) { r(); } setTimeout(r, 1500); });
+                }
+                if (normTf(ch.resolution?.() || '') !== res && typeof ch.setResolution === 'function') {
+                    await new Promise((r) => { try { ch.setResolution(res, () => r()); } catch (_) { r(); } setTimeout(r, 1200); });
+                }
+            }
+        }
+        if (runMode === 'backtest' && srcMode !== 'tv_chart' && bridge?.runAllCachedForStrategy) {
+            root.FyersAPI?.showToast?.(`Switching strategy to ${base} · ${fmtTf(res)} — re-running cached backtest…`, 'info', 2600);
+            bridge.runAllCachedForStrategy(name, { symbol, res, resolution: res, force: true }).catch(() => {});
+        } else {
+            root.FyersAPI?.showToast?.(`Strategy target updated to ${base} · ${fmtTf(res)}`, 'success', 2400);
+        }
+        root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: { strategyName: name } }));
+        return true;
+    }
+
+    function renderMismatchBanner(info, stratName, bridge, accId) {
+        if (!info || !info.isMismatch) return '';
+        const diffTxt = info.reasons.join(' + ') || 'Data';
+        return `<div class="tvss-mismatch-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 12px;margin:0;border-bottom:1px solid rgba(217,119,6,0.35);background:rgba(245,158,11,0.12);color:#92400e;font-size:11.5px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong>⚠ Chart ≠ Strategy Data (${esc(diffTxt)})</strong>
+                <span style="padding:1px 7px;border-radius:999px;background:rgba(255,255,255,0.72);border:1px solid rgba(217,119,6,0.3);color:#78350f;font-weight:700;">Strategy: ${esc(info.stratLabel)}</span>
+                <span style="opacity:0.75;">vs</span>
+                <span style="padding:1px 7px;border-radius:999px;background:rgba(255,255,255,0.72);border:1px solid rgba(15,23,42,0.16);color:#1e293b;font-weight:700;">Chart: ${esc(info.chartLabel)}</span>
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="tv-pst-btn" id="tvss-mm-goto" style="height:22px;padding:0 8px;font-size:10.5px;background:#fff;color:#92400e;border-color:rgba(217,119,6,0.45);font-weight:700;">Go to ${esc(info.stratBase)} · ${esc(fmtTf(info.stratRes))} ↗</button>
+                <button type="button" class="tv-pst-btn" id="tvss-mm-adopt" style="height:22px;padding:0 8px;font-size:10.5px;background:#d97706;color:#fff;border-color:transparent;font-weight:700;">Switch Strategy → ${esc(info.chartBase)} · ${esc(fmtTf(info.chartRes))}</button>
+            </span>
+        </div>`;
+    }
+
+    function bindMismatchBanner(el, info, stratName, bridge, onUpdated) {
+        if (!el || !info) return;
+        el.querySelector('#tvss-mm-goto')?.addEventListener('click', async () => {
+            if (info.accId && root.TVStrategyPlotController?.jumpToTarget && root.TVStrategyPlotController.getEntry?.(info.accId)) {
+                await root.TVStrategyPlotController.jumpToTarget(info.accId);
+            } else {
+                const ch = root.tvWidget?.activeChart?.();
+                if (ch && info.stratSym && typeof ch.setSymbol === 'function') await new Promise((r) => { try { ch.setSymbol(info.stratSym, () => r()); } catch (_) { r(); } setTimeout(r, 1500); });
+                if (ch && info.stratRes && typeof ch.setResolution === 'function') await new Promise((r) => { try { ch.setResolution(info.stratRes, () => r()); } catch (_) { r(); } setTimeout(r, 1200); });
+            }
+            if (typeof onUpdated === 'function') setTimeout(onUpdated, 220);
+        });
+        el.querySelector('#tvss-mm-adopt')?.addEventListener('click', async () => {
+            await applyTargetChange(stratName, bridge, { symbol: info.chartSym, res: info.chartRes, broker: info.chartBroker, server: info.chartServer }, { accountId: info.accId, switchChart: false });
+            if (typeof onUpdated === 'function') setTimeout(onUpdated, 200);
+        });
+    }
+
     function parseScriptInputs(strategyName) {
         const hp = root.TVHeadlessPine;
         if (!hp || typeof hp.findLocalScriptSource !== 'function') return [];
@@ -80,9 +226,15 @@
 
         const accId = bridge.getSelectedAccountId?.(name) || '';
         const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
-        let lockSym = buf?.targetSym || cfgNow?.boundSymbol || sess?.symbol || '';
+        const tInfo = getTargetMismatchInfo(name, bridge, accId);
+        let lockSym = tInfo.stratSym || buf?.targetSym || cfgNow?.boundSymbol || sess?.symbol || '';
         if (!lockSym) { try { lockSym = root.tvWidget?.activeChart?.()?.symbol?.() || ''; } catch (_) {} }
-        const lockShort = String(lockSym || '').split(':').pop().trim();
+        const curTf = tInfo.stratRes || tInfo.chartRes || '5';
+        const tfChoices = ['1', '2', '3', '5', '10', '15', '30', '45', '60', '120', '180', '240', 'D', 'W', 'M'];
+        if (curTf && !tfChoices.includes(curTf)) tfChoices.unshift(curTf);
+        const tfOptsHtml = tfChoices.map((tf) => `<option value="${esc(tf)}"${tf === curTf ? ' selected' : ''}>${esc(fmtTf(tf))}</option>`).join('');
+        const symShort = String(lockSym || '').split(':').pop().trim();
+        const lockShort = [symShort, fmtTf(curTf)].filter(Boolean).join(' · ');
         const lockLabel = locked ? (lockShort ? `\u{1F512} Locked: ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
 
         body.innerHTML = `
@@ -93,7 +245,7 @@
                         <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
                         <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
                     </div>
-                    <div class="tvss-ranges">${rangeBtns}${isLiveOrRep ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="margin-left:auto;color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="margin-left:auto;color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
+                    <div class="tvss-ranges">${rangeBtns}<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;font-weight:700;color:#475569;">TF <select id="tvss-tf-sel" title="Change strategy timeframe (${esc(tInfo.stratLabel)})" style="height:22px;padding:0 5px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;">${tfOptsHtml}</select></label>${isLiveOrRep ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
                     <div class="tvss-kpis">
                         <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
                         <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
@@ -178,6 +330,13 @@
             root.FyersAPI?.showToast?.('Strategy settings applied', 'success', 2000);
         };
 
+        body.querySelector('#tvss-tf-sel')?.addEventListener('change', async (e) => {
+            e.stopPropagation();
+            const nextTf = normTf(e.target.value);
+            if (!nextTf || nextTf === curTf) return;
+            await applyTargetChange(name, bridge, { res: nextTf }, { accountId: accId, switchChart: runMode !== 'backtest' });
+            render(body, bridge, name);
+        });
         body.querySelector('#tvss-lock').onclick = (e) => {
             e.stopPropagation();
             bridge.toggleTargetLock?.(name);
@@ -235,7 +394,7 @@
         });
     }
 
-    const api = { parseScriptInputs, render };
+    const api = { parseScriptInputs, normTf, fmtTf, getTargetMismatchInfo, applyTargetChange, renderMismatchBanner, bindMismatchBanner, render };
     if (root) root.TVStrategySettings = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

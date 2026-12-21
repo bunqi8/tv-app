@@ -144,3 +144,53 @@ test('temp_paper supports distinct combo-keyed accounts while preserving legacy 
     assert.equal(sb.PaperTrading._meta.accounts.length, 1);
     assert.equal(sb.PaperTrading._meta.accounts[0].id, a2.id);
 });
+
+test('strategy_settings detects Symbol/TF/Server mismatches, formats 1D/D parity, renders banner, and switches TF cleanly', async () => {
+    let curSym = 'NSE:NIFTY50-INDEX', curRes = '1D', curBroker = 'fyers', curServer = '';
+    const savedCfgs = [];
+    const rerunCalls = [];
+    const buf = { targetSym: 'BTCUSD', targetRes: '5', locked: true };
+    const bridge = {
+        getSelectedAccountId: () => 'paper_bt_1',
+        getBuffer: () => buf,
+        getRunMode: () => 'backtest',
+        getSignalSource: () => 'headless',
+        runAllCachedForStrategy: async (nm, o) => { rerunCalls.push({ nm, o }); },
+    };
+    const sb = loadScript('public/features/indicator_strategy/strategy_settings.js', {
+        tvWidget: { activeChart: () => ({ symbol: () => curSym, resolution: () => curRes }) },
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => ({ broker: curBroker, server: curServer }) },
+        TVIndicatorStrategyStore: {
+            getConfigSync: () => ({ boundSymbol: 'BTCUSD', boundRes: '5', boundBroker: 'mt5', boundServer: 'Deriv-Demo' }),
+            saveConfig: async (id, cfg) => { savedCfgs.push({ id, cfg }); },
+        },
+        TVStrategyPlotController: { register: () => {}, getEntry: () => null },
+        TVBacktestAutoSync: { register: () => {} },
+        FyersAPI: { showToast: () => {} },
+        CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+        dispatchEvent: () => {},
+    });
+    const SS = sb.TVStrategySettings;
+
+    // Symbol + Timeframe + Server mismatch
+    const mm = SS.getTargetMismatchInfo('EMA 3/30/200', bridge, 'paper_bt_1');
+    assert.equal(mm.isMismatch, true);
+    assert.deepEqual(Array.from(mm.reasons), ['Symbol', 'Timeframe', 'Server']);
+    const html = SS.renderMismatchBanner(mm, 'EMA 3/30/200', bridge, 'paper_bt_1');
+    assert.ok(html.includes('BTCUSD · 5m (Deriv-Demo)'));
+    assert.ok(html.includes('NIFTY50-INDEX · 1D'));
+    assert.ok(html.includes('tvss-mm-goto') && html.includes('tvss-mm-adopt'));
+
+    // Same symbol/server, 1D vs D matches cleanly
+    curSym = 'BTCUSD'; curRes = '5'; curBroker = 'mt5'; curServer = 'Deriv-Demo';
+    assert.equal(SS.getTargetMismatchInfo('EMA 3/30/200', bridge, 'paper_bt_1').isMismatch, false);
+
+    // Switching TF updates buf + store + triggers cached backtest rerun
+    await SS.applyTargetChange('EMA 3/30/200', bridge, { res: '60' }, { accountId: 'paper_bt_1' });
+    assert.equal(buf.targetRes, '60');
+    assert.equal(savedCfgs[0].cfg.boundRes, '60');
+    assert.equal(rerunCalls.length, 1);
+    assert.equal(rerunCalls[0].o.res, '60');
+    assert.equal(SS.fmtTf('60'), '1H');
+    assert.equal(SS.fmtTf('D'), '1D');
+});
