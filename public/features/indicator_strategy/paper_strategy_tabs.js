@@ -752,10 +752,11 @@
 
     const api = {
         isUnifiedMode: () => true,
-        openSubTab: (sub) => {
+        openSubTab: (sub, opts = {}) => {
+            const allowOpen = !opts || !opts.silent || Boolean(root.TVBottomDock?.isOpen);
             if (sub === 'analytics') {
                 _activeSub = '';
-                root.TVBottomDock?.openTab?.('paper');
+                if (allowOpen) root.TVBottomDock?.openTab?.('paper');
                 if (root.TVBrokerPanel) { root.TVBrokerPanel.subTabs.paper = 'pnl'; root.TVBrokerPanel.renderOrPatch?.('paper', true); }
                 hidePane();
                 setTimeout(injectPnlDiagnostics, 80);
@@ -763,7 +764,7 @@
             }
             if (!SUB_IDS.includes(sub)) return;
             _activeSub = sub;
-            root.TVBottomDock?.openTab?.('paper');
+            if (allowOpen) root.TVBottomDock?.openTab?.('paper');
             setTimeout(() => { injectSubTabs(); renderPane(resolveStrategyForAccount(getInspectedAccountId())); }, 60);
         },
         injectPnlDiagnostics,

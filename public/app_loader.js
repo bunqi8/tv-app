@@ -28,7 +28,7 @@
     { src: 'dataset_timing.js?v=20261209tip1' },
     { src: 'custom_indicators_ui.js?v=20261207mob15' },
     { src: 'strategy_engine.js?v=20261125exec1' },
-    { src: 'strategy_tester_ui.js?v=20261207smart1' },
+    { src: 'strategy_tester_ui.js?v=20261221smart2' },
     { src: 'fyers_ui.js?v=20261209tip2' },
     { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261219bs3' },

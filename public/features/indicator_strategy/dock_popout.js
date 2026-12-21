@@ -162,7 +162,7 @@
 
         dock.updateTab?.(tabId, { subBadge: 'Floating' });
         const fallback = ['paper', 'mt5', 'fyers', 'strategy'].find((id) => id !== tabId && !_floating.has(id) && dock.isTabAvailable?.(id));
-        if (fallback) dock.openTab?.(fallback);
+        if (dock.isOpen && fallback) dock.openTab?.(fallback);
         dock.updateWindowButtons?.();
     }
 

@@ -1088,7 +1088,7 @@
                         st.toggleDetach();
                         st.container.style.display = 'flex';
                         this.updateTab('strategy', { subBadge: 'Floating' });
-                        this.openTab(this.getPreferredBrokerTabId());
+                        this.openTab(this.getPreferredBrokerTabId(), { ifOpen: true });
                     }
                 }
             });
@@ -1301,8 +1301,8 @@
                 this.applyTheme();
                 this.renderTabs(true);
 
-                // Re-apply last open state only AFTER page + chart + broker status are confirmed
-                if (forcedOpenStrategy || this._savedWasOpen) {
+                // Re-apply last open state only AFTER page + chart + broker status are confirmed; never override explicit closed state
+                if ((forcedOpenStrategy && this._savedWasOpen !== false) || this._savedWasOpen) {
                     this.openTab(this.activeTabId, { autoSync: true, fromBootRestore: true });
                 } else {
                     this.isOpen = false;
@@ -1657,6 +1657,7 @@
         }
 
         openTab(id, opts = {}) {
+            if (opts?.ifOpen && !this.isOpen) { if (id && this.tabs.has(id)) { this.activeTabId = id; this.renderTabs(false); this.updateWindowButtons(); this.saveState(); } return; }
             if (!opts || opts.fromBootRestore !== true) {
                 this._manualBootOverride = true;
             }
@@ -2108,8 +2109,8 @@
         syncStrategyTab({ visible, name, activate = false, detached } = {}) {
             if (window.TVPaperStrategyTabs && typeof window.TVPaperStrategyTabs.isUnifiedMode === 'function' && window.TVPaperStrategyTabs.isUnifiedMode()) {
                 this.updateTab('strategy', { visible: false, subBadge: '' });
-                if (activate) window.TVPaperStrategyTabs.openSubTab?.('chains');
-                if (this.activeTabId === 'strategy') this.openTab('paper');
+                if (activate) window.TVPaperStrategyTabs.openSubTab?.('chains', { silent: !this.isOpen });
+                if (this.activeTabId === 'strategy') this.openTab('paper', { ifOpen: true });
                 return;
             }
             const st = window.StrategyTesterUI;
@@ -2128,9 +2129,7 @@
                     document.body.appendChild(st.container);
                     st.container.style.display = 'flex';
                 }
-                if (this.activeTabId === 'strategy') {
-                    this.openTab(this.resolvePreferredTabId());
-                }
+                if (this.activeTabId === 'strategy') this.openTab(this.resolvePreferredTabId(), { ifOpen: true });
                 return;
             }
 

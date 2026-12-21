@@ -2314,8 +2314,15 @@
                 }
             }
 
-            // If the user previously minimized to the launcher pill, keep it minimized to pill and update PnL; otherwise show panel
-            if (this.launcherPill && this.launcherPill.style.display === 'flex' && this.container.style.display === 'none') {
+            // Under unified bottom dock, background recalculations (scroll/bars/ticks) must NEVER reopen a closed dock!
+            if (window.__tvBottomDockActive && window.TVBottomDock && !this.isDetached) {
+                window.TVBottomDock.syncStrategyTab({
+                    visible: true,
+                    name: data && data.strategyName,
+                    activate: false,
+                    detached: false
+                });
+            } else if (this.launcherPill && this.launcherPill.style.display === 'flex' && this.container.style.display === 'none') {
                 const pnl = (data && data.summary) ? data.summary.netProfit : 0;
                 const pillPnl = document.getElementById('st-pill-pnl');
                 if (pillPnl) {
