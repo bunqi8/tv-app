@@ -286,3 +286,28 @@ test('TVMt5TunnelGuard resource gating, fast Gist recovery, and DoH-first Ping p
     assert.equal(ep.status, 'online');
     assert.equal(ep._offlineReason, null);
 });
+
+test('classifyBridgeError auto-heals cloaked HTTP 404 via Gist without screaming error toast', async () => {
+    const toasts = [];
+    const sb = loadSandbox({});
+    const g = sb.window.TVMt5TunnelGuard;
+    sb.window.TVNotify = { show: (t) => toasts.push(t) };
+    const ep = { id: 'ep1', name: 'oracle_cloud', url: 'https://your-live-bridge.trycloudflare.com/gw_2026-DEC-19_old', gistId: 'g1', apiKey: 'k1' };
+    let syncCalls = 0;
+    sb.window.MT5API = {
+        syncEndpointFromGist: async () => {
+            syncCalls++;
+            ep.url = 'https://your-live-bridge.trycloudflare.com/gw_2026-DEC-21_new';
+            return { success: true, changed: true, url: ep.url };
+        }
+    };
+    const ci = g.classifyBridgeError(ep, 'HTTP 404', 'http');
+    assert.equal(ci.reason, 'shield_rejected');
+    assert.equal(ci.autoHealing, true);
+    assert.equal(ci.stopPolling, false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(syncCalls, 1);
+    assert.equal(ep._offlineReason, '');
+    assert.ok(toasts.some((t) => t.type === 'info' && /auto-healed/i.test(t.message)));
+    assert.equal(toasts.some((t) => t.type === 'error'), false, 'must NOT show CRITICAL error toast when Gist auto-heal succeeds');
+});

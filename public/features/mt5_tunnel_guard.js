@@ -494,6 +494,41 @@
     }
 
     const _authWarnedKeys = new Map();
+    const _cloakedHealState = new Map();
+
+    function _triggerCloaked404AutoHeal(ep, fallbackMsg) {
+        const api = global.MT5API;
+        if (!ep || !ep.id || !ep.gistId || !api || typeof api.syncEndpointFromGist !== 'function') return false;
+        const now = Date.now();
+        const st = _cloakedHealState.get(ep.id) || { inFlight: false, nextAt: 0 };
+        if (st.inFlight || now < st.nextAt) return true;
+        st.inFlight = true;
+        st.nextAt = now + 15000;
+        _cloakedHealState.set(ep.id, st);
+        const oldUrl = String(ep.url || '');
+        Promise.resolve(api.syncEndpointFromGist(ep.id, true))
+            .then((res) => {
+                if (res && res.success && res.changed && String(ep.url || '') !== oldUrl) {
+                    clearAuthBlockOnUpdate(ep);
+                    invalidateDnsCache(ep.url);
+                    try { global.TVNotify?.show?.({ id: `mt5-auth-${ep.id}`, type: 'info', message: `${ep.name || 'Bridge'}: Auto-healed rotated shield token from Gist.`, durationMs: 3500 }); } catch (_) {}
+                    return;
+                }
+                // Gist didn't have a newer URL/token or failed — surface actionable error once per cooldown
+                const wk = `${ep.id}|shield_rejected|${String(ep.apiKey || '').slice(-4)}`;
+                if ((Date.now() - (_authWarnedKeys.get(wk) || 0)) > 120000) {
+                    _authWarnedKeys.set(wk, Date.now());
+                    const detail = (res && !res.success && res.error) ? ` (${res.error})` : '';
+                    try { global.TVNotify?.show?.({ id: `mt5-auth-${ep.id}`, type: 'error', message: `${ep.name ? ep.name + ': ' : ''}${fallbackMsg}${detail}`, durationMs: 8000 }); } catch (_) {}
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                const cur = _cloakedHealState.get(ep.id);
+                if (cur) { cur.inFlight = false; }
+            });
+        return true;
+    }
 
     function shouldSkipGistDecrypt(ep, force = false) {
         if (!ep || force || !ep._gistDecryptFailKey || ep._gistDecryptFailKey !== ep.apiKey) return false;
@@ -514,6 +549,7 @@
         let msg = raw;
         let reason = '';
         let stopPolling = false;
+        let healing = false;
         if (isDecrypt) {
             msg = 'Bridge API key mismatch — cannot decrypt Gist vault. Click Edit on this bridge to paste the new key (or Upload QR).';
             reason = 'gist_key_mismatch';
@@ -528,23 +564,24 @@
         } else if (isCloaked404) {
             msg = 'Cloaked gateway path rejected (HTTP 404) — daily gw_ shield rotated or key mismatch. Update bridge key/QR in Fleet Manager.';
             reason = 'shield_rejected';
-            stopPolling = true;
+            healing = _triggerCloaked404AutoHeal(ep, msg);
+            stopPolling = !healing;
             if (ep) {
                 ep._offlineReason = reason;
-                ep.error = msg;
-                ep._nextProbeAt = Date.now() + 60000;
+                ep.error = healing ? 'Cloaked gw_ shield rotated — auto-healing from Gist…' : msg;
+                ep._nextProbeAt = Date.now() + (healing ? 15000 : 60000);
                 if (ep._gistDecryptFailKey && ep._gistDecryptFailKey === ep.apiKey) ep.status = 'unauthorized';
             }
         }
         const warnKey = `${(ep && ep.id) || 'global'}|${reason || raw.slice(0, 40)}|${String((ep && ep.apiKey) || '').slice(-4)}`;
         const lastAt = _authWarnedKeys.get(warnKey) || 0;
         const shouldLog = (Date.now() - lastAt) > 120000;
-        if (shouldLog && (isDecrypt || isCloaked404)) {
+        if (shouldLog && (isDecrypt || (isCloaked404 && !healing))) {
             _authWarnedKeys.set(warnKey, Date.now());
             try { console.warn(`[MT5API] ${ep ? ep.name + ': ' : ''}${msg}`); } catch (_) {}
             try { global.TVNotify?.show?.({ id: `mt5-auth-${(ep && ep.id) || 'ep'}`, type: 'error', message: `${ep ? ep.name + ': ' : ''}${msg}`, durationMs: 8000 }); } catch (_) {}
         }
-        return { message: msg, reason, stopPolling, shouldLog };
+        return { message: msg, reason, stopPolling, shouldLog, autoHealing: healing };
     }
 
     function makeDecryptErr(ep) {

@@ -1692,7 +1692,7 @@
             const url = String(ep && ep.url || '');
             if (!url.includes('.trycloudflare.com') || typeof window === 'undefined') return { ok: true };
             if (!window.TVMt5TunnelGuard && typeof window.TVLazyLoadFeature === 'function') {
-                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261219tg4', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
+                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261221tg7', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
             }
             return window.TVMt5TunnelGuard ? window.TVMt5TunnelGuard.checkQuickTunnelDns(url, { force }) : { ok: true };
         }
