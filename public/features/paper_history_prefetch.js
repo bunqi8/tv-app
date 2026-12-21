@@ -208,8 +208,10 @@
                 const fmtProgLabel = (m) => {
                     const st = m.status === 'packing_parquet' ? 'packing ZSTD-7 Parquet' : (m.detail || 'warming .hcc');
                     const hcc = Number(m.hcc_mb || 0) > 0 ? ` · ${Number(m.hcc_mb).toFixed(1)} MB .hcc` : '';
+                    const incMs = Number(m.server_first_ms || m.terminal_first_ms || 0);
+                    const inc = (incMs > 0 && !String(st).toLowerCase().includes('inception')) ? ` · since ${fmtDate(incMs)}` : '';
                     const el = Number(m.elapsed_sec || 0) > 0 ? ` · ${Math.round(Number(m.elapsed_sec))}s` : '';
-                    return `${job.ticker} · ${job.res} · MT5 ${st}${hcc}${el}`;
+                    return `${job.ticker} · ${job.res} · MT5 ${st}${inc}${hcc}${el}`;
                 };
 
                 const isTerminal = (st) => st === 'ready' || st === 'empty' || st === 'error' || st === 'cancelled';
@@ -330,6 +332,10 @@
             const codec = String(dlResp.headers.get('X-Parquet-Codec') || jobMeta.codec || 'parquet_zstd_7');
             const barCount = Number(dlResp.headers.get('X-Bar-Count') || jobMeta.bar_count || 0);
             const verifiedComplete = dlResp.headers.get('X-Verified-Complete') === '1' || Boolean(jobMeta.verified_complete);
+            const serverFirstMs = Number(dlResp.headers.get('X-Server-First-Ms') || jobMeta.server_first_ms || 0);
+            const terminalFirstMs = Number(dlResp.headers.get('X-Terminal-First-Ms') || jobMeta.terminal_first_ms || 0);
+            const hccSynced = dlResp.headers.get('X-Hcc-Synced') === '1' || Boolean(jobMeta.hcc_synced);
+            const inceptionSource = String(dlResp.headers.get('X-Inception-Source') || jobMeta.inception_source || '');
             const fileSize = u8.byteLength;
 
             // Non-destructive zero-decode save: merges in DuckDB if existing cache is wider (never overwrites!)
@@ -350,7 +356,8 @@
                 return {
                     handled: true, barsCount: Number(saved.saved || barCount), merged: Boolean(saved.merged),
                     method: jobMeta.method || 'turbo_hcc', codec: saved.codec || codec, fileSize,
-                    verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0)
+                    verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0),
+                    serverFirstMs, terminalFirstMs, hccSynced, inceptionSource
                 };
             }
             if (fileSize > 16 * 1024 * 1024) {
@@ -364,7 +371,8 @@
             cleanupRemote();
             return {
                 handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize,
-                verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0)
+                verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0),
+                serverFirstMs, terminalFirstMs, hccSynced, inceptionSource
             };
         } catch (err) {
             cleanupRemote();
@@ -413,11 +421,15 @@
                     stats.fetchedBars += Number(turbo.barsCount || 0);
                     stats.doneChunks += job.chunks.length;
                     stats.turboUsed = (stats.turboUsed || 0) + 1;
+                    const incMs = Number(turbo.serverFirstMs || turbo.terminalFirstMs || 0);
+                    const incSrcTag = turbo.inceptionSource === 'mql5_server_firstdate' ? 'MT5 server' : (incMs > 0 ? 'MT5 terminal' : '');
+                    const incBadge = incMs > 0 ? ` · inception ${fmtDate(incMs)} (${incSrcTag})` : '';
                     if (turbo.verifiedComplete === false) {
                         const spanTxt = turbo.earliestMs ? ` (${fmtDate(turbo.earliestMs)} → ${fmtDate(turbo.latestMs)})` : '';
-                        stats.errors.push(`${job.ticker} ${job.res}: Incomplete MT5 history${spanTxt} — terminal MaxBars may be capped`);
+                        const srvTxt = turbo.serverFirstMs > 0 ? ` vs server inception ${fmtDate(turbo.serverFirstMs)}` : ' — terminal MaxBars or .hcc sync may be incomplete';
+                        stats.errors.push(`${job.ticker} ${job.res}: Incomplete MT5 history${spanTxt}${srvTxt}`);
                     }
-                    onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Turbo Parquet (${Number(turbo.barsCount || 0).toLocaleString()} bars)` });
+                    onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Turbo Parquet (${Number(turbo.barsCount || 0).toLocaleString()} bars${incBadge})` });
                     continue;
                 }
                 if (turbo.fallbackReason && !/HTTP 404|HTTP 409/.test(String(turbo.fallbackReason))) {

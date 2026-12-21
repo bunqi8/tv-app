@@ -423,3 +423,64 @@ test('tryMt5TurboParquetJob does not swallow unverified empty exports and surfac
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('tryMt5TurboParquetJob surfaces server inception headers and warns if history misses server inception', async () => {
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    const wsListeners = new Map();
+    const fakeWs = {
+        addEventListener: (k, fn) => wsListeners.set(k, fn),
+        removeEventListener: (k) => wsListeners.delete(k)
+    };
+    const progressMsgs = [];
+    const srvMs = Date.UTC(2004, 5, 11);
+    const termMs = Date.UTC(2011, 0, 2);
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'FivePercentOnline-Real' }),
+            wsSockets: new Map([['ep1', fakeWs]])
+        };
+        globalThis.TVBarCache = {
+            isRangeCovered: () => false,
+            listAllCaches: async () => [],
+            canonResolution: (r) => r,
+            saveRawParquet: async () => ({ confirmedDb: true, saved: 5500000 })
+        };
+        globalThis.fetch = async (url) => {
+            if (String(url).includes('/start')) return { ok: true, json: async () => ({ job_id: 'e'.repeat(32), status: 'warming_hcc' }) };
+            if (String(url).includes('/download/')) {
+                const hdrs = {
+                    'X-Bar-Count': '5500000',
+                    'X-Parquet-Codec': 'parquet_zstd_7',
+                    'X-Verified-Complete': '0',
+                    'X-Server-First-Ms': String(srvMs),
+                    'X-Terminal-First-Ms': String(termMs),
+                    'X-Hcc-Synced': '0',
+                    'X-Inception-Source': 'mql5_server_firstdate',
+                    'X-Content-SHA256': ''
+                };
+                return { ok: true, headers: { get: (k) => hdrs[k] || '' }, arrayBuffer: async () => new Uint8Array(64).buffer };
+            }
+            return { ok: true, json: async () => ({}) };
+        };
+        const p = php.prefetchTickers({
+            ticker: 'XAUUSD', broker: 'MT5', resList: ['1'], depthDays: 9125,
+            onProgress: (st) => progressMsgs.push(st.current)
+        });
+        await new Promise((r) => setTimeout(r, 25));
+        const emit = wsListeners.get('message');
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'e'.repeat(32), status: 'warming_hcc', server_first_ms: srvMs, detail: 'Server inception 2004-06-11 · syncing .hcc' }) });
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'e'.repeat(32), status: 'ready', file_size: 64, bar_count: 5500000, earliest_ms: termMs, latest_ms: Date.UTC(2026, 11, 21), verified_complete: false }) });
+        const stats = await p;
+        assert.equal(stats.turboUsed, 1);
+        assert.ok(progressMsgs.some((m) => m.includes('2004-06-11') && m.includes('MT5 server')));
+        assert.ok(stats.errors.some((e) => e.includes('server inception 2004-06-11')));
+        assert.equal(progressMsgs[progressMsgs.length - 1], 'Complete (with warnings)');
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});
