@@ -455,9 +455,10 @@
             const pc = root.TVStrategyPlotController;
             const parsedSel = pc?.parseBrokerHint ? pc.parseBrokerHint(selectedBroker) : { broker: '', server: '' };
             const feedRaw = runner?.getCurrentFeedMeta?.(symbol) || { broker: '', server: '' };
+            const effBroker = String(parsedSel.broker || feedRaw.broker || '').trim().toLowerCase();
             const feed = {
-                broker: parsedSel.broker || feedRaw.broker || '',
-                server: parsedSel.server || (parsedSel.broker && parsedSel.broker !== feedRaw.broker ? '' : (feedRaw.server || ''))
+                broker: effBroker,
+                server: effBroker === 'fyers' ? '' : (parsedSel.server || (parsedSel.broker && parsedSel.broker !== feedRaw.broker ? '' : (feedRaw.server || '')))
             };
             const baseSym = runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase();
             const nRes = runner?.normResToken ? runner.normResToken(resolution) : normTfToken(resolution);

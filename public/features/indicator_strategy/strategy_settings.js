@@ -39,6 +39,24 @@
         return String(s || '').trim().split(':').pop().toUpperCase();
     }
 
+    function parseFeedRef(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return { broker: '', server: '' };
+        const up = s.toUpperCase();
+        if (up.startsWith('MT5@')) return { broker: 'mt5', server: s.slice(4).trim() };
+        if (up === 'MT5') return { broker: 'mt5', server: '' };
+        if (up.startsWith('FYERS')) return { broker: 'fyers', server: '' };
+        return { broker: '', server: s };
+    }
+
+    function fmtFeedTag(broker, server) {
+        const b = String(broker || '').trim().toLowerCase();
+        if (b === 'fyers') return 'FYERS';
+        const srv = String(server || '').trim().replace(/^mt5@/i, '');
+        if (srv) return srv;
+        return b ? b.toUpperCase() : '';
+    }
+
     function getTargetMismatchInfo(stratName, bridge, accIdOverride = '') {
         const accId = accIdOverride || bridge?.getSelectedAccountId?.(stratName) || '';
         const buf = bridge?.getBuffer?.(stratName) || null;
@@ -48,8 +66,10 @@
         const stratSym = String(buf?.targetSym || pcEntry?.symbol || cfg?.boundSymbol || sess?.symbol || '').trim();
         const stratBase = baseSym(stratSym);
         const stratRes = normTf(buf?.targetRes || pcEntry?.res || cfg?.boundRes || sess?.res || '');
-        const stratBroker = String(cfg?.boundBroker || pcEntry?.broker || sess?.broker || '').trim().toLowerCase();
-        const stratServer = String(cfg?.boundServer || pcEntry?.server || sess?.server || '').trim();
+        const fromBuf = parseFeedRef(buf?.cachedInfo?.broker || buf?.targetBroker || '');
+        const stratBroker = String(fromBuf.broker || cfg?.boundBroker || pcEntry?.broker || sess?.broker || '').trim().toLowerCase();
+        const rawStratSrv = String(fromBuf.server || cfg?.boundServer || pcEntry?.server || sess?.server || '').trim().replace(/^mt5@/i, '');
+        const stratServer = stratBroker === 'fyers' ? '' : rawStratSrv;
         let chartSym = '', chartRes = '';
         try {
             const ch = root.tvWidget?.activeChart?.();
@@ -58,16 +78,21 @@
         } catch (_) {}
         const chartBase = baseSym(chartSym);
         const feed = root.TVIndicatorStrategyRunner?.getCurrentFeedMeta?.(chartSym) || { broker: '', server: '' };
+        const chartBroker = String(feed.broker || '').trim().toLowerCase();
+        const chartServer = chartBroker === 'fyers' ? '' : String(feed.server || '').trim().replace(/^mt5@/i, '');
         const diffSym = Boolean(stratBase && chartBase && stratBase !== chartBase);
         const diffRes = Boolean(stratRes && chartRes && stratRes !== chartRes);
-        const diffServer = Boolean(stratServer && feed.server && stratServer.toLowerCase() !== String(feed.server).trim().toLowerCase());
-        const diffBroker = Boolean(stratBroker && feed.broker && stratBroker !== String(feed.broker).trim().toLowerCase());
+        const diffBroker = Boolean(stratBroker && chartBroker && stratBroker !== chartBroker);
+        const isMt5Scope = stratBroker === 'mt5' || chartBroker === 'mt5' || (!stratBroker && !chartBroker);
+        const diffServer = Boolean(isMt5Scope && !diffBroker && stratServer && chartServer && stratServer.toLowerCase() !== chartServer.toLowerCase());
         const hasTarget = Boolean(stratBase || stratRes);
         const isMismatch = hasTarget && (diffSym || diffRes || diffServer || diffBroker);
         const reasons = [diffSym ? 'Symbol' : '', diffRes ? 'Timeframe' : '', (diffServer || diffBroker) ? 'Server' : ''].filter(Boolean);
-        const stratLabel = [stratBase || '—', fmtTf(stratRes)].filter(Boolean).join(' · ') + (stratServer ? ` (${stratServer})` : '');
-        const chartLabel = [chartBase || '—', fmtTf(chartRes)].filter(Boolean).join(' · ') + (feed.server ? ` (${feed.server})` : '');
-        return { accId, stratSym, stratBase, stratRes, stratBroker, stratServer, chartSym, chartBase, chartRes, chartBroker: feed.broker || '', chartServer: feed.server || '', diffSym, diffRes, diffServer, diffBroker, hasTarget, isMismatch, reasons, stratLabel, chartLabel };
+        const sTag = fmtFeedTag(stratBroker, stratServer);
+        const cTag = fmtFeedTag(chartBroker, chartServer);
+        const stratLabel = [stratBase || '—', fmtTf(stratRes)].filter(Boolean).join(' · ') + (sTag ? ` (${sTag})` : '');
+        const chartLabel = [chartBase || '—', fmtTf(chartRes)].filter(Boolean).join(' · ') + (cTag ? ` (${cTag})` : '');
+        return { accId, stratSym, stratBase, stratRes, stratBroker, stratServer, chartSym, chartBase, chartRes, chartBroker, chartServer, diffSym, diffRes, diffServer, diffBroker, hasTarget, isMismatch, reasons, stratLabel, chartLabel };
     }
 
     async function applyTargetChange(stratName, bridge, next = {}, opts = {}) {
@@ -77,8 +102,8 @@
         const info = getTargetMismatchInfo(name, bridge, accId);
         const symbol = String(next.symbol || info.stratSym || info.chartSym || '').trim();
         const res = normTf(next.res || next.resolution || info.stratRes || info.chartRes || '5');
-        const broker = next.broker != null ? String(next.broker) : info.stratBroker;
-        const server = next.server != null ? String(next.server) : info.stratServer;
+        const broker = String(next.broker != null ? next.broker : info.stratBroker).trim().toLowerCase();
+        const server = broker === 'fyers' ? '' : String(next.server != null ? next.server : info.stratServer).trim().replace(/^mt5@/i, '');
         if (!symbol || !res) return false;
         const base = baseSym(symbol);
         const runMode = (bridge?.getRunMode?.(name)) || 'backtest';
@@ -86,16 +111,18 @@
         if (buf) {
             buf.targetSym = symbol;
             buf.targetRes = res;
-            if (broker || server) buf.targetBroker = server ? `MT5@${server}` : broker;
+            if (broker === 'mt5' && server) buf.targetBroker = `MT5@${server}`;
+            else if (broker === 'fyers') buf.targetBroker = 'FYERS';
+            else if (broker || server) buf.targetBroker = server ? `MT5@${server}` : broker;
             buf.locked = true;
         }
         if (accId && root.TVIndicatorStrategyStore?.saveConfig) {
             const cur = root.TVIndicatorStrategyStore.getConfigSync?.(accId) || {};
-            await root.TVIndicatorStrategyStore.saveConfig(accId, { ...cur, indicatorName: name, boundSymbol: base, boundRes: res, boundBroker: broker || cur.boundBroker || '', boundServer: server || cur.boundServer || '' });
+            await root.TVIndicatorStrategyStore.saveConfig(accId, { ...cur, indicatorName: name, boundSymbol: base, boundRes: res, boundBroker: broker || cur.boundBroker || '', boundServer: broker === 'fyers' ? '' : (server || cur.boundServer || '') });
         }
         if (accId && root.TVStrategyPlotController?.register) {
             const prevPlot = root.TVStrategyPlotController.getEntry?.(accId);
-            root.TVStrategyPlotController.register({ accountId: accId, strategyName: name, symbol, res, broker: server ? `MT5@${server}` : broker, server, plotEnabled: prevPlot ? prevPlot.plotEnabled : (runMode !== 'backtest') });
+            root.TVStrategyPlotController.register({ accountId: accId, strategyName: name, symbol, res, broker: broker === 'fyers' ? 'FYERS' : (server ? `MT5@${server}` : broker), server, plotEnabled: prevPlot ? prevPlot.plotEnabled : (runMode !== 'backtest') });
         }
         const ls = root.TVLiveSession;
         if (runMode !== 'backtest' && ls?.getSession?.(name)) {
@@ -151,8 +178,12 @@
         if (!info || !info.isMismatch) return '';
         const isDark = Boolean(root.TVBrokerPanel?.getTheme?.()?.isDark);
         const diffTxt = info.reasons.join(' + ') || 'Data';
-        const gotoLbl = info.diffSym ? `${info.stratBase} · ${fmtTf(info.stratRes)}` : fmtTf(info.stratRes);
-        const adoptLbl = info.diffSym ? `${info.chartBase} · ${fmtTf(info.chartRes)}` : fmtTf(info.chartRes);
+        const gotoLbl = (info.diffSym || info.diffServer || info.diffBroker)
+            ? `${info.stratBase} · ${fmtTf(info.stratRes)}`
+            : fmtTf(info.stratRes);
+        const adoptLbl = (info.diffSym || info.diffServer || info.diffBroker)
+            ? `${info.chartBase} · ${fmtTf(info.chartRes)}`
+            : fmtTf(info.chartRes);
         return `<div class="tvss-mm-bar${isDark ? ' is-dark' : ''}" role="alert" aria-live="polite">
             <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
                 <span class="tvss-mm-dot" aria-hidden="true"></span>

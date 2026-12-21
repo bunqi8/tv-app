@@ -105,8 +105,13 @@
         if (ctx.indicatorName && cfg.indicatorName && String(cfg.indicatorName).trim().toLowerCase() !== String(ctx.indicatorName).trim().toLowerCase()) return false;
         if (cfg.boundSymbol && ctx.symbol && normBaseSym(cfg.boundSymbol) !== normBaseSym(ctx.symbol)) return false;
         if (cfg.boundRes && ctx.resolution && normResToken(cfg.boundRes) !== normResToken(ctx.resolution)) return false;
-        if (cfg.boundBroker && ctx.broker && String(cfg.boundBroker).toLowerCase() !== String(ctx.broker).toLowerCase()) return false;
-        if (cfg.boundServer && ctx.server && String(cfg.boundServer).trim().toLowerCase() !== String(ctx.server).trim().toLowerCase()) return false;
+        const cB = String(cfg.boundBroker || '').trim().toLowerCase();
+        const xB = String(ctx.broker || '').trim().toLowerCase();
+        if (cB && xB && cB !== xB) return false;
+        const isFyers = cB === 'fyers' || xB === 'fyers';
+        const cSrv = String(cfg.boundServer || '').trim().replace(/^mt5@/i, '').toLowerCase();
+        const xSrv = String(ctx.server || '').trim().replace(/^mt5@/i, '').toLowerCase();
+        if (!isFyers && cSrv && xSrv && cSrv !== xSrv) return false;
         return true;
     }
     function activatePaperModeForStrategy(paperAccId) {

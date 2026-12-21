@@ -243,3 +243,54 @@ test('syncPersistentMismatchBar attaches once above all subtabs, skips unchanged
     SS.syncPersistentMismatchBar(slot, '', bridge, 'paper_normal');
     assert.equal(barEl, null);
 });
+
+test('MT5 enforces per-server isolation across all modules while FYERS treats all accounts as same feed', () => {
+    const { TVStrategyPlotController: PC } = loadScript('public/features/indicator_strategy/plot_controller.js');
+    const { TVIndicatorStrategyRunner: R } = loadScript('public/features/indicator_strategy/runner.js');
+
+    // MT5: different servers on identical symbol/TF MUST mismatch
+    assert.equal(PC.matchesCombo(
+        { symbol: 'XAUUSD', baseSym: 'XAUUSD', res: '5', broker: 'mt5', server: 'FivePercentOnline-Real' },
+        { symbol: 'XAUUSD', res: '5', broker: 'mt5', server: 'Deriv-Demo' }
+    ), false);
+    assert.equal(R.checkStrategyCombo(
+        { accountId: 'paper_1', indicatorName: 'EMA', boundSymbol: 'XAUUSD', boundRes: '5', boundBroker: 'mt5', boundServer: 'FivePercentOnline-Real' },
+        { indicatorName: 'EMA', symbol: 'XAUUSD', resolution: '5', broker: 'mt5', server: 'Deriv-Demo' }
+    ), false);
+
+    // FYERS: different client/account IDs on identical symbol/TF MUST match (same market data)
+    assert.equal(PC.matchesCombo(
+        { symbol: 'NSE:NIFTY50-INDEX', baseSym: 'NIFTY50-INDEX', res: '5', broker: 'fyers', server: 'FY_ACC_A' },
+        { symbol: 'NSE:NIFTY50-INDEX', res: '5', broker: 'fyers', server: 'FY_ACC_B' }
+    ), true);
+    assert.equal(R.checkStrategyCombo(
+        { accountId: 'paper_1', indicatorName: 'EMA', boundSymbol: 'NIFTY50-INDEX', boundRes: '5', boundBroker: 'fyers', boundServer: 'FY_ACC_A' },
+        { indicatorName: 'EMA', symbol: 'NSE:NIFTY50-INDEX', resolution: '5', broker: 'fyers', server: 'FY_ACC_B' }
+    ), true);
+
+    // strategy_settings: reads MT5 server from buf.cachedInfo.broker even when cfg.boundServer is empty
+    let curFeed = { broker: 'mt5', server: 'Deriv-Demo' };
+    let curSym = 'XAUUSD', curRes = '5';
+    const sb = loadScript('public/features/indicator_strategy/strategy_settings.js', {
+        tvWidget: { activeChart: () => ({ symbol: () => curSym, resolution: () => curRes }) },
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => curFeed },
+        TVIndicatorStrategyStore: { getConfigSync: () => null },
+        TVStrategyPlotController: { getEntry: () => null },
+    });
+    const mmMt5 = sb.TVStrategySettings.getTargetMismatchInfo('EMA', {
+        getBuffer: () => ({ targetSym: 'XAUUSD', targetRes: '5', cachedInfo: { broker: 'MT5@FIVEPERCENTONLINE-REAL' } }),
+    }, 'paper_temp_x');
+    assert.equal(mmMt5.isMismatch, true);
+    assert.deepEqual(Array.from(mmMt5.reasons), ['Server']);
+    assert.ok(mmMt5.stratLabel.includes('FIVEPERCENTONLINE-REAL'));
+    assert.ok(mmMt5.chartLabel.includes('Deriv-Demo'));
+
+    // strategy_settings: FYERS accounts share same feed & hide client IDs behind "(FYERS)"
+    curSym = 'NSE:NIFTY50-INDEX'; curRes = '5'; curFeed = { broker: 'fyers', server: 'FY_CLIENT_2' };
+    const mmFyers = sb.TVStrategySettings.getTargetMismatchInfo('EMA', {
+        getBuffer: () => ({ targetSym: 'NSE:NIFTY50-INDEX', targetRes: '5', cachedInfo: { broker: 'FYERS' } }),
+    }, 'paper_temp_f');
+    assert.equal(mmFyers.isMismatch, false);
+    assert.equal(mmFyers.stratLabel, 'NIFTY50-INDEX · 5m (FYERS)');
+    assert.equal(mmFyers.chartLabel, 'NIFTY50-INDEX · 5m (FYERS)');
+});

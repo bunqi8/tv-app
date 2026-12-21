@@ -88,8 +88,13 @@
         const eRes = normRes(entry.res);
         const cRes = normRes(chartCtx.res);
         if (eRes && cRes && eRes !== cRes) return false;
-        if (entry.broker && chartCtx.broker && String(entry.broker).toLowerCase() !== String(chartCtx.broker).toLowerCase()) return false;
-        if (entry.server && chartCtx.server && String(entry.server).trim().toLowerCase() !== String(chartCtx.server).trim().toLowerCase()) return false;
+        const eB = String(entry.broker || '').trim().toLowerCase();
+        const cB = String(chartCtx.broker || '').trim().toLowerCase();
+        if (eB && cB && eB !== cB) return false;
+        const isFyers = eB === 'fyers' || cB === 'fyers';
+        const eSrv = String(entry.server || '').trim().replace(/^mt5@/i, '').toLowerCase();
+        const cSrv = String(chartCtx.server || '').trim().replace(/^mt5@/i, '').toLowerCase();
+        if (!isFyers && eSrv && cSrv && eSrv !== cSrv) return false;
         return Boolean(eSym && eRes);
     }
 
