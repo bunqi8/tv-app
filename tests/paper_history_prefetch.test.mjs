@@ -37,6 +37,7 @@ test('getChunkWindowSec and getEffectiveDays respect FYERS Indus vs Data API and
     assert.equal(php.getEffectiveDays('5S', 13500, 'FYERS'), 30);
     assert.equal(php.getEffectiveDays('5S', 13500, 'MT5'), 1);
     assert.equal(php.getEffectiveDays('1', 13500, 'FYERS'), 5475);
+    assert.equal(php.getEffectiveDays('1', 13500, 'MT5'), 9125);
     assert.equal(php.getEffectiveDays('1D', 13500, 'FYERS'), 13500);
 });
 

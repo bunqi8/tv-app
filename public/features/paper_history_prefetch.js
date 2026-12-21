@@ -58,7 +58,8 @@
         const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
         if (/^\d*(S|T)$/.test(s)) return Math.min(req, isMt5 ? 1 : 30); // MT5 *S capped at 1d (4x6h) to protect worker RAM
         if (/^\d*(D|W|M)$/.test(s)) return Math.min(req, 13500); // ~37Y (back to 1990) — stops early on empty chunks
-        return Math.min(req, 5475); // ~15Y intraday (back to 2011) — stops early on 2 empty chunks
+        // MT5 terminals hold full .hcc history back to 2004+ (e.g. XAUUSD 2004-06-11); FYERS stays at 15Y
+        return Math.min(req, isMt5 ? 9125 : 5475);
     }
 
     function buildChunks(fromSec, toSec, chunkSec) {
