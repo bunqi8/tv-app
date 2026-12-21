@@ -1577,10 +1577,13 @@
             </div>
         `;
 
-        return {
-            shownTrades,
-            html: `
-                <div class="tv-pnl-wrap tv-bp-pnl-wrap" data-mob-sec="${escHtml(mobSec)}">
+        const expOut = global.TVPnlTablesView?.renderExplorerHtml?.({
+            state: state?.tableState, brokerKey, isFyers, sym, pxDec, qtyDec, theme, gran, periodsAsc: agg.periodsAsc, symbolRows, baseTrades: shownTrades, selPeriod, selPeriodKey, symChipHtml, activeSymLabel, symMatchesRow, inspectTrade, formatTime, fmtDur, fmtNum, fmtSigned, svgChart: SVG_ICO.chart, isFullscreen, isMob: isMobViewport, mobSec, snap,
+            tradesPgState: { page: state?.tradesPage || 1, pageSize: state?.tradesPageSize || 100 }, symbolsPgState: { page: state?.symbolsPage || 1, pageSize: state?.symbolsPageSize || 100 }, periodsPgState: { page: state?.periodsPage || 1, pageSize: state?.periodsPageSize || 100 }
+        }) || null;
+        const finalShownTrades = expOut ? expOut.shownTrades : shownTrades;
+        const focusCls = (expOut && expOut.isExpanded && !isMobViewport) ? ' tv-pnl-focus-tables' : '';
+        return { shownTrades: finalShownTrades, html: `<div class="tv-pnl-wrap tv-bp-pnl-wrap${focusCls}" data-mob-sec="${escHtml(mobSec)}">
                     ${stickyKpisHtml}
                     ${mobNavHtml}
                     ${fyersOfficialHtml}
@@ -1625,19 +1628,12 @@
 
                     ${insightsHtml}
 
-                    <div class="tv-pnl-grid-3${isFullscreen ? '' : ' is-compact'}">
+                    ${expOut ? expOut.html : `<div class="tv-pnl-grid-3${isFullscreen ? '' : ' is-compact'}">
                         <div class="tv-pnl-card tv-pnl-sec-summary" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;font-weight:700;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))} Summary (${agg.periodsDesc.length})</div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
                                 <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-summary" style="font-size:11px;">
-                                    <thead><tr>
-                                        <th style="${thStyle}">Period</th>
-                                        <th style="${thStyle}">Trades</th>
-                                        <th style="${thStyle}">Win%</th>
-                                        <th style="${thStyle}">Gross</th>
-                                        <th style="${thStyle}">Charges</th>
-                                        <th style="${thStyle}">Net P&amp;L</th>
-                                    </tr></thead>
+                                    <thead><tr><th style="${thStyle}">Period</th><th style="${thStyle}">Trades</th><th style="${thStyle}">Win%</th><th style="${thStyle}">Gross</th><th style="${thStyle}">Charges</th><th style="${thStyle}">Net P&amp;L</th></tr></thead>
                                     <tbody>
                                         ${agg.periodsDesc.map((b) => {
                                             const wr = b.trades.length > 0 ? (b.wins / b.trades.length) * 100 : 0;
@@ -1667,14 +1663,7 @@
                             </div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
                                 <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-trades" style="font-size:11px;">
-                                    <thead><tr>
-                                        <th style="${thStyle}">Symbol</th>
-                                        <th style="${thStyle}">Side · Qty</th>
-                                        <th style="${thStyle}">Open → Close</th>
-                                        <th style="${thStyle}">Charges</th>
-                                        <th style="${thStyle}">Net P&amp;L</th>
-                                        <th style="${thStyle};text-align:right;">Explore</th>
-                                    </tr></thead>
+                                    <thead><tr><th style="${thStyle}">Symbol</th><th style="${thStyle}">Side · Qty</th><th style="${thStyle}">Open → Close</th><th style="${thStyle}">Charges</th><th style="${thStyle}">Net P&amp;L</th><th style="${thStyle};text-align:right;">Explore</th></tr></thead>
                                     <tbody>
                                         ${(() => {
                                             const kit = typeof window !== 'undefined' ? window.TVBrokerUIKit : null, pg = kit?.paginate ? kit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100) : { rows: shownTrades.slice(0, Number(state?.tradesLimit) || 100), start: 0 };
@@ -1708,7 +1697,7 @@
                             </div>
                             ${typeof window !== 'undefined' && window.TVBrokerUIKit?.renderPaginationHtml ? window.TVBrokerUIKit.renderPaginationHtml('pnl_trades', window.TVBrokerUIKit.paginate(shownTrades, state?.tradesPage || 1, state?.tradesPageSize || 100), theme) : ''}
                         </div>
-                    </div>
+                    </div>`}
 
                     ${inspectTrade ? renderDetailInspectorHtml({ brokerKey, item: inspectTrade, snap, theme, formatTime, fmtDur, inspectReturnContext: state && state.inspectReturnContext }) : ''}
                 </div>

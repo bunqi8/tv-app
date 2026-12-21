@@ -1135,13 +1135,14 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
             window.TVLazyLoadFeature('features/equity_curve_interactive.js?v=20261220eq2'),
             window.TVLazyLoadFeature('features/mt5_ledger.js?v=20261219led2'),
-            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261220pnl20'),
+            window.TVLazyLoadFeature('features/pnl/tables_view.js?v=20261221ptv1'),
+            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261221pnl21'),
             window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261219fhr5', { immediate: true })
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
                     window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers25', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261220p21')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261221p22')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {

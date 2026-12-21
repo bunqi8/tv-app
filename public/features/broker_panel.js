@@ -3813,7 +3813,7 @@
                 ? Array.from(this.mt5LedgerSelectedTypes).sort().join(',')
                 : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlEquityMode || 'sequence'}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}:${this.mt5LedgerTxFilter}:${mt5LedTypesSig}:${this.mt5LedgerLimit}:${(snap.historyMeta && snap.historyMeta.loading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.reportsLoading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlEquityMode || 'sequence'}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${window.TVPnlTablesView?.stateSig?.(this.pnlTableState) || ''}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}:${this.mt5LedgerTxFilter}:${mt5LedTypesSig}:${this.mt5LedgerLimit}:${(snap.historyMeta && snap.historyMeta.loading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.reportsLoading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -6932,8 +6932,7 @@
                     inspectReturnContext: (this._pnlInspectReturn && this.pnlInspectedTrade)
                         ? { label: this._pnlInspectReturn.subTab === 'orders' ? 'Back to Orders' : 'Back to History' }
                         : null,
-                    symbolFilter: this.symbolFilter || '', tradesPage: this.getPg('pnl_trades', 100).page, tradesPageSize: this.getPg('pnl_trades', 100).pageSize,
-                    selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
+                    symbolFilter: this.symbolFilter || '', tableState: this.pnlTableState || null, tradesPage: this.getPg('pnl_trades', 100).page, tradesPageSize: this.getPg('pnl_trades', 100).pageSize, symbolsPage: this.getPg('pnl_symbols', 100).page, symbolsPageSize: this.getPg('pnl_symbols', 100).pageSize, periodsPage: this.getPg('pnl_periods', 100).page, periodsPageSize: this.getPg('pnl_periods', 100).pageSize, selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
                 },
                 formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
                 fmtDur: (ms) => (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function' ? window.TVPropAudit.fmtDuration(ms) : ''),
@@ -10102,15 +10101,14 @@
                 window.TVEquityCurveInteractive.bind(slot);
             }
             window.TVBrokerUIKit?.bindPagination?.(slot, (k, p) => { if (!k) return; this.setPg(k, p); this.renderOrPatch(brokerKey, true); });
+            window.TVPnlTablesView?.bindPanel?.(slot, this, brokerKey);
             slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => { btn.onclick = () => { this.pnlGranularity = btn.getAttribute('data-gran') || 'month'; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.setPg('pnl_trades', { page: 1 }); this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-bp-pnl-eq-mode').forEach((btn) => { btn.onclick = () => { this.pnlEquityMode = btn.getAttribute('data-eq-mode') === 'time' ? 'time' : 'sequence'; this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => { btn.onclick = () => { this.pnlMobSection = btn.getAttribute('data-sec') || 'all'; this.renderOrPatch(brokerKey, true); }; });
 
             const togglePnlPeriod = (key) => {
                 if (!key) return;
-                this.pnlSelectedPeriodKey = this.pnlSelectedPeriodKey === key ? '' : key;
-                this.pnlInspectedTrade = null;
-                this.renderOrPatch(brokerKey, true);
+                this.pnlSelectedPeriodKey = this.pnlSelectedPeriodKey === key ? '' : key; this.pnlInspectedTrade = null; this.setPg('pnl_trades', { page: 1 }); this.renderOrPatch(brokerKey, true);
             };
             slot.querySelectorAll('.tv-bp-pnl-bar').forEach((el) => {
                 el.onclick = () => togglePnlPeriod(el.getAttribute('data-period-key') || '');
@@ -10241,10 +10239,7 @@
                     if (this.selectedSymbols) this.selectedSymbols.clear();
                     const curC = cleanSymName(this.symbolFilter);
                     const nextC = cleanSymName(sym);
-                    this.symbolFilter = (this.symbolFilter === sym || (curC && nextC && curC === nextC)) ? '' : sym;
-                    this.pnlSelectedPeriodKey = '';
-                    this.pnlInspectedTrade = null;
-                    this.renderOrPatch(brokerKey, true);
+                    this.symbolFilter = (this.symbolFilter === sym || (curC && nextC && curC === nextC)) ? '' : sym; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.setPg('pnl_trades', { page: 1 }); this.renderOrPatch(brokerKey, true);
                 };
             });
             if (window.TVMt5Ledger && typeof window.TVMt5Ledger.bind === 'function') window.TVMt5Ledger.bind(slot, this, brokerKey, snap);
