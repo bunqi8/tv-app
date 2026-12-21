@@ -149,6 +149,7 @@ test('strategy_settings detects Symbol/TF/Server mismatches, formats 1D/D parity
     let curSym = 'NSE:NIFTY50-INDEX', curRes = '1D', curBroker = 'fyers', curServer = '';
     const savedCfgs = [];
     const rerunCalls = [];
+    const events = [];
     const buf = { targetSym: 'BTCUSD', targetRes: '5', locked: true };
     const bridge = {
         getSelectedAccountId: () => 'paper_bt_1',
@@ -168,7 +169,7 @@ test('strategy_settings detects Symbol/TF/Server mismatches, formats 1D/D parity
         TVBacktestAutoSync: { register: () => {} },
         FyersAPI: { showToast: () => {} },
         CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
-        dispatchEvent: () => {},
+        dispatchEvent: (ev) => { events.push(ev.type); },
     });
     const SS = sb.TVStrategySettings;
 
@@ -193,4 +194,6 @@ test('strategy_settings detects Symbol/TF/Server mismatches, formats 1D/D parity
     assert.equal(rerunCalls[0].o.res, '60');
     assert.equal(SS.fmtTf('60'), '1H');
     assert.equal(SS.fmtTf('D'), '1D');
+    assert.ok(!events.includes('strategy_performance_updated'), 'must not dispatch partial strategy_performance_updated');
+    assert.ok(events.includes('tv_strategy_chart_ctx_changed'));
 });

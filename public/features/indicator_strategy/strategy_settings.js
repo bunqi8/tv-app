@@ -121,7 +121,7 @@
         } else {
             root.FyersAPI?.showToast?.(`Strategy target updated to ${base} · ${fmtTf(res)}`, 'success', 2400);
         }
-        root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: { strategyName: name } }));
+        root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: name } }));
         return true;
     }
 

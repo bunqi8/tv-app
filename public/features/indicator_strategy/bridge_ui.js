@@ -218,6 +218,7 @@
                     root.TVStrategySettings.render(body, bridge);
                     return;
                 }
+                if (this.activeTab === 'performance' && (!this.currentData || !this.currentData.summary)) return;
                 const out = origRender();
                 if (this.activeTab === 'performance' && body) {
                     const buf = bridge.getBuffer?.(name);
