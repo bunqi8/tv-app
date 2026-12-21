@@ -427,15 +427,9 @@
                 <span class="tv-pst-pill" style="color:#047857;">Broker: Blocked</span>
             </span>
         `;
-        const ss = root.TVStrategySettings;
-        const mmInfo = ss?.getTargetMismatchInfo?.(stratName, br, accId) || null;
-        const mmBannerHtml = mmInfo?.isMismatch ? ss.renderMismatchBanner(mmInfo, stratName, br, accId) : '';
-        const mmWrap = document.createElement('div');
-        if (mmBannerHtml) mmWrap.innerHTML = mmBannerHtml;
         const bodyWrap = document.createElement('div');
-        pane.innerHTML = ''; pane.appendChild(modeBar); if (mmBannerHtml) pane.appendChild(mmWrap); pane.appendChild(statusStrip); pane.appendChild(bodyWrap);
-        if (mmBannerHtml) ss.bindMismatchBanner(mmWrap, mmInfo, stratName, br, () => { syncModeBadge(stratName); renderPane(stratName); });
-        if (ss?.render) ss.render(bodyWrap, br, stratName);
+        pane.innerHTML = ''; pane.appendChild(modeBar); pane.appendChild(statusStrip); pane.appendChild(bodyWrap);
+        if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br, stratName);
 
         modeBar.querySelectorAll('[data-rm]').forEach((b) => {
             b.onclick = () => {
@@ -607,7 +601,9 @@
         const tabsBar = slot.querySelector('.tv-bp-subtabs');
         if (!tabsBar) return;
         let badge = tabsBar.querySelector('#tv-pst-mode-badge');
-        if (!stratName) { badge?.remove(); return; }
+        const accId = getInspectedAccountId();
+        root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });
+        if (!stratName) { badge?.remove(); tabsBar.querySelector('#tv-pst-lock-badge')?.remove(); return; }
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
         if (!badge) {
             badge = document.createElement('span');
@@ -618,7 +614,6 @@
         badge.textContent = modeBadgeLabel(mode);
         badge.title = `Paper-only Strategy Run Mode: ${mode.toUpperCase()} — never sends real broker orders (change in Strategy sub-tab)`;
         // Visual Strategy-Only lock badge + disable manual order toolbar buttons on strategy accounts
-        const accId = getInspectedAccountId();
         const isLocked = Boolean(root.TVIndicatorStrategyRunner?.isStrategyOnlyAccount?.(accId));
         let lockEl = tabsBar.querySelector('#tv-pst-lock-badge');
         if (isLocked) {
@@ -701,7 +696,7 @@
         const existing = tabsBar.querySelectorAll('.tv-pst-subtab');
         if (!stratName) {
             existing.forEach((e) => e.remove());
-            tabsBar.querySelector('#tv-pst-mode-badge')?.remove();
+            syncModeBadge('');
             _lastStratName = '';
             if (_activeSub) { _activeSub = ''; hidePane(); }
             return false;

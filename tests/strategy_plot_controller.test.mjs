@@ -197,3 +197,49 @@ test('strategy_settings detects Symbol/TF/Server mismatches, formats 1D/D parity
     assert.ok(!events.includes('strategy_performance_updated'), 'must not dispatch partial strategy_performance_updated');
     assert.ok(events.includes('tv_strategy_chart_ctx_changed'));
 });
+
+test('syncPersistentMismatchBar attaches once above all subtabs, skips unchanged sig, and clears on match or non-strategy account', () => {
+    let curSym = 'BTCUSD', curRes = '1D';
+    let barEl = null;
+    const inserted = [];
+    const anchor = { parentNode: { insertBefore: (el) => { barEl = el; el.isConnected = true; inserted.push(el); } }, nextSibling: null };
+    const slot = {
+        querySelector: (sel) => {
+            if (sel === '#tvss-persistent-mm-bar') return barEl;
+            if (sel === '.tv-bp-subbar') return anchor;
+            return null;
+        },
+        prepend: (el) => { barEl = el; el.isConnected = true; inserted.push(el); },
+    };
+    const mkEl = () => ({ id: '', dataset: {}, style: {}, innerHTML: '', isConnected: false, querySelector: () => null, remove() { this.isConnected = false; barEl = null; } });
+    const bridge = { getBuffer: () => ({ targetSym: 'BTCUSD', targetRes: '5', locked: true }) };
+    const sb = loadScript('public/features/indicator_strategy/strategy_settings.js', {
+        document: { getElementById: () => null, createElement: mkEl, head: { appendChild: () => {} } },
+        tvWidget: { activeChart: () => ({ symbol: () => curSym, resolution: () => curRes }) },
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => ({ broker: 'mt5', server: 'Deriv-Demo' }) },
+        TVIndicatorStrategyStore: { getConfigSync: () => ({ boundSymbol: 'BTCUSD', boundRes: '5', boundBroker: 'mt5', boundServer: 'Deriv-Demo' }) },
+        TVStrategyPlotController: { getEntry: () => null },
+    });
+    const SS = sb.TVStrategySettings;
+
+    SS.syncPersistentMismatchBar(slot, 'EMA 3/30/200', bridge, 'paper_1');
+    assert.ok(barEl && barEl.isConnected);
+    assert.ok(barEl.innerHTML.includes('Timeframe mismatch') && barEl.innerHTML.includes('Go 5m ↗') && barEl.innerHTML.includes('Use Chart (1D)'));
+    assert.equal(inserted.length, 1);
+
+    // Same mismatch signature does not re-insert or clobber
+    SS.syncPersistentMismatchBar(slot, 'EMA 3/30/200', bridge, 'paper_1');
+    assert.equal(inserted.length, 1);
+
+    // Matching chart removes bar cleanly
+    curRes = '5';
+    SS.syncPersistentMismatchBar(slot, 'EMA 3/30/200', bridge, 'paper_1');
+    assert.equal(barEl, null);
+
+    // Re-mismatch then non-strategy account clears bar cleanly
+    curRes = '1D';
+    SS.syncPersistentMismatchBar(slot, 'EMA 3/30/200', bridge, 'paper_1');
+    assert.ok(barEl && barEl.isConnected);
+    SS.syncPersistentMismatchBar(slot, '', bridge, 'paper_normal');
+    assert.equal(barEl, null);
+});

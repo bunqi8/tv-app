@@ -125,21 +125,71 @@
         return true;
     }
 
+    function ensureMismatchCss() {
+        if (typeof document === 'undefined' || !document || document.getElementById('tvss-mm-css')) return;
+        const st = document.createElement('style');
+        st.id = 'tvss-mm-css';
+        st.textContent = `
+            @keyframes tvssMmPulse { 0%,100%{opacity:1;transform:scale(1);} 50%{opacity:.42;transform:scale(.82);} }
+            .tvss-mm-bar { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-height:30px;padding:4px 12px;border-left:3px solid #d97706;border-bottom:1px solid rgba(217,119,6,0.42);background:rgba(245,158,11,0.14);color:#78350f;font-size:11px;line-height:1.25;box-sizing:border-box; }
+            .tvss-mm-bar.is-dark { background:rgba(245,158,11,0.16);color:#fde68a;border-bottom-color:rgba(251,191,36,0.38); }
+            .tvss-mm-dot { width:7px;height:7px;border-radius:50%;background:#d97706;flex-shrink:0;box-shadow:0 0 0 2px rgba(217,119,6,0.22);animation:tvssMmPulse 1.6s ease-in-out infinite; }
+            .tvss-mm-bar.is-dark .tvss-mm-dot { background:#fbbf24;box-shadow:0 0 0 2px rgba(251,191,36,0.25); }
+            .tvss-mm-chip { display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-weight:700;font-variant-numeric:tabular-nums;background:rgba(255,255,255,0.75);color:#78350f;border:1px solid rgba(217,119,6,0.35); }
+            .tvss-mm-bar.is-dark .tvss-mm-chip { background:rgba(15,23,42,0.55);color:#fde68a;border-color:rgba(251,191,36,0.35); }
+            .tvss-mm-chip.is-chart { color:#1e293b;border-color:rgba(15,23,42,0.18); }
+            .tvss-mm-bar.is-dark .tvss-mm-chip.is-chart { color:#e2e8f0;border-color:rgba(148,163,184,0.32); }
+            .tvss-mm-btn { height:21px;padding:0 8px;border-radius:5px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;border:1px solid rgba(217,119,6,0.5);background:#fff;color:#92400e; }
+            .tvss-mm-bar.is-dark .tvss-mm-btn { background:rgba(15,23,42,0.7);color:#fde68a;border-color:rgba(251,191,36,0.45); }
+            .tvss-mm-btn.is-primary { background:#d97706;color:#fff;border-color:transparent; }
+            .tvss-mm-bar.is-dark .tvss-mm-btn.is-primary { background:#f59e0b;color:#111827; }
+        `;
+        document.head?.appendChild?.(st);
+    }
+
     function renderMismatchBanner(info, stratName, bridge, accId) {
         if (!info || !info.isMismatch) return '';
+        const isDark = Boolean(root.TVBrokerPanel?.getTheme?.()?.isDark);
         const diffTxt = info.reasons.join(' + ') || 'Data';
-        return `<div class="tvss-mismatch-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 12px;margin:0;border-bottom:1px solid rgba(217,119,6,0.35);background:rgba(245,158,11,0.12);color:#92400e;font-size:11.5px;">
-            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <strong>⚠ Chart ≠ Strategy Data (${esc(diffTxt)})</strong>
-                <span style="padding:1px 7px;border-radius:999px;background:rgba(255,255,255,0.72);border:1px solid rgba(217,119,6,0.3);color:#78350f;font-weight:700;">Strategy: ${esc(info.stratLabel)}</span>
-                <span style="opacity:0.75;">vs</span>
-                <span style="padding:1px 7px;border-radius:999px;background:rgba(255,255,255,0.72);border:1px solid rgba(15,23,42,0.16);color:#1e293b;font-weight:700;">Chart: ${esc(info.chartLabel)}</span>
+        const gotoLbl = info.diffSym ? `${info.stratBase} · ${fmtTf(info.stratRes)}` : fmtTf(info.stratRes);
+        const adoptLbl = info.diffSym ? `${info.chartBase} · ${fmtTf(info.chartRes)}` : fmtTf(info.chartRes);
+        return `<div class="tvss-mm-bar${isDark ? ' is-dark' : ''}" role="alert" aria-live="polite">
+            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
+                <span class="tvss-mm-dot" aria-hidden="true"></span>
+                <strong>${esc(diffTxt)} mismatch</strong>
+                <span class="tvss-mm-chip" title="Strategy data target">Strategy: ${esc(info.stratLabel)}</span>
+                <span style="opacity:.7;font-weight:700;">≠</span>
+                <span class="tvss-mm-chip is-chart" title="Active chart symbol &amp; timeframe">Chart: ${esc(info.chartLabel)}</span>
             </span>
-            <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="tv-pst-btn" id="tvss-mm-goto" style="height:22px;padding:0 8px;font-size:10.5px;background:#fff;color:#92400e;border-color:rgba(217,119,6,0.45);font-weight:700;">Go to ${esc(info.stratBase)} · ${esc(fmtTf(info.stratRes))} ↗</button>
-                <button type="button" class="tv-pst-btn" id="tvss-mm-adopt" style="height:22px;padding:0 8px;font-size:10.5px;background:#d97706;color:#fff;border-color:transparent;font-weight:700;">Switch Strategy → ${esc(info.chartBase)} · ${esc(fmtTf(info.chartRes))}</button>
+            <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                <button type="button" class="tvss-mm-btn" id="tvss-mm-goto" title="Switch chart to match this strategy">Go ${esc(gotoLbl)} ↗</button>
+                <button type="button" class="tvss-mm-btn is-primary" id="tvss-mm-adopt" title="Update this strategy to use the active chart symbol &amp; timeframe">Use Chart (${esc(adoptLbl)})</button>
             </span>
         </div>`;
+    }
+
+    function syncPersistentMismatchBar(slot, stratName, bridge, accId, onUpdated) {
+        if (!slot) return null;
+        ensureMismatchCss();
+        const existing = slot.querySelector('#tvss-persistent-mm-bar');
+        if (!stratName) { existing?.remove(); return null; }
+        const info = getTargetMismatchInfo(stratName, bridge, accId);
+        if (!info || !info.isMismatch) { existing?.remove(); return info; }
+        const isDark = Boolean(root.TVBrokerPanel?.getTheme?.()?.isDark);
+        const sig = `${isDark ? 1 : 0}|${info.reasons.join(',')}|${info.stratLabel}|${info.chartLabel}`;
+        if (existing && existing.dataset.sig === sig) return info;
+        const bar = existing || document.createElement('div');
+        bar.id = 'tvss-persistent-mm-bar';
+        bar.dataset.sig = sig;
+        bar.style.flexShrink = '0';
+        bar.innerHTML = renderMismatchBanner(info, stratName, bridge, accId);
+        bindMismatchBanner(bar, info, stratName, bridge, onUpdated);
+        if (!bar.isConnected) {
+            const anchor = slot.querySelector('.tv-bp-subbar') || slot.querySelector('.tv-bp-subtabs');
+            if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+            else slot.prepend(bar);
+        }
+        return info;
     }
 
     function bindMismatchBanner(el, info, stratName, bridge, onUpdated) {
@@ -394,7 +444,7 @@
         });
     }
 
-    const api = { parseScriptInputs, normTf, fmtTf, getTargetMismatchInfo, applyTargetChange, renderMismatchBanner, bindMismatchBanner, render };
+    const api = { parseScriptInputs, normTf, fmtTf, getTargetMismatchInfo, applyTargetChange, renderMismatchBanner, bindMismatchBanner, syncPersistentMismatchBar, render };
     if (root) root.TVStrategySettings = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
