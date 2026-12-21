@@ -376,3 +376,49 @@ test('tryMt5TurboParquetJob emits non-zero monotonic subPct during warming_hcc a
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('tryMt5TurboParquetJob does not swallow unverified empty exports and surfaces warning', async () => {
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origCache = globalThis.TVBarCache;
+    const wsListeners = new Map();
+    const fakeWs = {
+        addEventListener: (k, fn) => wsListeners.set(k, fn),
+        removeEventListener: (k) => wsListeners.delete(k)
+    };
+    const progressMsgs = [];
+    try {
+        globalThis.MT5API = {
+            getActiveEndpoint: () => ({ id: 'ep1', url: 'https://example.invalid', apiKey: 'dummy' }),
+            getActiveAccount: () => ({ id: 'a1', server: 'FivePercentOnline-Real' }),
+            wsSockets: new Map([['ep1', fakeWs]]),
+            fetchBars: async () => []
+        };
+        globalThis.TVBarCache = {
+            isRangeCovered: () => false,
+            listAllCaches: async () => [],
+            canonResolution: (r) => r,
+            saveRawParquet: async () => ({ confirmedDb: true, saved: 0 })
+        };
+        globalThis.fetch = async (url) => {
+            if (String(url).includes('/start')) return { ok: true, json: async () => ({ job_id: 'd'.repeat(32), status: 'warming_hcc' }) };
+            return { ok: true, json: async () => ({}) };
+        };
+        const p = php.prefetchTickers({
+            ticker: 'XAUUSD', broker: 'MT5', resList: ['1'], depthDays: 365,
+            onProgress: (st) => progressMsgs.push(st.current)
+        });
+        await new Promise((r) => setTimeout(r, 25));
+        const emit = wsListeners.get('message');
+        assert.equal(typeof emit, 'function');
+        emit({ data: JSON.stringify({ type: 'history_export_progress', job_id: 'd'.repeat(32), status: 'empty', verified_complete: false, error: "(-2, 'Terminal: Invalid params')" }) });
+        const stats = await p;
+        assert.equal(stats.turboUsed || 0, 0, 'unverified empty must NOT count as handled turbo export');
+        assert.ok(stats.errors.some((e) => e.includes('Invalid params')), `must surface bridge error: ${JSON.stringify(stats.errors)}`);
+        assert.equal(progressMsgs[progressMsgs.length - 1], 'Complete (with warnings)');
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVBarCache = origCache;
+    }
+});

@@ -280,7 +280,13 @@
                 }, 1500);
             });
             if (jobMeta.status === 'aborted') { cleanupRemote(); return { handled: true, aborted: true, barsCount: 0 }; }
-            if (jobMeta.status === 'empty') { cleanupRemote(); return { handled: true, barsCount: 0, verifiedComplete: Boolean(jobMeta.verified_complete) }; }
+            if (jobMeta.status === 'empty') {
+                cleanupRemote();
+                if (!jobMeta.verified_complete) {
+                    return { handled: false, fallbackReason: jobMeta.error || 'MT5 export returned empty (unverified)' };
+                }
+                return { handled: true, barsCount: 0, verifiedComplete: true };
+            }
             if (jobMeta.status !== 'ready') { cleanupRemote(); return { handled: false, fallbackReason: jobMeta.error || jobMeta.status }; }
 
             const totalBytes = Number(jobMeta.file_size || 0);
@@ -340,7 +346,11 @@
                 cleanupRemote();
                 if (saved && saved.refusedOverwrite) return { handled: false, fallbackReason: saved.reason || 'Merge required' };
                 if (!saved || !saved.confirmedDb) return { handled: false, fallbackReason: 'IndexedDB save failed' };
-                return { handled: true, barsCount: Number(saved.saved || barCount), merged: Boolean(saved.merged), method: jobMeta.method || 'turbo_hcc', codec: saved.codec || codec, fileSize };
+                return {
+                    handled: true, barsCount: Number(saved.saved || barCount), merged: Boolean(saved.merged),
+                    method: jobMeta.method || 'turbo_hcc', codec: saved.codec || codec, fileSize,
+                    verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0)
+                };
             }
             if (fileSize > 16 * 1024 * 1024) {
                 u8 = null; cleanupRemote();
@@ -351,7 +361,10 @@
             if (!Array.isArray(decoded) || !decoded.length) { cleanupRemote(); return { handled: false, fallbackReason: 'Parquet decode empty' }; }
             await bc.saveBars(target.brokerNs, job.fetchSym, job.res, decoded, { fromSec, toSec, verifiedHttp200: true, isEnd: verifiedComplete, maxBarsInChunk: 5000000 });
             cleanupRemote();
-            return { handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize };
+            return {
+                handled: true, barsCount: decoded.length, method: jobMeta.method || 'turbo_hcc', codec, fileSize,
+                verifiedComplete, earliestMs: Number(jobMeta.earliest_ms || 0), latestMs: Number(jobMeta.latest_ms || 0)
+            };
         } catch (err) {
             cleanupRemote();
             return { handled: false, fallbackReason: (err && err.message) || 'turbo_error' };
@@ -399,8 +412,15 @@
                     stats.fetchedBars += Number(turbo.barsCount || 0);
                     stats.doneChunks += job.chunks.length;
                     stats.turboUsed = (stats.turboUsed || 0) + 1;
+                    if (turbo.verifiedComplete === false) {
+                        const spanTxt = turbo.earliestMs ? ` (${fmtDate(turbo.earliestMs)} → ${fmtDate(turbo.latestMs)})` : '';
+                        stats.errors.push(`${job.ticker} ${job.res}: Incomplete MT5 history${spanTxt} — terminal MaxBars may be capped`);
+                    }
                     onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Turbo Parquet (${Number(turbo.barsCount || 0).toLocaleString()} bars)` });
                     continue;
+                }
+                if (turbo.fallbackReason && !/HTTP 404|HTTP 409/.test(String(turbo.fallbackReason))) {
+                    stats.errors.push(`${job.ticker} ${job.res}: Turbo failed (${turbo.fallbackReason}) — trying chunks`);
                 }
             }
 
@@ -454,7 +474,7 @@
                 if (i < job.chunks.length - 1) await sleep(220);
             }
         }
-        onProgress({ ...stats, current: stats.aborted ? 'Stopped' : 'Complete' });
+        onProgress({ ...stats, current: stats.aborted ? 'Stopped' : (stats.errors.length ? 'Complete (with warnings)' : 'Complete') });
         return stats;
     }
 
