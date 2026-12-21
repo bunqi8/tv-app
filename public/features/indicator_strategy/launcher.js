@@ -262,12 +262,14 @@
             if (symbol && wantSym && curSym && curSym !== wantSym && typeof ch.setSymbol === 'function') {
                 await new Promise((res) => { try { ch.setSymbol(symbol, () => res()); } catch (_) { res(); } setTimeout(res, 1500); });
             }
-            const curRes = String(ch.resolution?.() || '').toUpperCase();
-            const wantRes = String(resolution || '').toUpperCase();
+            const curRes = normTfToken(ch.resolution?.() || '');
+            const wantRes = normTfToken(resolution || '');
             if (wantRes && curRes && curRes !== wantRes && typeof ch.setResolution === 'function') {
-                await new Promise((res) => { try { ch.setResolution(resolution, () => res()); } catch (_) { res(); } setTimeout(res, 1200); });
+                await new Promise((res) => { try { ch.setResolution(wantRes, () => res()); } catch (_) { res(); } setTimeout(res, 1200); });
             }
-            if (typeof ch.createStudy === 'function' && !(ch.getAllStudies?.() || []).some((s) => String(s.name || '').toLowerCase() === stratName.toLowerCase())) {
+            if (root.TVStrategyPlotController?.syncActiveChart) {
+                await root.TVStrategyPlotController.syncActiveChart();
+            } else if (typeof ch.createStudy === 'function' && !(ch.getAllStudies?.() || []).some((s) => String(s.name || '').toLowerCase() === stratName.toLowerCase())) {
                 await ch.createStudy(stratName, false, false);
             }
             return true;
@@ -449,19 +451,26 @@
             const pt = root.PaperTrading;
             const tp = root.TVTempPaper;
 
+            const runner = root.TVIndicatorStrategyRunner;
+            const pc = root.TVStrategyPlotController;
+            const parsedSel = pc?.parseBrokerHint ? pc.parseBrokerHint(selectedBroker) : { broker: '', server: '' };
+            const feedRaw = runner?.getCurrentFeedMeta?.(symbol) || { broker: '', server: '' };
+            const feed = {
+                broker: parsedSel.broker || feedRaw.broker || '',
+                server: parsedSel.server || (parsedSel.broker && parsedSel.broker !== feedRaw.broker ? '' : (feedRaw.server || ''))
+            };
+            const baseSym = runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase();
+            const nRes = runner?.normResToken ? runner.normResToken(resolution) : normTfToken(resolution);
             let paperAccId = '';
             if (accPick && accPick !== '__temp__' && accPick.startsWith('paper_')) {
                 paperAccId = accPick;
             } else if (tp?.ensureTempAccount) {
-                if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName);
+                const combo = { symbol: baseSym, res: nRes, broker: feed.server || feed.broker };
+                if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName, combo);
                 const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
-                const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000 });
-                paperAccId = acc?.id || tp.getTempAccountId?.(stratName) || '';
+                const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000, combo });
+                paperAccId = acc?.id || tp.getTempAccountId?.(stratName, combo) || '';
             }
-            const runner = root.TVIndicatorStrategyRunner;
-            const feed = runner?.getCurrentFeedMeta?.(symbol) || { broker: '', server: '' };
-            const baseSym = runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase();
-            const nRes = runner?.normResToken ? runner.normResToken(resolution) : String(resolution).toUpperCase();
             if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
             if (paperAccId && root.TVIndicatorStrategyStore?.saveConfig) {
@@ -470,10 +479,13 @@
             }
             if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
             else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false, signalSource: chosenSource, accountId: paperAccId, symbol, res: nRes, broker: feed.broker || '', server: feed.server || '' });
-            if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
+            if (paperAccId && pc?.register) {
+                pc.register({ accountId: paperAccId, strategyName: stratName, symbol, res: nRes, broker: selectedBroker || feed.broker, server: feed.server || '', plotEnabled: shouldPlot });
+            }
+            if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, nRes, true);
             if (chosenMode !== 'backtest') { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {
-                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker });
+                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker, accountId: paperAccId });
                 if (chosenSource === 'tv_chart') {
                     root.TVBacktestAutoSync?.unregister?.(stratName);
                     root.FyersAPI?.showToast?.('TV Chart Only ready — click Record TV Chunks in Chains (zero headless calculation)', 'info', 3400);

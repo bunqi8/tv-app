@@ -305,6 +305,7 @@
         });
         const cur = br?.resolveDisplayCurrency?.(sess.strategyName) || 'USD';
         tp.syncSimResult(sess.strategyName, sim, {
+            accountId: accId.startsWith('paper_temp_') ? accId : undefined,
             symbol: sess.symbol || buf?.targetSym || 'BTCUSD',
             currency: cur,
             initialBalance: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
@@ -329,7 +330,7 @@
             const buf = br?.getBuffer?.(sess.strategyName);
             if (buf && sess.symbol) { buf.targetSym = sess.symbol; buf.targetRes = sess.res || buf.targetRes; buf.locked = true; }
             if (sess.accountId && sess.accountId.startsWith('paper_temp_') && tp?.ensureTempAccount) {
-                tp.ensureTempAccount(sess.strategyName, { currency: br?.resolveDisplayCurrency?.(sess.strategyName) || 'USD', initialBalance: sess.initialCapital || 100000 });
+                tp.ensureTempAccount(sess.strategyName, { accountId: sess.accountId, symbol: sess.symbol, res: sess.res, broker: sess.server || sess.broker, currency: br?.resolveDisplayCurrency?.(sess.strategyName) || 'USD', initialBalance: sess.initialCapital || 100000 });
             }
             if (sess.accountId && root.TVIndicatorStrategyStore?.saveConfig) {
                 await root.TVIndicatorStrategyStore.saveConfig(sess.accountId, {

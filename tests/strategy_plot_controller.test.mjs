@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeStorage() {
+    const m = new Map();
+    return {
+        writes: 0,
+        getItem: (k) => (m.has(k) ? m.get(k) : null),
+        setItem: (k, v) => { m.set(k, String(v)); },
+        removeItem: (k) => { m.delete(k); },
+    };
+}
+
+function loadScript(relPath, extra = {}) {
+    const src = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+    const sb = {
+        window: {}, globalThis: {}, console, Date, Math, Map, Set, Array, Number, String, Boolean, JSON, Promise,
+        setTimeout, clearTimeout, addEventListener: () => {}, ...extra
+    };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(src, sb);
+    return sb;
+}
+
+test('matchesCombo and buildIntervalsVisibilities normalize prefixes, 1D/D, and brokers strictly', () => {
+    const { TVStrategyPlotController: PC } = loadScript('public/features/indicator_strategy/plot_controller.js');
+    const entry = { symbol: 'THE 5%ERS:XAUUSD', baseSym: 'XAUUSD', res: 'D', broker: 'mt5', server: 'FivePercentOnline-Real' };
+    assert.equal(PC.matchesCombo(entry, { symbol: 'XAUUSD', res: '1D', broker: 'mt5', server: 'FivePercentOnline-Real' }), true);
+    assert.equal(PC.matchesCombo(entry, { symbol: 'XAUUSD', res: '5', broker: 'mt5', server: 'FivePercentOnline-Real' }), false);
+    assert.equal(PC.matchesCombo(entry, { symbol: 'BTCUSD', res: '1D', broker: 'mt5', server: 'FivePercentOnline-Real' }), false);
+    assert.equal(PC.matchesCombo(entry, { symbol: 'XAUUSD', res: '1D', broker: 'mt5', server: 'Deriv-Demo' }), false);
+
+    assert.deepEqual(PC.buildIntervalsVisibilities('5').minutes, true);
+    assert.equal(PC.buildIntervalsVisibilities('5').minutesTo, 5);
+    assert.equal(PC.buildIntervalsVisibilities('60').hours, true);
+    assert.equal(PC.buildIntervalsVisibilities('60').hoursFrom, 1);
+    assert.equal(PC.buildIntervalsVisibilities('1D').days, true);
+    assert.equal(PC.buildIntervalsVisibilities('W').weeks, true);
+    assert.equal(PC.buildIntervalsVisibilities('M').months, true);
+    assert.equal(PC.buildIntervalsVisibilities('5S').secondsFrom, 5);
+});
+
+test('syncActiveChart mounts only on matching combo, removes orphans, keeps Volume, supports 2 instances, and avoids LS writes on sync', async () => {
+    const ls = makeStorage();
+    const ss = makeStorage();
+    let lsWrites = 0;
+    const origSet = ls.setItem;
+    ls.setItem = (k, v) => { lsWrites++; origSet(k, v); };
+
+    let seq = 1;
+    let curSym = 'NSE:NIFTY50-INDEX', curRes = '1D', curBroker = 'fyers', curServer = '';
+    const studies = [
+        { id: 'vol_1', name: 'Volume' },
+        { id: 'orphan_1', name: 'EMA 3/30/200 Strategy Test' },
+    ];
+    const overrides = [];
+    const chart = {
+        symbol: () => curSym,
+        resolution: () => curRes,
+        getAllStudies: () => studies.slice(),
+        createStudy: async (name) => {
+            const id = `s_${seq++}`;
+            studies.push({ id, name });
+            return id;
+        },
+        removeEntity: (id) => {
+            const i = studies.findIndex((s) => s.id === id);
+            if (i >= 0) studies.splice(i, 1);
+        },
+        getStudyById: (id) => ({ applyOverrides: (ov) => overrides.push({ id, ov }) }),
+    };
+
+    const sb = loadScript('public/features/indicator_strategy/plot_controller.js', {
+        localStorage: ls,
+        sessionStorage: ss,
+        tvWidget: { activeChart: () => chart },
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => ({ broker: curBroker, server: curServer }) },
+        PaperTrading: { _meta: { accounts: [{ id: 'paper_1' }, { id: 'paper_2' }] } },
+    });
+    const PC = sb.TVStrategyPlotController;
+    PC.register({ accountId: 'paper_1', strategyName: 'EMA 3/30/200 Strategy Test', symbol: 'BTCUSD', res: '5', broker: 'MT5@Deriv-Demo', plotEnabled: true });
+    PC.register({ accountId: 'paper_2', strategyName: 'EMA 3/30/200 Strategy Test', symbol: 'BTCUSD', res: '5', broker: 'MT5@Deriv-Demo', plotEnabled: true });
+    const writesAfterRegister = lsWrites;
+
+    // On NIFTY50-INDEX 1D: orphan strategy removed, Volume kept
+    await PC.syncActiveChart();
+    assert.equal(lsWrites, writesAfterRegister, 'syncActiveChart must not write localStorage');
+    assert.deepEqual(studies.map((s) => s.name), ['Volume']);
+
+    // Switch to BTCUSD 5m on Deriv-Demo: BOTH instances mount cleanly with distinct IDs & visibility lock
+    curSym = 'BTCUSD'; curRes = '5'; curBroker = 'mt5'; curServer = 'Deriv-Demo';
+    await PC.syncActiveChart();
+    const emaIds = studies.filter((s) => s.name === 'EMA 3/30/200 Strategy Test').map((s) => s.id);
+    assert.equal(emaIds.length, 2);
+    assert.notEqual(emaIds[0], emaIds[1]);
+    assert.equal(overrides.length, 2);
+    assert.equal(overrides[0].ov.intervalsVisibilities.minutesFrom, 5);
+
+    // Re-sync creates zero duplicates
+    await PC.syncActiveChart();
+    assert.equal(studies.filter((s) => s.name === 'EMA 3/30/200 Strategy Test').length, 2);
+
+    // Disabling plot on paper_1 removes only paper_1
+    PC.setPlotEnabled('paper_1', false);
+    await PC.syncActiveChart();
+    assert.equal(studies.filter((s) => s.name === 'EMA 3/30/200 Strategy Test').length, 1);
+
+    // Switching to BTCUSD 1m removes paper_2 too
+    curRes = '1';
+    await PC.syncActiveChart();
+    assert.deepEqual(studies.map((s) => s.name), ['Volume']);
+});
+
+test('temp_paper supports distinct combo-keyed accounts while preserving legacy 1-arg ID', () => {
+    const sb = loadScript('public/features/indicator_strategy/temp_paper.js', {
+        PaperTrading: { _meta: { accounts: [] } },
+    });
+    const TP = sb.TVTempPaper;
+    assert.equal(TP.getTempAccountId('EMA 3/30/200'), 'paper_temp_ema_3_30_200');
+    const id1 = TP.getTempAccountId('EMA 3/30/200', { symbol: 'BTCUSD', res: '1', broker: 'Deriv-Demo' });
+    const id2 = TP.getTempAccountId('EMA 3/30/200', { symbol: 'BTCUSD', res: '5', broker: 'Deriv-Demo' });
+    const id3 = TP.getTempAccountId('EMA 3/30/200', { symbol: 'XAUUSD', res: '5', broker: 'FivePercentOnline-Real' });
+    assert.equal(new Set([id1, id2, id3]).size, 3);
+    const a1 = TP.ensureTempAccount('EMA 3/30/200', { combo: { symbol: 'BTCUSD', res: '1', broker: 'Deriv-Demo' } });
+    const a2 = TP.ensureTempAccount('EMA 3/30/200', { combo: { symbol: 'BTCUSD', res: '5', broker: 'Deriv-Demo' } });
+    assert.notEqual(a1.id, a2.id);
+    assert.ok(a1.name.includes('BTCUSD 1'));
+    assert.ok(a2.name.includes('BTCUSD 5'));
+
+    // Removing combo 1 clears ONLY combo 1, leaving combo 2 untouched
+    assert.equal(TP.removeTempAccount('EMA 3/30/200', { symbol: 'BTCUSD', res: '1', broker: 'Deriv-Demo' }), true);
+    assert.equal(sb.PaperTrading._meta.accounts.length, 1);
+    assert.equal(sb.PaperTrading._meta.accounts[0].id, a2.id);
+
+    // syncSimResult respects explicit meta.accountId without spawning a duplicate legacy account
+    TP.syncSimResult('EMA 3/30/200', { summary: { initialCapital: 100000, endingEquity: 100050 }, closedChains: [] }, { accountId: a2.id, symbol: 'BTCUSD', currency: 'USD' });
+    assert.equal(sb.PaperTrading._meta.accounts.length, 1);
+    assert.equal(sb.PaperTrading._meta.accounts[0].id, a2.id);
+});

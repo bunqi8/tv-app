@@ -212,10 +212,13 @@
         const tp = getTempPaper();
         if (tp && typeof tp.getTempAccountId === 'function') {
             for (const buf of _signalBuffers.values()) {
-                if (buf && buf.name && tp.getTempAccountId(buf.name) === id) return buf.name;
+                if (buf && buf.name && (buf.tempAccountId === id || tp.getTempAccountId(buf.name) === id)) return buf.name;
             }
         }
-        return '';
+        const pcNm = root.TVStrategyPlotController?.getEntry?.(id)?.strategyName;
+        if (pcNm) return pcNm;
+        const acc = getPaper()?._meta?.accounts?.find?.((a) => a && a.id === id);
+        return (acc && acc.strategyName) ? String(acc.strategyName) : '';
     }
 
     function getRunMode(strategyName) {
@@ -504,16 +507,16 @@
         buf.targetSym = String(symbol || '').trim();
         buf.targetRes = normRes(resolution || '5');
         buf.targetBroker = String(opts.broker || '').trim();
-        _lastSymbol = buf.targetSym;
-        _lastActiveStrat = buf.name;
-        ensureStrategyTabVisible(buf.name);
+        if (opts.accountId && String(opts.accountId).startsWith('paper_temp_')) buf.tempAccountId = String(opts.accountId);
+        _lastSymbol = buf.targetSym; _lastActiveStrat = buf.name; ensureStrategyTabVisible(buf.name);
         const tp = getTempPaper();
         if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID) {
-            tp.ensureTempAccount(buf.name, { currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
+            const acc = tp.ensureTempAccount(buf.name, { accountId: buf.tempAccountId, symbol: buf.targetSym, res: buf.targetRes, broker: buf.targetBroker, currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
+            if (acc?.id) buf.tempAccountId = acc.id;
         }
         if (root.TVPaperStrategyTabs?.isUnifiedMode?.()) {
             const pt = getPaper();
-            const tid = getSelectedAccountId(buf.name) === SANDBOX_ID ? tp?.getTempAccountId?.(buf.name) : getSelectedAccountId(buf.name);
+            const tid = getSelectedAccountId(buf.name) === SANDBOX_ID ? (buf.tempAccountId || tp?.getTempAccountId?.(buf.name)) : getSelectedAccountId(buf.name);
             if (tid && pt?.selectTabAccount) pt.selectTabAccount(tid, false);
             if (root.TVBrokerPanel && tid) root.TVBrokerPanel.inspectedPaperAccountId = tid;
             root.TVPaperStrategyTabs.openSubTab('chains');
@@ -575,7 +578,7 @@
         // NEVER overwrite Temp Paper's live/replay ledger with historical chart-backtest trades!
         if (tp && res && curRm === 'backtest') {
             const { symbol } = resolveChartTarget();
-            tp.syncSimResult(buf.name, res, { symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
+            tp.syncSimResult(buf.name, res, { accountId: buf.tempAccountId, symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
         } else if (curRm !== 'backtest') {
             root.TVLiveSession?.syncLiveCatchUp?.(buf.name);
         }

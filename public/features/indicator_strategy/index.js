@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261222isZV';
+    const VER = '20261222isZW';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -88,6 +88,7 @@
                 root.TVLazyLoadFeature(`${BASE}cache_autosync.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}paper_strategy_tabs.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}bridge_ui.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}plot_controller.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}launcher.js?v=${VER}`, { immediate: true }),
             ]);
             await Promise.all([
@@ -100,6 +101,7 @@
             await root.TVLiveSession?.hydrateSessions?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
             root.TVStrategyTesterBridge?.init?.();
+            root.TVStrategyPlotController?.init?.();
             root.TVStrategyLauncher?.init?.();
             root.TVDockPopout?.init?.();
             root.TVPaperStrategyTabs?.init?.();

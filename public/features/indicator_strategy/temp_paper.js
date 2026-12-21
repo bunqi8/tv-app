@@ -23,8 +23,18 @@
             .slice(0, 28) || 'strategy';
     }
 
-    function getTempAccountId(strategyName) {
-        return `${TEMP_PREFIX}${slugKey(strategyName)}`;
+    function comboSlug(combo) {
+        if (!combo || typeof combo !== 'object') return '';
+        const sym = String(combo.symbol || '').trim().split(':').pop().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 12);
+        const res = String(combo.res || combo.resolution || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 6);
+        const rawB = String(combo.broker || combo.server || '').trim().toLowerCase().replace(/^mt5@/, '').replace(/[^a-z0-9]+/g, '').slice(0, 10);
+        const parts = [rawB, sym, res].filter(Boolean);
+        return parts.length ? parts.join('_') : '';
+    }
+
+    function getTempAccountId(strategyName, combo = null) {
+        const suffix = comboSlug(combo);
+        return suffix ? `${TEMP_PREFIX}${slugKey(strategyName).slice(0, 18)}_${suffix}` : `${TEMP_PREFIX}${slugKey(strategyName)}`;
     }
 
     function isTempAccountId(accountId) {
@@ -38,15 +48,19 @@
     function ensureTempAccount(strategyName, opts = {}) {
         const pt = getPaper();
         if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return null;
-        const id = getTempAccountId(strategyName);
-        const shortName = String(strategyName || 'Strategy').trim().slice(0, 24);
+        const combo = opts.combo || ((opts.symbol || opts.res) ? { symbol: opts.symbol, res: opts.res, broker: opts.broker || opts.server } : null);
+        const id = opts.accountId && isTempAccountId(opts.accountId) ? String(opts.accountId) : getTempAccountId(strategyName, combo);
+        const shortName = String(strategyName || 'Strategy').trim().slice(0, 20);
+        const comboLbl = combo && (combo.symbol || combo.res)
+            ? ` (${String(combo.symbol || '').split(':').pop().toUpperCase()}${combo.res ? ` ${String(combo.res).toUpperCase()}` : ''})`
+            : '';
         const currency = String(opts.currency || 'USD').toUpperCase() === 'INR' ? 'INR' : 'USD';
         const initialBalance = Math.max(10, Number(opts.initialBalance || 100000));
         let acc = pt._meta.accounts.find((a) => a && a.id === id);
         if (!acc) {
             acc = {
                 id,
-                name: `\u{1F9EA} Temp: ${shortName}`,
+                name: `\u{1F9EA} Temp: ${shortName}${comboLbl}`,
                 ephemeral: true,
                 strategyName: String(strategyName || '').trim(),
                 currency,
@@ -79,7 +93,7 @@
         if (!pt || !pt._meta || !simResult) return null;
         const initBal = Number(simResult.summary?.initialCapital || meta.initialBalance || 100000);
         const endBal = Number(simResult.summary?.endingEquity || initBal);
-        const acc = ensureTempAccount(strategyName, { currency: meta.currency || 'USD', initialBalance: initBal });
+        const acc = ensureTempAccount(strategyName, { accountId: meta.accountId, combo: meta.combo, currency: meta.currency || 'USD', initialBalance: initBal });
         if (!acc) return null;
         const accId = acc.id;
         const scope = 'main';
@@ -237,10 +251,10 @@
         };
     }
 
-    function removeTempAccount(strategyName) {
+    function removeTempAccount(strategyName, combo = null) {
         const pt = getPaper();
         if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return false;
-        const id = getTempAccountId(strategyName);
+        const id = isTempAccountId(strategyName) ? String(strategyName) : getTempAccountId(strategyName, combo);
         const before = pt._meta.accounts.length;
         pt._meta.accounts = pt._meta.accounts.filter((a) => !a || a.id !== id);
         for (const sc of ['main', 'replay']) {
