@@ -304,7 +304,7 @@
         setProgress(5, `1/3 Loading ${sym} ${res} cache…`);
         try {
             const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}), chunkSize: 12000 }) : null;
-            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, onProgress: (pct) => { const uiPct = 10 + Math.round(pct * 0.77); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Streaming cache (${pct}%)…`); } });
+            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: opts.broker || buf.targetBroker || '', lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, onProgress: (pct) => { const uiPct = 10 + Math.round(pct * 0.77); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Streaming cache (${pct}%)…`); } });
             const hasStreamed = Boolean(loaded && loaded.streamed);
             if (!hasStreamed && (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length)) {
                 buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: 0, error: (loaded && loaded.diag) || 'No cached bars' }; setProgress(0); syncControlsUI(buf.name); return buf.cachedInfo;
@@ -503,6 +503,7 @@
         buf.locked = true;
         buf.targetSym = String(symbol || '').trim();
         buf.targetRes = normRes(resolution || '5');
+        buf.targetBroker = String(opts.broker || '').trim();
         _lastSymbol = buf.targetSym;
         _lastActiveStrat = buf.name;
         ensureStrategyTabVisible(buf.name);
@@ -520,7 +521,7 @@
             root.StrategyTesterUI?.show?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
         }
-        return runAllCachedForStrategy(buf.name, { symbol: buf.targetSym, resolution: buf.targetRes, force: true });
+        return runAllCachedForStrategy(buf.name, { symbol: buf.targetSym, resolution: buf.targetRes, broker: buf.targetBroker, force: true });
     }
 
     function getMarkPrice() {

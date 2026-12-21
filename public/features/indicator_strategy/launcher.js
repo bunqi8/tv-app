@@ -122,31 +122,134 @@
         } catch (_) { return []; }
     }
 
+    function fmtBarCompact(n) {
+        const v = Number(n || 0);
+        if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+        if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e4 ? 0 : 1)}K`;
+        return String(v);
+    }
+
+    function formatBrokerLabel(broker) {
+        const raw = String(broker || '').trim();
+        if (!raw) return '';
+        const up = raw.toUpperCase();
+        if (up.startsWith('MT5@')) return raw.slice(4);
+        if (up.startsWith('FYERS')) return 'FYERS';
+        return raw;
+    }
+
+    function normTfToken(r) {
+        const u = String(r || '').trim().toUpperCase();
+        if (u === '1D' || u === 'D1' || u === 'DAY' || u === 'DAILY') return 'D';
+        if (u === '1W' || u === 'W1' || u === 'WEEK' || u === 'WEEKLY') return 'W';
+        if (u === '1MO' || u === '1MN' || u === 'MN1' || u === 'MN' || u === 'MONTH' || u === 'MONTHLY') return 'M';
+        return u;
+    }
+
+    function tfLabel(tf) {
+        const u = normTfToken(tf);
+        if (u === 'D') return '1D';
+        if (u === 'W') return '1W';
+        if (u === 'M') return '1M';
+        if (/^\d+$/.test(u)) {
+            const m = Number(u);
+            return m >= 60 && m % 60 === 0 ? `${m / 60}H` : `${m}m`;
+        }
+        return u;
+    }
+
+    function groupCachedSymbols(cacheRows, curChart = null) {
+        const map = new Map();
+        const curSym = String(curChart?.sym || '').trim();
+        const curBare = curSym.split(':').pop().toUpperCase();
+        for (const m of (Array.isArray(cacheRows) ? cacheRows : [])) {
+            if (!m || !(m.barCount > 0)) continue;
+            const sym = String(m.symbol || '').trim();
+            const res = normTfToken(m.res);
+            if (!sym || !res || res === '1T') continue;
+            const broker = String(m.broker || '').trim();
+            const isFyers = broker.toUpperCase().startsWith('FYERS');
+            const fullSym = sym.includes(':') ? sym : (isFyers ? `NSE:${sym}` : sym);
+            const gKey = `${broker.toUpperCase()}|${fullSym.toUpperCase()}`;
+            let g = map.get(gKey);
+            if (!g) {
+                g = { key: gKey, symbol: fullSym, broker, brokerLabel: formatBrokerLabel(broker), bases: {}, totalBars: 0, isActiveChart: false };
+                map.set(gKey, g);
+            }
+            const prev = g.bases[res];
+            if (!prev || Number(m.barCount) > Number(prev.barCount)) {
+                g.bases[res] = {
+                    res, barCount: Number(m.barCount || 0),
+                    start: m.spanStartSec ? new Date(m.spanStartSec * 1000).toISOString().slice(0, 10) : '',
+                    end: m.spanEndSec ? new Date(m.spanEndSec * 1000).toISOString().slice(0, 10) : '',
+                };
+            }
+            g.totalBars = Math.max(g.totalBars, Number(m.barCount || 0));
+        }
+        const groups = Array.from(map.values()).sort((a, b) => b.totalBars - a.totalBars);
+        if (curSym) {
+            const match = groups.find((g) => g.symbol.split(':').pop().toUpperCase() === curBare);
+            if (match) match.isActiveChart = true;
+            else groups.unshift({ key: `CHART|${curSym.toUpperCase()}`, symbol: curSym, broker: '', brokerLabel: 'Chart', bases: {}, totalBars: 0, isActiveChart: true });
+        }
+        for (const g of groups) {
+            const parts = Object.values(g.bases).sort((a, b) => b.barCount - a.barCount).map((b) => `${tfLabel(b.res)} ${fmtBarCompact(b.barCount)}`);
+            const bTag = g.brokerLabel ? ` · ${g.brokerLabel}` : '';
+            g.label = `${g.symbol}${bTag}${parts.length ? ` (${parts.join(' · ')})` : ''}${g.isActiveChart ? ' · Active Chart' : ''}`;
+        }
+        return groups;
+    }
+
+    function buildTimeframeOptions(group, curChart = null) {
+        const bases = (group && group.bases) || {};
+        const groups = [];
+        const seen = new Set();
+        const pushOpt = (bucket, value, hint) => {
+            const v = normTfToken(value);
+            if (!v || seen.has(v)) return;
+            seen.add(v);
+            bucket.push({ value: v, label: hint ? `${tfLabel(v)} (${hint})` : tfLabel(v) });
+        };
+        if (bases['1']) {
+            const arr = [];
+            for (const m of ['1', '2', '3', '5', '10', '15', '30', '45', '60', '120', '180', '240']) {
+                pushOpt(arr, m, m === '1' ? `${fmtBarCompact(bases['1'].barCount)}b` : 'from 1m');
+            }
+            groups.push({ label: `Intraday · 1m cache (${bases['1'].start || '?'}→${bases['1'].end || '?'})`, options: arr });
+        }
+        if (bases.D) {
+            const arr = [];
+            pushOpt(arr, 'D', `${fmtBarCompact(bases.D.barCount)}b`);
+            pushOpt(arr, 'W', 'from 1D');
+            pushOpt(arr, 'M', 'from 1D');
+            groups.push({ label: `Higher TF · 1D cache (${bases.D.start || '?'}→${bases.D.end || '?'})`, options: arr });
+        }
+        const secBase = bases['5S'] || bases['1S'];
+        if (secBase) {
+            const arr = [];
+            for (const s of (secBase.res === '1S' ? ['1S', '5S', '15S', '30S'] : ['5S', '15S', '30S'])) {
+                pushOpt(arr, s, s === secBase.res ? `${fmtBarCompact(secBase.barCount)}b` : `from ${secBase.res}`);
+            }
+            groups.push({ label: `Seconds · ${secBase.res} cache`, options: arr });
+        }
+        const curTf = normTfToken(curChart?.res || '');
+        if (group?.isActiveChart && curTf && !seen.has(curTf)) {
+            groups.unshift({ label: 'Active Chart', options: [{ value: curTf, label: `${tfLabel(curTf)} (Active Chart)` }] });
+            seen.add(curTf);
+        }
+        if (!groups.length) {
+            const fallback = [];
+            for (const tf of ['1', '5', '15', '30', '60', '240', 'D', 'W']) pushOpt(fallback, tf, 'chart');
+            groups.push({ label: 'Timeframes (no local cache yet)', options: fallback });
+        }
+        return groups;
+    }
+
     async function listCachedTargets() {
         const bc = root.TVBarCache;
-        const rows = [];
         try {
-            const all = (bc && typeof bc.listAllCaches === 'function') ? await bc.listAllCaches() : [];
-            for (const m of (all || [])) {
-                if (!m || !(m.barCount > 0)) continue;
-                const sym = String(m.symbol || '').trim();
-                const res = String(m.res || '').trim().toUpperCase();
-                if (!sym || !res || res === '1T') continue;
-                const start = m.spanStartSec ? new Date(m.spanStartSec * 1000).toISOString().slice(0, 10) : '';
-                const end = m.spanEndSec ? new Date(m.spanEndSec * 1000).toISOString().slice(0, 10) : '';
-                const isFyers = String(m.broker || '').toUpperCase().startsWith('FYERS');
-                const fullSym = sym.includes(':') ? sym : (isFyers ? `NSE:${sym}` : sym);
-                rows.push({
-                    value: `${fullSym}|${res}`,
-                    symbol: fullSym,
-                    resolution: res,
-                    label: `${fullSym} · ${res} (${Number(m.barCount || 0).toLocaleString()}b${start ? ` · ${start}→${end}` : ''})`,
-                    barCount: Number(m.barCount || 0),
-                });
-            }
-        } catch (_) {}
-        rows.sort((a, b) => b.barCount - a.barCount);
-        return rows;
+            return (bc && typeof bc.listAllCaches === 'function') ? (await bc.listAllCaches() || []) : [];
+        } catch (_) { return []; }
     }
 
     async function plotStudyIfNeeded(stratName, symbol, resolution, shouldPlot) {
@@ -177,14 +280,16 @@
         injectStyles();
 
         const scripts = listLocalStrategies();
-        const targets = await listCachedTargets();
+        const rawCaches = await listCachedTargets();
         const savedPaper = listPaperAccounts();
         const curChart = (() => {
             try {
                 const ch = root.tvWidget?.activeChart?.();
-                return { sym: ch?.symbol?.() || '', res: String(ch?.resolution?.() || '5').toUpperCase() };
+                return { sym: ch?.symbol?.() || '', res: normTfToken(ch?.resolution?.() || '5') };
             } catch (_) { return { sym: '', res: '5' }; }
         })();
+        const symGroups = groupCachedSymbols(rawCaches, curChart);
+        const byGroupKey = new Map(symGroups.map((g) => [g.key, g]));
 
         let mode = MODE_META[defaultMode] ? defaultMode : 'backtest';
         const dark = isDarkTheme();
@@ -196,14 +301,23 @@
             ? '--tvsl-bg:#1e222d;--tvsl-sub-bg:#181b25;--tvsl-fg:#d1d4dc;--tvsl-mut:#868993;--tvsl-bd:#2a2e39;--tvsl-input:#131722;--tvsl-hover:#2a2e39;'
             : '--tvsl-bg:#ffffff;--tvsl-sub-bg:#f8fafc;--tvsl-fg:#131722;--tvsl-mut:#64748b;--tvsl-bd:#e0e3eb;--tvsl-input:#ffffff;--tvsl-hover:#f1f5f9;';
 
-        const buildTargetOpts = (m) => {
-            const curVal = curChart.sym ? `${curChart.sym}|${curChart.res}` : '';
-            const curOpt = curVal ? `<option value="${esc(curVal)}">${esc(curChart.sym)} · ${esc(curChart.res)} (Active Chart)</option>` : '';
-            const cachedOpts = targets.filter((t) => t.value !== curVal).map((t) => `<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('');
-            if (m === 'backtest') {
-                return (cachedOpts || curOpt || '<option value="">No cached tickers found</option>') + (cachedOpts && curOpt ? curOpt : '');
-            }
-            return (curOpt || '') + (cachedOpts || (!curOpt ? '<option value="">No cached tickers found</option>' : ''));
+        const buildSymOpts = (m) => {
+            if (!symGroups.length) return '<option value="">No cached tickers found</option>';
+            const ordered = m === 'backtest' ? symGroups : [...symGroups.filter((g) => g.isActiveChart), ...symGroups.filter((g) => !g.isActiveChart)];
+            return ordered.map((g) => `<option value="${esc(g.key)}">${esc(g.label)}</option>`).join('');
+        };
+        const buildTfOptsHtml = (group, preferTf = '') => {
+            const ogs = buildTimeframeOptions(group, curChart);
+            const flat = ogs.flatMap((og) => og.options.map((o) => o.value));
+            const pick = (preferTf && flat.includes(normTfToken(preferTf))) ? normTfToken(preferTf) : (group?.isActiveChart && flat.includes(curChart.res) ? curChart.res : (flat.includes('5') ? '5' : (flat[0] || '5')));
+            return ogs.map((og) => `<optgroup label="${esc(og.label)}">${og.options.map((o) => `<option value="${esc(o.value)}"${o.value === pick ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</optgroup>`).join('');
+        };
+        const initGroup = (mode === 'backtest' ? symGroups[0] : symGroups.find((g) => g.isActiveChart)) || symGroups[0] || null;
+        const readSelectedTarget = () => {
+            const gKey = ov.querySelector('#tv-sl-symbol')?.value || '';
+            const g = byGroupKey.get(gKey) || symGroups[0] || null;
+            const res = normTfToken(ov.querySelector('#tv-sl-tf')?.value || curChart.res || '5');
+            return g ? { symbol: g.symbol, broker: g.broker || '', resolution: res } : null;
         };
 
         const scriptOpts = scripts.length
@@ -238,19 +352,23 @@
                         <select id="tv-sl-acc" class="tvsl-sel">${accOpts}</select>
                     </label>
                 </div>
-                <div class="tvsl-grid2">
+                <div class="tvsl-grid2" style="grid-template-columns:minmax(0,1.45fr) minmax(0,0.85fr);">
                     <label class="tvsl-lbl">
-                        <span>Symbol &amp; Timeframe</span>
-                        <select id="tv-sl-target" class="tvsl-sel">${buildTargetOpts(mode)}</select>
+                        <span>Symbol &amp; Server Cache</span>
+                        <select id="tv-sl-symbol" class="tvsl-sel">${buildSymOpts(mode)}</select>
                     </label>
                     <label class="tvsl-lbl">
-                        <span>Signal Source</span>
-                        <select id="tv-sl-source" class="tvsl-sel">
-                            <option value="headless" ${mode === 'backtest' ? 'selected' : ''}>Headless (All Cached · no plot needed)</option>
-                            <option value="tv_chart" ${mode !== 'backtest' ? 'selected' : ''}>TradingView Chart Only</option>
-                        </select>
+                        <span>Timeframe</span>
+                        <select id="tv-sl-tf" class="tvsl-sel">${buildTfOptsHtml(initGroup, mode !== 'backtest' ? curChart.res : '')}</select>
                     </label>
                 </div>
+                <label class="tvsl-lbl">
+                    <span>Signal Source</span>
+                    <select id="tv-sl-source" class="tvsl-sel">
+                        <option value="headless" ${mode === 'backtest' ? 'selected' : ''}>Headless (All Cached · aggregates 1m/1D automatically · no plot needed)</option>
+                        <option value="tv_chart" ${mode !== 'backtest' ? 'selected' : ''}>TradingView Chart Only</option>
+                    </select>
+                </label>
                 <label class="tvsl-lbl" id="tv-sl-start-wrap" style="display:${mode === 'live' ? 'flex' : 'none'};">
                     <span>Start Tracking From <span style="font-weight:400;">(blank = Now: ${esc(root.TVLiveSession?.formatStartLabel?.(Date.now()) || 'Now')})</span></span>
                     <div style="display:flex;gap:6px;">
@@ -289,13 +407,21 @@
             if (ph) ph.textContent = meta.defaultPlot ? `(recommended for ${meta.label})` : '(off by default for Backtest)';
             const desc = ov.querySelector('#tv-sl-desc');
             if (desc) desc.innerHTML = meta.desc;
-            const targetEl = ov.querySelector('#tv-sl-target');
-            if (targetEl) targetEl.innerHTML = buildTargetOpts(mode);
+            const prevTf = ov.querySelector('#tv-sl-tf')?.value || '';
+            const symEl = ov.querySelector('#tv-sl-symbol');
+            const tfEl = ov.querySelector('#tv-sl-tf');
+            if (symEl) symEl.innerHTML = buildSymOpts(mode);
+            if (tfEl && symEl) tfEl.innerHTML = buildTfOptsHtml(byGroupKey.get(symEl.value) || null, mode !== 'backtest' ? curChart.res : prevTf);
             const runBtn = ov.querySelector('#tv-sl-run');
             if (runBtn) { runBtn.textContent = meta.cta; runBtn.style.background = meta.accent; }
         };
 
         ov.querySelectorAll('.tvsl-mcard').forEach((b) => b.addEventListener('click', () => syncModeUI(b.getAttribute('data-sl-mode'))));
+        ov.querySelector('#tv-sl-symbol')?.addEventListener('change', (e) => {
+            const tfEl = ov.querySelector('#tv-sl-tf');
+            const prevTf = tfEl?.value || '';
+            if (tfEl) tfEl.innerHTML = buildTfOptsHtml(byGroupKey.get(e.target.value) || null, prevTf);
+        });
         ov.querySelector('#tv-sl-source')?.addEventListener('change', (e) => {
             if (e.target.value === 'tv_chart') {
                 const plotEl = ov.querySelector('#tv-sl-plot');
@@ -306,20 +432,19 @@
         ov.querySelector('#tv-sl-cancel').onclick = close;
         ov.querySelector('#tv-sl-pick-bar')?.addEventListener('click', () => {
             const stratName = ov.querySelector('#tv-sl-script').value;
-            const targetVal = ov.querySelector('#tv-sl-target').value;
+            const tgt = readSelectedTarget();
             const accPick = ov.querySelector('#tv-sl-acc').value;
             const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
-            if (!stratName || !targetVal) return;
-            const [symbol, resolution] = targetVal.split('|');
+            if (!stratName || !tgt) return;
             close();
             root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, async (pickedMs) => {
-                await launchSelected(stratName, symbol, resolution, accPick, chosenSource, mode, shouldPlot, pickedMs);
+                await launchSelected(stratName, tgt.symbol, tgt.resolution, accPick, chosenSource, mode, shouldPlot, pickedMs, tgt.broker);
             });
         });
         ov.onclick = (e) => { if (e.target === ov) close(); };
 
-        async function launchSelected(stratName, symbol, resolution, accPick, chosenSource, chosenMode, shouldPlot, startedAtMs) {
+        async function launchSelected(stratName, symbol, resolution, accPick, chosenSource, chosenMode, shouldPlot, startedAtMs, selectedBroker = '') {
             const br = root.TVStrategyTesterBridge;
             const pt = root.PaperTrading;
             const tp = root.TVTempPaper;
@@ -348,7 +473,7 @@
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, resolution, true);
             if (chosenMode !== 'backtest') { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {
-                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot });
+                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker });
                 if (chosenSource === 'tv_chart') {
                     root.TVBacktestAutoSync?.unregister?.(stratName);
                     root.FyersAPI?.showToast?.('TV Chart Only ready — click Record TV Chunks in Chains (zero headless calculation)', 'info', 3400);
@@ -372,17 +497,16 @@
 
         ov.querySelector('#tv-sl-run').onclick = async () => {
             const stratName = ov.querySelector('#tv-sl-script').value;
-            const targetVal = ov.querySelector('#tv-sl-target').value;
+            const tgt = readSelectedTarget();
             const accPick = ov.querySelector('#tv-sl-acc').value;
             const chosenSource = ov.querySelector('#tv-sl-source')?.value === 'tv_chart' ? 'tv_chart' : 'headless';
             const startRaw = ov.querySelector('#tv-sl-start')?.value || '';
             const parsedStart = startRaw ? Date.parse(startRaw) : NaN;
             const startedAtMs = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
-            if (!stratName || !targetVal) return;
-            const [symbol, resolution] = targetVal.split('|');
+            if (!stratName || !tgt) return;
             close();
-            await launchSelected(stratName, symbol, resolution, accPick, chosenSource, mode, shouldPlot, startedAtMs);
+            await launchSelected(stratName, tgt.symbol, tgt.resolution, accPick, chosenSource, mode, shouldPlot, startedAtMs, tgt.broker);
         };
         return ov;
     }
@@ -426,7 +550,7 @@
         setTimeout(() => { watchPaperSlot(); injectPaperLauncherButton(); }, 1500);
     }
 
-    const api = { MODE_META, listLocalStrategies, listPaperAccounts, listCachedTargets, openModal, injectPaperLauncherButton, init };
+    const api = { MODE_META, listLocalStrategies, listPaperAccounts, listCachedTargets, groupCachedSymbols, buildTimeframeOptions, formatBrokerLabel, openModal, injectPaperLauncherButton, init };
     if (root) root.TVStrategyLauncher = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -375,9 +375,15 @@
 
     function aggregateBars(bars, tfMinutes) {
         const list = Array.isArray(bars) ? bars : [];
-        const tfMin = Math.max(1, Math.round(Number(tfMinutes || 1)));
-        if (tfMin <= 1 || !list.length) return list.slice();
-        const bucketMs = tfMin * 60000;
+        const isStrTf = tfMinutes === 'W' || tfMinutes === 'M';
+        const tfNum = Number(tfMinutes || 1);
+        if (!list.length || (!isStrTf && !(tfNum > 0 && tfNum !== 1))) return list.slice();
+        const bucketMs = isStrTf ? 86400000 : (tfNum * 60000);
+        const bucketOf = (t) => {
+            if (tfMinutes === 'W') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); }
+            if (tfMinutes === 'M') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }
+            return Math.floor(t / bucketMs) * bucketMs;
+        };
         const out = [];
         let cur = null;
         let curBucket = -1;
@@ -385,7 +391,7 @@
             const b = list[i];
             if (!b || !Number.isFinite(Number(b.time))) continue;
             const t = Number(b.time);
-            const bucket = Math.floor(t / bucketMs) * bucketMs;
+            const bucket = bucketOf(t);
             if (bucket !== curBucket) {
                 if (cur) out.push(cur);
                 curBucket = bucket;
@@ -460,9 +466,16 @@
             return s;
         };
         const wantResNorm = normRes(res);
-        const exact = candidates.find((m) => normRes(m.res) === wantResNorm);
-        const base1m = candidates.find((m) => normRes(m.res) === '1');
-        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : null) || candidates[0];
+        const wantBrokerU = String(opts.broker || '').trim().toUpperCase();
+        const brkList = wantBrokerU ? candidates.filter((m) => String(m.broker || '').trim().toUpperCase() === wantBrokerU) : [];
+        const pool = brkList.length ? brkList : candidates;
+        const exact = pool.find((m) => normRes(m.res) === wantResNorm);
+        const base1m = pool.find((m) => normRes(m.res) === '1');
+        const baseD = pool.find((m) => normRes(m.res) === 'D');
+        const baseS = pool.find((m) => normRes(m.res) === '5S' || normRes(m.res) === '1S');
+        const isWm = wantResNorm === 'W' || wantResNorm === 'M';
+        const isSec = /^\d+S$/.test(wantResNorm);
+        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : (isWm ? baseD : (isSec ? baseS : null))) || pool[0];
         if (!pick && !(all || []).length) {
             return { bars: [], broker: '', sourceRes: res, diag: `No cached series in IndexedDB yet (sym="${sym || '(empty)'}")` };
         }
@@ -477,7 +490,10 @@
         const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
         const startSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
         const wantMin = /^\d+$/.test(wantResNorm) ? Number(wantResNorm) : 0;
-        const willAggregate = normRes(readRes) === '1' && wantMin > 1;
+        const wantSec = isSec ? Number(wantResNorm.slice(0, -1)) : 0;
+        const baseSec = isSec ? Number(normRes(readRes).slice(0, -1) || 0) : 0;
+        const aggArg = (normRes(readRes) === '1' && wantMin > 1) ? wantMin : ((normRes(readRes) === 'D' && isWm) ? wantResNorm : ((isSec && baseSec > 0 && wantSec > baseSec) ? (wantSec / 60) : 0));
+        const willAggregate = Boolean(aggArg);
         const YEAR_SEC = 365 * 86400;
         try {
             let bars = [];
@@ -503,19 +519,19 @@
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
                     if (!chunk.length) continue;
-                    const agg = aggregateBars(chunk, wantMin);
+                    const agg = aggregateBars(chunk, aggArg);
                     for (let i = 0; i < agg.length; i++) bucketMap.set(agg[i].time, agg[i]);
                 }
                 bars = Array.from(bucketMap.values()).sort((a, b) => a.time - b.time);
             } else {
                 const rd = await bc.readBars(broker, readSym, readRes, startSec, endSec, { touch: false });
                 bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
-                if (bars.length && willAggregate) bars = aggregateBars(bars, wantMin);
+                if (bars.length && willAggregate) bars = aggregateBars(bars, aggArg);
             }
             const rangeStartMs = bars.length ? Number(bars[0].time) : 0;
             const rangeEndMs = bars.length ? Number(bars[bars.length - 1].time) : 0;
             const diag = bars.length ? '' : `Cache ${broker}:${readSym}(${readRes}) has ${Number(pick.barCount || 0).toLocaleString()} bars (${pick.codec || 'unknown'}), but readBars(${new Date(startSec * 1000).toISOString().slice(0, 10)}..${new Date(endSec * 1000).toISOString().slice(0, 10)}) returned 0 — DuckDB ready=${Boolean(root.db)}`;
-            return { bars, broker, sourceRes: readRes, aggTo: willAggregate ? String(wantMin) : '', isAllCached, rangeStartMs, rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag };
+            return { bars, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs, rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag };
         } catch (err) {
             return { bars: [], broker, sourceRes: readRes, diag: `Read error on ${broker}:${readSym}(${readRes}): ${(err && err.message) || err}` };
         }
