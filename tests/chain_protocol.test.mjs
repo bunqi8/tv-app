@@ -166,3 +166,32 @@ test('tester_math and chain_math apply exact instrument contractSize and USDxxx 
     }), { contractSize: 100 });
     assert.equal(bt.trades[0].pnl, -3.93);
 });
+
+test('TVChainProtocol enforces default-OFF external plotting while preserving explicit opt-in & logic inputs', () => {
+    const defs = [
+        { id: 'in_rrRatio', name: 'Cumulative Target R:R', type: 'float', defval: 1.0 },
+        { id: 'in_2', name: 'Trade on CHoCH', type: 'bool', defval: true },
+        { id: 'in_showLines', name: 'Show Original Indicator (Lines, Boxes & Labels)', type: 'bool', defval: true },
+        { id: 'in_showStatusCard', name: 'Show Strategy Status Table', type: 'bool', defval: true },
+        { id: 'in_showHaData', name: 'Show HA O/H/L/C in Data Window', type: 'bool', defval: true },
+        { id: 'in_showOriginal', name: 'Show Original Indicator Overlays', type: 'bool', defval: true },
+        { id: 'in_12', name: 'Color Candles', type: 'bool', defval: true },
+    ];
+    const defaulted = chainProtocol.applyDefaultExternalPlotOff(defs, {});
+    assert.equal(defaulted.in_showLines, false);
+    assert.equal(defaulted.in_showStatusCard, false);
+    assert.equal(defaulted.in_showHaData, false);
+    assert.equal(defaulted.in_showOriginal, false);
+    assert.equal(defaulted.in_12, false);
+    assert.equal('in_2' in defaulted, false, 'signal logic bool must remain untouched');
+    assert.equal('in_rrRatio' in defaulted, false);
+
+    const optIn = chainProtocol.applyDefaultExternalPlotOff(defs, { in_showOriginal: true });
+    assert.equal(optIn.in_showOriginal, true, 'explicit user opt-in must be preserved');
+    assert.equal(optIn.in_showLines, false);
+
+    const haSrc = fs.readFileSync(path.resolve('public/features/study_draw/host_adapter.js'), 'utf8');
+    assert.ok(haSrc.includes('if (exactMatches.length === 1)'), 'single matching study must reclaim ownership to retire leaked duplicate scenes');
+    const pcSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/plot_controller.js'), 'utf8');
+    assert.ok(pcSrc.includes('applyDefaultExternalPlotOff'), 'plot_controller must default external plots OFF on createStudy');
+});

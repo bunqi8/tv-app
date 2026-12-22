@@ -158,14 +158,22 @@
         if (!targetName) return null;
         try {
             // Pass 1: exact normalized name match (prevents "Smart Money Concepts" hijacking "... with Fib")
-            for (var i = 0; i < studies.length; i++) {
-                var st = studies[i];
-                if (!st || !st.id || claimed.has(st.id)) continue;
-                var n = normBaseStudyName(st.name);
-                if (n === targetName) {
-                    m.studyId = st.id;
-                    return st.id;
-                }
+            var exactMatches = [];
+            for (var eIdx = 0; eIdx < studies.length; eIdx++) {
+                var eSt = studies[eIdx];
+                if (eSt && eSt.id && normBaseStudyName(eSt.name) === targetName) exactMatches.push(eSt);
+            }
+            // If exactly 1 study with this name exists on the chart, claim it even if a leaked/stale
+            // instance still held ownership — claimStudyOwner retires the stale instance cleanly.
+            if (exactMatches.length === 1) {
+                m.studyId = exactMatches[0].id;
+                return exactMatches[0].id;
+            }
+            for (var i = 0; i < exactMatches.length; i++) {
+                var st = exactMatches[i];
+                if (claimed.has(st.id)) continue;
+                m.studyId = st.id;
+                return st.id;
             }
             // Pass 2: safe substring fallback only when target doesn't collide with distinct SMC variants
             var wantFib = targetName.indexOf('fib') >= 0;

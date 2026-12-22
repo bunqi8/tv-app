@@ -318,7 +318,13 @@
                 }
                 if (typeof chart.createStudy === 'function') {
                     try {
-                        const id = await chart.createStudy(e.strategyName, false, false, e.inputs || undefined);
+                        let effInputs = e.inputs || undefined;
+                        if (root.TVChainProtocol?.applyDefaultExternalPlotOff) {
+                            const code = root.TVHeadlessPine?.findLocalScriptSource?.(e.strategyName) || '';
+                            const defs = code ? (root.TVHeadlessPine?.parseScriptInputsMeta?.(code) || []) : [];
+                            if (defs.length) effInputs = root.TVChainProtocol.applyDefaultExternalPlotOff(defs, e.inputs || {});
+                        }
+                        const id = await chart.createStudy(e.strategyName, false, false, effInputs);
                         if (id) {
                             e.studyId = String(id);
                             keptStudyIds.add(e.studyId);

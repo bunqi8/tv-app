@@ -223,6 +223,25 @@
         return '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
     }
 
+    const EXT_PLOT_ID_RE = /^(in_)?(show_?(orig(inal)?|lines?|box(es)?|labels?|table|card|status|visuals?|overlays?|indicator|ha_?data|leg_?labels|drawings?))$/i;
+    const EXT_PLOT_NAME_RE = /(original indicator|status card|status table|draw risk|external plot|ha o\/h\/l\/c|compact leg numbers|candle color|color candles|plot supertrend)/i;
+
+    function isExternalPlotInput(inp) {
+        if (!inp || inp.type !== 'bool') return false;
+        const id = String(inp.id || '').trim();
+        const nm = String(inp.name || '').trim();
+        return Boolean((id && EXT_PLOT_ID_RE.test(id)) || (nm && EXT_PLOT_NAME_RE.test(nm)));
+    }
+
+    function applyDefaultExternalPlotOff(inputDefs, userInputs) {
+        const out = { ...(userInputs && typeof userInputs === 'object' ? userInputs : {}) };
+        for (const inp of (Array.isArray(inputDefs) ? inputDefs : [])) {
+            if (!isExternalPlotInput(inp)) continue;
+            if (!Object.prototype.hasOwnProperty.call(out, inp.id)) out[inp.id] = false;
+        }
+        return out;
+    }
+
     const api = {
         POLICY_STORAGE_KEY,
         DEFAULT_MAX_PARALLEL,
@@ -239,6 +258,8 @@
         applyPolicyToChartStudy,
         readNativeChainPlotsFromStudy,
         formatMarkerLegendText,
+        isExternalPlotInput,
+        applyDefaultExternalPlotOff,
     };
     if (root) root.TVChainProtocol = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
