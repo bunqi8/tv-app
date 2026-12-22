@@ -2788,9 +2788,13 @@
             const expectedPageLen = Math.min(memHistory.length, pagedSize);
             const pagedStale = Boolean(pagedMatch && curHistPage === 0 && (pagedTotal < memHistory.length || (this.paperPagedHistory.items || []).length < expectedPageLen || Number(summary.closedTradesCount || 0) > pagedTotal));
             if (pagedStale) this.paperPagedHistory = null;
-            const history = (pagedMatch && !pagedStale)
-                ? this.paperPagedHistory.items
-                : memHistory;
+            const isTempAcc = String(targetId || '').startsWith('paper_temp_');
+            const isTempPnlFull = this.subTabs.paper === 'pnl' && isTempAcc && memHistory.length > 0;
+            const history = isTempPnlFull
+                ? memHistory
+                : ((pagedMatch && !pagedStale)
+                    ? this.paperPagedHistory.items
+                    : (this.subTabs.paper === 'history' && isTempAcc ? memHistory.slice(curHistPage * 100, (curHistPage + 1) * 100) : memHistory));
             if (pt && typeof pt.hydrateScope === 'function') {
                 const hydKey = `${targetId}::${effectiveScope}`;
                 const alreadyHyd = pt._hydratedScopes && pt._hydratedScopes.has && pt._hydratedScopes.has(hydKey);
@@ -5783,11 +5787,12 @@
                 const isLed = activeSub === 'ledger';
                 const isPnl = activeSub === 'pnl';
                 const pageIdx = isLed ? (this.paperLedgerPage || 0) : (isPnl ? 0 : (this.paperHistoryPage || 0));
+                const isTempPnl = isPnl && String(targetId || '').startsWith('paper_temp_');
                 const pageSz = isPnl ? 400 : 100;
                 const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
                 const wantKey = `${targetId}::${pScope}::${pageIdx}`;
-                const needLargerPage = isPnl && cacheObj && Number(cacheObj.pageSize || 100) < pageSz && Number(cacheObj.totalCount || 0) > (cacheObj.items || []).length;
-                if (!cacheObj || cacheObj.key !== wantKey || needLargerPage) {
+                const needLargerPage = isPnl && !isTempPnl && cacheObj && Number(cacheObj.pageSize || 100) < pageSz && Number(cacheObj.totalCount || 0) > (cacheObj.items || []).length;
+                if (!isTempPnl && (!cacheObj || cacheObj.key !== wantKey || needLargerPage)) {
                     const loadKey = `${activeSub}::${wantKey}::${pageSz}`;
                     const isStaleBlocked = Boolean(this._paperPageBlocked && this._paperPageBlocked.key === loadKey && (Date.now() - this._paperPageBlocked.at) < 2000);
                     if (this._paperPageLoadingKey !== loadKey && !isStaleBlocked) {

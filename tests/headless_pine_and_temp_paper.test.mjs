@@ -166,3 +166,103 @@ test('headless_pine uses bounded ring buffer and runScriptOnBarsAsync yields wit
     const tpSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/temp_paper.js'), 'utf8');
     assert.ok(tpSrc.includes('pt._statsCache.set(scopeKey, computeStats(accId, scope))'));
 });
+
+test('signalDedupKey keeps deterministic parallel chainIds and omits shifting legacy counters', () => {
+    const t = Date.UTC(2011, 0, 10, 22, 50, 0);
+    const d1 = TM.signalDedupKey({ time: t, action: 'CLOSE', chainId: 'TLB_leto70', tag: 'TL_SL' });
+    const d2 = TM.signalDedupKey({ time: t, action: 'CLOSE', chainId: 'TLB_lf8g50', tag: 'TL_SL' });
+    assert.notEqual(d1, d2, 'distinct deterministic chainIds closing on same bar must not collide');
+    assert.equal(TM.signalDedupKey({ time: t, action: 'CLOSE', chainId: 'TLB_leto70', tag: 'TL_SL' }), d1);
+
+    const l1 = TM.signalDedupKey({ time: t, action: 'BUY', chainId: 'EMA1', tag: 'x' });
+    const l2 = TM.signalDedupKey({ time: t, action: 'BUY', chainId: 'EMA42', tag: 'x' });
+    assert.equal(l1, l2, 'legacy shifting counter IDs must still deduplicate');
+});
+
+test('Overlapping simulateSignals clears simultaneous closes and falls back markPx when opts.markPrice is 0', () => {
+    const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
+    const sigs = [
+        TM.normalizeSignalEvent({ time: t0, close: 100 }, { action: 'BUY', chainId: 'TLB_aaa', tag: 'entry' }),
+        TM.normalizeSignalEvent({ time: t0 + 300000, close: 102 }, { action: 'BUY', chainId: 'TLB_bbb', tag: 'entry' }),
+        // Both close on the exact same candle and same tag — must NOT leave a zombie slot
+        TM.normalizeSignalEvent({ time: t0 + 600000, close: 110 }, { action: 'CLOSE', chainId: 'TLB_aaa', tag: 'TL_TP_1R' }),
+        TM.normalizeSignalEvent({ time: t0 + 600000, close: 110 }, { action: 'CLOSE', chainId: 'TLB_bbb', tag: 'TL_TP_1R' }),
+        // New open chain with opts.markPrice === 0 must mark to latest signal close (120)
+        TM.normalizeSignalEvent({ time: t0 + 900000, close: 115 }, { action: 'BUY', chainId: 'TLB_ccc', tag: 'entry' }),
+        TM.normalizeSignalEvent({ time: t0 + 1200000, close: 120 }, { action: 'BUY', chainId: 'TLB_ddd', tag: 'entry' }),
+    ];
+    const dedup = new Map(sigs.map((s) => [TM.signalDedupKey(s), s]));
+    const sim = TM.simulateSignals('Parallel Close Test', Array.from(dedup.values()), {
+        symbol: 'DERIV:XAUUSD', contractSize: 100, initialCapital: 100000, fixedLots: 0.01,
+        allowConcurrentChains: true, maxConcurrentChains: 5, markPrice: 0,
+    });
+    assert.equal(sim.closedChains.length, 2, 'both parallel chains must close cleanly');
+    assert.equal(sim.openChains.length, 2);
+    assert.equal(sim.config.markPrice, 120, 'markPrice must fall back to last signal close when 0');
+    const cCcc = sim.openChains.find((c) => c.chainId === 'TLB_ccc');
+    assert.equal(cCcc.markPrice, 120);
+    assert.equal(cCcc.unrealizedPnL, 5); // (120 - 115) * 0.01 * 100
+});
+
+test('temp_paper populates mark price, margin, commission/gross/duration, and clears stale broker_panel pages', () => {
+    const origPt = globalThis.PaperTrading;
+    const origBp = globalThis.TVBrokerPanel;
+    const mockPt = {
+        _meta: { accounts: [{ id: 'paper_default', name: 'Paper Sim', currency: 'USD', initialBalance: 100000 }] },
+        _hotCache: {},
+        _historyMemCache: new Map(),
+        _tempLedgerMap: new Map(),
+        _statsCache: new Map(),
+        getTabAccountId: () => 'paper_default',
+        getSymbolSpec: () => ({ contractSize: 100, leverage: 100 }),
+        _computeMargin: (_sym, lots, px, sp) => Number(((lots * px * sp.contractSize) / sp.leverage).toFixed(2)),
+        notifyListeners: () => {},
+    };
+    const mockBp = {
+        paperPagedHistory: { key: 'paper_temp_margin_test::main::0', items: [] },
+        paperPagedLedger: { key: 'paper_temp_margin_test::main::0', items: [] },
+        inspectedPaperAccountId: '',
+        renderOrPatch: () => {},
+    };
+    globalThis.PaperTrading = mockPt;
+    globalThis.TVBrokerPanel = mockBp;
+    try {
+        const t0 = Date.UTC(2026, 11, 20, 10, 0, 0);
+        const sigs = [
+            TM.normalizeSignalEvent({ time: t0, close: 3500 }, { action: 'BUY', chainId: 'TLB_t1', tag: 'e' }),
+            TM.normalizeSignalEvent({ time: t0 + 600000, close: 3510 }, { action: 'CLOSE', chainId: 'TLB_t1', tag: 'tp' }),
+            TM.normalizeSignalEvent({ time: t0 + 900000, close: 3520 }, { action: 'BUY', chainId: 'TLB_t2', tag: 'e' }),
+        ];
+        const sim = TM.simulateSignals('Margin Test', sigs, {
+            symbol: 'DERIV:XAUUSD', contractSize: 100, initialCapital: 100000, fixedLots: 0.01,
+            commissionPerLot: 7, markPrice: 3530,
+        });
+        const acc = TP.syncSimResult('Margin Test', sim, { symbol: 'DERIV:XAUUSD', currency: 'USD', markPrice: 3530 });
+        const hist = mockPt._historyMemCache.get(`${acc.id}::main`);
+        assert.equal(hist.length, 1);
+        assert.equal(hist[0].durationMs, 600000);
+        assert.equal(hist[0].commission, -0.14); // 7 * 0.01 * 2
+        assert.equal(hist[0].gross_profit, 10);
+        assert.equal(hist[0].profit, 9.86);
+        const pos = mockPt._hotCache[`${acc.id}::main`].positions;
+        assert.equal(pos.length, 1);
+        assert.equal(pos[0].current_price, 3530);
+        assert.equal(pos[0].profit, 10); // (3530 - 3520) * 0.01 * 100
+        assert.equal(pos[0].margin, 35.2); // 0.01 * 3520 * 100 / 100
+        const led = mockPt._tempLedgerMap.get(`${acc.id}::main`);
+        assert.equal(led[0].balanceAfter, sim.summary.endingEquity);
+        assert.equal(mockBp.paperPagedHistory, null);
+        assert.equal(mockBp.paperPagedLedger, null);
+    } finally {
+        if (origPt === undefined) delete globalThis.PaperTrading; else globalThis.PaperTrading = origPt;
+        if (origBp === undefined) delete globalThis.TVBrokerPanel; else globalThis.TVBrokerPanel = origBp;
+    }
+});
+
+test('broker_panel serves full memHistory to paper_temp_* P&L without 50k page fetch pollution', () => {
+    const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
+    assert.ok(bpSrc.includes("const isTempPnlFull = this.subTabs.paper === 'pnl' && isTempAcc && memHistory.length > 0;"));
+    assert.ok(bpSrc.includes("const isTempPnl = isPnl && String(targetId || '').startsWith('paper_temp_');"));
+    assert.ok(bpSrc.includes('if (!isTempPnl && (!cacheObj || cacheObj.key !== wantKey || needLargerPage))'));
+    assert.ok(bpSrc.includes('memHistory.slice(curHistPage * 100, (curHistPage + 1) * 100)'));
+});

@@ -99,6 +99,10 @@
         const scope = 'main';
         const scopeKey = `${accId}::${scope}`;
         const sym = String(meta.symbol || 'BTCUSD').trim();
+        const commPerLot = Math.max(0, Number(simResult.config?.commissionPerLot || 0));
+        const spreadPips = Math.max(0, Number(simResult.config?.spreadPips || 0));
+        acc.commissionPerLot = commPerLot;
+        acc.spreadPips = spreadPips;
 
         // Build real Paper History rows (newest-first, 1 row per closed trade chain)
         // Avoid allocating 80,000+ `new Date().toISOString()` strings on huge All-Cached runs (use numeric ts, iso only for newest 250)
@@ -119,6 +123,8 @@
             const lots = Number(c.totalEntryQty || (eLeg && eLeg.qty) || 0.01);
             const side = c.direction === 'SHORT' ? 'SELL' : 'BUY';
             const tag = (xLeg && xLeg.tag) || (eLeg && eLeg.tag) || '';
+            const netPnl = Number(c.netPnL || 0);
+            const commFee = commPerLot > 0 ? Number((commPerLot * lots * 2).toFixed(2)) : 0;
             historyRows.push({
                 id: ticketSeq,
                 ticket: ticketSeq++,
@@ -129,9 +135,11 @@
                 lots,
                 open_price: openPx,
                 close_price: closePx,
-                profit: Number(c.netPnL || 0),
-                commission: 0,
+                gross_profit: Number((netPnl + commFee).toFixed(2)),
+                profit: netPnl,
+                commission: commFee > 0 ? -commFee : 0,
                 swap: 0,
+                durationMs: Math.max(0, closeTs - openTs),
                 open_ts: openTs,
                 close_ts: closeTs,
                 ts: closeTs,
@@ -153,17 +161,25 @@
             if (!c) continue;
             const eLeg = (c.entries && c.entries[0]) || null;
             const openTs = Number((eLeg && eLeg.time) || c.startTime || Date.now());
+            const openPx = Number(c.avgEntryPrice || 0);
+            const lots = Number(c.openQty || c.totalEntryQty || 0.01);
+            const curPx = Number(meta.markPrice || c.markPrice || openPx || 0);
+            let posMargin = 0;
+            try {
+                const sp = pt.getSymbolSpec ? pt.getSymbolSpec(sym, accId) : null;
+                if (sp && typeof pt._computeMargin === 'function') posMargin = pt._computeMargin(sym, lots, openPx, sp);
+            } catch (_) {}
             openPositions.push({
                 ticket: ticketSeq++,
                 symbol: sym,
                 type: c.direction === 'SHORT' ? 'SELL' : 'BUY',
-                lots: Number(c.openQty || c.totalEntryQty || 0.01),
-                open_price: Number(c.avgEntryPrice || 0),
-                current_price: Number(meta.markPrice || c.avgEntryPrice || 0),
+                lots,
+                open_price: openPx,
+                current_price: curPx,
                 sl: 0,
                 tp: 0,
                 profit: Number(c.unrealizedPnL || 0),
-                margin: 0,
+                margin: posMargin,
                 ts: openTs,
                 open_ts: openTs,
                 time: new Date(openTs).toISOString(),
@@ -215,8 +231,11 @@
             try { pt.notifyListeners(); } catch (_) {}
         }
         try {
-            if (root.TVBottomDock?.activeTabId === 'paper' || root.TVBrokerPanel?.inspectedPaperAccountId === accId) {
-                root.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            const bp = root.TVBrokerPanel;
+            if (bp) {
+                if (bp.paperPagedHistory && String(bp.paperPagedHistory.key || '').startsWith(`${accId}::`)) bp.paperPagedHistory = null;
+                if (bp.paperPagedLedger && String(bp.paperPagedLedger.key || '').startsWith(`${accId}::`)) bp.paperPagedLedger = null;
+                if (root.TVBottomDock?.activeTabId === 'paper' || bp.inspectedPaperAccountId === accId) bp.renderOrPatch?.('paper', true);
             }
         } catch (_) {}
         return acc;

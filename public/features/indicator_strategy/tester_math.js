@@ -94,9 +94,16 @@
         };
     }
 
+    function isLegacyCounterChainId(cid) {
+        return Boolean(cid && /^[A-Z]{1,6}\d+$/i.test(cid));
+    }
+
     function signalDedupKey(sig) {
-        // Omit chainId because TradingView lazy-loads older bars and restarts study chain numbering
-        return `${sig.time}|${sig.action}|${sig.tag || ''}`;
+        // Keep deterministic chainIds (e.g. TLB_leto70) so parallel chains exiting/entering
+        // on the same candle never overwrite each other; omit shifting legacy counters (EMA1/EMA42).
+        const cid = String((sig && sig.chainId) || '').trim();
+        const idPart = (cid && !isLegacyCounterChainId(cid)) ? cid : '';
+        return idPart ? `${sig.time}|${sig.action}|${idPart}|${sig.tag || ''}` : `${sig.time}|${sig.action}|${sig.tag || ''}`;
     }
 
     function resolveDateWindow(preset, startDateStr, endDateStr, isLiveEnd, allTimes, barWindow = null) {
@@ -459,14 +466,16 @@
             }
         }
 
-        const markPx = num(opts.markPrice, filtered.length ? filtered[filtered.length - 1].close : 0);
+        const rawMark = num(opts.markPrice, 0);
+        const lastSig = filtered.length ? filtered[filtered.length - 1] : null;
+        const markPx = rawMark > 0 ? rawMark : (lastSig ? num(lastSig.close, num(lastSig.price, 0)) : 0);
         const openChains = Array.from(openChainsMap.values()).map((ch) => {
             if (markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;
                 const sym = ch.symbol || defaultSymbol;
                 const u = Number(computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs).toFixed(2));
                 const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.openQty, explicitCs));
-                return { ...ch, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
+                return { ...ch, markPrice: markPx, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
             }
             return ch;
         });
@@ -483,6 +492,7 @@
             commissionPerLot: commPerLot,
             spreadPips,
             contractSize: explicitCs || inferContractSize(defaultSymbol, 0),
+            markPrice: markPx,
             sourceMode: 'sandbox',
             accountId: '__sandbox__',
             accountName: 'Temp Sandbox',
