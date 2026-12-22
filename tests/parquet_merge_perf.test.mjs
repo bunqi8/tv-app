@@ -127,3 +127,40 @@ test('saveBarsIntoLargeParquet defers < 5000-bar tail writes while a Parquet rea
     assert.equal(res.deferredByRead, true);
     assert.equal(queries.length, 0, 'must NOT freeze DuckDB with a 4.7M-bar rewrite while reads are active');
 });
+
+test('mt5_wrap defers saveBars immediately after cache_read_timeout instead of blocking getBars', async () => {
+    const wrapCode = fs.readFileSync(path.resolve('public/features/tv_bar_cache/mt5_wrap.js'), 'utf8');
+    const sb = {
+        window: null,
+        console,
+        setTimeout: (fn) => { void fn; return 0; },
+        clearTimeout: () => {},
+        Date,
+    };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(wrapCode, sb);
+    let saveCalled = 0;
+    const bc = {
+        makeSeriesKey: (ns, s, r) => `${ns}:${s}::${r}`,
+        canonResolution: (r) => r,
+        getResolutionIntervalSec: () => 60,
+        readBars: async () => ({ readFailed: true, readError: 'cache_read_timeout', covered: false, bars: [] }),
+        saveBars: async () => { saveCalled++; return new Promise(() => {}); }, // never resolves if awaited!
+        recordCallAttempt: async () => {},
+    };
+    const live = [{ time: 1796766000000, open: 3590, high: 3592, low: 3589, close: 3591, volume: 10 }];
+    const mt5Api = {
+        accounts: [{ id: 'acc1', server: 'DERIV-DEMO' }],
+        fetchBars: async () => live,
+    };
+    sb.TVBarCache = bc;
+    assert.equal(sb.TVMt5BarCache.wrapMt5Api(mt5Api), true);
+    const out = await mt5Api.fetchBars('XAUUSD', '1', 1796765993, 1796767312, 21, 'acc1', {});
+    assert.equal(out.length, 1);
+    assert.equal(saveCalled, 0, 'must NOT await saveBars inline after cache_read_timeout');
+
+    // Confirm recoverEmptyChartSeries skips recovery while _tvGetBarsInFlight > 0
+    const mt5Code = fs.readFileSync(path.resolve('public/mt5_api.js'), 'utf8');
+    assert.ok(mt5Code.includes('Number(window._tvGetBarsInFlight || 0) > 0) return;'));
+});

@@ -377,7 +377,7 @@
                         try {
                             gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
                             gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
-                            if (cached && cached.isLargeParquet) {
+                            if (cached && (cached.isLargeParquet || cached.readFailed)) {
                                 const saveNs = gMeta?.brokerNs || brokerNs;
                                 const bgGap = () => { persistFetchOutcome(bc, saveNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta).catch(() => {}); };
                                 if (typeof setTimeout === 'function') setTimeout(bgGap, 400);
@@ -410,12 +410,12 @@
             const reqFrom = isRanged ? Number(from) : (liveBars && liveBars.length ? Math.floor(liveBars[0].time / 1000) : Math.floor(Date.now() / 1000));
             const reqTo = isRanged ? Number(to) : (liveBars && liveBars.length ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqFrom);
 
-            // Never block chart render/scroll-back, live gap heals, or rewriting a large (>=2 MB / >=100k bar) Parquet blob
-            const deferPersist = Boolean((opts && (opts.fastBoot || opts.liveGap || opts.deferPersist)) || (cached && cached.isLargeParquet));
+            // Never block chart render/scroll-back, live gap heals, or Parquet merge after a large/timed-out read
+            const deferPersist = Boolean((opts && (opts.fastBoot || opts.liveGap || opts.deferPersist)) || (cached && (cached.isLargeParquet || cached.readFailed)));
             if (deferPersist) {
                 if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
                 const bg = () => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); };
-                if (typeof setTimeout === 'function') setTimeout(bg, cached && cached.isLargeParquet ? 400 : 150);
+                if (typeof setTimeout === 'function') setTimeout(bg, (cached && (cached.isLargeParquet || cached.readFailed)) ? 400 : 150);
                 else Promise.resolve().then(bg);
             } else {
                 await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);
@@ -424,7 +424,7 @@
             if (Array.isArray(liveBars) && liveBars.length > 0) return liveBars;
 
             // Offline / error fallback strictly scoped to this MT5 server namespace
-            if (!(opts && opts.noCacheFallback) && !skipCacheRead && typeof bc.readBars === 'function') {
+            if (!(opts && opts.noCacheFallback) && !skipCacheRead && !(cached && cached.readFailed) && typeof bc.readBars === 'function') {
                 const nowSec = Math.floor(Date.now() / 1000);
                 const cFrom = from != null ? Number(from) : (nowSec - 90 * 86400);
                 const cTo = to != null ? Number(to) : nowSec;

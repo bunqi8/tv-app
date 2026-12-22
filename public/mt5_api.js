@@ -2203,7 +2203,7 @@
         }
 
         recoverEmptyChartSeries(chartArg = null, symArg = null, resArg = null) {
-            if (typeof window === 'undefined' || !window.tvWidget || window.__tvChartReady === false || window.TVBarReplay?.isActive?.()) return;
+            if (typeof window === 'undefined' || !window.tvWidget || window.__tvChartReady === false || window.TVBarReplay?.isActive?.() || Number(window._tvGetBarsInFlight || 0) > 0) return;
             let chart = chartArg;
             try {
                 if (!chart && typeof window.tvWidget.activeChart === 'function') chart = window.tvWidget.activeChart();
