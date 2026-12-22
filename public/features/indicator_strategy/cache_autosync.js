@@ -160,7 +160,8 @@
         try {
             const cacheList = Array.isArray(opts.cacheList) ? opts.cacheList : await bc.listAllCaches().catch(() => []);
             for (const entry of Array.from(_bindings.values())) {
-                // Skip if strategy switched into active Live/Replay session or locked to TV Chart Only
+                // Skip if strategy switched into active Live/Replay session, dismissed, or locked to TV Chart Only
+                if (root.TVStratTabSession?.isDismissed?.(entry.strategyName)) { unregister(entry.strategyName); continue; }
                 if (root.TVLiveSession?.getSession?.(entry.strategyName)) continue;
                 if (entry.signalSource === 'tv_chart' || br.getSignalSource?.(entry.strategyName) === 'tv_chart') continue;
                 // Auto-prune if Temp or Saved Paper account was deleted

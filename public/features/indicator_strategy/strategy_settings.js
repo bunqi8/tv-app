@@ -148,6 +148,7 @@
         } else {
             root.FyersAPI?.showToast?.(`Strategy target updated to ${base} · ${fmtTf(res)}`, 'success', 2400);
         }
+        root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, symbol, res, broker, server });
         root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: name } }));
         return true;
     }

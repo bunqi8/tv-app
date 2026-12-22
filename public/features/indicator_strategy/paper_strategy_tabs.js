@@ -447,13 +447,16 @@
                 if (cur && cur.id && typeof ch.removeEntity === 'function') {
                     if (aid && pc?.getEntry?.(aid)) pc.setPlotEnabled(aid, false);
                     ch.removeEntity(cur.id);
+                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: false });
                     root.FyersAPI?.showToast?.(`Removed "${stratName}" from chart (bound plot paused)`, 'info', 2200);
                 } else if (aid && pc?.getEntry?.(aid)) {
                     pc.setPlotEnabled(aid, true);
+                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: true });
                     await pc.jumpToTarget(aid);
                     root.FyersAPI?.showToast?.(`Plotted "${stratName}" on its bound chart`, 'success', 2200);
                 } else if (typeof ch.createStudy === 'function') {
                     await ch.createStudy(stratName, false, false);
+                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: true });
                     root.FyersAPI?.showToast?.(`Plotted "${stratName}" on chart`, 'success', 2200);
                 }
             } catch (_) {}
@@ -467,14 +470,8 @@
         });
         modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
             _activeSub = '';
-            root.TVLiveSession?.clearSession?.(stratName);
-            root.TVBacktestAutoSync?.unregister?.(stratName);
             const aid = curAccId();
-            if (aid && root.TVStrategyPlotController?.unregister) root.TVStrategyPlotController.unregister(aid, true);
-            const cur = findChartStudy(stratName);
-            if (cur && cur.id) {
-                try { root.tvWidget?.activeChart?.()?.removeEntity?.(cur.id); } catch (_) {}
-            }
+            root.TVStratTabSession?.cleanupTempStrategy?.(stratName, aid);
             br.closeStrategy?.(stratName);
             hidePane();
         });
@@ -621,7 +618,9 @@
             const next = btn.getAttribute('data-pst');
             if (!next || !SUB_IDS.includes(next)) return;
             _activeSub = next;
-            renderPane(resolveStrategyForAccount(getInspectedAccountId()));
+            const sn = resolveStrategyForAccount(getInspectedAccountId());
+            if (sn) root.TVStratTabSession?.patchTabStrategy?.({ strategyName: sn, activeSub: next, dockOpen: true });
+            renderPane(sn);
         };
         const dismissIfNative = (e) => {
             const pstBtn = e.target?.closest?.('.tv-pst-subtab');
@@ -630,6 +629,8 @@
             }
             const natBtn = e.target?.closest?.('.tv-bp-subtab:not(.tv-pst-subtab), .tv-bp-mob-qtab, .tv-bp-paper-inspect-acc');
             if (natBtn && slot.contains(natBtn) && _activeSub) {
+                const natSub = natBtn.getAttribute?.('data-subtab');
+                if (natSub) root.TVStratTabSession?.patchTabStrategy?.({ activeSub: natSub });
                 _activeSub = '';
                 hidePane();
             }

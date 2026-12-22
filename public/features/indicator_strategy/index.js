@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isG';
+    const VER = '20261223isH';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -106,6 +106,7 @@
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}tab_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}parity_audit.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chain_compare.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tv_chunk_recorder.js?v=${VER}`, { immediate: true }),
@@ -137,6 +138,7 @@
             root.TVPaperStrategyTabs?.init?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: false });
             root.TVLiveSession?.restoreSessionsIntoRuntime?.();
+            await root.TVStratTabSession?.restoreTabStrategy?.();
             root.TVBacktestAutoSync?.init?.();
             flushEarlySignals();
             rescanPlottedTvChartIfEmpty();

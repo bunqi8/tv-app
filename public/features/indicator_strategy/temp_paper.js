@@ -278,6 +278,24 @@
         return false;
     }
 
+    function removeAllTempAccounts(strategyName, extraIds = null) {
+        const pt = getPaper();
+        if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return 0;
+        const want = String(strategyName || '').trim().toLowerCase();
+        const slug = slugKey(strategyName);
+        const ids = new Set();
+        if (extraIds) for (const id of extraIds) if (isTempAccountId(id)) ids.add(String(id));
+        for (const a of pt._meta.accounts) {
+            if (!a || !isTempAccountId(a.id)) continue;
+            const byName = want && String(a.strategyName || '').trim().toLowerCase() === want;
+            const bySlug = slug && (a.id === `${TEMP_PREFIX}${slug}` || a.id.startsWith(`${TEMP_PREFIX}${slug.slice(0, 18)}_`));
+            if (byName || bySlug) ids.add(a.id);
+        }
+        let n = 0;
+        for (const id of ids) if (removeTempAccount(id)) n++;
+        return n;
+    }
+
     function openInPaperTab(strategyName) {
         const pt = getPaper();
         const id = getTempAccountId(strategyName);
@@ -299,6 +317,7 @@
         syncSimResult,
         computeStats,
         removeTempAccount,
+        removeAllTempAccounts,
         openInPaperTab,
     };
     if (root) root.TVTempPaper = api;

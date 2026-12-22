@@ -483,6 +483,12 @@
             if (paperAccId && pc?.register) {
                 pc.register({ accountId: paperAccId, strategyName: stratName, symbol, res: nRes, broker: selectedBroker || feed.broker, server: feed.server || '', plotEnabled: shouldPlot });
             }
+            root.TVStratTabSession?.saveTabStrategy?.({
+                strategyName: stratName, accountId: paperAccId, symbol, res: nRes,
+                broker: feed.broker || '', server: feed.server || '',
+                runMode: chosenMode, signalSource: chosenSource, plotEnabled: shouldPlot,
+                activeSub: chosenMode === 'backtest' ? 'chains' : 'positions', dockOpen: true,
+            });
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, nRes, true);
             if (chosenMode !== 'backtest') { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {

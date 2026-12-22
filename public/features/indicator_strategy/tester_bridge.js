@@ -162,6 +162,7 @@
         const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name), opts = getViewOpts(name), M = getMath(), next = src === 'tv_chart' ? 'tv_chart' : 'headless';
         if (opts.signalSource === next && _rSrc()[normKey(name)] === next) return next;
         opts.signalSource = next; try { const p = _rSrc(); if (p[normKey(name)] !== next) { p[normKey(name)] = next; root.localStorage?.setItem(SRC_KEY, JSON.stringify(p)); } } catch (_) {}
+        root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, signalSource: next });
         if (buf && M) {
             const arr = next === 'tv_chart' ? (buf.chartSignals || []) : (buf.headlessSignals || []);
             let sorted = arr; for (let i = 1; i < arr.length; i++) if (arr[i].time < arr[i - 1].time) { sorted = arr.slice().sort((a, b) => a.time - b.time); break; }
@@ -243,8 +244,7 @@
             const isTemp = cfgId.startsWith('paper_temp_');
             await store.saveConfig(cfgId, { ...curCfg, indicatorName: curCfg.indicatorName || name, ruleMode: curCfg.ruleMode || 'hook', enabled: rm !== 'backtest', runMode: rm, fixedLots: curCfg.fixedLots || opts.fixedLots || 0.01, chainMode: opts.allowConcurrentChains ? 'concurrent' : 'sequential', maxConcurrentChains: opts.maxConcurrentChains || 5, warmupBars: isTemp ? 0 : (curCfg.warmupBars ?? 0) });
         }
-        syncControlsUI(name);
-        return rm;
+        root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, runMode: rm }); syncControlsUI(name); return rm;
     }
 
     function scanAttachedChartStrategies() {
@@ -259,7 +259,7 @@
         let found = 0;
         for (const st of studies) {
             const nm = st && st.name ? String(st.name).trim() : '';
-            if (!nm) continue;
+            if (!nm || root.TVStratTabSession?.isDismissed?.(nm)) continue;
             const code = hp.findLocalScriptSource(nm);
             if (!code || !/this\.signals\s*=/.test(code)) continue;
             const buf = getOrCreateBuffer(nm);
@@ -369,7 +369,7 @@
 
     function recordStudySignal(strategyName, bar, rawIntent, meta = {}) {
         const M = getMath();
-        if (!M || !strategyName || !rawIntent) return false;
+        if (!M || !strategyName || !rawIntent || root.TVStratTabSession?.isDismissed?.(strategyName)) return false;
         const isClosed = meta.closed !== undefined ? Boolean(meta.closed) : true;
         const accTiming = meta.accountTiming || getRunner()?.getExecTiming?.(strategyName) || 'bar_close';
         if (M.shouldAcceptSignal && !M.shouldAcceptSignal(rawIntent, isClosed, accTiming)) return false;
@@ -428,7 +428,7 @@
         if (buf && buf.timerId) clearTimeout(buf.timerId);
         if (buf && buf.cachedTimerId) clearTimeout(buf.cachedTimerId);
         const selId = _accountModeByStrat.get(k) || SANDBOX_ID;
-        if (selId === SANDBOX_ID) { getTempPaper()?.removeTempAccount?.(buf.name); const tid = getTempPaper()?.getTempAccountId?.(buf.name); if (tid) getStore()?.deleteConfig?.(tid); }
+        if (selId === SANDBOX_ID) { const tp = getTempPaper(); if (tp?.removeAllTempAccounts) tp.removeAllTempAccounts(buf.name, buf.tempAccountId ? [buf.tempAccountId] : null); else tp?.removeTempAccount?.(buf.name); const tid = tp?.getTempAccountId?.(buf.name); if (tid) getStore()?.deleteConfig?.(tid); if (buf.tempAccountId) getStore()?.deleteConfig?.(buf.tempAccountId); }
         else if (notifyDetached) root.FyersAPI?.showToast?.(`${buf.name} detached from chart — Saved Paper account & history kept`, 'info', 4000);
         _signalBuffers.delete(k);
         _accountModeByStrat.delete(k);
@@ -466,8 +466,9 @@
     }
 
     function closeStrategy(strategyName) {
-        const k = normKey(strategyName || getActiveStrategyName());
-        const buf = _signalBuffers.get(k);
+        const nm = strategyName || getActiveStrategyName(), k = normKey(nm), buf = _signalBuffers.get(k);
+        const aid = _accountModeByStrat.get(k) || buf?.tempAccountId || '';
+        root.TVStratTabSession?.cleanupTempStrategy?.(nm, aid === SANDBOX_ID ? (buf?.tempAccountId || '') : aid);
         if (!buf) return false;
         removeBufferInternal(k, buf, false);
         const next = _signalBuffers.values().next().value;
