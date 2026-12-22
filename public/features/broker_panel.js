@@ -7819,7 +7819,7 @@
             const logs = allLogs.filter((l) => {
                 if (!l || !isTickerOrAccountEvent(l)) return false;
                 if (!brokerNameMatch(l.broker)) return false;
-                if (l.accountId && activeAccId && String(l.accountId) !== activeAccId) return false;
+                if (activeAccId.startsWith('paper_temp_') && !l.accountId || (l.accountId && activeAccId && String(l.accountId) !== activeAccId)) return false;
                 if (hasActSymFilter && !this.matchesSymbolFilter(l.symbol || l.details || '')) return false;
                 return true;
             });
