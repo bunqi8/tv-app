@@ -7063,11 +7063,14 @@
             const offTradeNet = (offScoped && offScoped.hasOffReal && offScoped.offNet !== null && !offScoped.isPartialRealRange) ? offScoped.offNet : null;
             const otherLedgerAdj = (offTradeNet !== null) ? r2(tradingFeesNet - offTradeNet - taggedNonTrade) : 0;
 
-            const totalCreditFilt = r2(filtered.reduce((s, l) => s + Number(l.credit || 0), 0));
-            const totalDebitFilt = r2(filtered.reduce((s, l) => s + Number(l.debit || 0), 0));
+            const nonOpenRows = filtered.filter((l) => this.classifyLedgerEntry(l).id !== 'opening_balance');
+            const flowRows = nonOpenRows.length > 0 ? nonOpenRows : filtered;
+            const exclOpenCnt = filtered.length - flowRows.length;
+            const totalCreditFilt = r2(flowRows.reduce((s, l) => s + Number(l.credit || 0), 0));
+            const totalDebitFilt = r2(flowRows.reduce((s, l) => s + Number(l.debit || 0), 0));
             const filteredNet = r2(totalCreditFilt - totalDebitFilt);
-            const creditCnt = filtered.filter((l) => Number(l.credit || 0) > 0).length;
-            const debitCnt = filtered.filter((l) => Number(l.debit || 0) > 0).length;
+            const creditCnt = flowRows.filter((l) => Number(l.credit || 0) > 0).length;
+            const debitCnt = flowRows.filter((l) => Number(l.debit || 0) > 0).length;
             const hasSubFilter = hasDateFilter || txMode !== 'all' || !isAllSelected || Boolean(q);
             const fmtSignedInr = (val) => `${val >= 0 ? '+' : '-'}₹${fmtNum(Math.abs(val), 2)}`;
             const cardStyle = `border:1px solid ${theme.border};background:${theme.bg};`;
@@ -7110,10 +7113,10 @@
                         <span class="tv-bp-ledger-kpi-val" style="color:${tradingFeesNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(tradingFeesNet)}</span>
                         <span class="tv-bp-ledger-kpi-sub" style="color:${theme.muted};" title="${escHtml(tradeSubText)}">${escHtml(tradeSubText)}</span>
                     </div>
-                    <div class="tv-bp-ledger-kpi-card" style="${cardStyle}" title="Sum of Credits and Debits across currently visible filtered rows">
+                    <div class="tv-bp-ledger-kpi-card" style="${cardStyle}" title="Sum of Credits and Debits across currently visible filtered rows${exclOpenCnt > 0 ? ` (excludes ${exclOpenCnt} FY carry-forward Opening Balance memo row${exclOpenCnt > 1 ? 's' : ''})` : ''}">
                         <span class="tv-bp-ledger-kpi-lbl" style="color:${theme.muted};">${hasSubFilter ? 'Filtered Flow' : 'Ledger Total Flow'}</span>
                         <span class="tv-bp-ledger-kpi-val" style="color:${filteredNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(filteredNet)}</span>
-                        <span class="tv-bp-ledger-kpi-sub" style="color:${theme.muted};">Cr <span style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</span> (${creditCnt}) · Dr <span style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</span> (${debitCnt})</span>
+                        <span class="tv-bp-ledger-kpi-sub" style="color:${theme.muted};">Cr <span style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</span> (${creditCnt}) · Dr <span style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</span> (${debitCnt})${exclOpenCnt > 0 ? ' · excl. Open Bal' : ''}</span>
                     </div>
                 </div>
                 ${typeChipsHtml}

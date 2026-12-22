@@ -252,10 +252,10 @@
         if (dU.includes('INTER EXCHANGE') || dU.includes('INTER-EXCHANGE') || dU.includes('INTER SEGMENT')) {
             return { id: 'internal_transfer', label: 'Inter-Exch Transfer' };
         }
-        if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
+        if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || txU.includes('FUNDS ADDED') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
             return { id: 'funds_in', label: 'Funds Added' };
         }
-        if (dr > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) {
+        if (dr > 0 && (txU === 'BP' || txU.includes('FUNDS WITHDRAWN') || txU.includes('WITHDRAW') || dU.includes('WITHDRAW') || dU.includes('PAYOUT') || dU.includes('TO YOUR BANK'))) {
             return { id: 'funds_out', label: 'Withdrawals' };
         }
         if (dU.includes('CDSL') || dU.includes('NSDL') || dU.includes('DP ') || dU.includes('DEMAT') || dU.includes('AMC') || dU.includes('PLEDGE') || txU === 'DP') {
