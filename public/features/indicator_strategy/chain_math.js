@@ -14,6 +14,7 @@
         ruleMode: 'hook', // 'hook' (signals(ctx) / strategy.buy/sell) | 'plot_rule'
         execTiming: 'bar_close', // 'bar_close' | 'intrabar'
         chainMode: 'sequential', // 'sequential' | 'concurrent' | 'pyramid'
+        maxConcurrentChains: 5,
         maxLegs: 3,
         reverseOnOpposite: true,
         sizingMode: 'fixed_lots', // 'fixed_lots' | 'equity_pct' | 'risk_pct'
@@ -71,6 +72,7 @@
             ruleMode,
             execTiming,
             chainMode,
+            maxConcurrentChains: Math.max(1, Math.min(20, Math.round(num(r.maxConcurrentChains, DEFAULT_RULE_CONFIG.maxConcurrentChains)))),
             maxLegs: Math.max(1, Math.min(50, Math.round(num(r.maxLegs, DEFAULT_RULE_CONFIG.maxLegs)))),
             reverseOnOpposite: r.reverseOnOpposite !== undefined ? Boolean(r.reverseOnOpposite) : true,
             sizingMode,
@@ -99,7 +101,7 @@
         const c = normalizeConfig(cfg);
         const s = JSON.stringify({
             ind: c.indicatorName, id: c.indicatorId, mode: c.ruleMode, exec: c.execTiming,
-            chain: c.chainMode, legs: c.maxLegs, rev: c.reverseOnOpposite,
+            chain: c.chainMode, maxC: c.maxConcurrentChains, legs: c.maxLegs, rev: c.reverseOnOpposite,
             sz: c.sizingMode, lots: c.fixedLots, eqP: c.equityPct, rP: c.riskPct,
             sl: [c.slMode, c.slValue], tp: [c.tpMode, c.tpValue], warm: c.warmupBars,
             b: c.buyRule, s: c.sellRule, x: c.exitRule,
@@ -221,6 +223,11 @@
         } else if (st.openLegs > 0 && st.openSide === act) {
             if (c.chainMode === 'sequential') return out;
             if (c.chainMode === 'pyramid' && st.openLegs >= c.maxLegs) return out;
+            if (c.chainMode === 'concurrent' && c.maxConcurrentChains > 0) {
+                const openChains = Number(st.openChainsCount ?? (st.openLegs > 0 ? 1 : 0));
+                const isNewChain = !explicitId || (st.activeChainId && explicitId !== st.activeChainId);
+                if (isNewChain && openChains >= c.maxConcurrentChains) return out;
+            }
         }
         const chainId = explicitId || (st.openLegs > 0 && c.chainMode === 'pyramid' && st.openSide === act
             ? st.activeChainId

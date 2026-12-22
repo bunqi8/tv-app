@@ -1,0 +1,245 @@
+/**
+ * Universal Strategy Chain Protocol (`window.TVChainProtocol`)
+ * ------------------------------------------------------------
+ * Pure module (zero DOM / `<head>` cost; runs under `node --test`).
+ * Separates **global platform concerns** (identical across every strategy)
+ * from **strategy-specific visuals & entry/exit rules**:
+ *   1. Global Chain Policy (`Sequential (1 chain)` vs `Overlapping (parallel)`
+ *      + `maxConcurrentChains: 1..20`), synced cleanly to runtime, backtest,
+ *      and any plotted TradingView study exposing legacy exec-mode inputs.
+ *   2. Standardized native TradingView WebGL chain plot slots (works across
+ *      40K+ bars with zero custom-canvas limit) so every strategy shows
+ *      identical chain start / entry / leg exit / chain close markers and
+ *      the TV Chart Reader extracts chain events directly from `study.data()`.
+ */
+(function (root) {
+    'use strict';
+
+    const POLICY_STORAGE_KEY = 'tv_strat_chain_policy_v1';
+    const DEFAULT_MAX_PARALLEL = 5;
+
+    const STANDARD_PLOTS = Object.freeze([
+        Object.freeze({ id: 'tv_chain_start', type: 'shapes', role: 'chain_start', title: 'Chain Start', plottype: 'shape_cross', location: 'BelowBar', color: '#3B82F6', size: 'tiny', visible: true }),
+        Object.freeze({ id: 'tv_entry_long', type: 'shapes', role: 'entry_long', title: 'Entry (Long)', plottype: 'shape_triangle_up', location: 'BelowBar', color: '#089981', size: 'tiny', visible: true }),
+        Object.freeze({ id: 'tv_entry_short', type: 'shapes', role: 'entry_short', title: 'Entry (Short)', plottype: 'shape_triangle_down', location: 'AboveBar', color: '#F23645', size: 'tiny', visible: true }),
+        Object.freeze({ id: 'tv_leg_exit', type: 'shapes', role: 'leg_exit', title: 'Leg Exit', plottype: 'shape_circle', location: 'AboveBar', color: '#F59E0B', size: 'tiny', visible: true }),
+        Object.freeze({ id: 'tv_chain_tp', type: 'shapes', role: 'chain_tp', title: 'Chain Exit (TP)', plottype: 'shape_circle', location: 'AboveBar', color: '#10B981', size: 'small', visible: true }),
+        Object.freeze({ id: 'tv_chain_sl', type: 'shapes', role: 'chain_sl', title: 'Chain Exit (SL)', plottype: 'shape_xcross', location: 'BelowBar', color: '#EF4444', size: 'small', visible: true }),
+        Object.freeze({ id: 'tv_active_sl', type: 'line', role: 'active_sl', title: 'Active SL (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#F23645', transparency: 100, trackPrice: false, visible: true }),
+        Object.freeze({ id: 'tv_active_tp', type: 'line', role: 'active_tp', title: 'Active TP (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#089981', transparency: 100, trackPrice: false, visible: true }),
+    ]);
+
+    const ROLE_BY_PLOT_ID = Object.freeze(STANDARD_PLOTS.reduce((acc, p) => { acc[p.id] = p.role; return acc; }, {}));
+    const LEGACY_ROLE_MAP = Object.freeze({
+        plot_buy: 'entry_long',
+        plot_sell: 'entry_short',
+        plot_ha_exit: 'leg_exit',
+        plot_exit: 'leg_exit',
+        plot_tp_hit: 'chain_tp',
+        plot_sl_hit: 'chain_sl',
+        plot_active_sl: 'active_sl',
+        plot_active_tp: 'active_tp',
+    });
+
+    function buildStandardPlots() {
+        return STANDARD_PLOTS.map((p) => ({ id: p.id, type: p.type }));
+    }
+
+    function buildStandardStyles() {
+        const out = {};
+        for (const p of STANDARD_PLOTS) {
+            out[p.id] = p.type === 'shapes'
+                ? { title: p.title, isHidden: false, text: '' }
+                : { title: p.title, histogramBase: 0, joinPoints: false };
+        }
+        return out;
+    }
+
+    function buildStandardDefaultsStyles() {
+        const out = {};
+        for (const p of STANDARD_PLOTS) {
+            out[p.id] = p.type === 'shapes'
+                ? { plottype: p.plottype, location: p.location, color: p.color, textColor: p.color, size: p.size, visible: p.visible }
+                : { plottype: p.plottype, linewidth: p.linewidth, linestyle: p.linestyle, color: p.color, transparency: p.transparency, trackPrice: p.trackPrice, visible: p.visible };
+        }
+        return out;
+    }
+
+    function normalizePolicy(raw) {
+        const r = raw && typeof raw === 'object' ? raw : {};
+        const allow = Boolean(
+            r.allowConcurrentChains !== undefined
+                ? r.allowConcurrentChains
+                : (String(r.mode || r.chainMode || '').toLowerCase() === 'overlapping' || String(r.mode || r.chainMode || '').toLowerCase() === 'concurrent')
+        );
+        const rawMax = Number(r.maxConcurrentChains ?? r.maxOverlap ?? DEFAULT_MAX_PARALLEL);
+        const maxConcurrentChains = Number.isFinite(rawMax) ? Math.max(1, Math.min(20, Math.round(rawMax))) : DEFAULT_MAX_PARALLEL;
+        return {
+            mode: allow ? 'concurrent' : 'sequential',
+            allowConcurrentChains: allow,
+            maxConcurrentChains,
+        };
+    }
+
+    function loadGlobalPolicy() {
+        try {
+            const raw = root.localStorage?.getItem?.(POLICY_STORAGE_KEY);
+            return normalizePolicy(raw ? JSON.parse(raw) : null);
+        } catch (_) {
+            return normalizePolicy(null);
+        }
+    }
+
+    function saveGlobalPolicy(raw) {
+        const policy = normalizePolicy(raw);
+        try {
+            const json = JSON.stringify({ mode: policy.mode, maxConcurrentChains: policy.maxConcurrentChains });
+            if (root.localStorage && root.localStorage.getItem(POLICY_STORAGE_KEY) !== json) {
+                root.localStorage.setItem(POLICY_STORAGE_KEY, json);
+            }
+        } catch (_) {}
+        return policy;
+    }
+
+    const POLICY_MODE_RE = /^(in_)?(exec_?mode|chain_?mode|setup_?exec_?mode)$/i;
+    const POLICY_MAX_RE = /^(in_)?(max_?overlap|max_?concurrent(_?chains)?|max_?parallel(_?chains)?)$/i;
+
+    function isGlobalPolicyInput(inp) {
+        const id = String(inp?.id || '').trim();
+        return Boolean(id && (POLICY_MODE_RE.test(id) || POLICY_MAX_RE.test(id)));
+    }
+
+    function buildLegacyPolicyOverrides(inputDefs, policyRaw) {
+        const policy = normalizePolicy(policyRaw);
+        const out = {};
+        for (const inp of (Array.isArray(inputDefs) ? inputDefs : [])) {
+            const id = String(inp?.id || '').trim();
+            if (!id) continue;
+            if (POLICY_MODE_RE.test(id)) {
+                const opts = Array.isArray(inp.options) ? inp.options : [];
+                const pick = policy.allowConcurrentChains
+                    ? (opts.find((o) => /overlap|concurr|parallel/i.test(String(o))) || 'Overlapping')
+                    : (opts.find((o) => /seq|single/i.test(String(o))) || 'Sequential');
+                out[id] = String(pick);
+            } else if (POLICY_MAX_RE.test(id)) {
+                out[id] = policy.maxConcurrentChains;
+            }
+        }
+        return out;
+    }
+
+    function mergePolicyIntoHeadlessInputs(inputDefs, baseInputs, policyRaw) {
+        const merged = { ...(baseInputs && typeof baseInputs === 'object' ? baseInputs : {}) };
+        const patch = buildLegacyPolicyOverrides(inputDefs, policyRaw);
+        for (const [k, v] of Object.entries(patch)) merged[k] = v;
+        return merged;
+    }
+
+    function applyPolicyToChartStudy(strategyName, policyRaw, inputDefs = null) {
+        const policy = normalizePolicy(policyRaw);
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch?.getAllStudies || !ch?.getStudyById) return { applied: false, changed: false };
+            const want = String(strategyName || '').trim().toLowerCase();
+            const match = (ch.getAllStudies() || []).find((s) => s && String(s.name || '').trim().toLowerCase() === want);
+            if (!match?.id) return { applied: false, changed: false };
+            const api = ch.getStudyById(match.id);
+            if (!api || typeof api.getInputValues !== 'function' || typeof api.setInputValues !== 'function') {
+                return { applied: false, changed: false };
+            }
+            const curVals = api.getInputValues() || [];
+            const defs = Array.isArray(inputDefs) ? inputDefs : curVals;
+            const overrides = buildLegacyPolicyOverrides(defs, policy);
+            if (!Object.keys(overrides).length) return { applied: false, changed: false };
+            let changed = false;
+            const nextVals = curVals.map((item) => {
+                if (item && Object.prototype.hasOwnProperty.call(overrides, item.id)) {
+                    const nv = overrides[item.id];
+                    if (String(item.value) !== String(nv)) changed = true;
+                    return { ...item, value: nv };
+                }
+                return item;
+            });
+            if (!changed) return { applied: true, changed: false };
+            api.setInputValues(nextVals);
+            return { applied: true, changed: true };
+        } catch (_) {
+            return { applied: false, changed: false };
+        }
+    }
+
+    function readNativeChainPlotsFromStudy(study) {
+        const out = {
+            hasStandardPlots: false,
+            slotMap: {},
+            counts: { chain_start: 0, entry_long: 0, entry_short: 0, leg_exit: 0, chain_tp: 0, chain_sl: 0 },
+            firstEventMs: 0,
+            lastEventMs: 0,
+            events: [],
+        };
+        if (!study) return out;
+        try {
+            const plots = study.metaInfo?.()?.plots || [];
+            let stdHits = 0;
+            for (let i = 0; i < plots.length; i++) {
+                const pid = String(plots[i]?.id || '');
+                const role = ROLE_BY_PLOT_ID[pid] || LEGACY_ROLE_MAP[pid] || '';
+                if (!role) continue;
+                out.slotMap[role] = i + 1; // study.data() row layout: [timeSec, plot0, plot1, ...]
+                if (ROLE_BY_PLOT_ID[pid]) stdHits++;
+            }
+            out.hasStandardPlots = stdHits >= 4;
+            const d = study.data?.();
+            if (!d || typeof d.each !== 'function') return out;
+            const shapeRoles = ['chain_start', 'entry_long', 'entry_short', 'leg_exit', 'chain_tp', 'chain_sl'];
+            d.each((_idx, row) => {
+                if (!row) return;
+                const tMs = Number(row[0] || 0) * (Number(row[0] || 0) < 1e10 ? 1000 : 1);
+                if (!(tMs > 0)) return;
+                for (let r = 0; r < shapeRoles.length; r++) {
+                    const role = shapeRoles[r];
+                    const col = out.slotMap[role];
+                    if (!col || !Number.isFinite(row[col])) continue;
+                    out.counts[role] += 1;
+                    if (!out.firstEventMs || tMs < out.firstEventMs) out.firstEventMs = tMs;
+                    if (tMs > out.lastEventMs) out.lastEventMs = tMs;
+                    if (role !== 'chain_start') {
+                        const slCol = out.slotMap.active_sl;
+                        const tpCol = out.slotMap.active_tp;
+                        out.events.push({
+                            time: tMs,
+                            role,
+                            sl: (slCol && Number.isFinite(row[slCol])) ? Number(row[slCol]) : 0,
+                            tp: (tpCol && Number.isFinite(row[tpCol])) ? Number(row[tpCol]) : 0,
+                        });
+                    }
+                }
+            });
+        } catch (_) {}
+        return out;
+    }
+
+    function formatMarkerLegendText() {
+        return '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
+    }
+
+    const api = {
+        POLICY_STORAGE_KEY,
+        DEFAULT_MAX_PARALLEL,
+        STANDARD_PLOTS,
+        buildStandardPlots,
+        buildStandardStyles,
+        buildStandardDefaultsStyles,
+        normalizePolicy,
+        loadGlobalPolicy,
+        saveGlobalPolicy,
+        isGlobalPolicyInput,
+        buildLegacyPolicyOverrides,
+        mergePolicyIntoHeadlessInputs,
+        applyPolicyToChartStudy,
+        readNativeChainPlotsFromStudy,
+        formatMarkerLegendText,
+    };
+    if (root) root.TVChainProtocol = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

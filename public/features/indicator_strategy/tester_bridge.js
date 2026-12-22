@@ -106,7 +106,8 @@
     function getViewOpts(strategyName) {
         const key = normKey(strategyName);
         if (!_viewOptsByStrat.has(key)) {
-            _viewOptsByStrat.set(key, { allowConcurrentChains: false, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
+            const pol = root.TVChainProtocol?.loadGlobalPolicy?.() || { allowConcurrentChains: false, maxConcurrentChains: 5 };
+            _viewOptsByStrat.set(key, { allowConcurrentChains: Boolean(pol.allowConcurrentChains), maxConcurrentChains: pol.maxConcurrentChains, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
         }
         return _viewOptsByStrat.get(key);
     }
@@ -240,7 +241,7 @@
         if (cfgId.startsWith('paper_') && store && typeof store.saveConfig === 'function') {
             const curCfg = (typeof store.getConfigSync === 'function' ? store.getConfigSync(cfgId) : null) || {};
             const isTemp = cfgId.startsWith('paper_temp_');
-            await store.saveConfig(cfgId, { ...curCfg, indicatorName: curCfg.indicatorName || name, ruleMode: curCfg.ruleMode || 'hook', enabled: rm !== 'backtest', runMode: rm, fixedLots: curCfg.fixedLots || opts.fixedLots || 0.01, chainMode: opts.allowConcurrentChains ? 'concurrent' : 'sequential', warmupBars: isTemp ? 0 : (curCfg.warmupBars ?? 0) });
+            await store.saveConfig(cfgId, { ...curCfg, indicatorName: curCfg.indicatorName || name, ruleMode: curCfg.ruleMode || 'hook', enabled: rm !== 'backtest', runMode: rm, fixedLots: curCfg.fixedLots || opts.fixedLots || 0.01, chainMode: opts.allowConcurrentChains ? 'concurrent' : 'sequential', maxConcurrentChains: opts.maxConcurrentChains || 5, warmupBars: isTemp ? 0 : (curCfg.warmupBars ?? 0) });
         }
         syncControlsUI(name);
         return rm;
@@ -308,13 +309,14 @@
         syncControlsUI(buf.name);
         setProgress(5, `1/3 Loading ${sym} ${res} cache…`);
         try {
-            const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}), chunkSize: 12000 }) : null;
+            const effInputs = root.TVChainProtocol?.mergePolicyIntoHeadlessInputs ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(hp.parseScriptInputsMeta?.(code) || [], opts.inputs || (getViewOpts(buf.name).inputs || {}), getViewOpts(buf.name)) : (opts.inputs || (getViewOpts(buf.name).inputs || {}));
+            const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, chunkSize: 12000 }) : null;
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: opts.broker || buf.targetBroker || '', lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, onProgress: (pct) => { const uiPct = 10 + Math.round(pct * 0.77); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Streaming cache (${pct}%)…`); } });
             const hasStreamed = Boolean(loaded && loaded.streamed);
             if (!hasStreamed && (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length)) {
                 buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: 0, error: (loaded && loaded.diag) || 'No cached bars' }; setProgress(0); syncControlsUI(buf.name); return buf.cachedInfo;
             }
-            const evalRes = hasStreamed ? loaded.streamed : (typeof hp.runScriptOnBarsAsync === 'function' ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, { symbol: sym, code, inputs: opts.inputs || (getViewOpts(buf.name).inputs || {}), chunkSize: 12000, onProgress: (pct) => { const uiPct = 15 + Math.round(pct * 0.72); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Running script (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`); } }) : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code }));
+            const evalRes = hasStreamed ? loaded.streamed : (typeof hp.runScriptOnBarsAsync === 'function' ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, { symbol: sym, code, inputs: effInputs, chunkSize: 12000, onProgress: (pct) => { const uiPct = 15 + Math.round(pct * 0.72); buf.cachedInfo = { busy: true, sym, res, pct: uiPct }; setProgress(uiPct, `2/3 Running script (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`); } }) : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code }));
             const barsCnt = hasStreamed ? Number(evalRes?.barsCount || 0) : loaded.bars.length; if (loaded) loaded.bars = null;
             if (!evalRes || !evalRes.ok || !evalRes.hasSignalsFn) {
                 buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: barsCnt, error: (evalRes && evalRes.error) || 'Script has no signals()' }; setProgress(0); syncControlsUI(buf.name); return buf.cachedInfo;
@@ -634,7 +636,7 @@
                 indicatorName: name,
                 ruleMode: 'hook',
                 execTiming: curCfg.execTiming || 'bar_close',
-                chainMode: getViewOpts(name).allowConcurrentChains ? 'concurrent' : 'sequential',
+                chainMode: getViewOpts(name).allowConcurrentChains ? 'concurrent' : 'sequential', maxConcurrentChains: getViewOpts(name).maxConcurrentChains || 5,
                 autoPlot: false,
             });
             root.FyersAPI?.showToast?.(`"${name}" attached to Paper Live (simulated only — no broker orders)`, 'success', 3500);
@@ -703,7 +705,7 @@
             const modeBtn = target.closest('#st-mode-btn-seq, #st-mode-btn-con');
             if (modeBtn) {
                 const name = getActiveStrategyName();
-                getViewOpts(name).allowConcurrentChains = modeBtn.getAttribute('data-mode') === 'concurrent';
+                const o = getViewOpts(name); o.allowConcurrentChains = modeBtn.getAttribute('data-mode') === 'concurrent'; root.TVChainProtocol?.saveGlobalPolicy?.(o); root.TVChainProtocol?.applyPolicyToChartStudy?.(name, o);
                 if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
                 setTimeout(() => recalculate(name), 20);
                 return;

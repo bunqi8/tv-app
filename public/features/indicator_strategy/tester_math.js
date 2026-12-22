@@ -284,6 +284,7 @@
             .slice()
             .sort((a, b) => a.time - b.time);
         const allowConcurrentChains = Boolean(opts.allowConcurrentChains);
+        const maxConcurrentChains = Number.isFinite(Number(opts.maxConcurrentChains)) ? Math.max(0, Math.floor(Number(opts.maxConcurrentChains))) : 0;
         const initialCapital = Math.max(10, num(opts.initialCapital, 100000));
         const defaultQty = Math.max(0.0001, num(opts.fixedLots, 0.01));
         const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
@@ -367,6 +368,9 @@
             const cid = sig.chainId && !openChainsMap.has(sig.chainId)
                 ? sig.chainId
                 : (sig.chainId || `C${chainSeq}`);
+            if (allowConcurrentChains && maxConcurrentChains > 0 && !openChainsMap.has(cid) && openChainsMap.size >= maxConcurrentChains) {
+                continue; // Global Max Parallel Chains limit
+            }
             const qty = sig.qty > 0 ? sig.qty : defaultQty;
             const entryLeg = {
                 tradeNumber: tradeSeq++,
@@ -424,6 +428,7 @@
 
         const config = {
             allowConcurrentChains,
+            maxConcurrentChains,
             rangePreset: win.preset,
             startDate: win.startMs > 0 ? new Date(win.startMs).toISOString().split('T')[0] : '',
             endDate: win.endMs > 0 ? new Date(win.endMs).toISOString().split('T')[0] : '',
@@ -437,6 +442,7 @@
         const summary = {
             ...buildSummaryMetrics(initialCapital, equity, closedChains, openChains, executedTrades, equitySeries),
             allowConcurrentChains,
+            maxConcurrentChains,
         };
         return {
             strategyName: String(strategyName || 'Strategy'),
@@ -527,8 +533,10 @@
 
         const closedChains = Array.from(closedMap.values());
         const allowConcurrentChains = Boolean(opts.allowConcurrentChains);
+        const maxConcurrentChains = Number.isFinite(Number(opts.maxConcurrentChains)) ? Math.max(0, Math.floor(Number(opts.maxConcurrentChains))) : 0;
         const config = {
             allowConcurrentChains,
+            maxConcurrentChains,
             rangePreset: win.preset,
             startDate: win.startMs > 0 ? new Date(win.startMs).toISOString().split('T')[0] : '',
             endDate: win.endMs > 0 ? new Date(win.endMs).toISOString().split('T')[0] : '',

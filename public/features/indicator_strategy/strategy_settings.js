@@ -347,10 +347,14 @@
         const name = explicitStrategyName || bridge.getActiveStrategyName?.() || '';
         const buf = bridge.getBuffer?.(name);
         const opts = bridge.getViewOpts?.(name) || { allowConcurrentChains: false, rangePreset: 'default', initialCapital: 100000, fixedLots: 0.01, commissionPerLot: 0, inputs: {} };
-        const scriptInputs = parseScriptInputs(name);
+        const allScriptInputs = parseScriptInputs(name);
+        const cp = root.TVChainProtocol;
+        const scriptInputs = allScriptInputs.filter((inp) => inp && !inp.isHidden && !(cp?.isGlobalPolicyInput && cp.isGlobalPolicyInput(inp)));
         const isTemp = bridge.getSelectedAccountId?.(name) === bridge.SANDBOX_ID;
         const locked = Boolean(buf && (buf.locked || buf.standalone));
         const curMode = opts.allowConcurrentChains ? 'concurrent' : 'sequential';
+        const maxPar = Math.max(1, Math.min(20, Math.round(Number(opts.maxConcurrentChains || cp?.DEFAULT_MAX_PARALLEL || 5))));
+        const legendTxt = cp?.formatMarkerLegendText ? cp.formatMarkerLegendText() : '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
 
         const sim = root.StrategyEngine?.resultsByStrategy?.get?.(name) || null;
         const runMode = (bridge.getRunMode && bridge.getRunMode(name)) || 'backtest';
@@ -387,9 +391,12 @@
         const preNote = (isLiveOrRep && filtered.hiddenCount > 0) ? ` · ${filtered.hiddenCount} pre-start` : '';
 
         const inputsHtml = scriptInputs.length ? `
-            <div class="tvss-grid">
-                ${scriptInputs.map((inp, i) => renderScriptInputField(inp, i, opts.inputs)).join('')}
-            </div>` : `<div class="tvss-hint">No configurable inputs exposed by this script.</div>`;
+            <div class="tvss-grid" style="max-height:112px;overflow-y:auto;padding-right:3px;align-content:start;">
+                ${scriptInputs.map((inp) => {
+                    const origIdx = allScriptInputs.indexOf(inp);
+                    return renderScriptInputField(inp, origIdx >= 0 ? origIdx : 0, opts.inputs);
+                }).join('')}
+            </div>` : `<div class="tvss-hint">No strategy-specific inputs exposed by this script.</div>`;
 
         const accId = bridge.getSelectedAccountId?.(name) || '';
         const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
@@ -416,12 +423,14 @@
             <div class="tvss-wrap">
                 <div class="tvss-card">
                     <div class="tvss-title"><span>Execution &amp; Range</span><span class="tvss-sub">${esc(spanTxt)}</span></div>
-                    <div class="tvss-seg">
+                    <div class="tvss-seg" style="align-items:center;">
                         <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
                         <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
+                        <label title="Global max parallel chains when Overlapping is active (1–20)" style="display:${curMode === 'concurrent' ? 'inline-flex' : 'none'};align-items:center;gap:4px;font-size:10.5px;font-weight:700;color:#475569;flex-shrink:0;" id="tvss-maxpar-wrap">Max <input id="tvss-maxpar" type="number" min="1" max="20" step="1" value="${maxPar}" style="width:44px;height:26px;padding:0 5px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;" /></label>
                     </div>
                     <div class="tvss-ranges">${rangeBtns}<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;font-weight:700;color:#475569;">TF <select id="tvss-tf-sel" title="Change strategy timeframe (${esc(tInfo.stratLabel)})" style="height:22px;padding:0 5px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;">${tfOptsHtml}</select></label>${actionBtnsHtml}</div>
                     ${tvHintHtml}
+                    <div class="tvss-hint" style="font-size:9.8px;opacity:.85;margin-top:-2px;" title="Standard native TradingView markers used by every strategy">${esc(legendTxt)}</div>
                     <div class="tvss-kpis">
                         <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
                         <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
@@ -445,7 +454,7 @@
                 <div class="tvss-card">
                     <div class="tvss-title"><span>Script Parameters &amp; Actions</span><span class="tvss-sub">${esc(name)}</span></div>
                     ${inputsHtml}
-                    <div class="tvss-actions" style="margin-top:auto;">
+                    <div class="tvss-actions" style="margin-top:auto;flex-shrink:0;padding-top:2px;">
                         <button type="button" id="tvss-lock" class="tvss-btn">${lockLabel}</button>
                         ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
                     </div>
@@ -463,15 +472,43 @@
             document.getElementById('st-mode-btn-con')?.classList.toggle('active', isCon);
         };
 
+        const syncPolicyAcrossTargets = (isCon, nextMax) => {
+            opts.allowConcurrentChains = Boolean(isCon);
+            opts.maxConcurrentChains = Math.max(1, Math.min(20, Math.round(Number(nextMax || opts.maxConcurrentChains || 5))));
+            cp?.saveGlobalPolicy?.(opts);
+            const mw = body.querySelector('#tvss-maxpar-wrap');
+            if (mw) mw.style.display = opts.allowConcurrentChains ? 'inline-flex' : 'none';
+            if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
+            const cfgId = bridge.getSelectedAccountId?.(name);
+            const curCfg = cfgId ? root.TVIndicatorStrategyStore?.getConfigSync?.(cfgId) : null;
+            if (curCfg && root.TVIndicatorStrategyStore?.saveConfig) {
+                root.TVIndicatorStrategyStore.saveConfig(cfgId, { ...curCfg, chainMode: opts.allowConcurrentChains ? 'concurrent' : 'sequential', maxConcurrentChains: opts.maxConcurrentChains }).catch(() => {});
+            }
+            const resPlot = cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
+            if (resPlot?.changed && isTvOnly) {
+                if (buf) { buf.chartSignals = []; buf.chartSeen = new Set(); buf.signals = []; buf.seen = new Set(); }
+                try { root.tvWidget?.activeChart?.()?.resetData?.(); } catch (_) {}
+            } else if (!isTvOnly && resPlot && cp?.buildLegacyPolicyOverrides && Object.keys(cp.buildLegacyPolicyOverrides(allScriptInputs, opts)).length) {
+                bridge.runAllCachedForStrategy?.(name, { force: true });
+            } else {
+                bridge.recalculate(name);
+            }
+        };
+
         body.querySelectorAll('.tvss-seg button').forEach((btn) => {
             btn.onclick = (e) => {
                 e.stopPropagation();
-                opts.allowConcurrentChains = btn.getAttribute('data-mode') === 'concurrent';
-                syncModeBtns(opts.allowConcurrentChains);
-                if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
-                bridge.recalculate(name);
-                root.FyersAPI?.showToast?.(`Mode: ${opts.allowConcurrentChains ? 'Overlapping' : 'Sequential'}`, 'info', 2000);
+                const isCon = btn.getAttribute('data-mode') === 'concurrent';
+                syncModeBtns(isCon);
+                syncPolicyAcrossTargets(isCon, opts.maxConcurrentChains);
+                root.FyersAPI?.showToast?.(`Global Chain Mode: ${isCon ? `Overlapping (max ${opts.maxConcurrentChains})` : 'Sequential (1 chain)'}`, 'info', 2200);
             };
+        });
+        body.querySelector('#tvss-maxpar')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            const v = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 5)));
+            e.target.value = String(v);
+            syncPolicyAcrossTargets(opts.allowConcurrentChains, v);
         });
 
         body.querySelector('#tvss-apply').onclick = (e) => {
@@ -539,6 +576,9 @@
         body.querySelector('#tvss-reset').onclick = (e) => {
             e.stopPropagation();
             opts.allowConcurrentChains = false;
+            opts.maxConcurrentChains = 5;
+            cp?.saveGlobalPolicy?.(opts);
+            cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
             opts.initialCapital = 100000;
             opts.fixedLots = 0.01;
             opts.commissionPerLot = 0;

@@ -345,7 +345,7 @@
         return null;
     }
 
-    function parseScriptInputsMeta(code) {
+    function parseScriptInputsMeta(code, opts = {}) {
         const src = String(code || '');
         if (!src) return [];
         let raw = null;
@@ -363,7 +363,7 @@
             } catch (_) {}
         }
         if (!Array.isArray(raw)) return [];
-        return raw.filter((x) => x && x.id && !x.isHidden && (
+        return raw.filter((x) => x && x.id && (!opts.excludeHidden || !x.isHidden) && (
             x.type === 'integer' || x.type === 'float' || x.type === 'bool' ||
             x.type === 'text' || Array.isArray(x.options) || x.defval !== undefined
         ));

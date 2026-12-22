@@ -50,6 +50,7 @@
             return Boolean(M && M.parseChainComment(p.comment));
         });
         rt.state.openLegs = stratPos.length;
+        rt.state.openChainsCount = new Set(stratPos.map((p) => M?.parseChainComment?.(p.comment)?.chainId).filter(Boolean)).size;
         if (stratPos.length > 0) {
             const last = stratPos[stratPos.length - 1];
             const parsed = M ? M.parseChainComment(last.comment) : null;
@@ -588,6 +589,7 @@
                 fixedLots: Number(cfg.fixedLots || 0.01),
                 commissionPerLot: acc ? Number(acc.commissionPerLot || 0) : 0,
                 allowConcurrentChains: cfg.chainMode === 'concurrent',
+                maxConcurrentChains: Number(cfg.maxConcurrentChains || 0),
                 markPrice: bars.length ? Number(bars[bars.length - 1].close || 0) : 0,
             });
             const s = sim.summary || {};

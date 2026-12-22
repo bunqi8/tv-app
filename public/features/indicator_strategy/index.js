@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isC';
+    const VER = '20261223isD';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -51,6 +51,8 @@
             for (const s of ds) {
                 const nm = String(s?.metaInfo?.()?.description || s?.metaInfo?.()?.name || '').trim().toLowerCase();
                 if (nm !== want) continue;
+                const parsed = root.TVChainProtocol?.readNativeChainPlotsFromStudy?.(s);
+                if (parsed && parsed.firstEventMs > 0) return parsed.firstEventMs;
                 const d = s.data?.();
                 let firstSec = 0;
                 d?.each?.((_i, v) => {
@@ -99,6 +101,7 @@
             if (typeof root.TVLazyLoadFeature !== 'function') return;
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chain_protocol.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
