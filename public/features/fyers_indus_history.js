@@ -526,7 +526,9 @@
                         const approxExpEnd = isFno && expMod ? expMod.inferFnoApproxEndSec(normSym) : 0;
                         const isInteriorGap = prevCoveredEnd > 0 && curTo <= maxCoveredEnd;
                         const maxExpLifeSec = isFno && expMod?.isWeeklyFnoContract?.(normSym) ? 75 * SEC_PER_DAY : 180 * SEC_PER_DAY;
-                        const effectiveFrom = isInteriorGap ? gapFrom : (useExpiredFno ? Math.max(gapFrom, approxExpEnd > 0 ? approxExpEnd - maxExpLifeSec : curTo - activeWin) : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin)));
+                        const expFloorSec = (useExpiredFno && !isInteriorGap && approxExpEnd > 0) ? approxExpEnd - maxExpLifeSec : 0;
+                        if (expFloorSec > 0 && curTo <= expFloorSec) { isEnd = true; break; }
+                        const effectiveFrom = isInteriorGap ? gapFrom : (useExpiredFno ? Math.max(gapFrom, expFloorSec > 0 ? expFloorSec : curTo - activeWin) : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin)));
                         let jumpedToExpiry = false, emptyExpChunks = 0, loopCount = 0;
 
                         while (curTo > effectiveFrom && (!isBgFill || loopCount < 5)) {
@@ -641,6 +643,7 @@
                                 break;
                             }
                         }
+                        if (!hadError && expFloorSec > 0 && curTo <= expFloorSec) isEnd = true;
                         if (hadError || isEnd) break;
                     }
                 }

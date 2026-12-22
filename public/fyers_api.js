@@ -368,7 +368,7 @@ class FyersEngine {
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc25', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true }))
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih21', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261222fih28', { immediate: true })));
         } catch (_) {}
     }
 

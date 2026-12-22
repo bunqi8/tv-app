@@ -1752,9 +1752,9 @@ const Datafeed = {
 
     getBars: async (symbolInfo, resolution, periodParams, onHistoryCallback, onErrorCallback) => {
         if (!periodParams?._tvReplayBypass) window._tvGetBarsInFlight = (window._tvGetBarsInFlight || 0) + 1;
-        let _gs = 0; const _done = () => { if (!_gs && !periodParams?._tvReplayBypass) { _gs = 1; window._tvGetBarsInFlight = Math.max(0, (window._tvGetBarsInFlight || 1) - 1); window.TVBarReplayBridge?.onGetBarsSettled?.(); } };
+        let _gs = 0, _cbCalled = 0; const _done = () => { if (!_gs && !periodParams?._tvReplayBypass) { _gs = 1; window._tvGetBarsInFlight = Math.max(0, (window._tvGetBarsInFlight || 1) - 1); window.TVBarReplayBridge?.onGetBarsSettled?.(); } };
         const _oh = onHistoryCallback, _oe = onErrorCallback;
-        onHistoryCallback = (b, m) => { _done(); return _oh(b, m); };
+        onHistoryCallback = (b, m) => { if (_cbCalled) return; _cbCalled = 1; _done(); return _oh(b, m); };
         if (typeof _oe === 'function') onErrorCallback = (e) => { _done(); return _oe(e); };
         let { from, to, countBack, firstDataRequest } = periodParams;
         const _rb=window.TVBarReplayBridge,_rByp=!!periodParams._tvReplayBypass;
@@ -2574,7 +2574,13 @@ const Datafeed = {
                 return onHistoryCallback([], { noData: true });
             }
             
-            const nextJumpSec = (deepNextBarSec > 0 && deepNextBarSec < rawFrom) ? deepNextBarSec : (rawFrom - 86400);
+            const minEp = isIndianSymbol ? 315532800 : 0;
+            const expM = (isIndianSymbol && isNotMt5) ? window.FyersExpiredFno : null;
+            const expEnd = expM?.isKnownExpiredFno?.(fyersSymbol) ? Number(expM.inferFnoApproxEndSec?.(fyersSymbol) || 0) : 0;
+            const expFlr = expEnd > 0 ? expEnd - (expM.isWeeklyFnoContract?.(fyersSymbol) ? 75 : 180) * 86400 : 0;
+            const hasOlder = deepNextBarSec > 0 && deepNextBarSec < rawFrom;
+            const nextJumpSec = hasOlder ? deepNextBarSec : (rawFrom - 86400);
+            if ((expFlr > 0 && rawTo <= expFlr && !hasOlder) || !Number.isFinite(nextJumpSec) || nextJumpSec <= minEp || rawFrom <= minEp) return onHistoryCallback([], { noData: true });
             DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date(nextJumpSec * 1000).toISOString()}`);
             return onHistoryCallback([], { noData: true, nextTime: nextJumpSec * 1000 });
 
