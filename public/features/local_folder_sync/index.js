@@ -11,7 +11,7 @@
     var HANDLE_KEY = 'local_indicators_dir';
     var PREFS_KEY = 'tv_local_folder_sync_prefs';
     var WATCH_MS = 2000;
-    var VER = '20261223lfs3';
+    var VER = '20261223lfs4';
     var BRAVE_FLAG_URL = 'brave://flags/#file-system-access-api';
 
     var _core = root.TVLocalFolderSyncCore || null;

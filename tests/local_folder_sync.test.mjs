@@ -67,3 +67,21 @@ test('diffFiles writes only changed files, skips identical/remote IDs, and keeps
     assert.equal(res.errors.length, 1);
     assert.equal(res.errors[0].relPath, 'indicators/Bad.js');
 });
+
+test('diffFiles preserves existing *_Local_* metainfo.id so reload never removes studies from chart', () => {
+    const core = loadCore();
+    const stored = {
+        'HH/LL Flow': '({ name: "HH/LL Flow", version: "6.1.0", metainfo: { id: "HH_LL_Flow_Local_12345@tv-basicstudies-1" } })'
+    };
+    const diskUpdated = '({ name: "HH/LL Flow", version: "6.2.0", metainfo: { id: "HH_LL_Flow@tv-basicstudies-1" } })';
+    const res = core.diffFiles([{ relPath: 'indicators/HHLL.js', code: diskUpdated, lastModified: 30, size: diskUpdated.length }], stored, {});
+    assert.equal(res.changed.length, 1);
+    assert.equal(res.changed[0].id, 'HH_LL_Flow_Local_12345@tv-basicstudies-1');
+    assert.ok(res.changed[0].code.includes('HH_LL_Flow_Local_12345@tv-basicstudies-1'));
+
+    // Re-running with the saved code skips with 0 spurious writes!
+    const storedAfter = { 'HH/LL Flow': res.changed[0].code };
+    const res2 = core.diffFiles([{ relPath: 'indicators/HHLL.js', code: diskUpdated, lastModified: 30, size: diskUpdated.length }], storedAfter, {});
+    assert.equal(res2.changed.length, 0);
+    assert.equal(res2.skipped, 1);
+});

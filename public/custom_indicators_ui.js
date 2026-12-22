@@ -1429,7 +1429,7 @@ function setupCustomIndicatorsDialog(widget) {
         actionsBar.querySelector('#tv-action-repos').onclick = () => openRepoManagerModal();
         actionsBar.querySelector('#tv-action-local-folder').onclick = async () => {
             if (!window.TVLocalFolderSync && typeof window.TVLazyLoadFeature === 'function') {
-                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs3', { immediate: true });
+                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs4', { immediate: true });
             }
             if (window.TVLocalFolderSync) window.TVLocalFolderSync.openPanel();
         };

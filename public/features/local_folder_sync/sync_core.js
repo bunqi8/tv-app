@@ -96,8 +96,24 @@
         return null;
     }
 
+    function extractMetaId(code) {
+        if (typeof code !== 'string') return '';
+        var m = code.match(/\bid\s*:\s*["']([^"']*@tv-basicstudies[^"']*)["']/);
+        return m && m[1] ? m[1].trim() : '';
+    }
+
+    function injectMetaId(code, newId) {
+        if (typeof code !== 'string' || !newId) return code;
+        if (/\bid\s*:\s*["'][^"']*@tv-basicstudies[^"']*["']/.test(code)) {
+            return code.replace(/\bid\s*:\s*["'][^"']*@tv-basicstudies[^"']*["']/, 'id: "' + newId + '"');
+        }
+        return code;
+    }
+
     /**
      * Diff scanned files against current TVLocalStore contents.
+     * Preserves any existing stored metainfo.id (e.g. *_Local_* IDs bound to saved chart layouts)
+     * so reloading after Local Folder Sync NEVER drops indicators from the chart!
      * entries: [{ relPath, name, lastModified, size, code }]
      * Returns { changed: [...], skipped: number, errors: [...] }
      */
@@ -121,7 +137,16 @@
                 continue;
             }
             var existingKey = findExistingKey(meta.name, meta.id, store);
-            if (existingKey && store[existingKey] === entry.code) {
+            var effectiveCode = entry.code;
+            var effectiveId = meta.id;
+            if (existingKey && store[existingKey]) {
+                var storedId = extractMetaId(store[existingKey]);
+                if (storedId && storedId !== meta.id) {
+                    effectiveCode = injectMetaId(entry.code, storedId);
+                    effectiveId = storedId;
+                }
+            }
+            if (existingKey && store[existingKey] === effectiveCode) {
                 skipped++;
                 continue;
             }
@@ -129,12 +154,12 @@
                 relPath: entry.relPath || entry.name,
                 name: meta.name,
                 existingName: existingKey || null,
-                id: meta.id,
+                id: effectiveId,
                 version: meta.version,
                 isStrategy: meta.isStrategy,
                 lastModified: entry.lastModified || 0,
-                size: entry.size || entry.code.length,
-                code: entry.code
+                size: entry.size || effectiveCode.length,
+                code: effectiveCode
             });
         }
         return { changed: changed, skipped: skipped, errors: errors };
@@ -153,6 +178,8 @@
         parseScriptMeta: parseScriptMeta,
         isRemoteOrDefaultId: isRemoteOrDefaultId,
         findExistingKey: findExistingKey,
+        extractMetaId: extractMetaId,
+        injectMetaId: injectMetaId,
         diffFiles: diffFiles,
         formatSig: formatSig
     };
