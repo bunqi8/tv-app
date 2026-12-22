@@ -1,167 +1,36 @@
-// --- GLOBAL SMART DRAWING POOL (ZERO-FLICKER DIFFING & CACHE ENGINE) ---
-(function() {
-    function arePointsEqual(ptsA, ptsB) {
-        if (!ptsA || !ptsB || ptsA.length !== ptsB.length) return false;
-        for (var i = 0; i < ptsA.length; i++) {
-            var a = ptsA[i];
-            var b = ptsB[i];
-            if (!a || !b) return false;
-            if (a.time !== b.time || Math.abs(a.price - b.price) > 0.0001) return false;
-        }
-        return true;
-    }
-
-    function areSinglePointsEqual(ptA, ptB) {
-        if (!ptA || !ptB) return false;
-        return ptA.time === ptB.time && Math.abs(ptA.price - ptB.price) <= 0.0001;
-    }
-
-    function hasShapeChanged(existing, desired) {
-        if (existing.type !== desired.type) return true;
-        if (existing.options && desired.options) {
-            if (existing.options.shape !== desired.options.shape) return true;
-            if (existing.options.text !== desired.options.text) return true;
-        }
-        if (desired.type === "multipoint") {
-            return !arePointsEqual(existing.points, desired.points);
-        } else {
-            return !areSinglePointsEqual(existing.point, desired.point);
-        }
-    }
-
-    function safeRemoveEntity(chart, id) {
-        if (!chart || !id || typeof chart.removeEntity !== "function") return;
-        try {
-            if (chart._chartWidget && typeof chart._chartWidget.model === "function") {
-                var m = chart._chartWidget.model();
-                var im = m && typeof m.model === "function" ? m.model() : m;
-                if (im && typeof im.dataSourceForId === "function") {
-                    if (!im.dataSourceForId(id)) return; // Entity already removed from chart!
-                }
-            }
-            chart.removeEntity(id, { disableUndo: true });
-        } catch (_) {}
-    }
-
-    function SmartDrawingPool() {
-        this.activeShapes = new Map();
-        this._gen = 0;
-    }
-
-    SmartDrawingPool.prototype.sync = function(desiredShapes, chart, studyId) {
-        if (!chart || typeof chart.createShape !== "function") return;
-        var currentGen = ++this._gen;
-        var nextMap = new Map();
-        var nextKeys = new Set();
-        var toCreate = [];
-
-        // 1. Reconcile desired shapes with active shapes
-        for (var i = 0; i < desiredShapes.length; i++) {
-            var item = desiredShapes[i];
-            if (!item || !item.key) continue;
-            var key = item.key;
-            nextKeys.add(key);
-
-            var existing = this.activeShapes.get(key);
-            if (existing && !existing.isDestroyed) {
-                var changed = hasShapeChanged(existing, item);
-                if (!changed) {
-                    // Coordinates and properties match exactly -> KEEP existing shape!
-                    nextMap.set(key, existing);
-                    continue;
-                } else {
-                    // Changed -> mark existing for removal and recreate
-                    existing.isDestroyed = true;
-                    if (existing.id) {
-                        safeRemoveEntity(chart, existing.id);
-                    }
-                }
-            }
-            toCreate.push(item);
-        }
-
-        // 2. Remove shapes that are no longer requested
-        for (var entry of this.activeShapes.entries()) {
-            var oldKey = entry[0];
-            var oldShape = entry[1];
-            if (!nextKeys.has(oldKey) && oldShape && !oldShape.isDestroyed) {
-                oldShape.isDestroyed = true;
-                if (oldShape.id) {
-                    safeRemoveEntity(chart, oldShape.id);
-                }
-            }
-        }
-
-        // 3. Create newly requested or changed shapes
-        for (var j = 0; j < toCreate.length; j++) {
-            var newItem = toCreate[j];
-            var record = {
-                key: newItem.key,
-                type: newItem.type,
-                points: newItem.points,
-                point: newItem.point,
-                options: newItem.options,
-                text: (newItem.options && newItem.options.text) || "",
-                id: null,
-                isText: !!newItem.isText,
-                isDestroyed: false,
-                gen: currentGen
-            };
-            nextMap.set(newItem.key, record);
-
-            (function(rec, itm) {
-                try {
-                    var promise = null;
-                    if (itm.type === "multipoint" && typeof chart.createMultipointShape === "function") {
-                        promise = chart.createMultipointShape(itm.points, itm.options);
-                    } else if (typeof chart.createShape === "function") {
-                        promise = chart.createShape(itm.point, itm.options);
-                    }
-
-                    if (promise && typeof promise.then === "function") {
-                        promise.then(function(id) {
-                            if (!id) return;
-                            if (rec.isDestroyed) {
-                                safeRemoveEntity(chart, id);
-                                return;
-                            }
-                            rec.id = id;
-                            if (rec.isText) {
-                                try {
-                                    if (chart._chartWidget) {
-                                        var lt = chart._chartWidget.model().model().getLineToolById(id);
-                                        if (lt && typeof lt.centerPosition === "function") {
-                                            lt.centerPosition();
-                                        }
-                                    }
-                                } catch (_) {}
-                            }
-                        }).catch(function() {});
-                    } else if (promise && typeof promise === "string") {
-                        rec.id = promise;
-                    }
-                } catch (_) {}
-            })(record, newItem);
-        }
-
-        this.activeShapes = nextMap;
-    };
-
-    SmartDrawingPool.prototype.clearAll = function(chart) {
-        this._gen++;
-        for (var entry of this.activeShapes.entries()) {
-            var rec = entry[1];
-            if (rec) {
-                rec.isDestroyed = true;
-                if (rec.id && chart) {
-                    safeRemoveEntity(chart, rec.id);
-                }
-            }
-        }
-        this.activeShapes.clear();
-    };
-
-    window.SmartDrawingPool = SmartDrawingPool;
+// --- GLOBAL SMART DRAWING POOL (ZERO-FLICKER DIFFING & FALLBACK ENGINE) ---
+(function(){
+function pEps(a,b,o){if(o&&Number(o.priceEps)>0)return Number(o.priceEps);var r=Math.max(Math.abs(a||0),Math.abs(b||0));return r>0?Math.max(1e-9,r*1e-9):1e-9;}
+function ptsEq(A,B,o){if(!A||!B||A.length!==B.length)return false;for(var i=0;i<A.length;i++){var a=A[i],b=B[i];if(!a||!b||a.time!==b.time||Math.abs((a.price||0)-(b.price||0))>pEps(a.price,b.price,o))return false;}return true;}
+function ptEq(a,b,o){return !!(a&&b&&a.time===b.time&&Math.abs((a.price||0)-(b.price||0))<=pEps(a.price,b.price,o));}
+function ovEq(A,B){if(A===B)return true;var a=A&&typeof A==="object"?A:null,b=B&&typeof B==="object"?B:null;if(!a&&!b)return true;var ka=a?Object.keys(a):[],kb=b?Object.keys(b):[];if(ka.length!==kb.length)return false;for(var i=0;i<ka.length;i++)if(!Object.prototype.hasOwnProperty.call(b,ka[i])||a[ka[i]]!==b[ka[i]])return false;return true;}
+function changed(ex,ds){if(ex.type!==ds.type)return true;var eo=ex.options||{},no=ds.options||{};if(eo.shape!==no.shape||eo.text!==no.text||eo.ownerStudyId!==no.ownerStudyId||!ovEq(eo.overrides,no.overrides))return true;return ds.type==="multipoint"?!ptsEq(ex.points,ds.points,no):!ptEq(ex.point,ds.point,no);}
+function rmEnt(ch,id){if(!ch||!id||typeof ch.removeEntity!=="function")return;try{if(ch._chartWidget&&typeof ch._chartWidget.model==="function"){var m=ch._chartWidget.model(),im=m&&typeof m.model==="function"?m.model():m;if(im&&typeof im.dataSourceForId==="function"&&!im.dataSourceForId(id))return;}ch.removeEntity(id,{disableUndo:true});}catch(_){}}
+function SmartDrawingPool(){this.activeShapes=new Map();this._gen=0;this._chart=null;}
+SmartDrawingPool.prototype.sync=function(listIn,ch,studyId){
+if(!ch||typeof ch.createShape!=="function")return;
+if(this._chart&&this._chart!==ch)this.clearAll(this._chart);
+this._chart=ch;var gen=++this._gen,next=new Map(),keys=new Set(),mk=[],list=Array.isArray(listIn)?listIn:[];
+for(var i=0;i<list.length;i++){
+var it=list[i];if(!it||!it.key)continue;
+var o=it.options||{};if(studyId&&!o.ownerStudyId)o=Object.assign({},o,{ownerStudyId:studyId});
+var n=o===it.options?it:Object.assign({},it,{options:o});keys.add(n.key);
+var ex=this.activeShapes.get(n.key);
+if(ex&&!ex.isDestroyed){if(!changed(ex,n)){next.set(n.key,ex);continue;}ex.isDestroyed=true;if(ex.id)rmEnt(ch,ex.id);}
+mk.push(n);
+}
+for(var e of this.activeShapes.entries()){var os=e[1];if(!keys.has(e[0])&&os&&!os.isDestroyed){os.isDestroyed=true;if(os.id)rmEnt(ch,os.id);}}
+var self=this;
+for(var j=0;j<mk.length;j++){
+var ni=mk[j],ro=ni.options&&ni.options.overrides?Object.assign({},ni.options,{overrides:Object.assign({},ni.options.overrides)}):(ni.options?Object.assign({},ni.options):{});
+var rec={key:ni.key,type:ni.type,points:ni.points?ni.points.map(function(p){return{time:p.time,price:p.price};}):null,point:ni.point?{time:ni.point.time,price:ni.point.price}:null,options:ro,text:ro.text||"",id:null,isText:!!ni.isText,isDestroyed:false,gen:gen};
+next.set(ni.key,rec);
+(function(r,it){try{var pr=(it.type==="multipoint"&&typeof ch.createMultipointShape==="function")?ch.createMultipointShape(it.points,it.options):ch.createShape(it.point,it.options);if(pr&&typeof pr.then==="function"){pr.then(function(id){if(!id)return;if(r.isDestroyed||self._chart!==ch){rmEnt(ch,id);return;}r.id=id;}).catch(function(){});}else if(typeof pr==="string")r.id=pr;}catch(_){}})(rec,ni);
+}
+this.activeShapes=next;
+};
+SmartDrawingPool.prototype.clearAll=function(ch){this._gen++;var t=ch||this._chart;for(var e of this.activeShapes.entries()){var r=e[1];if(r){r.isDestroyed=true;if(r.id&&t)rmEnt(t,r.id);}}this.activeShapes.clear();if(!ch||ch===this._chart)this._chart=null;};
+window.SmartDrawingPool=SmartDrawingPool;
 })();
 
 window.isStrategyScript = function(code) {
@@ -1030,10 +899,19 @@ window.getCustomIndicators = function (PineJS) {
             const origConstructor = ind.constructor;
             ind.constructor = function() {
                 const instance = new origConstructor();
+                let lastBarN = -1, lastRenderAt = 0, visBound = false, pendingVis = false;
+                if (typeof instance.init === 'function' && !instance._tvInitGuarded) {
+                    instance._tvInitGuarded = true;
+                    const origStdInit = instance.init.bind(instance);
+                    instance.init = function(...iArgs) {
+                        lastBarN = -1; lastRenderAt = 0;
+                        try { if (typeof window !== 'undefined' && window.TVStudyDraw?.beginGeneration) window.TVStudyDraw.beginGeneration(instance); } catch (_) {}
+                        return origStdInit(...iArgs);
+                    };
+                }
                 if (typeof instance.renderDrawings === 'function' && !instance._tvRenderGuarded) {
                     instance._tvRenderGuarded = true;
                     const origRender = instance.renderDrawings.bind(instance);
-                    let lastBarN = -1, lastRenderAt = 0, visBound = false, pendingVis = false;
                     instance.renderDrawings = function(...rArgs) {
                         if (instance._isDestroyed) {
                             if (instance._heartbeatInterval) { clearInterval(instance._heartbeatInterval); instance._heartbeatInterval = null; }
@@ -1064,12 +942,20 @@ window.getCustomIndicators = function (PineJS) {
                     };
                 }
                 const _capStudyArrs = (inst, maxLen = 300) => {
-                    const keys = ['swingHighs','swingLows','breakouts','swingLabels','equalHighsLows','fairValueGaps','swingOrderBlocks','internalOrderBlocks','bu_ob_boxes','bu_bb_boxes','be_ob_boxes','be_bb_boxes','msbLines','msbLabels','zigzags','low_points','high_points','brokenChannels','signals','_volBars','upperPivots','lowerPivots','boxes','channels','pZigzagLines','pZigzagLabels'];
-                    for (let i = 0; i < keys.length; i++) {
-                        const a = inst[keys[i]];
-                        if (Array.isArray(a) && a.length > maxLen + 60) inst[keys[i]] = a.slice(a.length - maxLen);
+                    const pushKeys = ['swingHighs','swingLows','breakouts','swingLabels','equalHighsLows','bu_ob_boxes','bu_bb_boxes','be_ob_boxes','be_bb_boxes','msbLines','msbLabels','zigzags','low_points','high_points','brokenChannels','signals','_volBars','upperPivots','lowerPivots','boxes'];
+                    const unshiftKeys = ['fairValueGaps','swingOrderBlocks','internalOrderBlocks','channels','pZigzagLines','pZigzagLabels','pivotvals','pivotlocs'];
+                    for (let i = 0; i < pushKeys.length; i++) {
+                        const a = inst[pushKeys[i]];
+                        if (Array.isArray(a) && a.length > maxLen + 60) inst[pushKeys[i]] = maxLen === 0 ? [] : a.slice(a.length - maxLen);
+                    }
+                    for (let i = 0; i < unshiftKeys.length; i++) {
+                        const a = inst[unshiftKeys[i]];
+                        if (Array.isArray(a) && a.length > (maxLen === 0 ? 0 : maxLen + 60)) a.length = maxLen;
                     }
                 };
+                if (typeof window !== 'undefined' && window.TVStudyDraw?.registerStudyMeta) {
+                    try { window.TVStudyDraw.registerStudyMeta(instance, ind); } catch (_) {}
+                }
                 if (typeof instance.main === 'function' && !isStrat && !instance._tvMainCapped) {
                     instance._tvMainCapped = true;
                     const origStudyMain = instance.main;
@@ -1085,38 +971,27 @@ window.getCustomIndicators = function (PineJS) {
                     instance._isDestroyed = true;
                     try { if (instance._heartbeatInterval) { clearInterval(instance._heartbeatInterval); instance._heartbeatInterval = null; } } catch (_) {}
                     try { if (instance._renderTimer) { clearTimeout(instance._renderTimer); instance._renderTimer = null; } } catch (_) {}
+                    try { if (typeof window !== 'undefined' && window.TVStudyDraw?.destroyInstance) window.TVStudyDraw.destroyInstance(instance); } catch (_) {}
                     if (origDestroy) { try { origDestroy(...dArgs); } catch (_) {} }
                     try {
                         instance.bars = []; instance.barTimes = []; instance.times = []; instance._drawnShapeIds = [];
+                        instance.highs = []; instance.lows = []; instance.opens = []; instance.closes = [];
+                        instance.parsedHighs = []; instance.parsedLows = []; instance.trHistory = []; instance.atrHistory = [];
                         _capStudyArrs(instance, 0);
                     } catch (_) {}
                 };
                 if (isStrat && window.StrategyEngine) {
-                    const strategyContext = window.StrategyEngine.getOrCreateContext(ind.name);
-                    strategyContext.indicatorMeta = ind.metainfo;
-                    instance.strategy = strategyContext;
+                    const sc = window.StrategyEngine.getOrCreateContext(ind.name);
+                    sc.indicatorMeta = ind.metainfo; instance.strategy = sc;
                     let barCount = 0;
-
                     const origInit = instance.init;
-                    instance.init = function(ctx, get_input) {
-                        barCount = 0;
-                        if (instance.strategy) instance.strategy.reset();
-                        if (origInit) origInit.call(instance, ctx, get_input);
-                    };
-
+                    instance.init = function(ctx, get_input) { barCount = 0; if (instance.strategy) instance.strategy.reset(); if (origInit) origInit.call(instance, ctx, get_input); };
                     const origMain = instance.main;
                     instance.main = function(ctx, get_input) {
                         instance._context = ctx || instance._context;
                         if (instance.strategy) {
                             let time = 0, open = 0, high = 0, low = 0, close = 0, volume = 0;
-                            try {
-                                time = PineJS.Std.time(instance._context);
-                                open = PineJS.Std.open(instance._context);
-                                high = PineJS.Std.high(instance._context);
-                                low = PineJS.Std.low(instance._context);
-                                close = PineJS.Std.close(instance._context);
-                                volume = PineJS.Std.volume(instance._context);
-                            } catch(_) {}
+                            try { time = PineJS.Std.time(instance._context); open = PineJS.Std.open(instance._context); high = PineJS.Std.high(instance._context); low = PineJS.Std.low(instance._context); close = PineJS.Std.close(instance._context); volume = PineJS.Std.volume(instance._context); } catch(_) {}
                             instance.strategy.onBarStart(barCount++, { time, open, high, low, close, volume });
                         }
                         return origMain.call(instance, ctx, get_input);

@@ -996,6 +996,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
+            window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261222sd1', { immediate: true }).catch(() => {});
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261221bd8', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
