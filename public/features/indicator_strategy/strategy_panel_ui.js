@@ -111,7 +111,11 @@
             .tvsp-chk input { width:14px; height:14px; margin:0; accent-color:var(--sp-acc); flex-shrink:0; cursor:pointer; }
             .tvsp-chk span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
             .tvsp-pgrid-wrap { display:flex; flex-direction:column; gap:6px; max-height:240px; overflow-y:auto; padding-right:2px; }
-            .tvsp-legend { font-size:10px; color:var(--sp-mut); opacity:.9; line-height:1.2; }
+            .tvsp-legend { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:10px; color:var(--sp-mut); opacity:.92; line-height:1.2; }
+            .tvsp-warm { flex-shrink:0; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:999px; border:1px solid var(--sp-bd2); background:var(--sp-inp); color:var(--sp-mut); font-variant-numeric:tabular-nums; white-space:nowrap; }
+            .tvsp-warm.ok { color:var(--sp-ok); background:var(--sp-ok-bg); border-color:rgba(5,150,105,0.28); }
+            .tvsp-warm.warn { color:var(--sp-warn); background:var(--sp-warn-bg); border-color:rgba(217,119,6,0.35); }
+            .tvsp-warm.bad { color:var(--sp-bad); background:var(--sp-bad-bg); border-color:rgba(239,68,68,0.35); }
             .tvsp-btn {
                 height:27px; padding:0 10px; border-radius:6px; border:1px solid var(--sp-bd2);
                 background:var(--sp-inp); color:var(--sp-fg); font-size:11px; font-weight:600;
@@ -269,7 +273,7 @@
                             <div class="tvsp-kpi"><div class="kl">PF</div><div class="kv">${m.pf}</div></div>
                             <div class="tvsp-kpi"><div class="kl">Net P&amp;L</div><div class="kv" style="color:${netCol};">${m.hasSim ? esc(fmtPnl(m.netProfit)) : '—'}</div></div>
                         </div>
-                        <div class="tvsp-legend" title="Unified native TradingView markers across every strategy">${esc(m.legendTxt)}</div>
+                        <div class="tvsp-legend"><span title="Unified native TradingView markers across every strategy" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.legendTxt)}</span>${m.warmupBadge ? `<span class="tvsp-warm ${esc(m.warmupBadge.level || 'idle')}" id="tvss-warmup-pill" title="${esc(m.warmupBadge.tooltip || '')}">${esc(m.warmupBadge.shortText)}</span>` : ''}</div>
                     </div>
 
                     <div class="tvsp-card">

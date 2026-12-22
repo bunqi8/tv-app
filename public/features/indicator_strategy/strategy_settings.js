@@ -418,6 +418,12 @@
                 ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent" title="Scroll chart left to load older candles &amp; signals">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn" title="Re-scan plotted study on currently loaded chart bars">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn" title="Record native TV signals chunk-by-chunk from cache">Rec Chunks</button>'}`
                 : '<button type="button" id="tvss-rerun-all" class="tvsp-rbtn accent">⟳ Run All Cached</button>');
 
+        const we = root.TVWarmupEstimator;
+        const srcCode = root.TVHeadlessPine?.findLocalScriptSource?.(name) || '';
+        const warmMeta = we?.estimateStrategyWarmup ? we.estimateStrategyWarmup(srcCode, opts.inputs || null, { inputDefs: allScriptInputs }) : null;
+        const loadedForWarm = isTvOnly ? (() => { try { return Number(root.tvWidget?.activeChart?.()?._chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.size?.() || 0); } catch (_) { return 0; } })() : barCnt;
+        const warmupBadge = (we?.evaluateLoadedBars && warmMeta) ? we.evaluateLoadedBars(warmMeta, loadedForWarm) : null;
+
         const spui = root.TVStrategyPanelUI;
         spui?.injectStyles?.();
         if (spui?.renderPanelHtml) {
@@ -425,7 +431,7 @@
                 includeTopBar: false, name, opts, allScriptInputs, scriptInputs, isTemp, locked,
                 curMode, maxPar, legendTxt, spanTxt, rangeBtnsHtml, tfOptsHtml, actionBtnsHtml,
                 isLiveOrRep, chainsKpi, wr, pf, netProfit, hasSim: Boolean(sim),
-                lockLabel, brokerDefaults,
+                lockLabel, brokerDefaults, warmupBadge,
                 statusText: `${totTrades} ${isLiveOrRep ? 'live' : 'total'} trades${preNote} · Applies Sizing & Params together · Zero broker orders.`,
             });
         } else {
@@ -500,6 +506,21 @@
             render(body, bridge, name);
             root.FyersAPI?.showToast?.(`Applied broker defaults: ${brokerDefaults.summaryText}`, 'success', 2200);
         });
+
+        const refreshLiveWarmup = () => {
+            if (!we?.estimateStrategyWarmup || !we?.evaluateLoadedBars) return;
+            const liveInp = {};
+            body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
+                const id = el.getAttribute('data-sinp-id') || '';
+                const tp = el.getAttribute('data-sinp-type') || 'float';
+                if (!id) return;
+                liveInp[id] = tp === 'bool' ? Boolean(el.checked) : (tp === 'text' ? String(el.value ?? '') : Number(el.value));
+            });
+            const evalW = we.evaluateLoadedBars(we.estimateStrategyWarmup(srcCode, liveInp, { inputDefs: allScriptInputs }), loadedForWarm);
+            const pill = body.querySelector('#tvss-warmup-pill');
+            if (pill) { pill.className = `tvsp-warm ${evalW.level}`; pill.textContent = evalW.shortText; pill.title = evalW.tooltip; }
+        };
+        body.querySelectorAll('[data-sinp-idx]').forEach((el) => { el.addEventListener('input', refreshLiveWarmup); el.addEventListener('change', refreshLiveWarmup); });
 
         body.querySelector('#tvss-apply').onclick = (e) => {
             e.stopPropagation();

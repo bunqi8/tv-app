@@ -129,6 +129,9 @@
      * e.g., EMA(200) → 250 warmup bars; EMA(10) → 60 warmup bars (min 50, max 1000).
      */
     function estimateWarmupBars(scriptSrc, overrideInputs = null) {
+        if (root.TVWarmupEstimator?.estimateStrategyWarmup) {
+            return Math.min(1000, Math.max(50, root.TVWarmupEstimator.estimateStrategyWarmup(scriptSrc, overrideInputs).recommendedBars));
+        }
         let maxPeriod = 0;
         try {
             const src = String(scriptSrc || '');
