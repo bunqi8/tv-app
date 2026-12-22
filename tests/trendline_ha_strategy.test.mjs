@@ -227,4 +227,21 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     assert.equal(tickFinalSigs[0].action, 'BUY');
     assert.equal(tickFinalSigs[0].price, 114);
     assert.equal(tickFinalSigs[0].tp, 128);
+
+    // 7. Same-bar SL tick rewind must roll back tentative _recent entry cleanly
+    const rwInst = new stratObj.constructor();
+    const rwBars = raw.slice(0, 9).map((r, i) => makeBar(i, r[0], r[1], r[2], r[3]));
+    const rwCtx = headlessPine.createPineContext(rwBars);
+    rwInst.init(rwCtx, getInp);
+    for (let i = 0; i < 8; i++) { rwCtx._resetBar(i); rwInst.main(rwCtx, getInp); rwInst.signals(); }
+    assert.equal(rwInst._recent.length, 0);
+    // Tick 1 briefly breaches SL (low=99) -> tentative push into _recent
+    rwBars[8] = { time: rwBars[8].time, open: 107, high: 108, low: 99, close: 106 };
+    rwCtx._resetBar(8); rwInst.main(rwCtx, getInp); rwInst.signals();
+    assert.equal(rwInst._recent.length, 1);
+    // Tick 2 recovers above SL (low=105) -> must roll back _recent to 0 and keep setup active!
+    rwBars[8] = { time: rwBars[8].time, open: 107, high: 108, low: 105, close: 106 };
+    rwCtx._resetBar(8); rwInst.main(rwCtx, getInp); rwInst.signals();
+    assert.equal(rwInst._recent.length, 0);
+    assert.equal(rwInst._state.active.length, 1);
 });

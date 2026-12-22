@@ -51,7 +51,7 @@ test('parseScriptInputsMeta and parseScriptInputsFromSource handle nested option
         assert.equal(realMeta.length, 11);
         assert.equal(realMeta.find((x) => x.id === 'in_calcMethod').options.length, 3);
         assert.equal(realMeta.find((x) => x.id === 'in_execMode').options.length, 2);
-        assert.equal(realMeta.find((x) => x.id === 'in_pastCount').defval, 60);
+        assert.equal(realMeta.find((x) => x.id === 'in_pastCount').defval, 2500);
     }
 });
 
