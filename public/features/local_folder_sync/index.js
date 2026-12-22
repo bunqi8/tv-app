@@ -11,7 +11,8 @@
     var HANDLE_KEY = 'local_indicators_dir';
     var PREFS_KEY = 'tv_local_folder_sync_prefs';
     var WATCH_MS = 2000;
-    var VER = '20261223lfs2';
+    var VER = '20261223lfs3';
+    var BRAVE_FLAG_URL = 'brave://flags/#file-system-access-api';
 
     var _core = root.TVLocalFolderSyncCore || null;
     var _corePromise = null;
@@ -20,6 +21,7 @@
     var _lastFiles = [];
     var _lastErrors = [];
     var _lastSyncAt = 0;
+    var _lastFolderName = '';
     var _syncing = false;
     var _modalEl = null;
 
@@ -253,6 +255,9 @@
             try {
                 var core = await ensureCore();
                 var files = Array.from(inp.files || []);
+                if (files.length && files[0].webkitRelativePath) {
+                    _lastFolderName = String(files[0].webkitRelativePath).replace(/\\/g, '/').split('/')[0] || '';
+                }
                 var withCode = [];
                 for (var i = 0; i < files.length; i++) {
                     var f = files[i];
@@ -331,19 +336,35 @@
         if (!_modalEl) return;
         var body = _modalEl.querySelector('#tv-lfs-body');
         if (!body) return;
+        var hasFsApi = typeof root.showDirectoryPicker === 'function';
         var handle = await getHandle();
         var perm = handle ? await handle.queryPermission({ mode: 'read' }) : 'none';
         var prefs = readPrefs();
         updateToolbarDot(handle ? (perm === 'granted' ? 'granted' : 'prompt') : 'none');
 
-        var badgeBg = perm === 'granted' ? '#dcfce7' : (handle ? '#fef3c7' : '#f1f5f9');
-        var badgeFg = perm === 'granted' ? '#166534' : (handle ? '#92400e' : '#475569');
-        var badgeTxt = perm === 'granted' ? 'Connected' : (handle ? 'Needs Click' : 'Not Linked');
-        var folderLabel = handle ? ('📁 ' + handle.name) : 'No folder selected';
-        var lastTxt = _lastSyncAt ? ('Last checked ' + new Date(_lastSyncAt).toLocaleTimeString()) : 'Not synced this session';
+        var badgeBg, badgeFg, badgeTxt, folderLabel;
+        if (handle) {
+            badgeBg = perm === 'granted' ? '#dcfce7' : '#fef3c7';
+            badgeFg = perm === 'granted' ? '#166534' : '#92400e';
+            badgeTxt = perm === 'granted' ? 'Live Watch' : 'Needs Click';
+            folderLabel = '📁 ' + handle.name;
+        } else if (!hasFsApi) {
+            badgeBg = '#e0f2fe';
+            badgeFg = '#075985';
+            badgeTxt = 'Import Mode';
+            folderLabel = _lastFolderName ? ('📁 ' + _lastFolderName) : 'One-Click Folder Import';
+        } else {
+            badgeBg = '#f1f5f9';
+            badgeFg = '#475569';
+            badgeTxt = 'Not Linked';
+            folderLabel = 'No folder selected';
+        }
+        var lastTxt = _lastSyncAt
+            ? ((handle ? 'Last checked ' : 'Last imported ') + new Date(_lastSyncAt).toLocaleTimeString())
+            : (hasFsApi ? 'Pick your folder once for automatic 2s sync' : 'Opens Finder to import all changed .js files at once');
 
         var rowsHtml = _lastFiles.length === 0
-            ? '<div style="padding:14px;color:#64748b;font-size:12px;text-align:center;">Link <code>/mac/tv/local-indicators</code> (or its <code>indicators/</code> folder) once to sync edits without copy/paste.</div>'
+            ? '<div style="padding:14px;color:#64748b;font-size:12px;text-align:center;">' + (hasFsApi ? 'Link <code>/mac/tv/local-indicators</code> once to sync edits automatically.' : 'Click <b>Pick Folder to Import</b> and choose <code>local-indicators</code> to update all changed <code>.js</code> scripts at once.') + '</div>'
             : _lastFiles.map(function (f) {
                 var errHtml = f.ok ? '' : ('<div style="color:#dc2626;font-size:11px;margin-top:2px;">' + escapeHtml(f.error) + '</div>');
                 var verHtml = f.version ? ('<span style="color:#64748b;font-size:11px;margin-left:6px;">v' + escapeHtml(f.version) + '</span>') : '';
@@ -354,26 +375,47 @@
                     + '</div>';
             }).join('');
 
-        var hasFsApi = typeof root.showDirectoryPicker === 'function';
-        var braveHint = hasFsApi ? '' : '<div style="margin-bottom:10px;padding:8px 10px;border-radius:7px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;line-height:1.4;"><b>Brave default mode:</b> Folder button imports all changed <code>.js</code> files in 1 click. For <b>2s Auto-Watch</b> without clicking, enable <code>brave://flags/#file-system-access-api</code> and relaunch Brave.</div>';
+        var braveHint = hasFsApi ? '' : ''
+            + '<div style="margin-bottom:10px;padding:9px 10px;border-radius:7px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;line-height:1.45;">'
+            +   '<div><b>Why Finder opens:</b> Brave blocks remembering folders by default. For true <b>0-dialog 2s Auto-Watch</b>, enable this flag and relaunch Brave:</div>'
+            +   '<div style="display:flex;align-items:center;gap:6px;margin-top:6px;">'
+            +     '<code style="flex:1;padding:3px 6px;border-radius:4px;background:#fef3c7;color:#78350f;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + BRAVE_FLAG_URL + '</code>'
+            +     '<button id="tv-lfs-copy-flag" type="button" style="padding:3px 8px;border-radius:4px;border:1px solid #d97706;background:#fff;color:#92400e;font-weight:700;font-size:11px;cursor:pointer;white-space:nowrap;">Copy URL</button>'
+            +   '</div>'
+            + '</div>';
+
+        var watchDisabled = !hasFsApi;
+        var watchLabelStyle = 'display:flex;align-items:center;gap:6px;' + (watchDisabled ? 'opacity:0.5;cursor:not-allowed;' : 'cursor:pointer;');
         body.innerHTML = ''
             + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:12px;">'
             +   '<div><div style="font-weight:700;color:#0f172a;font-size:13px;">' + escapeHtml(folderLabel) + '</div>'
             +   '<div style="color:#64748b;font-size:11px;">' + escapeHtml(lastTxt) + '</div></div>'
-            +   '<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:' + badgeBg + ';color:' + badgeFg + ';">' + badgeTxt + '</span>'
+            +   '<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:' + badgeBg + ';color:' + badgeFg + ';white-space:nowrap;">' + badgeTxt + '</span>'
             + '</div>'
             + braveHint
             + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">'
-            +   '<button id="tv-lfs-link" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;">' + (handle ? 'Change Folder' : (hasFsApi ? 'Link Folder' : 'Sync Folder Now')) + '</button>'
+            +   '<button id="tv-lfs-link" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;">' + (handle ? 'Change Folder' : (hasFsApi ? 'Link Folder' : 'Pick Folder to Import')) + '</button>'
             +   (handle ? '<button id="tv-lfs-sync" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-weight:700;font-size:12.5px;cursor:pointer;">Sync Now</button>' : '')
             +   (handle ? '<button id="tv-lfs-unlink" type="button" style="padding:8px 10px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-weight:600;font-size:12px;cursor:pointer;">Unlink</button>' : '')
             + '</div>'
             + '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#334155;margin-bottom:12px;">'
-            +   '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input id="tv-lfs-watch" type="checkbox"' + (prefs.autoWatch ? ' checked' : '') + '> Auto-watch edits (2s)</label>'
-            +   '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input id="tv-lfs-reload" type="checkbox"' + (prefs.autoReload ? ' checked' : '') + '> Auto-reload chart on change</label>'
+            +   '<label style="' + watchLabelStyle + '"><input id="tv-lfs-watch" type="checkbox"' + (prefs.autoWatch && !watchDisabled ? ' checked' : '') + (watchDisabled ? ' disabled' : '') + '> Auto-watch (2s)' + (watchDisabled ? ' · needs flag' : '') + '</label>'
+            +   '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input id="tv-lfs-reload" type="checkbox"' + (prefs.autoReload ? ' checked' : '') + '> Auto-reload on change</label>'
             + '</div>'
             + '<div style="border:1px solid #e2e8f0;border-radius:8px;max-height:240px;overflow-y:auto;background:#fff;">' + rowsHtml + '</div>'
-            + '<div style="margin-top:8px;color:#64748b;font-size:11px;line-height:1.4;">100% local in Brave — no server, no token, no cloud upload. Skips <code>.git</code> &amp; <code>pine/</code>.</div>';
+            + '<div style="margin-top:8px;color:#64748b;font-size:11px;line-height:1.4;">100% local in Brave — no server, no token, no upload. Updates only changed <code>.js</code> files (skips <code>.git</code> &amp; <code>pine/</code>).</div>';
+
+        var copyBtn = body.querySelector('#tv-lfs-copy-flag');
+        if (copyBtn) copyBtn.onclick = function () {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(BRAVE_FLAG_URL).then(function () {
+                    copyBtn.textContent = 'Copied!';
+                    setTimeout(function () { if (copyBtn.isConnected) copyBtn.textContent = 'Copy URL'; }, 1500);
+                }).catch(function () { toast(BRAVE_FLAG_URL); });
+            } else {
+                toast(BRAVE_FLAG_URL);
+            }
+        };
 
         body.querySelector('#tv-lfs-link').onclick = linkFolder;
         var syncBtn = body.querySelector('#tv-lfs-sync');
