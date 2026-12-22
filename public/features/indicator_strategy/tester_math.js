@@ -449,6 +449,8 @@
                     openQty: qty,
                     totalEntryQty: qty,
                     avgEntryPrice: fillEntry,
+                    sl: num(sig.sl, 0),
+                    tp: num(sig.tp, 0),
                     netPnL: 0,
                     returnPct: 0,
                     unrealizedPnL: 0,
@@ -461,6 +463,8 @@
                 ch.avgEntryPrice = ((ch.avgEntryPrice * ch.totalEntryQty) + (fillEntry * qty)) / newTotal;
                 ch.totalEntryQty = newTotal;
                 ch.openQty = Number((ch.openQty + qty).toFixed(6));
+                if (num(sig.sl, 0) > 0) ch.sl = num(sig.sl, 0);
+                if (num(sig.tp, 0) > 0) ch.tp = num(sig.tp, 0);
                 ch.entries.push(entryLeg);
                 ch.legs.push(entryLeg);
             }

@@ -25,8 +25,8 @@
         Object.freeze({ id: 'tv_leg_exit', type: 'shapes', role: 'leg_exit', title: 'Leg Exit', plottype: 'shape_circle', location: 'AboveBar', color: '#F59E0B', size: 'tiny', visible: true }),
         Object.freeze({ id: 'tv_chain_tp', type: 'shapes', role: 'chain_tp', title: 'Chain Exit (TP)', plottype: 'shape_circle', location: 'AboveBar', color: '#10B981', size: 'small', visible: true }),
         Object.freeze({ id: 'tv_chain_sl', type: 'shapes', role: 'chain_sl', title: 'Chain Exit (SL)', plottype: 'shape_xcross', location: 'BelowBar', color: '#EF4444', size: 'small', visible: true }),
-        Object.freeze({ id: 'tv_active_sl', type: 'line', role: 'active_sl', title: 'Active SL (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#F23645', transparency: 100, trackPrice: false, visible: true }),
-        Object.freeze({ id: 'tv_active_tp', type: 'line', role: 'active_tp', title: 'Active TP (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#089981', transparency: 100, trackPrice: false, visible: true }),
+        Object.freeze({ id: 'tv_active_sl', type: 'line', role: 'active_sl', title: 'Active SL (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#F23645', transparency: 100, trackPrice: false, visible: false, display: 8 }),
+        Object.freeze({ id: 'tv_active_tp', type: 'line', role: 'active_tp', title: 'Active TP (Data)', plottype: 0, linewidth: 1, linestyle: 2, color: '#089981', transparency: 100, trackPrice: false, visible: false, display: 8 }),
     ]);
 
     const ROLE_BY_PLOT_ID = Object.freeze(STANDARD_PLOTS.reduce((acc, p) => { acc[p.id] = p.role; return acc; }, {}));
@@ -60,7 +60,7 @@
         for (const p of STANDARD_PLOTS) {
             out[p.id] = p.type === 'shapes'
                 ? { plottype: p.plottype, location: p.location, color: p.color, textColor: p.color, size: p.size, visible: p.visible }
-                : { plottype: p.plottype, linewidth: p.linewidth, linestyle: p.linestyle, color: p.color, transparency: p.transparency, trackPrice: p.trackPrice, visible: p.visible };
+                : { plottype: p.plottype, linewidth: p.linewidth, linestyle: p.linestyle, color: p.color, transparency: p.transparency, trackPrice: p.trackPrice, visible: p.visible, ...(p.display !== undefined ? { display: p.display } : {}) };
         }
         return out;
     }

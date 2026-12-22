@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function loadModule(relPath, extra = {}) {
+    const src = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+    const sb = { window: {}, globalThis: {}, console, Date, Math, Map, Set, Array, Float64Array, Number, String, Boolean, JSON, Object, ...extra };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(src, sb);
+    return sb;
+}
+
+test('TVChainOverlayMath builds ascending interval-packed swimlanes and handles overlapping long-lived chains', () => {
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const t0 = Date.UTC(2026, 11, 22, 10, 0);
+    const sim = {
+        closedChains: [
+            // Newest-first (matches tester_math.js)
+            { chainId: 'C_SHORT', direction: 'LONG', startTime: t0 + 300_000, endTime: t0 + 600_000, netPnL: -5, returnPct: -0.1, status: 'CLOSED', entries: [{ time: t0 + 300_000, price: 3590 }], exits: [{ time: t0 + 600_000, price: 3585, pnl: -5, tag: 'TL_SL' }] },
+            { chainId: 'C_LONG', direction: 'LONG', startTime: t0, endTime: t0 + 1_200_000, netPnL: 12, returnPct: 0.3, status: 'CLOSED', sl: 3567.91, tp: 3645.58, entries: [{ time: t0, price: 3580 }], exits: [{ time: t0 + 1_200_000, price: 3592, pnl: 12, tag: 'TL_TP_1R' }] },
+        ],
+        openChains: [
+            { chainId: 'C_OPEN', direction: 'LONG', startTime: t0 + 500_000, sl: 3588.8, tp: 3615, markPrice: 3602, unrealizedPnL: 8, unrealizedReturnPct: 0.2, status: 'OPEN', entries: [{ time: t0 + 500_000, price: 3594 }], exits: [] },
+        ],
+    };
+    const idx = M.buildChainIndex(sim, { maxLanes: 5, nowMs: t0 + 2_000_000 });
+    assert.equal(idx.count, 3);
+    assert.equal(idx.items[0].id, 'C_LONG');
+    assert.equal(idx.items[0].lane, 0);
+    assert.equal(idx.items[1].id, 'C_SHORT');
+    assert.equal(idx.items[1].lane, 1); // overlaps C_LONG
+    assert.equal(idx.items[2].id, 'C_OPEN');
+    assert.equal(idx.items[2].lane, 2); // overlaps both
+
+    // Viewport strictly AFTER C_LONG started and C_SHORT ended must STILL return C_LONG & C_OPEN!
+    const q = M.queryVisibleChains(idx, t0 + 900_000, t0 + 1_500_000);
+    assert.deepEqual(Array.from(q.items, (x) => x.id), ['C_LONG', 'C_OPEN']);
+    assert.equal(q.overflow, false);
+
+    assert.equal(M.pickLod(1.5), 'far');
+    assert.equal(M.pickLod(5), 'normal');
+    assert.equal(M.pickLod(14), 'detail');
+    assert.ok(M.formatChainChip(idx.items[0], '$').includes('+$12.00'));
+    assert.ok(M.formatChainTooltip(idx.items[0], '$').includes('SL: 3567.91'));
+});
+
+test('TVChainOverlayMath queries 60,000 chains in O(log N + visible) under 15ms', () => {
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const base = Date.UTC(2011, 0, 1);
+    const closedChains = new Array(60000);
+    for (let i = 0; i < 60000; i++) {
+        const s = base + i * 300_000;
+        closedChains[i] = {
+            chainId: `C${i}`, direction: 'LONG', startTime: s, endTime: s + 600_000,
+            netPnL: i % 2 === 0 ? 4 : -2, status: 'CLOSED',
+            entries: [{ time: s, price: 2000 }], exits: [{ time: s + 600_000, price: 2002, pnl: 4 }],
+        };
+    }
+    const idx = M.buildChainIndex({ closedChains, openChains: [] }, { maxLanes: 5 });
+    assert.equal(idx.count, 60000);
+    assert.equal(idx.lanesUsed <= 5, true);
+    const t0 = performance.now();
+    const target = base + 42000 * 300_000;
+    const q = M.queryVisibleChains(idx, target, target + 6000_000, 120);
+    const elapsed = performance.now() - t0;
+    assert.ok(q.items.length > 0 && q.items.length <= 25);
+    assert.ok(elapsed < 15, `expected <15ms query, got ${elapsed.toFixed(2)}ms`);
+});
+
+test('TVChainProtocol hides tv_active_sl and tv_active_tp from pane circles (visible:false, display:8)', () => {
+    const P = loadModule('public/features/indicator_strategy/chain_protocol.js').TVChainProtocol;
+    const defStyles = P.buildStandardDefaultsStyles();
+    assert.equal(defStyles.tv_active_sl.visible, false);
+    assert.equal(defStyles.tv_active_sl.display, 8);
+    assert.equal(defStyles.tv_active_tp.visible, false);
+    assert.equal(defStyles.tv_active_tp.display, 8);
+    // Shape markers stay visible
+    assert.equal(defStyles.tv_entry_long.visible, true);
+});
+
+test('tester_math preserves sl/tp fields on simulated chains for hover guide lines', () => {
+    const T = loadModule('public/features/indicator_strategy/tester_math.js').TVStrategyTesterMath;
+    const t0 = Date.UTC(2026, 11, 22, 10, 0);
+    const res = T.simulateSignals('S', [
+        { time: t0, action: 'BUY', chainId: 'T1', price: 3600, sl: 3567.91, tp: 3645.58, tag: 'E1' },
+    ], { symbol: 'DERIV:XAUUSD' });
+    assert.equal(res.openChains.length, 1);
+    assert.equal(res.openChains[0].sl, 3567.91);
+    assert.equal(res.openChains[0].tp, 3645.58);
+});
+
+test('TVStudyDrawRenderer runs registered overlay on empty scene store (main pane only)', () => {
+    const mathMod = loadModule('public/features/study_draw/anchor_math.js');
+    const rMod = loadModule('public/features/study_draw/canvas_renderer.js', { TVStudyDrawMath: mathMod.TVStudyDrawMath });
+    const R = rMod.TVStudyDrawRenderer;
+    let calls = 0, lastHitGroup = '';
+    R.registerOverlay('test_ov', {
+        draw: (_ctx, _axes, _w, _h, scratch, _vf, pushHit) => {
+            calls++;
+            pushHit(scratch, 10, 10, 40, 40, 'Chain tip', 'ov:C1');
+        },
+        onHoverGroup: (g) => { lastHitGroup = g; },
+    });
+    const fakeAxes = {
+        ts: { indexToCoordinate: (i) => i * 10, visibleBarsStrictRange: () => ({ firstBar: () => 0 }) },
+        ps: { priceToCoordinate: (p) => 200 - p },
+        firstVal: 100,
+        items: [{ index: 0, value: [1700000000, 100, 102, 99, 101] }, { index: 1, value: [1700000300, 101, 103, 100, 102] }],
+        mdl: { mainSeries: () => ({ symbolInfo: () => ({ name: 'XAUUSD' }), interval: () => '5' }), allStudies: () => [] },
+    };
+    const pw = {
+        _tvSdScratch: { hitCount: 0, hits: [], placedCount: 0, placed: [], stepSec: 300 },
+        state: () => ({ model: () => ({ mainSeries: () => ({ priceScale: () => fakeAxes.ps, firstValue: () => 100, bars: () => ({ items: () => fakeAxes.items }), symbolInfo: () => ({ name: 'XAUUSD' }), interval: () => '5' }), timeScale: () => fakeAxes.ts, allStudies: () => [] }) }),
+    };
+    const ctx = { canvas: { clientWidth: 600, clientHeight: 300 }, save() {}, restore() {}, scale() {}, getTransform: () => ({ a: 1 }) };
+    R.paintPaneLayer(pw, ctx, { pixelRatio: 1 }, {}, { getSceneMap: () => null }, 'fg', 1); // sub-pane ignored
+    assert.equal(calls, 0);
+    R.paintPaneLayer(pw, ctx, { pixelRatio: 1 }, {}, { getSceneMap: () => null }, 'fg', 0); // main pane runs
+    assert.equal(calls, 1);
+    assert.equal(pw._tvSdScratch.hits[0].groupId, 'ov:C1');
+    assert.equal(lastHitGroup, '');
+});

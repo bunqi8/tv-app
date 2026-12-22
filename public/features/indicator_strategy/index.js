@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isO';
+    const VER = '20261223isP';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -109,6 +109,8 @@
                 root.TVLazyLoadFeature(`${BASE}tab_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}parity_audit.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chain_compare.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chain_overlay_math.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chain_overlay.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}warmup_estimator.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}stream_loader.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tv_chunk_recorder.js?v=${VER}`, { immediate: true }),
@@ -138,6 +140,7 @@
             root.TVStrategyLauncher?.init?.();
             root.TVDockPopout?.init?.();
             root.TVPaperStrategyTabs?.init?.();
+            root.TVChainOverlay?.init?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: false });
             root.TVLiveSession?.restoreSessionsIntoRuntime?.();
             await root.TVStratTabSession?.restoreTabStrategy?.();

@@ -12,6 +12,7 @@
     var math = root.TVStudyDrawMath;
     var _tooltipEl = null;
     var _rafPending = new WeakSet();
+    var _overlays = new Map();
 
     function getBridge() { return root.TVChartBridge || null; }
 
@@ -102,7 +103,11 @@
         pw._tvSdTipBound = true;
         var onMove = function (e) {
             var sc = pw._tvSdScratch;
-            if (!sc || !sc.hitCount) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
+            if (!sc || !sc.hitCount) {
+                if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
+                if (_tooltipEl) _tooltipEl.style.display = 'none';
+                return;
+            }
             var rect = cv.getBoundingClientRect();
             var mx = e.clientX - rect.left, my = e.clientY - rect.top;
             var hit = null;
@@ -110,6 +115,8 @@
                 var hb = sc.hits[i];
                 if (mx >= hb.x1 && mx <= hb.x2 && my >= hb.y1 && my <= hb.y2) { hit = hb; break; }
             }
+            var nextGrp = hit && hit.groupId ? hit.groupId : '';
+            if (nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
             if (!hit || !hit.tip) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
             var el = ensureTooltipEl();
             if (!el) return;
@@ -121,17 +128,28 @@
             el.style.top = Math.min((root.innerHeight || 800) - 80, Math.round(e.clientY + 12)) + 'px';
             el.style.display = 'block';
         };
-        var onLeave = function () { if (_tooltipEl) _tooltipEl.style.display = 'none'; };
+        var onLeave = function () {
+            var sc = pw._tvSdScratch;
+            if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
+            if (_tooltipEl) _tooltipEl.style.display = 'none';
+        };
         cv.addEventListener('mousemove', onMove, { passive: true });
         cv.addEventListener('mouseleave', onLeave, { passive: true });
     }
 
-    function pushHit(scratch, x1, y1, x2, y2, tip) {
+    function notifyHoverGroup(groupId) {
+        if (!_overlays.size) return;
+        for (var ov of _overlays.values()) {
+            if (ov && typeof ov.onHoverGroup === 'function') { try { ov.onHoverGroup(groupId); } catch (_) {} }
+        }
+    }
+
+    function pushHit(scratch, x1, y1, x2, y2, tip, groupId) {
         if (!tip) return;
         var idx = scratch.hitCount;
         var rec = scratch.hits[idx];
-        if (!rec) { rec = { x1: 0, y1: 0, x2: 0, y2: 0, tip: '' }; scratch.hits[idx] = rec; }
-        rec.x1 = x1; rec.y1 = y1; rec.x2 = x2; rec.y2 = y2; rec.tip = tip;
+        if (!rec) { rec = { x1: 0, y1: 0, x2: 0, y2: 0, tip: '', groupId: '' }; scratch.hits[idx] = rec; }
+        rec.x1 = x1; rec.y1 = y1; rec.x2 = x2; rec.y2 = y2; rec.tip = tip; rec.groupId = groupId || '';
         scratch.hitCount = idx + 1;
     }
 
@@ -477,9 +495,9 @@
     }
 
     function paintPaneLayer(pw, ctx, meta, chartWidget, store, layer, paneIdx) {
-        if (!pw || !ctx || !chartWidget || !store) return;
-        var map = store.getSceneMap(chartWidget);
-        if (!map || !map.size) return;
+        if (!pw || !ctx || !chartWidget || (!store && !_overlays.size)) return;
+        var map = store ? store.getSceneMap(chartWidget) : null;
+        if ((!map || !map.size) && !_overlays.size) return;
         var axes = getPaneAxes(pw);
         if (!axes) return;
 
@@ -528,19 +546,21 @@
         // Defense-in-depth: keep ONLY the newest scene per studyId (prevents stacked duplicate labels!)
         var latestByStudy = scratch.latestByStudy || (scratch.latestByStudy = new Map());
         latestByStudy.clear();
-        for (var sc0 of map.values()) {
-            if (!sc0) continue;
-            if (studyMap && sc0.studySeen && sc0.studyId && !studyMap.has(sc0.studyId)) {
-                map.delete(sc0.instanceId);
-                continue;
-            }
-            if (!sc0.studyId) continue;
-            var prevSc = latestByStudy.get(sc0.studyId);
-            if (!prevSc || (sc0.updatedAt || 0) >= (prevSc.updatedAt || 0)) {
-                if (prevSc && prevSc.instanceId !== sc0.instanceId) map.delete(prevSc.instanceId);
-                latestByStudy.set(sc0.studyId, sc0);
-            } else {
-                map.delete(sc0.instanceId);
+        if (map && map.size) {
+            for (var sc0 of map.values()) {
+                if (!sc0) continue;
+                if (studyMap && sc0.studySeen && sc0.studyId && !studyMap.has(sc0.studyId)) {
+                    map.delete(sc0.instanceId);
+                    continue;
+                }
+                if (!sc0.studyId) continue;
+                var prevSc = latestByStudy.get(sc0.studyId);
+                if (!prevSc || (sc0.updatedAt || 0) >= (prevSc.updatedAt || 0)) {
+                    if (prevSc && prevSc.instanceId !== sc0.instanceId) map.delete(prevSc.instanceId);
+                    latestByStudy.set(sc0.studyId, sc0);
+                } else {
+                    map.delete(sc0.instanceId);
+                }
             }
         }
 
@@ -557,27 +577,52 @@
         ctx.save();
         if (Math.abs(adjScale - 1) > 0.02) ctx.scale(adjScale, adjScale);
         try {
-            for (var sc of map.values()) {
-                if (!sc) continue;
-                if (!sc.visible || sc.paneIndex !== paneIdx) continue;
-                if (studyMap && sc.studyId) {
-                    var liveSrc = studyMap.get(sc.studyId);
-                    if (liveSrc) {
-                        try { if (typeof liveSrc.isSourceHidden === 'function' && liveSrc.isSourceHidden()) continue; } catch (_) {}
-                        try { if (typeof liveSrc.isVisible === 'function' && !liveSrc.isVisible()) continue; } catch (_) {}
+            if (map && map.size) {
+                for (var sc of map.values()) {
+                    if (!sc) continue;
+                    if (!sc.visible || sc.paneIndex !== paneIdx) continue;
+                    if (studyMap && sc.studyId) {
+                        var liveSrc = studyMap.get(sc.studyId);
+                        if (liveSrc) {
+                            try { if (typeof liveSrc.isSourceHidden === 'function' && liveSrc.isSourceHidden()) continue; } catch (_) {}
+                            try { if (typeof liveSrc.isVisible === 'function' && !liveSrc.isVisible()) continue; } catch (_) {}
+                        }
+                    }
+                    if (sc.symbol && curSym && sc.symbol !== curSym) continue;
+                    if (sc.resolution && curRes && sc.resolution !== curRes) continue;
+                    drawSceneLayer(ctx, axes, sc, layer, paneW, paneH, scratch, visFromSec);
+                }
+            }
+            if (layer === 'fg' && paneIdx === 0 && _overlays.size) {
+                var darkNow = getThemeIsDark();
+                for (var ov of _overlays.values()) {
+                    if (ov && typeof ov.draw === 'function') {
+                        try { ov.draw(ctx, axes, paneW, paneH, scratch, visFromSec, pushHit, darkNow, curSym, curRes); } catch (_) {}
                     }
                 }
-                if (sc.symbol && curSym && sc.symbol !== curSym) continue;
-                if (sc.resolution && curRes && sc.resolution !== curRes) continue;
-                drawSceneLayer(ctx, axes, sc, layer, paneW, paneH, scratch, visFromSec);
             }
         } finally {
             ctx.restore();
         }
     }
 
+    var _emptyStore = { getSceneMap: function () { return null; } };
+    function ensureAttached(chart) { return attach(chart, _lastStore || _emptyStore); }
+    var _lastStore = null;
+
+    function registerOverlay(key, handler) {
+        if (!key || !handler) return false;
+        _overlays.set(String(key), handler);
+        return true;
+    }
+
+    function unregisterOverlay(key) {
+        return _overlays.delete(String(key));
+    }
+
     function attach(chart, store) {
-        if (!chart || !store) return false;
+        if (store && store !== _emptyStore) _lastStore = store;
+        if (!chart || (!store && !_emptyStore)) return false;
         var cw = chart._chartWidget;
         if (!cw) return false;
         var pws = getPaneWidgetsForChart(chart);
@@ -593,9 +638,9 @@
                     paneWgt._drawSources = function (ctx, meta) {
                         var isMain = typeof this.containsMainSeries === 'function' ? this.containsMainSeries() : (fallbackIdx === 0);
                         var pIdx = isMain ? 0 : fallbackIdx;
-                        try { paintPaneLayer(this, ctx, meta, cw, store, 'bg', pIdx); } catch (_) {}
+                        try { paintPaneLayer(this, ctx, meta, cw, _lastStore || _emptyStore, 'bg', pIdx); } catch (_) {}
                         var ret = origFn.apply(this, arguments);
-                        try { paintPaneLayer(this, ctx, meta, cw, store, 'fg', pIdx); } catch (_) {}
+                        try { paintPaneLayer(this, ctx, meta, cw, _lastStore || _emptyStore, 'fg', pIdx); } catch (_) {}
                         return ret;
                     };
                 })(pw, orig, i);
@@ -625,6 +670,9 @@
     root.TVStudyDrawRenderer = {
         supportsCanvasDraw: supportsCanvasDraw,
         attach: attach,
+        ensureAttached: ensureAttached,
+        registerOverlay: registerOverlay,
+        unregisterOverlay: unregisterOverlay,
         requestRepaint: requestRepaint,
         paintPaneLayer: paintPaneLayer
     };

@@ -1,0 +1,232 @@
+/**
+ * Pure Math & Interval-Index for Universal Trade Chain Overlay (`window.TVChainOverlayMath`)
+ * ------------------------------------------------------------------------------------------
+ * Zero DOM / chart globals so it runs directly under `node --test`.
+ * Converts strategy `openChains` + `closedChains` (up to 60K+ chains) into a compact,
+ * ascending-sorted index with `prefixMaxEndMs[]` so viewport queries run in
+ * `O(log N + visible)` with greedy non-overlapping swimlane assignment.
+ */
+(function (root) {
+    'use strict';
+
+    const LANE_COLORS = Object.freeze(['#059669', '#2563eb', '#7c3aed', '#d97706', '#0d9488', '#db2777']);
+    const DEFAULT_MAX_LANES = 6;
+    const DEFAULT_MAX_DRAW = 240;
+
+    function normTsMs(v) {
+        const n = Number(v || 0);
+        if (!Number.isFinite(n) || !(n > 0)) return 0;
+        return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
+    }
+
+    function pickLod(pxPerBar) {
+        const p = Number(pxPerBar || 0);
+        if (p > 0 && p < 3) return 'far';
+        if (p >= 10) return 'detail';
+        return 'normal';
+    }
+
+    function extractLegs(chain, fallbackEndMs) {
+        const entries = Array.isArray(chain.entries) ? chain.entries : [];
+        const exits = Array.isArray(chain.exits) ? chain.exits : [];
+        const rawLegs = Array.isArray(chain.legs) ? chain.legs : [];
+        const out = [];
+        const dir = String(chain.direction || 'LONG').toUpperCase() === 'SHORT' ? -1 : 1;
+
+        if (rawLegs.length) {
+            let pending = null;
+            let seq = 0;
+            for (let i = 0; i < rawLegs.length; i++) {
+                const lg = rawLegs[i];
+                if (!lg) continue;
+                const act = String(lg.action || '').toUpperCase();
+                const isEntry = dir > 0 ? act === 'BUY' : act === 'SELL';
+                const tMs = normTsMs(lg.time);
+                const px = Number(lg.price || 0);
+                if (isEntry) {
+                    if (pending) {
+                        out.push({ n: pending.n, etMs: pending.etMs, ep: pending.ep, xtMs: tMs || pending.etMs, xp: px || pending.ep, pnl: 0, open: false, tag: pending.tag });
+                    }
+                    pending = { n: ++seq, etMs: tMs, ep: px, tag: String(lg.tag || 'entry') };
+                } else if (pending) {
+                    out.push({ n: pending.n, etMs: pending.etMs, ep: pending.ep, xtMs: tMs || fallbackEndMs || pending.etMs, xp: px || pending.ep, pnl: Number(lg.pnl || 0), open: false, tag: String(lg.tag || 'exit') });
+                    pending = null;
+                }
+            }
+            if (pending) {
+                const markPx = Number(chain.markPrice || pending.ep || 0);
+                out.push({ n: pending.n, etMs: pending.etMs, ep: pending.ep, xtMs: fallbackEndMs || pending.etMs, xp: markPx, pnl: Number(chain.unrealizedPnL || 0), open: true, tag: 'Live' });
+            }
+            return out;
+        }
+
+        const nPairs = Math.max(entries.length, exits.length);
+        for (let i = 0; i < nPairs; i++) {
+            const e = entries[i];
+            const x = exits[i];
+            if (!e) continue;
+            const etMs = normTsMs(e.time);
+            const ep = Number(e.price || 0);
+            if (x) {
+                out.push({ n: i + 1, etMs, ep, xtMs: normTsMs(x.time) || etMs, xp: Number(x.price || ep), pnl: Number(x.pnl || 0), open: false, tag: String(x.tag || 'exit') });
+            } else {
+                out.push({ n: i + 1, etMs, ep, xtMs: fallbackEndMs || etMs, xp: Number(chain.markPrice || ep), pnl: Number(chain.unrealizedPnL || 0), open: true, tag: 'Live' });
+            }
+        }
+        return out;
+    }
+
+    function inferOutcome(ch) {
+        if (ch.status === 'OPEN') return 'OPEN';
+        const lastExit = (Array.isArray(ch.exits) && ch.exits.length) ? ch.exits[ch.exits.length - 1] : null;
+        const tag = String((lastExit && lastExit.tag) || '').toUpperCase();
+        if (tag.includes('TP')) return 'TP';
+        if (tag.includes('SL')) return 'SL';
+        const pnl = Number(ch.netPnL || 0);
+        if (pnl > 0) return 'TP';
+        if (pnl < 0) return 'SL';
+        return 'CLOSED';
+    }
+
+    function buildChainIndex(simResult, opts = {}) {
+        const closed = (simResult && Array.isArray(simResult.closedChains)) ? simResult.closedChains : [];
+        const open = (simResult && Array.isArray(simResult.openChains)) ? simResult.openChains : [];
+        const maxLanes = Math.max(1, Math.min(8, Math.floor(Number(opts.maxLanes || DEFAULT_MAX_LANES))));
+        const nowMs = Number(opts.nowMs || 0);
+        const total = closed.length + open.length;
+        if (!total) return { items: [], prefixMaxEndMs: [], lanesUsed: 0, maxStartMs: 0, count: 0 };
+
+        const items = [];
+        const pushChain = (c, isOpen) => {
+            if (!c) return;
+            const sMs = normTsMs(c.startTime || (c.entries && c.entries[0] && c.entries[0].time));
+            if (!(sMs > 0)) return;
+            const rawEnd = isOpen ? Math.max(sMs, nowMs || normTsMs(c.endTime) || sMs) : Math.max(sMs, normTsMs(c.endTime) || sMs);
+            const outcome = isOpen ? 'OPEN' : inferOutcome(c);
+            const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+            const legs = extractLegs(c, rawEnd);
+            const eMs = legs.length ? Math.max(rawEnd, legs[legs.length - 1].xtMs || rawEnd) : rawEnd;
+            items.push({
+                id: String(c.chainId || c.chainNumber || items.length + 1),
+                num: Number(c.chainNumber || 0),
+                dir: String(c.direction || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
+                startMs: sMs,
+                endMs: eMs,
+                sl: Number(c.sl || 0),
+                tp: Number(c.tp || 0),
+                pnl: Number.isFinite(pnl) ? pnl : 0,
+                retPct: Number(isOpen ? (c.unrealizedReturnPct || 0) : (c.returnPct || 0)),
+                outcome,
+                isOpen,
+                legs,
+                lane: 0,
+                color: '#059669',
+            });
+        };
+
+        for (let i = 0; i < closed.length; i++) pushChain(closed[i], false);
+        for (let i = 0; i < open.length; i++) pushChain(open[i], true);
+        items.sort((a, b) => (a.startMs - b.startMs) || (a.endMs - b.endMs));
+
+        // Greedy interval-packing swimlanes + monotonic prefixMaxEndMs for O(log N + visible) queries
+        const laneEnds = [];
+        const prefixMaxEndMs = new Float64Array(items.length);
+        let maxEnd = 0;
+        let maxLanesUsed = 1;
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            let lane = -1;
+            for (let ln = 0; ln < laneEnds.length; ln++) {
+                if (laneEnds[ln] < it.startMs) { lane = ln; break; }
+            }
+            if (lane < 0) {
+                if (laneEnds.length < maxLanes) {
+                    lane = laneEnds.length;
+                    laneEnds.push(it.endMs);
+                } else {
+                    // Recycle earliest-ending lane when overlap exceeds maxLanes
+                    let bestLn = 0;
+                    for (let ln = 1; ln < laneEnds.length; ln++) if (laneEnds[ln] < laneEnds[bestLn]) bestLn = ln;
+                    lane = bestLn;
+                    laneEnds[lane] = Math.max(laneEnds[lane], it.endMs);
+                }
+            } else {
+                laneEnds[lane] = it.endMs;
+            }
+            it.lane = lane;
+            if (lane + 1 > maxLanesUsed) maxLanesUsed = lane + 1;
+            it.color = it.outcome === 'SL' ? '#dc2626' : (it.outcome === 'CLOSED' ? '#64748b' : LANE_COLORS[lane % LANE_COLORS.length]);
+            if (it.endMs > maxEnd) maxEnd = it.endMs;
+            prefixMaxEndMs[i] = maxEnd;
+        }
+        return { items, prefixMaxEndMs, lanesUsed: Math.min(maxLanes, maxLanesUsed), maxStartMs: items.length ? items[items.length - 1].startMs : 0, count: items.length };
+    }
+
+    function queryVisibleChains(index, visFromMs, visToMs, maxDraw = DEFAULT_MAX_DRAW) {
+        if (!index || !index.items || !index.items.length) return { items: [], overflow: false, totalMatched: 0 };
+        const items = index.items;
+        const pref = index.prefixMaxEndMs;
+        const from = Number(visFromMs || 0);
+        const to = Number(visToMs || Infinity);
+        // Binary search first index where prefixMaxEndMs[i] >= from
+        let lo = 0, hi = items.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (pref[mid] < from) lo = mid + 1;
+            else hi = mid;
+        }
+        const matched = [];
+        for (let i = lo; i < items.length; i++) {
+            const it = items[i];
+            if (it.startMs > to) break;
+            if (it.endMs >= from) matched.push(it);
+        }
+        const lim = Math.max(10, Math.floor(Number(maxDraw || DEFAULT_MAX_DRAW)));
+        if (matched.length <= lim) return { items: matched, overflow: false, totalMatched: matched.length };
+        // Keep newest chains when viewport zooms extremely far out
+        return { items: matched.slice(matched.length - lim), overflow: true, totalMatched: matched.length };
+    }
+
+    function fmtMoney(v, curSym = '$') {
+        const n = Number(v || 0);
+        return `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(n).toFixed(2)}`;
+    }
+
+    function formatChainChip(ch, curSym = '$') {
+        if (!ch) return '';
+        const lTag = ch.legs.length > 1 ? `${ch.legs.length}L ` : '';
+        const cTag = `C${ch.lane + 1} `;
+        return `${cTag}${lTag}${fmtMoney(ch.pnl, curSym)}`;
+    }
+
+    function formatChainTooltip(ch, curSym = '$') {
+        if (!ch) return '';
+        const lines = [
+            `${ch.id} [C${ch.lane + 1} · ${ch.dir} · ${ch.outcome}]`,
+            `Legs: ${ch.legs.length} · Net: ${fmtMoney(ch.pnl, curSym)} (${ch.retPct >= 0 ? '+' : ''}${ch.retPct.toFixed(2)}%)`,
+        ];
+        if (ch.sl > 0 || ch.tp > 0) {
+            lines.push(`SL: ${ch.sl > 0 ? ch.sl.toFixed(2) : '—'} · TP: ${ch.tp > 0 ? ch.tp.toFixed(2) : '—'}`);
+        }
+        const shown = ch.legs.slice(0, 6);
+        for (let i = 0; i < shown.length; i++) {
+            const lg = shown[i];
+            lines.push(`E${lg.n}: ${lg.ep.toFixed(2)} → ${lg.open ? 'LIVE' : lg.xp.toFixed(2)} (${fmtMoney(lg.pnl, curSym)} · ${lg.tag})`);
+        }
+        if (ch.legs.length > 6) lines.push(`… +${ch.legs.length - 6} more leg(s)`);
+        return lines.join('\n');
+    }
+
+    const api = {
+        LANE_COLORS,
+        DEFAULT_MAX_LANES,
+        DEFAULT_MAX_DRAW,
+        pickLod,
+        buildChainIndex,
+        queryVisibleChains,
+        formatChainChip,
+        formatChainTooltip,
+    };
+    if (root) root.TVChainOverlayMath = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

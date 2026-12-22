@@ -216,6 +216,7 @@
                     ${root.TVChunkRecorder?.isRecording?.()
                         ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
                         : '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap (saved permanently per Paper account)">Record TV Chunks</button>'}
+                    <button type="button" class="tv-pst-btn${root.TVChainOverlay?.isEnabled?.() ? ' active' : ''}" data-pst-act="toggle-ov" title="Toggle zoom-adaptive Trade Chain Overlay (swimlanes + connected Entry→Exit vectors + hover spotlight)">Overlay: ${root.TVChainOverlay?.isEnabled?.() ? 'ON' : 'OFF'}</button>
                     <button type="button" class="tv-pst-btn" data-pst-act="parity">Summary</button>
                 </div>
             </div>
@@ -321,6 +322,7 @@
             if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000);
         });
         pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
+        pane.querySelector('[data-pst-act="toggle-ov"]')?.addEventListener('click', () => { root.TVChainOverlay?.toggle?.(); renderPane(stratName); });
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
         pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); ls?.syncLiveCatchUp?.(stratName); _chainsPage = 0; renderPane(stratName); });
