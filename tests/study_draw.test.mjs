@@ -298,3 +298,121 @@ test('SmartMoneyConcepts.js renders via TVStudyDraw with barOffset=20 and zero _
     inst.destroy();
     assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 0);
 });
+
+test('Multi-indicator visibility toggle restores scenes and prevents SMC/Fib studyId collision', async () => {
+    const smcPath = path.resolve(ROOT, '../tradingview-indicators/indicators/SmartMoneyConcepts.js');
+    if (!fs.existsSync(smcPath)) return;
+    const sb = loadStudyDrawSandbox();
+    sb.document = { body: { classList: { contains: () => false }, getAttribute: () => '' } };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/study_draw/canvas_renderer.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/study_draw/host_adapter.js'), 'utf8'), sb);
+
+    function makeSource(id, name, metaId, initialHidden = false) {
+        let hidden = initialHidden;
+        const propSubs = [];
+        const evSubs = [];
+        const src = {
+            id: () => id,
+            isVisible: () => !hidden,
+            isSourceHidden: () => hidden,
+            metaInfo: () => ({ id: metaId, name, description: name }),
+            properties: () => ({
+                visible: {
+                    value: () => !hidden,
+                    subscribe: (_owner, fn) => propSubs.push(fn),
+                    unsubscribe: () => {}
+                }
+            }),
+            onVisibilityChanged: () => ({
+                subscribe: (_owner, fn) => evSubs.push(fn),
+                unsubscribe: () => {}
+            }),
+            setHidden(v) {
+                hidden = v;
+                propSubs.forEach((fn) => fn(!v));
+                evSubs.forEach((fn) => fn(!v));
+            }
+        };
+        return src;
+    }
+
+    // Fib & Major Swing Fibs listed BEFORE SMC and currently HIDDEN — SMC MUST still bind to st_smc!
+    const srcFib = makeSource('st_fib', 'Smart Money Concepts with Fib', 'Smart_Money_Concepts_with_Fib@tv-basicstudies-1', true);
+    const srcMsf = makeSource('st_msf', 'SMC Major Swing Fibs', 'SMC_Major_Swing_Fibs@tv-basicstudies-1', true);
+    const srcSmc = makeSource('st_smc', 'SMC', 'SmartMoneyConcepts@tv-basicstudies-1', false);
+    const allSrcs = [srcFib, srcMsf, srcSmc];
+
+    const chart = {
+        symbol: () => 'DERIV:XAUUSD',
+        resolution: () => '5',
+        getAllStudies: () => allSrcs.map((s) => ({ id: s.id(), name: s.metaInfo().name, description: s.metaInfo().description })),
+        _chartWidget: {
+            paneWidgets: () => [{ _drawSources: () => {}, containsMainSeries: () => true, state: () => ({ model: () => null }) }],
+            model: () => ({
+                model: () => ({
+                    mainSeries: () => ({ priceScale: () => ({ priceToCoordinate: (p) => p }), firstValue: () => 1 }),
+                    timeScale: () => ({ indexToCoordinate: (i) => i }),
+                    dataSourceForId: (id) => allSrcs.find((s) => s.id() === id) || null,
+                    allStudies: () => allSrcs
+                })
+            })
+        }
+    };
+    sb.tvWidget = { activeChart: () => chart };
+
+    // 1. SmartMoneyConcepts.js MUST pick st_smc (visible), NOT st_fib/st_msf (hidden)!
+    const smcDef = vm.runInNewContext(fs.readFileSync(smcPath, 'utf8'), sb);
+    const smcInst = new smcDef.constructor();
+    sb.TVStudyDraw.registerStudyMeta(smcInst, smcDef);
+    smcInst.times = [1000, 1060, 1120, 1180];
+    smcInst.breakouts = [{ internal: false, bias: 'BULLISH', tag: 'BOS', level: 100, pivotTime: 1000, breakTime: 1180, bar: 3 }];
+    smcInst.renderDrawings();
+    assert.equal(smcInst.getStudySourceInfo().id, 'st_smc');
+    assert.equal(sb.TVStudyDraw.getStats(chart).visibleScenes, 1);
+
+    // 2. Toggle st_smc HIDDEN -> VISIBLE: scene stays cached and flips visibility cleanly!
+    srcSmc.setHidden(true);
+    assert.equal(sb.TVStudyDraw.getStats(chart).visibleScenes, 0);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 1);
+    srcSmc.setHidden(false);
+    assert.equal(sb.TVStudyDraw.getStats(chart).visibleScenes, 1);
+
+    // 3. Initially hidden study calls bindHidden -> toggling ON triggers renderDrawings() automatically!
+    let fibRenders = 0;
+    const fibInst = {
+        renderDrawings() {
+            fibRenders++;
+            sb.TVStudyDraw.syncScene(this, chart, { lines: [{ t1: 1000, t2: 1180, p1: 10, p2: 10 }] }, { studyId: 'st_fib', source: srcFib });
+        }
+    };
+    sb.TVStudyDraw.registerStudyMeta(fibInst, { name: 'Smart Money Concepts with Fib' });
+    sb.TVStudyDraw.bindHidden(fibInst, chart, srcFib, 'st_fib');
+    srcFib.setHidden(false);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(fibRenders, 1);
+    assert.equal(sb.TVStudyDraw.getStats(chart).visibleScenes, 2);
+
+    // 4. Deleting scene while hidden + toggling back ON auto-recovers via renderDrawings()!
+    srcFib.setHidden(true);
+    sb.TVStudyDraw.clearInstance(fibInst);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 1);
+    srcFib.setHidden(false);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(fibRenders, 2);
+    assert.equal(sb.TVStudyDraw.getStats(chart).visibleScenes, 2);
+
+    // 5. host_adapter resolveStudyId picks exact match over substring collision
+    const probe = {};
+    sb.TVStudyDraw.registerStudyMeta(probe, { name: 'Smart Money Concepts' });
+    const allWithExact = [
+        { id: 'f1', name: 'Smart Money Concepts with Fib' },
+        { id: 'm1', name: 'SMC Major Swing Fibs' },
+        { id: 's1', name: 'Smart Money Concepts' }
+    ];
+    const probeChart = { ...chart, getAllStudies: () => allWithExact };
+    const matched = sb.TVStudyDraw.syncScene(probe, probeChart, { lines: [{ t1: 1000, t2: 1180, p1: 1, p2: 1 }] }, {});
+    assert.equal(matched, true);
+    smcInst.destroy();
+    sb.TVStudyDraw.destroyInstance(fibInst);
+    sb.TVStudyDraw.destroyInstance(probe);
+});

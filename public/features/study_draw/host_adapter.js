@@ -17,6 +17,32 @@
     var _pending = [];
     var MAX_PENDING = 24;
 
+    function normBaseStudyName(s) {
+        return String(s || '').toLowerCase()
+            .replace(/\s*\([v]?\d+(\.\d+)*\)\s*/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function isStudyVisible(source) {
+        if (!source) return true;
+        try { if (typeof source.isVisible === 'function' && !source.isVisible()) return false; } catch (_) {}
+        try { if (typeof source.isSourceHidden === 'function' && source.isSourceHidden()) return false; } catch (_) {}
+        try {
+            var props = typeof source.properties === 'function' ? source.properties() : source._properties;
+            var vp = props && (props.visible || (props.childs && typeof props.childs === 'function' && props.childs().visible));
+            if (vp && typeof vp.value === 'function' && !vp.value()) return false;
+        } catch (_) {}
+        return true;
+    }
+
+    function hasSceneItems(cw, instanceId) {
+        var m = _store && cw ? _store.getSceneMap(cw) : null;
+        var sc = m ? m.get(instanceId) : null;
+        if (!sc) return false;
+        return Boolean(sc.lines.length || sc.boxes.length || sc.labels.length || sc.linefills.length || sc.polylines.length || sc.tables.length);
+    }
+
     function getMeta(instance) {
         if (!instance || typeof instance !== 'object') return null;
         var m = _instMeta.get(instance);
@@ -28,8 +54,10 @@
                 chart: null,
                 chartWidget: null,
                 gen: 0,
+                visSource: null,
                 visUnsub: null,
-                visEvUnsub: null
+                visEvUnsub: null,
+                reRenderTimer: null
             };
             _instMeta.set(instance, m);
         }
@@ -58,20 +86,48 @@
                 if (sc && sc.studyId && sc.instanceId !== m.instanceId) claimed.add(sc.studyId);
             }
         }
-        var targetName = m.name.toLowerCase();
+        var targetName = normBaseStudyName(m.name);
+        if (!targetName) return null;
         try {
             var studies = typeof chart.getAllStudies === 'function' ? chart.getAllStudies() : [];
+            // Pass 1: exact normalized name match (prevents "Smart Money Concepts" hijacking "... with Fib")
             for (var i = 0; i < studies.length; i++) {
                 var st = studies[i];
                 if (!st || !st.id || claimed.has(st.id)) continue;
-                var n = String(st.name || '').toLowerCase();
-                if (targetName && (n === targetName || n.indexOf(targetName) >= 0)) {
+                var n = normBaseStudyName(st.name);
+                if (n === targetName) {
                     m.studyId = st.id;
                     return st.id;
                 }
             }
+            // Pass 2: safe substring fallback only when target doesn't collide with distinct SMC variants
+            var wantFib = targetName.indexOf('fib') >= 0;
+            var wantMajor = targetName.indexOf('major swing') >= 0;
+            var wantDebug = targetName.indexOf('debug') >= 0;
+            for (var j = 0; j < studies.length; j++) {
+                var st2 = studies[j];
+                if (!st2 || !st2.id || claimed.has(st2.id)) continue;
+                var n2 = normBaseStudyName(st2.name);
+                if (n2.indexOf(targetName) < 0) continue;
+                if (!wantFib && n2.indexOf('fib') >= 0) continue;
+                if (!wantMajor && n2.indexOf('major swing') >= 0) continue;
+                if (!wantDebug && n2.indexOf('debug') >= 0) continue;
+                m.studyId = st2.id;
+                return st2.id;
+            }
         } catch (_) {}
         return null;
+    }
+
+    function scheduleReRender(instance, m) {
+        if (!instance || instance._isDestroyed || typeof instance.renderDrawings !== 'function') return;
+        if (m.reRenderTimer) clearTimeout(m.reRenderTimer);
+        m.reRenderTimer = setTimeout(function () {
+            m.reRenderTimer = null;
+            if (!instance._isDestroyed) {
+                try { instance.renderDrawings(); } catch (_) {}
+            }
+        }, 30);
     }
 
     function bindVisibility(instance, chart, source) {
@@ -80,18 +136,22 @@
         if (m.visUnsub) { try { m.visUnsub(); } catch (_) {} m.visUnsub = null; }
         if (m.visEvUnsub) { try { m.visEvUnsub(); } catch (_) {} m.visEvUnsub = null; }
         m.visSource = source;
-        var cw = chart && chart._chartWidget;
-        var applyVis = function (vis) {
-            if (!_store || !cw) return;
-            _store.setVisible(cw, m.instanceId, vis);
-            if (renderer) renderer.requestRepaint(chart);
+        var applyVis = function () {
+            var cw = m.chartWidget || (chart && chart._chartWidget);
+            var targetChart = m.chart || chart;
+            var vis = isStudyVisible(source);
+            var hadScene = Boolean(_store && cw && _store.setVisible(cw, m.instanceId, vis));
+            if (vis && (!hadScene || !hasSceneItems(cw, m.instanceId))) {
+                scheduleReRender(instance, m);
+            } else if (renderer && targetChart) {
+                renderer.requestRepaint(targetChart);
+            }
         };
         try {
             var props = typeof source.properties === 'function' ? source.properties() : source._properties;
-            var visProp = props && props.visible;
+            var visProp = props && (props.visible || (props.childs && typeof props.childs === 'function' && props.childs().visible));
             if (visProp && typeof visProp.subscribe === 'function') {
-                var fn = function () { applyVis(Boolean(visProp.value())); };
-                visProp.subscribe(m, fn);
+                visProp.subscribe(m, applyVis);
                 m.visUnsub = function () { if (typeof visProp.unsubscribe === 'function') visProp.unsubscribe(m); };
             }
         } catch (_) {}
@@ -99,12 +159,35 @@
             if (typeof source.onVisibilityChanged === 'function') {
                 var ev = source.onVisibilityChanged();
                 if (ev && typeof ev.subscribe === 'function') {
-                    var fn2 = function () { applyVis(!(source.isSourceHidden && source.isSourceHidden())); };
-                    ev.subscribe(m, fn2);
+                    ev.subscribe(m, applyVis);
                     m.visEvUnsub = function () { if (typeof ev.unsubscribe === 'function') ev.unsubscribe(m); };
                 }
             }
         } catch (_) {}
+    }
+
+    function setVisible(instance, visible, chart) {
+        var m = instance ? _instMeta.get(instance) : null;
+        if (!m || !_store) return false;
+        var cw = m.chartWidget || (chart && chart._chartWidget);
+        if (!cw) return false;
+        var ok = _store.setVisible(cw, m.instanceId, visible);
+        if (renderer && (m.chart || chart)) renderer.requestRepaint(m.chart || chart);
+        return ok;
+    }
+
+    function bindHidden(instance, chart, source, studyId) {
+        if (!instance || !chart) return false;
+        var m = getMeta(instance);
+        var cw = chart._chartWidget;
+        if (!m || !cw) return false;
+        m.chart = chart;
+        m.chartWidget = cw;
+        resolveStudyId(instance, chart, studyId);
+        if (source) bindVisibility(instance, chart, source);
+        if (_store) _store.setVisible(cw, m.instanceId, false);
+        if (renderer) renderer.requestRepaint(chart);
+        return true;
     }
 
     function isCanvasAvailable(chart) {
@@ -141,7 +224,7 @@
         var studyId = resolveStudyId(instance, chart, o.studyId);
         if (o.source) bindVisibility(instance, chart, o.source);
         var visible = true;
-        if (o.source && typeof o.source.isSourceHidden === 'function' && o.source.isSourceHidden()) visible = false;
+        if (o.source && !isStudyVisible(o.source)) visible = false;
         else if (o.visible === false) visible = false;
 
         var sym = o.symbol;
@@ -179,6 +262,7 @@
     function destroyInstance(instance) {
         var m = instance ? _instMeta.get(instance) : null;
         if (!m) return;
+        if (m.reRenderTimer) { clearTimeout(m.reRenderTimer); m.reRenderTimer = null; }
         if (m.visUnsub) { try { m.visUnsub(); } catch (_) {} m.visUnsub = null; }
         if (m.visEvUnsub) { try { m.visEvUnsub(); } catch (_) {} m.visEvUnsub = null; }
         m.visSource = null;
@@ -299,6 +383,8 @@
         syncScene: syncScene,
         convertLegacyShapes: convertLegacyShapes,
         syncLegacyShapes: syncLegacyShapes,
+        setVisible: setVisible,
+        bindHidden: bindHidden,
         clearInstance: clearInstance,
         destroyInstance: destroyInstance,
         queuePending: queuePending,
