@@ -178,8 +178,13 @@
         if (!symbol) return;
         const runKey = `${normKey(buf.name)}|${symbol.toUpperCase()}|${resolution}`;
         if (buf.cachedRunKey === runKey || buf.cachedTimerId) return;
-        buf.cachedTimerId = setTimeout(() => {
+        buf.cachedTimerId = setTimeout(async () => {
             buf.cachedTimerId = null;
+            const sl = root.TVStrategyStreamLoader;
+            if (sl?.shouldDeferAutoCachedRun) {
+                const dg = await sl.shouldDeferAutoCachedRun(symbol, resolution, { broker: buf.targetBroker || '' });
+                if (dg.defer) { buf.cachedInfo = { barsCount: 0, deferred: true, cachedBars: dg.barCount, label: dg.label, error: '' }; syncControlsUI(buf.name); return; }
+            }
             runAllCachedForStrategy(buf.name, { force: false }).catch(() => {});
         }, 1500);
     }
@@ -322,20 +327,19 @@
             }
             setProgress(92, `3/3 Building chains (${evalRes.signals.length.toLocaleString()} signals)…`, { busy: true, sym, res });
             await new Promise((r) => setTimeout(r, 0));
-            const headNorm = [];
             const fresh = new Map();
             for (const raw of evalRes.signals) {
                 const s = M.normalizeSignalEvent({ time: raw.time, open: raw.open, high: raw.high, low: raw.low, close: raw.close }, raw, { symbol: sym });
-                if (s) { headNorm.push(s); fresh.set(M.signalDedupKey(s), s); }
+                if (s) fresh.set(M.signalDedupKey(s), s);
             }
+            const headSorted = Array.from(fresh.values()).sort((a, b) => a.time - b.time);
             // Single clean source of truth: NEVER interleave chart-emitted signals onto
             // headless All-Cached signals (different warmup / TV 23:05Z vs 00:00Z stamps
             // create duplicate chain IDs and swallow later sequential trades).
-            // Chart signals are strictly compared inside Parity Audit.
-            buf.headlessSignals = headNorm;
+            buf.headlessSignals = headSorted;
             if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') {
                 buf.headlessActive = true;
-                buf.signals = Array.from(fresh.values()).sort((a, b) => a.time - b.time);
+                buf.signals = headSorted;
                 buf.seen = new Set(fresh.keys());
             }
             buf.cachedRunKey = runKey;

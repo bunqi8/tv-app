@@ -411,7 +411,8 @@
                 const nBars = Number((info && info.barsCount) || 0);
                 scopeEl.textContent = `${dr.startDateStr}→${dr.endDateStr} · ${nBars.toLocaleString()}b`;
                 scopeEl.title = `Bars: ${dr.firstBarDateStr} → ${dr.lastBarDateStr} (${nBars.toLocaleString()} bars, ${info?.sourceNote || ''}) · Trades: ${dr.firstTradeDateStr || '—'} → ${dr.lastTradeDateStr || '—'}`;
-            } else if (info && info.error) { scopeEl.textContent = 'No cache'; scopeEl.title = info.error; }
+            } else if (info && info.deferred) { scopeEl.textContent = 'Run All'; scopeEl.title = info.label || 'Large cache — click Run All to evaluate'; }
+            else if (info && info.error) { scopeEl.textContent = 'No cache'; scopeEl.title = info.error; }
             else scopeEl.textContent = 'Waiting…';
         }
         const countEl = document.getElementById('st-ui-chain-count');

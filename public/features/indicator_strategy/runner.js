@@ -505,8 +505,11 @@
         const YEAR_SEC = 365 * 86400;
         try {
             let bars = [];
+            if (opts.evaluator && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000 && root.TVStrategyStreamLoader?.streamToEvaluator) {
+                const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars, aggArg, onProgress: opts.onProgress });
+                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
+            }
             if (opts.evaluator && !willAggregate && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000) {
-                // Stream multi-year 1m series directly through headless evaluator (cuts V8 heap by >80%)
                 const totalSpan = Math.max(1, endSec - startSec);
                 for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
