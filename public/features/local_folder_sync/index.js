@@ -11,7 +11,7 @@
     var HANDLE_KEY = 'local_indicators_dir';
     var PREFS_KEY = 'tv_local_folder_sync_prefs';
     var WATCH_MS = 2000;
-    var VER = '20261223lfs1';
+    var VER = '20261223lfs2';
 
     var _core = root.TVLocalFolderSyncCore || null;
     var _corePromise = null;
@@ -180,62 +180,108 @@
                     code: await scanned[i].file.text()
                 });
             }
-
-            var store = (root.TVLocalStore && typeof root.TVLocalStore.getIndicators === 'function')
-                ? root.TVLocalStore.getIndicators()
-                : {};
-            var remote = (root.ScriptRepoManager && root.ScriptRepoManager.remoteIndicators) || {};
-            var diff = core.diffFiles(withCode, store, remote);
-
-            _lastSig = sig;
-            _lastSyncAt = Date.now();
-            _lastErrors = diff.errors;
-            _lastFiles = withCode.map(function (f) {
-                var m = core.parseScriptMeta(f.code);
-                return {
-                    relPath: f.relPath,
-                    name: m.ok ? m.name : f.name,
-                    version: m.ok ? m.version : '',
-                    ok: m.ok,
-                    error: m.ok ? '' : m.error,
-                    lastModified: f.lastModified
-                };
-            });
-
-            var updated = [];
-            if (diff.changed.length > 0 && root.TVLocalStore && typeof root.TVLocalStore.saveIndicator === 'function') {
-                for (var c = 0; c < diff.changed.length; c++) {
-                    var item = diff.changed[c];
-                    root.TVLocalStore.saveIndicator(item.name, item.code, item.existingName);
-                    updated.push(item.name);
-                }
-                try {
-                    root.dispatchEvent(new CustomEvent('tv:localFolderSynced', { detail: { updated: updated, errors: diff.errors } }));
-                } catch (_) {}
-            }
-
-            if (updated.length > 0) {
-                var prefs = readPrefs();
-                var summary = 'Synced ' + updated.length + ' local script' + (updated.length > 1 ? 's' : '') + ': ' + updated.join(', ');
-                if (prefs.autoReload) {
-                    toast(summary + ' — Reloading...');
-                    setTimeout(function () { location.reload(); }, 500);
-                } else {
-                    toast(summary, 'Reload chart', function () { location.reload(); });
-                }
-            } else if (o.interactive) {
-                toast(diff.errors.length
-                    ? ('Up to date (' + diff.errors.length + ' error' + (diff.errors.length > 1 ? 's' : '') + ')')
-                    : ('All ' + diff.skipped + ' local scripts already up to date.'));
-            }
-            if (_modalEl && _modalEl.isConnected) renderPanelBody();
-            return { ok: true, updated: updated, skipped: diff.skipped, errors: diff.errors };
+            return applySyncedEntries(withCode, sig, core, o);
         } catch (err) {
             if (o.interactive) toast('Local folder sync failed: ' + (err && err.message ? err.message : err));
             return { ok: false, error: err && err.message ? err.message : String(err) };
         } finally {
             _syncing = false;
         }
+    }
+
+    function applySyncedEntries(withCode, sig, core, o) {
+        var store = (root.TVLocalStore && typeof root.TVLocalStore.getIndicators === 'function')
+            ? root.TVLocalStore.getIndicators()
+            : {};
+        var remote = (root.ScriptRepoManager && root.ScriptRepoManager.remoteIndicators) || {};
+        var diff = core.diffFiles(withCode, store, remote);
+
+        _lastSig = sig;
+        _lastSyncAt = Date.now();
+        _lastErrors = diff.errors;
+        _lastFiles = withCode.map(function (f) {
+            var m = core.parseScriptMeta(f.code);
+            return {
+                relPath: f.relPath,
+                name: m.ok ? m.name : f.name,
+                version: m.ok ? m.version : '',
+                ok: m.ok,
+                error: m.ok ? '' : m.error,
+                lastModified: f.lastModified
+            };
+        });
+
+        var updated = [];
+        if (diff.changed.length > 0 && root.TVLocalStore && typeof root.TVLocalStore.saveIndicator === 'function') {
+            for (var c = 0; c < diff.changed.length; c++) {
+                var item = diff.changed[c];
+                root.TVLocalStore.saveIndicator(item.name, item.code, item.existingName);
+                updated.push(item.name);
+            }
+            try {
+                root.dispatchEvent(new CustomEvent('tv:localFolderSynced', { detail: { updated: updated, errors: diff.errors } }));
+            } catch (_) {}
+        }
+
+        if (updated.length > 0) {
+            var prefs = readPrefs();
+            var summary = 'Synced ' + updated.length + ' local script' + (updated.length > 1 ? 's' : '') + ': ' + updated.join(', ');
+            if (prefs.autoReload) {
+                toast(summary + ' — Reloading...');
+                setTimeout(function () { location.reload(); }, 500);
+            } else {
+                toast(summary, 'Reload chart', function () { location.reload(); });
+            }
+        } else if (o && o.interactive) {
+            toast(diff.errors.length
+                ? ('Up to date (' + diff.errors.length + ' error' + (diff.errors.length > 1 ? 's' : '') + ')')
+                : ('All ' + diff.skipped + ' local scripts already up to date.'));
+        }
+        if (_modalEl && _modalEl.isConnected) renderPanelBody();
+        return { ok: true, updated: updated, skipped: diff.skipped, errors: diff.errors };
+    }
+
+    function pickFallbackFolder() {
+        var inp = document.createElement('input');
+        inp.type = 'file';
+        inp.multiple = true;
+        inp.accept = '.js';
+        inp.setAttribute('webkitdirectory', '');
+        inp.setAttribute('directory', '');
+        inp.style.display = 'none';
+        inp.onchange = async function () {
+            try {
+                var core = await ensureCore();
+                var files = Array.from(inp.files || []);
+                var withCode = [];
+                for (var i = 0; i < files.length; i++) {
+                    var f = files[i];
+                    var rel = String(f.webkitRelativePath || f.name).replace(/\\/g, '/');
+                    var parts = rel.split('/');
+                    var dirParts = parts.slice(1, -1); // ignore root folder name
+                    if (dirParts.length > 2) continue;
+                    var skip = false;
+                    for (var d = 0; d < dirParts.length; d++) {
+                        if (!core.shouldScanDir(dirParts[d])) { skip = true; break; }
+                    }
+                    if (skip || !core.shouldScanFile(f.name)) continue;
+                    withCode.push({
+                        relPath: parts.slice(1).join('/') || f.name,
+                        name: f.name,
+                        lastModified: f.lastModified || 0,
+                        size: f.size || 0,
+                        code: await f.text()
+                    });
+                }
+                applySyncedEntries(withCode, core.formatSig(withCode), core, { interactive: true });
+            } catch (err) {
+                toast('Folder import failed: ' + (err && err.message ? err.message : err));
+            } finally {
+                inp.remove();
+            }
+        };
+        document.body.appendChild(inp);
+        inp.click();
     }
 
     function stopWatch() {
@@ -253,7 +299,7 @@
 
     async function linkFolder() {
         if (typeof root.showDirectoryPicker !== 'function') {
-            toast('Your browser does not support folder access. Use Brave or Chrome.');
+            pickFallbackFolder();
             return;
         }
         try {
@@ -308,14 +354,17 @@
                     + '</div>';
             }).join('');
 
+        var hasFsApi = typeof root.showDirectoryPicker === 'function';
+        var braveHint = hasFsApi ? '' : '<div style="margin-bottom:10px;padding:8px 10px;border-radius:7px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;line-height:1.4;"><b>Brave default mode:</b> Folder button imports all changed <code>.js</code> files in 1 click. For <b>2s Auto-Watch</b> without clicking, enable <code>brave://flags/#file-system-access-api</code> and relaunch Brave.</div>';
         body.innerHTML = ''
             + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:12px;">'
             +   '<div><div style="font-weight:700;color:#0f172a;font-size:13px;">' + escapeHtml(folderLabel) + '</div>'
             +   '<div style="color:#64748b;font-size:11px;">' + escapeHtml(lastTxt) + '</div></div>'
             +   '<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:' + badgeBg + ';color:' + badgeFg + ';">' + badgeTxt + '</span>'
             + '</div>'
+            + braveHint
             + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">'
-            +   '<button id="tv-lfs-link" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;">' + (handle ? 'Change Folder' : 'Link Folder') + '</button>'
+            +   '<button id="tv-lfs-link" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;">' + (handle ? 'Change Folder' : (hasFsApi ? 'Link Folder' : 'Sync Folder Now')) + '</button>'
             +   (handle ? '<button id="tv-lfs-sync" type="button" style="flex:1;padding:8px 12px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-weight:700;font-size:12.5px;cursor:pointer;">Sync Now</button>' : '')
             +   (handle ? '<button id="tv-lfs-unlink" type="button" style="padding:8px 10px;border-radius:6px;border:1px solid #fecaca;background:#fff;color:#dc2626;font-weight:600;font-size:12px;cursor:pointer;">Unlink</button>' : '')
             + '</div>'
