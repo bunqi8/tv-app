@@ -78,14 +78,17 @@ test('TVStratTabSession remembers active strategy per tab, patches sub-tab, and 
             selectTabAccount: () => {},
             notifyListeners: () => {},
         };
+        let layoutSaves = 0;
+        let mockStudies = [
+            { id: 'st1', name: 'Trendline Breaks HA Strategy' },
+            { id: 'st2', name: 'Trendline Breaks HA Strategy' },
+            { id: 'st3', name: 'Volume' },
+        ];
         globalThis.tvWidget = {
+            saveChartToServer: () => { layoutSaves++; return Promise.resolve(); },
             activeChart: () => ({
-                getAllStudies: () => [
-                    { id: 'st1', name: 'Trendline Breaks HA Strategy' },
-                    { id: 'st2', name: 'Trendline Breaks HA Strategy' },
-                    { id: 'st3', name: 'Volume' },
-                ],
-                removeEntity: (id) => removedEntities.push(id),
+                getAllStudies: () => mockStudies.slice(),
+                removeEntity: (id) => { removedEntities.push(id); mockStudies = mockStudies.filter((s) => s.id !== id); },
             }),
         };
         globalThis.TVTempPaper = TP;
@@ -101,6 +104,8 @@ test('TVStratTabSession remembers active strategy per tab, patches sub-tab, and 
         const res = TS.cleanupTempStrategy('Trendline Breaks HA Strategy', 'paper_temp_trendline_breaks_h_xauusd_5');
         assert.equal(res.removedAccounts, 2);
         assert.equal(res.removedStudies, 2);
+        assert.equal(res.layoutSaved, true);
+        assert.equal(layoutSaves, 1);
         assert.deepEqual(removedEntities, ['st1', 'st2']);
         assert.deepEqual(clearedSessions, ['Trendline Breaks HA Strategy']);
         assert.deepEqual(unregisteredSync, ['Trendline Breaks HA Strategy']);

@@ -126,6 +126,15 @@
         return removed;
     }
 
+    function forceSaveChartLayout() {
+        try {
+            const w = root.tvWidget;
+            if (!w || typeof w.saveChartToServer !== 'function') return false;
+            Promise.resolve(w.saveChartToServer()).catch(() => {});
+            return true;
+        } catch (_) { return false; }
+    }
+
     function cleanupTempStrategy(strategyName, explicitAccountId = '') {
         const name = String(strategyName || '').trim();
         const want = normKey(name);
@@ -146,6 +155,9 @@
 
         let removedAccounts = 0;
         const removedIds = new Set();
+        // Remove ALL matching chart study copies BEFORE unregistering plot entries so layout save reflects removal accurately
+        let removedStudies = removeAllMatchingStudies(name);
+        let hadPlotted = removedStudies > 0;
         const pc = root.TVStrategyPlotController;
         if (pc?.listEntries && pc?.unregister) {
             for (const e of pc.listEntries()) {
@@ -153,11 +165,13 @@
                 const matchAcc = Boolean(aid && e.accountId === aid);
                 const matchTempStrat = Boolean(isTempTarget && e.accountId.startsWith('paper_temp_') && normKey(e.strategyName) === want);
                 if (matchAcc || matchTempStrat) {
+                    if (e.plotEnabled || e.studyId) hadPlotted = true;
                     removedIds.add(e.accountId);
                     pc.unregister(e.accountId, true);
                 }
             }
         } else if (aid && pc?.unregister) {
+            if (pc.getEntry?.(aid)?.plotEnabled || pc.getEntry?.(aid)?.studyId) hadPlotted = true;
             removedIds.add(aid);
             pc.unregister(aid, true);
         }
@@ -182,14 +196,15 @@
             }
         }
 
-        const removedStudies = removeAllMatchingStudies(name);
+        removedStudies += removeAllMatchingStudies(name);
+        const layoutSaved = (removedStudies > 0 || hadPlotted) ? forceSaveChartLayout() : false;
         try {
             if (root.TVBrokerPanel && aid && root.TVBrokerPanel.inspectedPaperAccountId === aid) {
                 root.TVBrokerPanel.inspectedPaperAccountId = null;
             }
             root.TVBrokerPanel?.renderOrPatch?.('paper', true);
         } catch (_) {}
-        return { removedAccounts, removedStudies, removedIds: Array.from(removedIds) };
+        return { removedAccounts, removedStudies, layoutSaved, removedIds: Array.from(removedIds) };
     }
 
     async function restoreTabStrategy() {
@@ -249,7 +264,7 @@
         SS_ACTIVE_KEY, SS_DISMISSED_KEY,
         getTabStrategy, saveTabStrategy, patchTabStrategy, clearTabStrategy,
         isDismissed, markDismissed, clearDismissed,
-        removeAllMatchingStudies, cleanupTempStrategy, restoreTabStrategy,
+        removeAllMatchingStudies, forceSaveChartLayout, cleanupTempStrategy, restoreTabStrategy,
     };
     if (root) root.TVStratTabSession = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
