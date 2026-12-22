@@ -174,3 +174,50 @@ test('saveBarsIntoLargeParquet defers tiny live-tail merges while a Parquet read
         else globalThis.TVParquetRead = origPr;
     }
 });
+
+test('parquet_read silences normal weekend empty windows, caches metaProbe, and still warns on >4d gaps', async () => {
+    PQRead.clear();
+    const warns = [];
+    let probeCalls = 0;
+    const origWarn = console.warn;
+    console.warn = (...args) => warns.push(args);
+    const db = {
+        async registerFileBuffer() {},
+        async dropFile() {},
+        async connect() {
+            return {
+                async query(sql) {
+                    if (sql.includes('MIN(time)')) {
+                        probeCalls++;
+                        return { numRows: 1, toArray: () => [{ min_t: 1294005660000, max_t: 1797976680000, cnt: 5560301 }] };
+                    }
+                    return makeArrowRes([]);
+                },
+                async close() {}
+            };
+        }
+    };
+    globalThis.db = db;
+    try {
+        const blob = makeFakeBlob();
+        // Exact Sat 12 Dec 2026 13:44 UTC -> Sun 13 Dec 2026 01:30 UTC weekend close (11.76h)
+        const r1 = await PQRead.queryParquetBars(db, { cacheKey: 'MT5@DERIV-DEMO:XAUUSD::1', updatedAt: 500, u8: blob, fromMs: 1797083084000, toMs: 1797125436000, barCount: 5560301 });
+        assert.equal(r1.readFailed, false);
+        assert.equal(r1.emptyVerified, true);
+        assert.equal(warns.length, 0, 'normal weekend/market-closed gap must not warn');
+        assert.equal(probeCalls, 1);
+
+        // Repeat short closed gap reuses cached entry.metaProbe (no second MIN/MAX scan)
+        await PQRead.queryParquetBars(db, { cacheKey: 'MT5@DERIV-DEMO:XAUUSD::1', updatedAt: 500, u8: blob, fromMs: 1797090000000, toMs: 1797120000000, barCount: 5560301 });
+        assert.equal(probeCalls, 1, 'cached metaProbe must be reused on same (cacheKey, updatedAt)');
+
+        // Genuine suspicious 7-day empty hole INSIDE [minT, maxT] must still warn!
+        await PQRead.queryParquetBars(db, { cacheKey: 'MT5@DERIV-DEMO:XAUUSD::1', updatedAt: 500, u8: blob, fromMs: 1796000000000, toMs: 1796000000000 + 7 * 86400000, barCount: 5560301 });
+        assert.equal(warns.length, 1, 'unexpected >4d empty hole inside [minT, maxT] must still warn');
+        assert.ok(String(warns[0][0]).includes('parquet_empty_window'));
+    } finally {
+        console.warn = origWarn;
+        PQRead.clear();
+        delete globalThis.db;
+    }
+});

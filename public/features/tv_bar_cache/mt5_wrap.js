@@ -289,7 +289,7 @@
         if (mt5Api._tvBarCacheWrapped && mt5Api._tvMt5ServerScoped) return true;
         if (!global.TVParquetRead && typeof global.TVLazyLoadFeature === 'function' && !global._tvPqReadLoading) {
             global._tvPqReadLoading = true;
-            global.TVLazyLoadFeature('features/tv_bar_cache/parquet_read.js?v=20261219pr1', { immediate: true }).catch(() => {});
+            global.TVLazyLoadFeature('features/tv_bar_cache/parquet_read.js?v=20261223pr2', { immediate: true }).catch(() => {});
         }
         if (global.TVBarCacheTabSync && typeof global.TVBarCacheTabSync.onSeriesUpdated === 'function' && !bc._tvTabSyncBound) {
             bc._tvTabSyncBound = true;

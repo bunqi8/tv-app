@@ -236,9 +236,14 @@
                     if (!bars.length && hasRange && barCount > 0) {
                         emptyVerified = false;
                         try {
-                            const metaRes = await conn.query(`SELECT MIN(time) AS min_t, MAX(time) AS max_t, COUNT(*) AS cnt FROM read_parquet('${entry.vfsName}')`);
-                            const row = metaRes && typeof metaRes.toArray === 'function' ? metaRes.toArray()[0] : null;
-                            const minT = Number(row?.min_t || 0), maxT = Number(row?.max_t || 0), cnt = Number(row?.cnt || 0);
+                            let probe = entry.metaProbe;
+                            if (!probe) {
+                                const metaRes = await conn.query(`SELECT MIN(time) AS min_t, MAX(time) AS max_t, COUNT(*) AS cnt FROM read_parquet('${entry.vfsName}')`);
+                                const row = metaRes && typeof metaRes.toArray === 'function' ? metaRes.toArray()[0] : null;
+                                probe = { minT: Number(row?.min_t || 0), maxT: Number(row?.max_t || 0), cnt: Number(row?.cnt || 0) };
+                                if (probe.cnt > 0 && probe.maxT > 0) entry.metaProbe = probe;
+                            }
+                            const { minT, maxT, cnt } = probe;
                             if (maxT > 0 && maxT < 1e10 && cnt > 0) {
                                 // Time column stored in seconds instead of ms — retry in seconds and normalize!
                                 const fSec = Math.floor(fromMs / 1000), tSec = Math.ceil(toMs / 1000);
@@ -255,7 +260,11 @@
                                 return { bars: [], readFailed: true, readError: _lastError, emptyVerified: false };
                             }
                             emptyVerified = (minT > 0 && maxT > 0 && (toMs < minT || fromMs > maxT || (minT <= toMs && maxT >= fromMs)));
-                            warnOnce('parquet_empty_window', cacheKey, { key: cacheKey, barCount: cnt, fromMs: Math.floor(fromMs), toMs: Math.ceil(toMs), minT, maxT });
+                            const spanMs = Math.max(0, Math.ceil(toMs) - Math.floor(fromMs));
+                            const isNormalClosedGap = minT > 0 && maxT > 0 && (spanMs <= 4 * 86400000 || toMs < minT || fromMs > maxT);
+                            if (!isNormalClosedGap) {
+                                warnOnce('parquet_empty_window', cacheKey, { key: cacheKey, barCount: cnt, fromMs: Math.floor(fromMs), toMs: Math.ceil(toMs), minT, maxT });
+                            }
                         } catch (pe) {
                             warnOnce('parquet_probe_err', cacheKey, { key: cacheKey, err: String(pe?.message || pe) });
                         }
