@@ -365,7 +365,7 @@
                         }
                         if (tsSync && tsSync.hasPeerFetching && tsSync.hasPeerFetching(sKey, g.from, g.to)) {
                             await tsSync.waitIfOtherTabFetching(sKey, g.from, g.to, 6000);
-                            const reRead = await bc.readBars(brokerNs, cleanSym, resolution, g.from, g.to).catch(() => null);
+                            const reRead = await readBarsBounded(brokerNs, cleanSym, resolution, g.from, g.to).catch(() => null);
                             if (reRead && reRead.covered) {
                                 if (Array.isArray(reRead.bars) && reRead.bars.length) merged = mergeBarsSorted(merged, reRead.bars);
                                 continue;

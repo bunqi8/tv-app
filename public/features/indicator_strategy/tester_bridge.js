@@ -133,7 +133,9 @@
         const dk = M.signalDedupKey(sig);
         if (buf.seen.has(dk)) return false;
         buf.seen.add(dk);
+        const n = buf.signals.length;
         buf.signals.push(sig);
+        if (n > 0 && sig.time < buf.signals[n - 1].time) buf.signals.sort((a, b) => a.time - b.time);
         const maxLen = Math.max(M.MAX_SIGNALS_PER_STRAT || 10000, 250000);
         if (buf.signals.length > maxLen) {
             const drop = buf.signals.shift();
@@ -384,8 +386,10 @@
         const dk = M.signalDedupKey(sig);
         if (!buf.chartSeen.has(dk)) {
             buf.chartSeen.add(dk);
+            const cn = buf.chartSignals.length;
             buf.chartSignals.push(sig);
-            if (buf.chartSignals.length > 20000) buf.chartSignals.shift();
+            if (cn > 0 && sig.time < buf.chartSignals[cn - 1].time) buf.chartSignals.sort((a, b) => a.time - b.time);
+            if (buf.chartSignals.length > 20000) { const dr = buf.chartSignals.shift(); if (dr) buf.chartSeen.delete(M.signalDedupKey(dr)); }
         }
         root.TVChunkRecorder?.onChartSignal?.(buf.name, sig);
         // Only ingest chart signals into the simulation stream while headless All-Cached hasn't taken over

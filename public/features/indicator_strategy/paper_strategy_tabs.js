@@ -186,9 +186,10 @@
         const info = br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
-        const spanTxt = (isLiveOrRep && sess)
-            ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
-            : ((dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—');
+        const isTvOnly = br.getSignalSource?.(stratName) === 'tv_chart';
+        const spanTxt = (isLiveOrRep && sess) ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
+            : (isTvOnly && root.TVStrategySettings?.resolveTvChartSpan ? root.TVStrategySettings.resolveTvChartSpan(br.getBuffer?.(stratName), sim)
+                : ((dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—'));
         const pillStyle = isLiveOrRep
             ? (runMode === 'replay' ? 'background:rgba(217,119,6,0.1);border-color:rgba(217,119,6,0.35);color:#b45309;' : 'background:rgba(8,153,129,0.1);border-color:rgba(8,153,129,0.35);color:#047857;')
             : '';
@@ -210,7 +211,8 @@
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare TV vs HL</button>
                     </div>
                     ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
-                    ${(br.getSignalSource?.(stratName) === 'tv_chart' && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
+                    ${isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
+                    ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
                     ${root.TVChunkRecorder?.isRecording?.()
                         ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
                         : '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap (saved permanently per Paper account)">Record TV Chunks</button>'}
@@ -314,6 +316,7 @@
                 renderPane(stratName);
             });
         });
+        pane.querySelector('[data-pst-act="load-older"]')?.addEventListener('click', (e) => { root.TVTradeMarkNav?.loadOlderOnChart?.(stratName, e.currentTarget).then(() => renderPane(stratName)); });
         pane.querySelector('[data-pst-act="grab-tv"]')?.addEventListener('click', () => {
             if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000);
         });

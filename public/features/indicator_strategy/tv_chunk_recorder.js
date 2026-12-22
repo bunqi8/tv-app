@@ -131,16 +131,32 @@
     function estimateWarmupBars(scriptSrc, overrideInputs = null) {
         let maxPeriod = 0;
         try {
-            const m = /inputs\s*:\s*(\[[\s\S]*?\])\s*(?:,|\})/.exec(String(scriptSrc || ''));
-            if (m) {
-                const defs = Function(`"use strict"; return (${m[1]});`)();
-                if (Array.isArray(defs)) {
-                    defs.forEach((d, i) => {
-                        const raw = (overrideInputs && overrideInputs[i] !== undefined) ? overrideInputs[i] : d?.defval;
-                        const n = Number(raw);
-                        if (Number.isFinite(n) && n >= 2 && n <= 1000 && n > maxPeriod) maxPeriod = Math.ceil(n);
-                    });
+            const src = String(scriptSrc || '');
+            let defs = root.TVHeadlessPine?.parseScriptInputsMeta?.(src) || null;
+            if (!Array.isArray(defs)) {
+                const m = /\binputs\s*:\s*\[/.exec(src);
+                if (m) {
+                    let depth = 0, q = '', esc = false, end = -1;
+                    const st = m.index + m[0].length - 1;
+                    for (let i = st; i < src.length; i++) {
+                        const c = src[i];
+                        if (q) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === q) q = ''; continue; }
+                        if (c === '"' || c === "'" || c === '`') q = c;
+                        else if (c === '[') depth++;
+                        else if (c === ']' && --depth === 0) { end = i; break; }
+                    }
+                    if (end > st) defs = Function(`"use strict"; return (${src.slice(st, end + 1)});`)();
                 }
+            }
+            if (Array.isArray(defs)) {
+                defs.forEach((d, i) => {
+                    if (!d || d.type === 'bool' || d.type === 'text' || Array.isArray(d.options)) return;
+                    const raw = (overrideInputs && overrideInputs[d.id] !== undefined)
+                        ? overrideInputs[d.id]
+                        : ((overrideInputs && overrideInputs[i] !== undefined) ? overrideInputs[i] : d.defval);
+                    const n = Number(raw);
+                    if (Number.isFinite(n) && n >= 2 && n <= 1000 && n > maxPeriod) maxPeriod = Math.ceil(n);
+                });
             }
         } catch (_) {}
         if (maxPeriod <= 0) return DEFAULT_WARMUP_BARS;

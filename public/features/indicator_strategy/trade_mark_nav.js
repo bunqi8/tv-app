@@ -104,52 +104,77 @@
         return jumpToChainIndex((_chainNav.idx + dir + _chainNav.list.length) % _chainNav.list.length);
     }
 
-    async function loadOlderChartChains(btnEl) {
-        if (!_chainNav || _chainNav.loadingOlder) return false;
+    let _loadingOlderDirect = false;
+    async function loadOlderOnChart(stratName, btnEl, opts = {}) {
+        const navState = opts.navState || null;
+        if (navState ? navState.loadingOlder : _loadingOlderDirect) return false;
         const ch = root.tvWidget?.activeChart?.();
         const br = root.TVStrategyTesterBridge;
-        const stratName = _chainNav.stratName;
         if (!ch || typeof ch.getVisibleRange !== 'function' || typeof ch.setVisibleRange !== 'function') {
             root.FyersAPI?.showToast?.('Chart viewport unavailable for loading older bars', 'warning', 2200);
             return false;
         }
-        _chainNav.loadingOlder = true;
+        if (navState) navState.loadingOlder = true;
+        else _loadingOlderDirect = true;
         if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Loading…'; }
         const buf = stratName ? br?.getBuffer?.(stratName) : null;
         const prevSigCnt = buf?.chartSignals?.length || 0;
-        const prevChainCnt = _chainNav.list.length;
+        const prevSim = stratName ? root.StrategyEngine?.resultsByStrategy?.get?.(stratName) : null;
+        const prevChainCnt = navState ? navState.list.length : ((prevSim?.openChains?.length || 0) + (prevSim?.closedChains?.length || 0));
+        let firstBarSec = 0;
+        try {
+            const bars = ch?._chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+            firstBarSec = Number(bars?.first?.()?.value?.[0] || 0);
+        } catch (_) {}
+        const prevBarsCnt = (() => { try { return Number(ch?._chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.size?.() || 0); } catch (_) { return 0; } })();
         try {
             const vr = ch.getVisibleRange() || {};
             const spanSec = Math.max(3600, Math.round(Number(vr.to || 0) - Number(vr.from || 0)) || 86400);
-            const oldestChain = _chainNav.list[_chainNav.list.length - 1];
+            const oldestChain = navState?.list?.[navState.list.length - 1];
             const oldestSec = Math.floor(Number(oldestChain?.startTime || 0) / 1000) || Number(vr.from || 0);
-            const targetTo = Math.max(60, Math.min(Number(vr.from || oldestSec), oldestSec));
-            const targetFrom = Math.max(0, targetTo - Math.max(spanSec * 2, 86400));
+            const leftEdge = firstBarSec > 0 ? Math.min(Number(vr.from || firstBarSec), firstBarSec) : Math.min(Number(vr.from || oldestSec), oldestSec);
+            const targetTo = Math.max(60, leftEdge);
+            const targetFrom = Math.max(0, targetTo - Math.max(spanSec * 2, 86400 * 3));
             // Shift viewport past left edge to trigger TradingView's native scroll lazy-load
             ch.setVisibleRange({ from: targetFrom, to: targetTo });
             const t0 = Date.now();
-            while (Date.now() - t0 < 8000) {
+            while (Date.now() - t0 < 10000) {
                 await new Promise((r) => setTimeout(r, 300));
                 const inFlight = Number(root._tvGetBarsInFlight || 0);
                 const nowSigCnt = buf?.chartSignals?.length || 0;
-                if (nowSigCnt > prevSigCnt && inFlight === 0 && Date.now() - t0 > 900) break;
-                if (inFlight === 0 && Date.now() - t0 > 2400) break;
+                const nowBarsCnt = (() => { try { return Number(ch?._chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.size?.() || 0); } catch (_) { return 0; } })();
+                if ((nowSigCnt > prevSigCnt || nowBarsCnt > prevBarsCnt) && inFlight === 0 && Date.now() - t0 > 900) break;
+                if (inFlight === 0 && Date.now() - t0 > 2600) break;
             }
             const sim = stratName ? root.StrategyEngine?.resultsByStrategy?.get?.(stratName) : null;
             const rebuilt = sim ? [...(sim.openChains || []), ...(sim.closedChains || [])] : [];
             if (rebuilt.length > prevChainCnt) {
-                _chainNav.list = rebuilt;
+                if (navState) {
+                    navState.list = rebuilt;
+                    jumpToChainIndex(Math.min(rebuilt.length - 1, prevChainCnt));
+                }
                 const delta = rebuilt.length - prevChainCnt;
                 root.FyersAPI?.showToast?.(`Loaded +${delta} older chain(s) (${rebuilt.length} total)`, 'success', 2600);
-                jumpToChainIndex(Math.min(rebuilt.length - 1, prevChainCnt));
                 return true;
             }
-            root.FyersAPI?.showToast?.('Reached oldest loaded chart data (or try Load Older again to scroll further)', 'info', 2600);
+            root.FyersAPI?.showToast?.(
+                Number(root._tvGetBarsInFlight || 0) > 0
+                    ? 'Still loading older bars from broker/cache — wait a moment and click Load Older again'
+                    : 'Reached oldest loaded chart data (or try Load Older again to scroll further)',
+                'info',
+                2800
+            );
             return false;
         } finally {
-            _chainNav.loadingOlder = false;
+            if (navState) navState.loadingOlder = false;
+            else _loadingOlderDirect = false;
             if (btnEl && btnEl.isConnected) { btnEl.disabled = false; btnEl.textContent = '« Load Older'; }
         }
+    }
+
+    async function loadOlderChartChains(btnEl) {
+        if (!_chainNav || _chainNav.loadingOlder) return false;
+        return loadOlderOnChart(_chainNav.stratName, btnEl, { navState: _chainNav });
     }
 
     function getNavContext(flowMeta, brokerKey) {
@@ -284,6 +309,7 @@
         openChainOnChart,
         jumpToChainIndex,
         stepChain,
+        loadOlderOnChart,
         loadOlderChartChains,
         clearChainNav: () => { _chainNav = null; _lastAttach = null; },
         attach,

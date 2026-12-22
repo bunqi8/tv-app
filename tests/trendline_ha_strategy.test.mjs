@@ -186,10 +186,26 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
         code: stratCode,
         inputs: { in_length: 3, in_execMode: 'Overlapping', in_maxOverlap: 5 }
     });
-    const seqChains = new Set(seqRes.signals.map((s) => s.chainId));
-    const ovlChains = new Set(ovlRes.signals.map((s) => s.chainId));
-    assert.deepEqual(Array.from(seqChains), ['TLB1']);
-    assert.deepEqual(Array.from(ovlChains).sort(), ['TLB1', 'TLB2']);
+    const seqChains = Array.from(new Set(seqRes.signals.map((s) => s.chainId)));
+    const ovlChains = Array.from(new Set(ovlRes.signals.map((s) => s.chainId))).sort();
+    const pl1Cid = 'TLB_' + Math.floor(twoBars[3].time / 1000).toString(36);
+    const pl2Cid = 'TLB_' + Math.floor(twoBars[9].time / 1000).toString(36);
+    assert.deepEqual(seqChains, [pl1Cid]);
+    assert.deepEqual(ovlChains, [pl1Cid, pl2Cid].sort());
+
+    // Left-scroll reload determinism: prepending earlier history keeps identical chainId for the same pivot low
+    const earlierPrefix = Array.from({ length: 10 }, (_, k) => {
+        const t = bars[0].time - (10 - k) * 60000;
+        const p = 150 + k; // strictly higher than pivot low 100 so no new setup triggers
+        return { time: t, open: p, high: p + 1, low: p - 1, close: p, volume: 100 };
+    });
+    const scrolledRes = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', earlierPrefix.concat(bars), {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential', in_rrRatio: 1.0 }
+    });
+    const origPl1Cid = res1.signals[0].chainId;
+    const scrolledMatch = scrolledRes.signals.filter((s) => s.time >= bars[6].time);
+    assert.equal(scrolledMatch[0].chainId, origPl1Cid);
 
     // 6. Live forming-bar tick rewind safety: multiple ticks on same bar timestamp must match single call
     const stratObj = headlessPine.compileScript(stratCode, PineJS);

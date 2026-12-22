@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261222isAAA';
+    const VER = '20261223isB';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -44,6 +44,27 @@
         return n;
     }
 
+    function getEarliestStudySignalMs(ch, studyName) {
+        try {
+            const ds = ch?._chartWidget?.model?.()?.dataSources?.() || [];
+            const want = String(studyName || '').trim().toLowerCase();
+            for (const s of ds) {
+                const nm = String(s?.metaInfo?.()?.description || s?.metaInfo?.()?.name || '').trim().toLowerCase();
+                if (nm !== want) continue;
+                const d = s.data?.();
+                let firstSec = 0;
+                d?.each?.((_i, v) => {
+                    if (firstSec || !v) return;
+                    for (let p = 1; p < Math.min(v.length, 6); p++) {
+                        if (Number.isFinite(v[p])) { firstSec = Number(v[0] || 0); return; }
+                    }
+                });
+                return firstSec > 0 ? firstSec * 1000 : 0;
+            }
+        } catch (_) {}
+        return 0;
+    }
+
     function rescanPlottedTvChartIfEmpty() {
         try {
             const br = root.TVStrategyTesterBridge;
@@ -54,7 +75,11 @@
                 if (!st?.name) return false;
                 if (br.getSignalSource?.(st.name) !== 'tv_chart') return false;
                 const buf = br.getBuffer?.(st.name);
-                return Boolean(buf && !(buf.chartSignals?.length));
+                if (!buf) return false;
+                const cs = buf.chartSignals || [];
+                if (!cs.length) return true;
+                const firstStudyMs = getEarliestStudySignalMs(ch, st.name);
+                return Boolean(firstStudyMs > 0 && firstStudyMs < Number(cs[0].time || 0) - 60000);
             });
             if (!needsRescan) return;
             const tryReset = (attempt) => {

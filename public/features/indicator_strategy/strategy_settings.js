@@ -241,18 +241,104 @@
         });
     }
 
+    function parseScriptInputsFromSource(src) {
+        const text = String(src || '');
+        if (!text) return [];
+        if (root.TVHeadlessPine?.parseScriptInputsMeta) {
+            try { return root.TVHeadlessPine.parseScriptInputsMeta(text); } catch (_) {}
+        }
+        try {
+            const m = /\binputs\s*:\s*\[/.exec(text);
+            if (!m) return [];
+            const st = m.index + m[0].length - 1;
+            let depth = 0, q = '', escCh = false, end = -1;
+            for (let i = st; i < text.length; i++) {
+                const ch = text[i];
+                if (q) { if (escCh) escCh = false; else if (ch === '\\') escCh = true; else if (ch === q) q = ''; continue; }
+                if (ch === '"' || ch === "'" || ch === '`') q = ch;
+                else if (ch === '[') depth++;
+                else if (ch === ']' && --depth === 0) { end = i; break; }
+            }
+            if (end <= st) return [];
+            const raw = Function(`"use strict"; return (${text.slice(st, end + 1)});`)();
+            return Array.isArray(raw) ? raw.filter((x) => x && x.id && !x.isHidden && (x.type === 'integer' || x.type === 'float' || x.type === 'bool' || x.type === 'text' || Array.isArray(x.options) || x.defval !== undefined)) : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
     function parseScriptInputs(strategyName) {
         const hp = root.TVHeadlessPine;
         if (!hp || typeof hp.findLocalScriptSource !== 'function') return [];
         const src = hp.findLocalScriptSource(strategyName);
-        if (!src) return [];
+        return parseScriptInputsFromSource(src);
+    }
+
+    function resolveTvChartSpan(buf, sim) {
+        let minMs = 0, maxMs = 0, barsCnt = 0;
         try {
-            const m = /inputs\s*:\s*(\[[\s\S]*?\])\s*(?:,|\})/.exec(src);
-            if (!m) return [];
-            const raw = Function(`"use strict"; return (${m[1]});`)();
-            return Array.isArray(raw) ? raw.filter((x) => x && x.id && (x.type === 'integer' || x.type === 'float' || x.defval !== undefined)) : [];
+            const ch = root.tvWidget?.activeChart?.();
+            const bars = ch?._chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+            const sz = Number(bars?.size?.() || 0);
+            if (sz > 0) {
+                const fSec = Number(bars.first?.()?.value?.[0] || 0);
+                const lSec = Number(bars.last?.()?.value?.[0] || 0);
+                if (fSec > 0 && lSec > 0) { minMs = fSec * 1000; maxMs = lSec * 1000; barsCnt = sz; }
+            }
+        } catch (_) {}
+        const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+        if (minMs > 0 && maxMs > 0) return `TV: ${iso(minMs)} → ${iso(maxMs)} · ${barsCnt.toLocaleString()}b`;
+        const cs = Array.isArray(buf?.chartSignals) ? buf.chartSignals : [];
+        if (cs.length) {
+            let lo = Infinity, hi = 0;
+            for (const s of cs) { const t = Number(s?.time || 0); if (t > 0 && t < lo) lo = t; if (t > hi) hi = t; }
+            if (hi > 0 && lo < Infinity) return `TV: ${iso(lo)} → ${iso(hi)} · ${cs.length.toLocaleString()} sig`;
+        }
+        const dr = sim?.dateRange;
+        if (dr?.firstTradeDateStr && dr?.lastTradeDateStr) return `TV: ${dr.firstTradeDateStr} → ${dr.lastTradeDateStr}`;
+        return 'No TV bars yet';
+    }
+
+    function renderScriptInputField(inp, idx, saved) {
+        const val = (saved && Object.prototype.hasOwnProperty.call(saved, inp.id))
+            ? saved[inp.id]
+            : ((saved && saved[idx] !== undefined) ? saved[idx] : inp.defval);
+        const lbl = esc(inp.name || inp.id);
+        const idAttr = `data-sinp-idx="${idx}" data-sinp-id="${esc(inp.id)}"`;
+        if (inp.type === 'bool') {
+            return `<label class="tvss-field" style="flex-direction:row;align-items:center;gap:6px;padding-top:14px;"><input type="checkbox" ${idAttr} data-sinp-type="bool"${val ? ' checked' : ''} style="width:14px;height:14px;margin:0;cursor:pointer;" /><span style="font-weight:600;line-height:1.2;">${lbl}</span></label>`;
+        }
+        if (Array.isArray(inp.options) && inp.options.length) {
+            const optsHtml = inp.options.map((op) => `<option value="${esc(op)}"${String(op) === String(val) ? ' selected' : ''}>${esc(op)}</option>`).join('');
+            return `<label class="tvss-field"><span>${lbl}</span><select ${idAttr} data-sinp-type="text" style="height:26px;padding:0 6px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11.5px;">${optsHtml}</select></label>`;
+        }
+        if (inp.type === 'text') {
+            return `<label class="tvss-field"><span>${lbl}</span><input type="text" ${idAttr} data-sinp-type="text" value="${esc(val ?? '')}" /></label>`;
+        }
+        const step = inp.type === 'integer' ? '1' : 'any';
+        return `<label class="tvss-field"><span>${lbl}</span><input type="number" step="${step}" ${idAttr} data-sinp-type="${inp.type === 'integer' ? 'integer' : 'float'}" value="${esc(val)}" /></label>`;
+    }
+
+    function applyInputsToChartStudy(strategyName, nextInputs) {
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch?.getAllStudies || !ch?.getStudyById) return false;
+            const want = String(strategyName || '').trim().toLowerCase();
+            const match = (ch.getAllStudies() || []).find((s) => s && String(s.name || '').trim().toLowerCase() === want);
+            if (!match?.id) return false;
+            const api = ch.getStudyById(match.id);
+            if (!api || typeof api.setInputValues !== 'function') return false;
+            const curVals = typeof api.getInputValues === 'function' ? (api.getInputValues() || []) : [];
+            const patch = curVals.map((item) => (
+                item && Object.prototype.hasOwnProperty.call(nextInputs, item.id)
+                    ? { ...item, value: nextInputs[item.id] }
+                    : item
+            ));
+            if (!patch.length) return false;
+            api.setInputValues(patch);
+            return true;
         } catch (_) {
-            return [];
+            return false;
         }
     }
 
@@ -272,12 +358,16 @@
         const ls = root.TVLiveSession;
         const sess = isLiveOrRep ? (ls?.getSession?.(name) || null) : null;
         const dr = sim?.dateRange || null;
+        const srcMode = bridge.getSignalSource?.(name) || 'headless';
+        const isTvOnly = srcMode === 'tv_chart';
         const barCnt = Number(buf?.cachedInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
         const spanTxt = (isLiveOrRep && sess)
             ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
-            : ((dr && dr.firstBarDateStr)
-                ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
-                : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet'));
+            : (isTvOnly
+                ? resolveTvChartSpan(buf, sim)
+                : ((dr && dr.firstBarDateStr)
+                    ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
+                    : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet')));
         const curRange = String(opts.rangePreset || 'default');
         const rangeBtns = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
@@ -298,11 +388,7 @@
 
         const inputsHtml = scriptInputs.length ? `
             <div class="tvss-grid">
-                ${scriptInputs.map((inp, i) => {
-                    const val = (opts.inputs && opts.inputs[i] !== undefined) ? opts.inputs[i] : inp.defval;
-                    const step = inp.type === 'integer' ? '1' : 'any';
-                    return `<label class="tvss-field"><span>${esc(inp.name || inp.id)}</span><input type="number" step="${step}" data-sinp-idx="${i}" value="${esc(val)}" /></label>`;
-                }).join('')}
+                ${scriptInputs.map((inp, i) => renderScriptInputField(inp, i, opts.inputs)).join('')}
             </div>` : `<div class="tvss-hint">No configurable inputs exposed by this script.</div>`;
 
         const accId = bridge.getSelectedAccountId?.(name) || '';
@@ -318,6 +404,14 @@
         const lockShort = [symShort, fmtTf(curTf)].filter(Boolean).join(' · ');
         const lockLabel = locked ? (lockShort ? `\u{1F512} Locked: ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
 
+        const isRec = Boolean(root.TVChunkRecorder?.isRecording?.());
+        const actionBtnsHtml = isLiveOrRep
+            ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>'
+            : (isTvOnly
+                ? `<button type="button" id="tvss-load-older" class="tvss-rbtn" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvss-rbtn" title="Re-scan plotted study on currently loaded chart bars">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvss-rbtn" style="color:#dc2626;border-color:rgba(220,38,38,0.35);">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvss-rbtn" title="Record native TV signals chunk-by-chunk from cache">Rec Chunks</button>'}`
+                : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>');
+        const tvHintHtml = isTvOnly ? `<div class="tvss-hint" style="margin-top:-2px;">Scroll left on the chart or click <b>« Load Older</b> to fetch more history (or <b>Rec Chunks</b> for full cached history).</div>` : '';
+
         body.innerHTML = `
             <div class="tvss-wrap">
                 <div class="tvss-card">
@@ -326,7 +420,8 @@
                         <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
                         <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
                     </div>
-                    <div class="tvss-ranges">${rangeBtns}<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;font-weight:700;color:#475569;">TF <select id="tvss-tf-sel" title="Change strategy timeframe (${esc(tInfo.stratLabel)})" style="height:22px;padding:0 5px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;">${tfOptsHtml}</select></label>${isLiveOrRep ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>' : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>'}</div>
+                    <div class="tvss-ranges">${rangeBtns}<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;font-weight:700;color:#475569;">TF <select id="tvss-tf-sel" title="Change strategy timeframe (${esc(tInfo.stratLabel)})" style="height:22px;padding:0 5px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;">${tfOptsHtml}</select></label>${actionBtnsHtml}</div>
+                    ${tvHintHtml}
                     <div class="tvss-kpis">
                         <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
                         <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
@@ -388,18 +483,36 @@
             let inputsChanged = false;
             body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
                 const idx = Number(el.getAttribute('data-sinp-idx'));
-                const val = Number(el.value);
-                if (Number.isFinite(val)) {
-                    nextInputs[idx] = val;
-                    if (!opts.inputs || opts.inputs[idx] !== val) inputsChanged = true;
+                const id = el.getAttribute('data-sinp-id') || '';
+                const tp = el.getAttribute('data-sinp-type') || 'float';
+                let val;
+                if (tp === 'bool') val = Boolean(el.checked);
+                else if (tp === 'text') val = String(el.value ?? '');
+                else {
+                    val = Number(el.value);
+                    if (!Number.isFinite(val)) return;
+                    if (tp === 'integer') val = Math.round(val);
                 }
+                nextInputs[idx] = val;
+                if (id) nextInputs[id] = val;
+                if (!opts.inputs || (id ? opts.inputs[id] !== val : opts.inputs[idx] !== val)) inputsChanged = true;
             });
             opts.inputs = nextInputs;
             const stEl = body.querySelector('#tvss-status');
             if (inputsChanged) {
                 root.TVBacktestAutoSync?.register?.(name, { accountId: bridge.getSelectedAccountId?.(name) || '', symbol: buf?.targetSym || '', res: buf?.targetRes || 'D', inputs: nextInputs, lastBarCount: 0, lastSpanEndMs: 0 });
             }
-            if (inputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
+            if (inputsChanged && bridge.getSignalSource?.(name) === 'tv_chart') {
+                const applied = applyInputsToChartStudy(name, nextInputs);
+                if (applied && buf) {
+                    buf.chartSignals = []; buf.chartSeen = new Set(); buf.signals = []; buf.seen = new Set();
+                    try { root.tvWidget?.activeChart?.()?.resetData?.(); } catch (_) {}
+                    if (stEl) stEl.textContent = 'Applied inputs to chart study — re-scanning TV signals…';
+                } else {
+                    bridge.recalculate(name);
+                    if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update the chart study Settings.';
+                }
+            } else if (inputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
                 bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {
                     if (stEl) stEl.textContent = 'Updated & re-run complete.';
@@ -455,6 +568,37 @@
                 render(body, bridge, name);
             });
         });
+        body.querySelector('#tvss-load-older')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            root.TVTradeMarkNav?.loadOlderOnChart?.(name, e.currentTarget).then(() => render(body, bridge, name));
+        });
+        body.querySelector('#tvss-grab-tv')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const ch = root.tvWidget?.activeChart?.();
+            if (ch?.resetData) {
+                try { ch.resetData(); root.FyersAPI?.showToast?.('Re-scanning plotted TV Chart signals…', 'info', 2000); } catch (_) {}
+            }
+        });
+        body.querySelector('#tvss-rec-stop')?.addEventListener('click', (e) => { e.stopPropagation(); root.TVChunkRecorder?.cancel?.(); });
+        body.querySelector('#tvss-rec-tv')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const cr = root.TVChunkRecorder;
+            if (!cr?.runRecording) return;
+            const symNow = buf?.targetSym || tInfo.stratSym || tInfo.chartSym || '';
+            const resNow = buf?.targetRes || tInfo.stratRes || tInfo.chartRes || '5';
+            const srvNow = tInfo.stratServer || tInfo.chartServer || 'default';
+            cr.runRecording({
+                accountId: accId, strategyName: name, symbol: symNow, res: resNow, server: srvNow,
+                inputs: opts.inputs || null,
+                onProgress: () => render(body, bridge, name),
+                onDone: () => render(body, bridge, name),
+            }).then((out) => {
+                if (out?.alreadySealed) root.FyersAPI?.showToast?.('TV record already sealed through latest cached bar', 'info', 2600);
+                else if (out?.ok) root.FyersAPI?.showToast?.(`Recorded ${out.totalAdded} TV signals across ${out.chunksRun} chunk(s)`, 'success', 3200);
+                else if (out?.error) root.FyersAPI?.showToast?.(out.error, 'warning', 3200);
+                render(body, bridge, name);
+            });
+        });
         body.querySelector('#tvss-pick-start')?.addEventListener('click', (e) => {
             e.stopPropagation();
             root.TVLiveSession?.startSelectBarOnChart?.(name, runMode, () => render(body, bridge, name));
@@ -475,7 +619,7 @@
         });
     }
 
-    const api = { parseScriptInputs, normTf, fmtTf, getTargetMismatchInfo, applyTargetChange, renderMismatchBanner, bindMismatchBanner, syncPersistentMismatchBar, render };
+    const api = { parseScriptInputs, parseScriptInputsFromSource, resolveTvChartSpan, normTf, fmtTf, getTargetMismatchInfo, applyTargetChange, renderMismatchBanner, bindMismatchBanner, syncPersistentMismatchBar, render };
     if (root) root.TVStrategySettings = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

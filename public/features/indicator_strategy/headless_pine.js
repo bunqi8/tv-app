@@ -320,6 +320,55 @@
         return null;
     }
 
+    function extractInputsLiteral(code) {
+        const src = String(code || '');
+        const m = /\binputs\s*:\s*\[/.exec(src);
+        if (!m) return null;
+        const start = m.index + m[0].length - 1;
+        let depth = 0, quote = '', esc = false, lineC = false, blockC = false;
+        for (let i = start; i < src.length; i++) {
+            const ch = src[i], nx = src[i + 1];
+            if (lineC) { if (ch === '\n') lineC = false; continue; }
+            if (blockC) { if (ch === '*' && nx === '/') { blockC = false; i++; } continue; }
+            if (quote) {
+                if (esc) { esc = false; continue; }
+                if (ch === '\\') { esc = true; continue; }
+                if (ch === quote) quote = '';
+                continue;
+            }
+            if (ch === '/' && nx === '/') { lineC = true; i++; continue; }
+            if (ch === '/' && nx === '*') { blockC = true; i++; continue; }
+            if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+            if (ch === '[') depth++;
+            else if (ch === ']') { depth--; if (depth === 0) return src.slice(start, i + 1); }
+        }
+        return null;
+    }
+
+    function parseScriptInputsMeta(code) {
+        const src = String(code || '');
+        if (!src) return [];
+        let raw = null;
+        try {
+            const obj = compileScript(src, createPineJS());
+            if (obj && obj.metainfo && Array.isArray(obj.metainfo.inputs)) raw = obj.metainfo.inputs;
+        } catch (_) {}
+        if (!raw) {
+            try {
+                const lit = extractInputsLiteral(src);
+                if (lit) {
+                    const arr = Function(`"use strict"; return (${lit});`)();
+                    if (Array.isArray(arr)) raw = arr;
+                }
+            } catch (_) {}
+        }
+        if (!Array.isArray(raw)) return [];
+        return raw.filter((x) => x && x.id && !x.isHidden && (
+            x.type === 'integer' || x.type === 'float' || x.type === 'bool' ||
+            x.type === 'text' || Array.isArray(x.options) || x.defval !== undefined
+        ));
+    }
+
     function compileScript(code, PineJS) {
         if (!code || typeof code !== 'string') return null;
         const factory = new Function('PineJS', `return (${code});`);
@@ -552,6 +601,7 @@
         createPineJS,
         createPineContext,
         findLocalScriptSource,
+        parseScriptInputsMeta,
         compileScript,
         runScriptObjectOnBars,
         runScriptOnBars,
