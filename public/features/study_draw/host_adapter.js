@@ -14,8 +14,57 @@
     var _store = storeFactory ? storeFactory.createSceneStore() : null;
     var _seq = 0;
     var _instMeta = new WeakMap();
+    var _ownerByStudy = new WeakMap(); // WeakMap<chartWidget, Map<studyId, { inst, meta }>>
     var _pending = [];
     var MAX_PENDING = 24;
+
+    function getOwnerMap(cw, create) {
+        if (!cw || (typeof cw !== 'object' && typeof cw !== 'function')) return null;
+        var om = _ownerByStudy.get(cw);
+        if (!om && create) { om = new Map(); _ownerByStudy.set(cw, om); }
+        return om || null;
+    }
+
+    function detachListeners(m) {
+        if (!m) return;
+        if (m.reRenderTimer) { clearTimeout(m.reRenderTimer); m.reRenderTimer = null; }
+        if (m.visUnsub) { try { m.visUnsub(); } catch (_) {} m.visUnsub = null; }
+        if (m.visEvUnsub) { try { m.visEvUnsub(); } catch (_) {} m.visEvUnsub = null; }
+        m.visSource = null;
+    }
+
+    function claimStudyOwner(cw, studyId, instance, m) {
+        if (!cw || !studyId || !m) return;
+        var om = getOwnerMap(cw, true);
+        var prev = om.get(studyId);
+        if (prev && prev.inst !== instance) {
+            // Another live/leaked instance previously owned this exact studyId — retire it cleanly!
+            var pm = prev.meta;
+            if (pm) {
+                pm.superseded = true;
+                detachListeners(pm);
+                if (_store) _store.deleteInstance(cw, pm.instanceId);
+            }
+        }
+        // Defense-in-depth: remove any orphaned scene in _store sharing this exact studyId
+        var sMap = _store ? _store.getSceneMap(cw) : null;
+        if (sMap) {
+            for (var sc of sMap.values()) {
+                if (sc && sc.studyId === studyId && sc.instanceId !== m.instanceId) {
+                    sMap.delete(sc.instanceId);
+                }
+            }
+        }
+        om.set(studyId, { inst: instance, meta: m });
+    }
+
+    function releaseStudyOwner(cw, studyId, instance) {
+        if (!cw || !studyId) return;
+        var om = getOwnerMap(cw, false);
+        if (!om) return;
+        var cur = om.get(studyId);
+        if (cur && cur.inst === instance) om.delete(studyId);
+    }
 
     function normBaseStudyName(s) {
         return String(s || '').toLowerCase()
@@ -54,6 +103,7 @@
                 chart: null,
                 chartWidget: null,
                 gen: 0,
+                superseded: false,
                 visSource: null,
                 visUnsub: null,
                 visEvUnsub: null,
@@ -76,6 +126,18 @@
         var m = getMeta(instance);
         if (!m) return null;
         if (explicitStudyId) { m.studyId = explicitStudyId; return explicitStudyId; }
+        var studies = [];
+        try { studies = typeof chart.getAllStudies === 'function' ? chart.getAllStudies() : []; } catch (_) {}
+        if (m.studyId && studies.length) {
+            var stillExists = false;
+            for (var e = 0; e < studies.length; e++) {
+                if (studies[e] && studies[e].id === m.studyId) { stillExists = true; break; }
+            }
+            if (!stillExists) {
+                releaseStudyOwner(m.chartWidget, m.studyId, instance);
+                m.studyId = null;
+            }
+        }
         if (m.studyId) return m.studyId;
         var cw = chart && chart._chartWidget;
         if (!cw || !_store) return null;
@@ -89,7 +151,6 @@
         var targetName = normBaseStudyName(m.name);
         if (!targetName) return null;
         try {
-            var studies = typeof chart.getAllStudies === 'function' ? chart.getAllStudies() : [];
             // Pass 1: exact normalized name match (prevents "Smart Money Concepts" hijacking "... with Fib")
             for (var i = 0; i < studies.length; i++) {
                 var st = studies[i];
@@ -120,11 +181,11 @@
     }
 
     function scheduleReRender(instance, m) {
-        if (!instance || instance._isDestroyed || typeof instance.renderDrawings !== 'function') return;
+        if (!instance || instance._isDestroyed || (m && m.superseded) || typeof instance.renderDrawings !== 'function') return;
         if (m.reRenderTimer) clearTimeout(m.reRenderTimer);
         m.reRenderTimer = setTimeout(function () {
             m.reRenderTimer = null;
-            if (!instance._isDestroyed) {
+            if (!instance._isDestroyed && !m.superseded) {
                 try { instance.renderDrawings(); } catch (_) {}
             }
         }, 30);
@@ -132,11 +193,11 @@
 
     function bindVisibility(instance, chart, source) {
         var m = getMeta(instance);
-        if (!m || !source || m.visSource === source) return;
-        if (m.visUnsub) { try { m.visUnsub(); } catch (_) {} m.visUnsub = null; }
-        if (m.visEvUnsub) { try { m.visEvUnsub(); } catch (_) {} m.visEvUnsub = null; }
+        if (!m || !source || m.superseded || m.visSource === source) return;
+        detachListeners(m);
         m.visSource = source;
         var applyVis = function () {
+            if (m.superseded || instance._isDestroyed) return;
             var cw = m.chartWidget || (chart && chart._chartWidget);
             var targetChart = m.chart || chart;
             var vis = isStudyVisible(source);
@@ -180,10 +241,11 @@
         if (!instance || !chart) return false;
         var m = getMeta(instance);
         var cw = chart._chartWidget;
-        if (!m || !cw) return false;
+        if (!m || !cw || m.superseded) return false;
         m.chart = chart;
         m.chartWidget = cw;
-        resolveStudyId(instance, chart, studyId);
+        var resolvedId = resolveStudyId(instance, chart, studyId);
+        if (resolvedId) claimStudyOwner(cw, resolvedId, instance, m);
         if (source) bindVisibility(instance, chart, source);
         if (_store) _store.setVisible(cw, m.instanceId, false);
         if (renderer) renderer.requestRepaint(chart);
@@ -197,6 +259,7 @@
     function beginGeneration(instance, chart) {
         var m = getMeta(instance);
         if (!m) return 1;
+        m.superseded = false;
         m.gen += 1;
         var target = chart || m.chart;
         var cw = target && target._chartWidget;
@@ -214,14 +277,17 @@
         }
         var o = opts || {};
         var m = getMeta(instance);
+        if (m.superseded) return false;
         var cw = chart._chartWidget;
         if (!cw) return false;
         if (m.chartWidget && m.chartWidget !== cw) {
+            releaseStudyOwner(m.chartWidget, m.studyId, instance);
             _store.deleteInstance(m.chartWidget, m.instanceId);
         }
         m.chart = chart;
         m.chartWidget = cw;
         var studyId = resolveStudyId(instance, chart, o.studyId);
+        if (studyId) claimStudyOwner(cw, studyId, instance, m);
         if (o.source) bindVisibility(instance, chart, o.source);
         var visible = true;
         if (o.source && !isStudyVisible(o.source)) visible = false;
@@ -262,14 +328,13 @@
     function destroyInstance(instance) {
         var m = instance ? _instMeta.get(instance) : null;
         if (!m) return;
-        if (m.reRenderTimer) { clearTimeout(m.reRenderTimer); m.reRenderTimer = null; }
-        if (m.visUnsub) { try { m.visUnsub(); } catch (_) {} m.visUnsub = null; }
-        if (m.visEvUnsub) { try { m.visEvUnsub(); } catch (_) {} m.visEvUnsub = null; }
-        m.visSource = null;
+        detachListeners(m);
+        if (m.chartWidget && m.studyId) releaseStudyOwner(m.chartWidget, m.studyId, instance);
         clearInstance(instance);
         m.chart = null;
         m.chartWidget = null;
         m.studyId = null;
+        m.superseded = false;
     }
 
     function queuePending(fn) {

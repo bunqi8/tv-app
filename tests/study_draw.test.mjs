@@ -416,3 +416,105 @@ test('Multi-indicator visibility toggle restores scenes and prevents SMC/Fib stu
     sb.TVStudyDraw.destroyInstance(fibInst);
     sb.TVStudyDraw.destroyInstance(probe);
 });
+
+test('Global single-owner guard prevents duplicate scene/label stacking on hide/re-add and keeps distinct copies', async () => {
+    const sb = loadStudyDrawSandbox();
+    sb.document = { body: { classList: { contains: () => false }, getAttribute: () => '' } };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/study_draw/canvas_renderer.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/study_draw/host_adapter.js'), 'utf8'), sb);
+
+    function makeSrc(id, name) {
+        let hidden = false;
+        const subs = [];
+        return {
+            id: () => id,
+            isVisible: () => !hidden,
+            isSourceHidden: () => hidden,
+            properties: () => ({ visible: { value: () => !hidden, subscribe: (_o, fn) => subs.push(fn), unsubscribe: () => {} } }),
+            onVisibilityChanged: () => ({ subscribe: (_o, fn) => subs.push(fn), unsubscribe: () => {} }),
+            setHidden(v) { hidden = v; subs.slice().forEach((fn) => fn(!v)); }
+        };
+    }
+
+    const srcA = makeSrc('st_a', 'Supertrend + HH/LL Flow Merged');
+    const srcB = makeSrc('st_b', 'Supertrend + HH/LL Flow Merged');
+    let liveSources = [srcA, srcB];
+    const items = [{ index: 0, value: [1000, 1, 2, 1, 2] }, { index: 1, value: [1300, 1, 2, 1, 2] }];
+    const drawn = [];
+    const ctx = {
+        canvas: { clientWidth: 600, clientHeight: 400, width: 600, height: 400 },
+        getTransform: () => ({ a: 1 }),
+        save() {}, restore() {}, beginPath() {}, rect() {}, roundRect() {}, fill() {}, stroke() {},
+        fillText: (t) => drawn.push(t), measureText: (t) => ({ width: String(t).length * 6 }),
+        setLineDash() {}, moveTo() {}, lineTo() {}, fillRect() {}, strokeRect() {}
+    };
+    const pw = {
+        _drawSources: () => {}, containsMainSeries: () => true,
+        state: () => ({
+            model: () => ({
+                mainSeries: () => ({ priceScale: () => ({ priceToCoordinate: (p) => 200 - p }), firstValue: () => 1, bars: () => ({ items: () => items }), symbolInfo: () => ({ name: 'XAUUSD' }), interval: () => '5' }),
+                timeScale: () => ({ indexToCoordinate: (i) => 50 + i * 20 }),
+                allStudies: () => liveSources
+            })
+        })
+    };
+    const chart = {
+        symbol: () => 'XAUUSD', resolution: () => '5',
+        getAllStudies: () => liveSources.map((s) => ({ id: s.id(), name: 'Supertrend + HH/LL Flow Merged' })),
+        _chartWidget: { paneWidgets: () => [pw], model: () => ({ model: () => pw.state().model() }) }
+    };
+
+    // Simulate hide/re-add leaking 3 JS instances for the SAME studyId ('st_a') without destroy()
+    let renders1 = 0, renders2 = 0, renders3 = 0;
+    const i1 = { renderDrawings() { renders1++; sb.TVStudyDraw.syncScene(this, chart, { labels: [{ t: 1000, price: 10, text: 'SH', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', source: srcA }); } };
+    const i2 = { renderDrawings() { renders2++; sb.TVStudyDraw.syncScene(this, chart, { labels: [{ t: 1000, price: 10, text: 'SH', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', source: srcA }); } };
+    const i3 = { renderDrawings() { renders3++; sb.TVStudyDraw.syncScene(this, chart, { labels: [{ t: 1000, price: 10, text: 'SH', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', source: srcA }); } };
+    i1.renderDrawings();
+    i2.renderDrawings();
+    i3.renderDrawings();
+
+    // ONLY 1 scene (NOT 3!) must exist for st_a
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 1);
+    assert.equal(sb.TVStudyDraw.getStats(chart).labels, 1);
+
+    // Dead superseded i1 / i2 trying to sync via stale timer MUST be rejected!
+    assert.equal(sb.TVStudyDraw.syncScene(i1, chart, { labels: [{ t: 1000, price: 10, text: 'SH', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', source: srcA }), false);
+    assert.equal(sb.TVStudyDraw.syncScene(i2, chart, { labels: [{ t: 1000, price: 10, text: 'SH', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', source: srcA }), false);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 1);
+
+    // Hide -> show wakes ONLY i3 (not superseded i1 / i2)
+    srcA.setHidden(true);
+    sb.TVStudyDraw.clearInstance(i3);
+    srcA.setHidden(false);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(renders1, 1);
+    assert.equal(renders2, 1);
+    assert.equal(renders3, 2);
+
+    // Legitimate 2nd copy with distinct studyId ('st_b') coexists cleanly!
+    const iB = {};
+    sb.TVStudyDraw.syncScene(iB, chart, { labels: [{ t: 1300, price: 12, text: 'HH', style: 'label_down', bgColor: '#089' }] }, { studyId: 'st_b', source: srcB });
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 2);
+
+    // Verify canvas_renderer defense-in-depth directly: dedup same studyId, skip hidden, prune orphan
+    const rawStore = sb.TVStudyDrawStoreFactory.createSceneStore();
+    rawStore.setScene(chart._chartWidget, 'dup_1', { labels: [{ t: 1000, price: 10, text: 'OLD_DUP', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', symbol: 'XAUUSD', resolution: '5' });
+    rawStore.setScene(chart._chartWidget, 'dup_2', { labels: [{ t: 1000, price: 10, text: 'NEW_DUP', style: 'label_down', bgColor: '#900' }] }, { studyId: 'st_a', symbol: 'XAUUSD', resolution: '5' });
+    rawStore.setScene(chart._chartWidget, 'copy_b', { labels: [{ t: 1300, price: 12, text: 'COPY_B', style: 'label_down', bgColor: '#089' }] }, { studyId: 'st_b', symbol: 'XAUUSD', resolution: '5' });
+    rawStore.setScene(chart._chartWidget, 'orphan', { labels: [{ t: 1000, price: 10, text: 'ORPHAN', style: 'label_down', bgColor: '#000' }] }, { studyId: 'st_gone', symbol: 'XAUUSD', resolution: '5' });
+    liveSources = [srcA, srcB];
+    srcA.setHidden(false);
+    drawn.length = 0;
+    sb.TVStudyDrawRenderer.paintPaneLayer(pw, ctx, { pixelRatio: 1 }, chart._chartWidget, rawStore, 'fg', 0);
+    assert.deepEqual(drawn, ['NEW_DUP', 'COPY_B']);
+    assert.equal(rawStore.getStats(chart._chartWidget).scenes, 2); // dup_1 & orphan pruned!
+
+    srcA.setHidden(true);
+    drawn.length = 0;
+    sb.TVStudyDrawRenderer.paintPaneLayer(pw, ctx, { pixelRatio: 1 }, chart._chartWidget, rawStore, 'fg', 0);
+    assert.deepEqual(drawn, ['COPY_B']); // hidden srcA skipped live!
+
+    sb.TVStudyDraw.destroyInstance(i3);
+    sb.TVStudyDraw.destroyInstance(iB);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 0);
+});

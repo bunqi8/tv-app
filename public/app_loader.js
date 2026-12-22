@@ -21,7 +21,7 @@
     { src: 'custom_indicators.js?v=20261222sd1' },
     { src: 'fyers_api.js?v=20261220fyers7' },
     { src: 'mt5_api.js?v=20261210fyers4' },
-    { src: 'main.js?v=20261223sd3' }
+    { src: 'main.js?v=20261223sd4' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },

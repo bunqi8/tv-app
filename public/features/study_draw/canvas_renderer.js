@@ -511,18 +511,37 @@
             curRes = math.normResolution((axes.ms.interval && axes.ms.interval()) || '');
         } catch (_) {}
 
-        // Clean orphan study scenes on paint (replaces per-indicator setInterval heartbeats!)
-        var allStudyIds = null;
-        if (layer === 'bg' && typeof axes.mdl.allStudies === 'function') {
+        // Clean orphan study scenes, deduplicate same studyId, and check live visibility on paint
+        var studyMap = null;
+        if (typeof axes.mdl.allStudies === 'function') {
             try {
                 var sts = axes.mdl.allStudies();
-                allStudyIds = scratch.studyIdSet || (scratch.studyIdSet = new Set());
-                allStudyIds.clear();
+                studyMap = scratch.studyMap || (scratch.studyMap = new Map());
+                studyMap.clear();
                 for (var s = 0; s < sts.length; s++) {
                     var sid = typeof sts[s].id === 'function' ? sts[s].id() : sts[s].id;
-                    if (sid) allStudyIds.add(sid);
+                    if (sid) studyMap.set(sid, sts[s]);
                 }
-            } catch (_) { allStudyIds = null; }
+            } catch (_) { studyMap = null; }
+        }
+
+        // Defense-in-depth: keep ONLY the newest scene per studyId (prevents stacked duplicate labels!)
+        var latestByStudy = scratch.latestByStudy || (scratch.latestByStudy = new Map());
+        latestByStudy.clear();
+        for (var sc0 of map.values()) {
+            if (!sc0) continue;
+            if (studyMap && sc0.studySeen && sc0.studyId && !studyMap.has(sc0.studyId)) {
+                map.delete(sc0.instanceId);
+                continue;
+            }
+            if (!sc0.studyId) continue;
+            var prevSc = latestByStudy.get(sc0.studyId);
+            if (!prevSc || (sc0.updatedAt || 0) >= (prevSc.updatedAt || 0)) {
+                if (prevSc && prevSc.instanceId !== sc0.instanceId) map.delete(prevSc.instanceId);
+                latestByStudy.set(sc0.studyId, sc0);
+            } else {
+                map.delete(sc0.instanceId);
+            }
         }
 
         // Exact DPR scaling matching TradingView pane canvas idiom
@@ -540,11 +559,14 @@
         try {
             for (var sc of map.values()) {
                 if (!sc) continue;
-                if (allStudyIds && sc.studySeen && sc.studyId && !allStudyIds.has(sc.studyId)) {
-                    map.delete(sc.instanceId);
-                    continue;
-                }
                 if (!sc.visible || sc.paneIndex !== paneIdx) continue;
+                if (studyMap && sc.studyId) {
+                    var liveSrc = studyMap.get(sc.studyId);
+                    if (liveSrc) {
+                        try { if (typeof liveSrc.isSourceHidden === 'function' && liveSrc.isSourceHidden()) continue; } catch (_) {}
+                        try { if (typeof liveSrc.isVisible === 'function' && !liveSrc.isVisible()) continue; } catch (_) {}
+                    }
+                }
                 if (sc.symbol && curSym && sc.symbol !== curSym) continue;
                 if (sc.resolution && curRes && sc.resolution !== curRes) continue;
                 drawSceneLayer(ctx, axes, sc, layer, paneW, paneH, scratch, visFromSec);
