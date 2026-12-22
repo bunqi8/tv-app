@@ -373,9 +373,9 @@
                     ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
                     : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet')));
         const curRange = String(opts.rangePreset || 'default');
-        const rangeBtns = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
+        const rangeBtnsHtml = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
-            return `<button type="button" class="tvss-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
+            return `<button type="button" class="tvsp-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
         }).join('');
         const filtered = (isLiveOrRep && ls && sim)
             ? ls.filterChains(name, sim.openChains, sim.closedChains)
@@ -385,18 +385,11 @@
         const showHistKpis = !isLiveOrRep || totTrades > 0;
         const wrVal = showHistKpis ? (sum.winRate ?? sim?.metrics?.winRatePct) : null;
         const pfVal = showHistKpis ? (sum.profitFactor ?? sim?.metrics?.profitFactor) : null;
+        const netProfit = Number(sum.netProfit || 0);
         const wr = wrVal != null ? `${Number(wrVal).toFixed(1)}%` : '—';
         const pf = pfVal != null ? Number(pfVal).toFixed(2) : '—';
         const chainsKpi = sim ? `${filtered.closed.length}${filtered.open.length ? `+${filtered.open.length}` : ''}` : '—';
         const preNote = (isLiveOrRep && filtered.hiddenCount > 0) ? ` · ${filtered.hiddenCount} pre-start` : '';
-
-        const inputsHtml = scriptInputs.length ? `
-            <div class="tvss-grid" style="max-height:112px;overflow-y:auto;padding-right:3px;align-content:start;">
-                ${scriptInputs.map((inp) => {
-                    const origIdx = allScriptInputs.indexOf(inp);
-                    return renderScriptInputField(inp, origIdx >= 0 ? origIdx : 0, opts.inputs);
-                }).join('')}
-            </div>` : `<div class="tvss-hint">No strategy-specific inputs exposed by this script.</div>`;
 
         const accId = bridge.getSelectedAccountId?.(name) || '';
         const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
@@ -409,59 +402,45 @@
         const tfOptsHtml = tfChoices.map((tf) => `<option value="${esc(tf)}"${tf === curTf ? ' selected' : ''}>${esc(fmtTf(tf))}</option>`).join('');
         const symShort = String(lockSym || '').split(':').pop().trim();
         const lockShort = [symShort, fmtTf(curTf)].filter(Boolean).join(' · ');
-        const lockLabel = locked ? (lockShort ? `\u{1F512} Locked: ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
+        const lockLabel = locked ? (lockShort ? `\u{1F512} ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
+        const paperAcc = (accId && accId !== bridge.SANDBOX_ID) ? (root.PaperTrading?.getAccountById?.(accId) || null) : null;
+        const brokerDefaults = root.TVBrokerDefaults?.resolveFromWindow?.(lockSym, paperAcc) || {
+            curSym: bridge.resolveDisplayCurrency?.(name) === 'INR' ? '₹' : '$',
+            minLot: 0.01, lotStep: 0.01, defaultLots: 0.01, commissionPerLot: 0, spreadPips: 0, liveSpreadPips: 0, lotUnitLabel: 'lots',
+            summaryText: 'Inferred defaults',
+        };
 
         const isRec = Boolean(root.TVChunkRecorder?.isRecording?.());
         const actionBtnsHtml = isLiveOrRep
-            ? '<button type="button" id="tvss-pick-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvss-rbtn" style="color:#047857;border-color:rgba(8,153,129,0.35);">↺ Now</button>'
+            ? '<button type="button" id="tvss-pick-start" class="tvsp-rbtn ok">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvsp-rbtn ok">↺ Now</button>'
             : (isTvOnly
-                ? `<button type="button" id="tvss-load-older" class="tvss-rbtn" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvss-rbtn" title="Re-scan plotted study on currently loaded chart bars">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvss-rbtn" style="color:#dc2626;border-color:rgba(220,38,38,0.35);">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvss-rbtn" title="Record native TV signals chunk-by-chunk from cache">Rec Chunks</button>'}`
-                : '<button type="button" id="tvss-rerun-all" class="tvss-rbtn" style="color:#2563eb;border-color:rgba(37,99,235,0.35);">⟳ Run All Cached</button>');
-        const tvHintHtml = isTvOnly ? `<div class="tvss-hint" style="margin-top:-2px;">Scroll left on the chart or click <b>« Load Older</b> to fetch more history (or <b>Rec Chunks</b> for full cached history).</div>` : '';
+                ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent" title="Scroll chart left to load older candles &amp; signals">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn" title="Re-scan plotted study on currently loaded chart bars">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn" title="Record native TV signals chunk-by-chunk from cache">Rec Chunks</button>'}`
+                : '<button type="button" id="tvss-rerun-all" class="tvsp-rbtn accent">⟳ Run All Cached</button>');
 
-        body.innerHTML = `
-            <div class="tvss-wrap">
-                <div class="tvss-card">
-                    <div class="tvss-title"><span>Execution &amp; Range</span><span class="tvss-sub">${esc(spanTxt)}</span></div>
-                    <div class="tvss-seg" style="align-items:center;">
-                        <button type="button" data-mode="sequential" class="${curMode === 'sequential' ? 'active' : ''}">● Sequential (1 chain)</button>
-                        <button type="button" data-mode="concurrent" class="${curMode === 'concurrent' ? 'active' : ''}">Overlapping (parallel)</button>
-                        <label title="Global max parallel chains when Overlapping is active (1–20)" style="display:${curMode === 'concurrent' ? 'inline-flex' : 'none'};align-items:center;gap:4px;font-size:10.5px;font-weight:700;color:#475569;flex-shrink:0;" id="tvss-maxpar-wrap">Max <input id="tvss-maxpar" type="number" min="1" max="20" step="1" value="${maxPar}" style="width:44px;height:26px;padding:0 5px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;" /></label>
-                    </div>
-                    <div class="tvss-ranges">${rangeBtns}<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;font-weight:700;color:#475569;">TF <select id="tvss-tf-sel" title="Change strategy timeframe (${esc(tInfo.stratLabel)})" style="height:22px;padding:0 5px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;">${tfOptsHtml}</select></label>${actionBtnsHtml}</div>
-                    ${tvHintHtml}
-                    <div class="tvss-hint" style="font-size:9.8px;opacity:.85;margin-top:-2px;" title="Standard native TradingView markers used by every strategy">${esc(legendTxt)}</div>
-                    <div class="tvss-kpis">
-                        <div class="tvss-kpi"><div class="kl">${isLiveOrRep ? 'Live Chains' : 'Chains'}</div><div class="kv">${chainsKpi}</div></div>
-                        <div class="tvss-kpi"><div class="kl">Win Rate</div><div class="kv">${wr}</div></div>
-                        <div class="tvss-kpi"><div class="kl">Profit Factor</div><div class="kv">${pf}</div></div>
-                    </div>
-                </div>
+        const spui = root.TVStrategyPanelUI;
+        spui?.injectStyles?.();
+        if (spui?.renderPanelHtml) {
+            body.innerHTML = spui.renderPanelHtml({
+                includeTopBar: false, name, opts, allScriptInputs, scriptInputs, isTemp, locked,
+                curMode, maxPar, legendTxt, spanTxt, rangeBtnsHtml, tfOptsHtml, actionBtnsHtml,
+                isLiveOrRep, chainsKpi, wr, pf, netProfit, hasSim: Boolean(sim),
+                lockLabel, brokerDefaults,
+                statusText: `${totTrades} ${isLiveOrRep ? 'live' : 'total'} trades${preNote} · Applies Sizing & Params together · Zero broker orders.`,
+            });
+        } else {
+            body.innerHTML = `<div class="tvss-hint">Loading Strategy UI…</div>`;
+        }
 
-                <div class="tvss-card">
-                    <div class="tvss-title"><span>Capital, Size &amp; Costs</span><span class="tvss-sub">${totTrades} ${isLiveOrRep ? 'live' : 'total'}${esc(preNote)}</span></div>
-                    <div class="tvss-grid">
-                        <label class="tvss-field"><span>Initial Capital</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(opts.initialCapital || 100000)}" /></label>
-                        <label class="tvss-field"><span>Fixed Lots</span><input id="tvss-lots" type="number" min="0.0001" step="0.01" value="${Number(opts.fixedLots || 0.01)}" /></label>
-                        <label class="tvss-field"><span>Commission / Lot</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${Number(opts.commissionPerLot || 0)}" /></label>
-                    </div>
-                    <div class="tvss-actions" style="margin-top:auto;">
-                        <button type="button" id="tvss-apply" class="tvss-btn primary">Apply &amp; Re-run</button>
-                        <button type="button" id="tvss-reset" class="tvss-btn">Reset Defaults</button>
-                    </div>
-                </div>
-
-                <div class="tvss-card">
-                    <div class="tvss-title"><span>Script Parameters &amp; Actions</span><span class="tvss-sub">${esc(name)}</span></div>
-                    ${inputsHtml}
-                    <div class="tvss-actions" style="margin-top:auto;flex-shrink:0;padding-top:2px;">
-                        <button type="button" id="tvss-lock" class="tvss-btn">${lockLabel}</button>
-                        ${isTemp ? '<button type="button" id="tvss-save-paper" class="tvss-btn">+ Save to Paper</button>' : ''}
-                    </div>
-                    <div class="tvss-hint" id="tvss-status">Updates Paper account &amp; Chains live (zero broker orders).</div>
-                </div>
-            </div>
-        `;
+        const waitAndResetChart = () => {
+            const run = (attempt) => {
+                if (Number(root._tvGetBarsInFlight || 0) > 0 && attempt < 16) {
+                    setTimeout(() => run(attempt + 1), 250);
+                    return;
+                }
+                try { root.tvWidget?.activeChart?.()?.resetData?.(); } catch (_) {}
+            };
+            run(0);
+        };
 
         const syncModeBtns = (isCon) => {
             body.querySelectorAll('.tvss-seg button').forEach((b) => {
@@ -487,7 +466,7 @@
             const resPlot = cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
             if (resPlot?.changed && isTvOnly) {
                 if (buf) { buf.chartSignals = []; buf.chartSeen = new Set(); buf.signals = []; buf.seen = new Set(); }
-                try { root.tvWidget?.activeChart?.()?.resetData?.(); } catch (_) {}
+                waitAndResetChart();
             } else if (!isTvOnly && resPlot && cp?.buildLegacyPolicyOverrides && Object.keys(cp.buildLegacyPolicyOverrides(allScriptInputs, opts)).length) {
                 bridge.runAllCachedForStrategy?.(name, { force: true });
             } else {
@@ -510,12 +489,30 @@
             e.target.value = String(v);
             syncPolicyAcrossTargets(opts.allowConcurrentChains, v);
         });
+        body.querySelector('#tvss-broker-defaults')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            opts._sizingCustom = false;
+            opts.fixedLots = brokerDefaults.defaultLots || 0.01;
+            opts.commissionPerLot = brokerDefaults.commissionPerLot || 0;
+            opts.spreadPips = brokerDefaults.spreadPips || 0;
+            bridge.recalculate(name);
+            render(body, bridge, name);
+            root.FyersAPI?.showToast?.(`Applied broker defaults: ${brokerDefaults.summaryText}`, 'success', 2200);
+        });
 
         body.querySelector('#tvss-apply').onclick = (e) => {
             e.stopPropagation();
+            const rawLots = Number(body.querySelector('#tvss-lots').value);
+            const roundedLots = root.TVBrokerDefaults?.roundToLotStep
+                ? root.TVBrokerDefaults.roundToLotStep(rawLots, brokerDefaults.minLot, brokerDefaults.lotStep, brokerDefaults.maxLot)
+                : Math.max(0.0001, rawLots || 0.01);
             opts.initialCapital = Math.max(10, Number(body.querySelector('#tvss-cap').value) || 100000);
-            opts.fixedLots = Math.max(0.0001, Number(body.querySelector('#tvss-lots').value) || 0.01);
+            opts.fixedLots = roundedLots;
             opts.commissionPerLot = Math.max(0, Number(body.querySelector('#tvss-comm').value) || 0);
+            opts.spreadPips = Math.max(0, Number(body.querySelector('#tvss-spread')?.value) || 0);
+            opts._sizingCustom = true;
+            const lotsEl = body.querySelector('#tvss-lots');
+            if (lotsEl) lotsEl.value = String(roundedLots);
             const nextInputs = {};
             let inputsChanged = false;
             body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
@@ -543,11 +540,11 @@
                 const applied = applyInputsToChartStudy(name, nextInputs);
                 if (applied && buf) {
                     buf.chartSignals = []; buf.chartSeen = new Set(); buf.signals = []; buf.seen = new Set();
-                    try { root.tvWidget?.activeChart?.()?.resetData?.(); } catch (_) {}
+                    waitAndResetChart();
                     if (stEl) stEl.textContent = 'Applied inputs to chart study — re-scanning TV signals…';
                 } else {
                     bridge.recalculate(name);
-                    if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update the chart study Settings.';
+                    if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update chart study Settings.';
                 }
             } else if (inputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
@@ -556,7 +553,7 @@
                 });
             } else {
                 bridge.recalculate(name);
-                if (stEl) stEl.textContent = `Applied (Capital ${opts.initialCapital.toLocaleString()}, Lots ${opts.fixedLots}, Comm ${opts.commissionPerLot}).`;
+                if (stEl) stEl.textContent = `Applied: ${opts.fixedLots} ${brokerDefaults.lotUnitLabel} · ${brokerDefaults.contractSize}/lot · Comm ${opts.commissionPerLot} · Spread ${opts.spreadPips}p.`;
             }
             root.FyersAPI?.showToast?.('Strategy settings applied', 'success', 2000);
         };
@@ -579,18 +576,25 @@
             opts.maxConcurrentChains = 5;
             cp?.saveGlobalPolicy?.(opts);
             cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
+            opts._sizingCustom = false;
             opts.initialCapital = 100000;
-            opts.fixedLots = 0.01;
-            opts.commissionPerLot = 0;
+            opts.fixedLots = brokerDefaults.defaultLots || 0.01;
+            opts.commissionPerLot = brokerDefaults.commissionPerLot || 0;
+            opts.spreadPips = brokerDefaults.spreadPips || 0;
             opts.inputs = {};
             opts.rangePreset = 'default';
             opts.isLiveEnd = true;
             syncModeBtns(false);
-            bridge.runAllCachedForStrategy(name, { force: true, inputs: {} });
+            if (isTvOnly) {
+                if (buf) { buf.chartSignals = []; buf.chartSeen = new Set(); buf.signals = []; buf.seen = new Set(); }
+                waitAndResetChart();
+            } else {
+                bridge.runAllCachedForStrategy(name, { force: true, inputs: {} });
+            }
             render(body, bridge, name);
-            root.FyersAPI?.showToast?.('Strategy settings reset to defaults', 'info', 2200);
+            root.FyersAPI?.showToast?.('Reset to broker & strategy defaults', 'info', 2200);
         };
-        body.querySelectorAll('.tvss-rbtn[data-rp]').forEach((btn) => {
+        body.querySelectorAll('.tvsp-rbtn[data-rp]').forEach((btn) => {
             btn.onclick = (e) => {
                 e.stopPropagation();
                 opts.rangePreset = btn.getAttribute('data-rp') || 'default';

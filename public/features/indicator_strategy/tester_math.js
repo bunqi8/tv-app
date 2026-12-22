@@ -317,6 +317,9 @@
         const initialCapital = Math.max(10, num(opts.initialCapital, 100000));
         const defaultQty = Math.max(0.0001, num(opts.fixedLots, 0.01));
         const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
+        const spreadPips = Math.max(0, num(opts.spreadPips, 0));
+        const pipUnit = Math.max(1e-8, num(opts.pipUnit, 0.01));
+        const halfSpread = spreadPips > 0 ? (spreadPips * pipUnit) / 2 : 0;
         const allTimes = list.map((s) => s.time);
         const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes, opts.barWindow || null);
         const filtered = list.filter((s) => s.time >= win.startMs && s.time <= win.endMs);
@@ -325,6 +328,7 @@
         let tradeSeq = 1;
         let chainSeq = 1;
         const openChainsMap = new Map();
+        const skippedChainIds = new Set();
         const closedChains = [];
         const executedTrades = [];
         const equitySeries = [];
@@ -339,7 +343,8 @@
             const exitAction = ch.direction === 'LONG' ? 'SELL' : 'BUY';
             const dir = ch.direction === 'LONG' ? 1 : -1;
             const sym = ch.symbol || sig.symbol || defaultSymbol;
-            const gross = computePositionGross(sym, ch.avgEntryPrice, sig.price, dir, ch.openQty, explicitCs);
+            const fillExit = Number(sig.price) - dir * halfSpread;
+            const gross = computePositionGross(sym, ch.avgEntryPrice, fillExit, dir, ch.openQty, explicitCs);
             const fee = commPerLot * ch.openQty * 2;
             const pnl = Number((gross - fee).toFixed(2));
             equity = Number((equity + pnl).toFixed(2));
@@ -348,7 +353,7 @@
                 chainId: ch.chainId,
                 action: exitAction,
                 time: sig.time,
-                price: sig.price,
+                price: Number(fillExit.toFixed(6)),
                 qty: ch.openQty,
                 pnl,
                 cumulativeEquity: equity,
@@ -374,8 +379,10 @@
             if (act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
                 if (sig.chainId && openChainsMap.has(sig.chainId)) {
                     closeChain(sig.chainId, sig, sig.tag || act.toLowerCase());
-                } else if (!allowConcurrentChains && openChainsMap.size === 1) {
-                    // Sequential fallback when TV lazy-load shifts study chainId numbering across passes
+                } else if (sig.chainId && skippedChainIds.has(sig.chainId)) {
+                    skippedChainIds.delete(sig.chainId);
+                } else if (!allowConcurrentChains && openChainsMap.size === 1 && sig.chainId && /^[A-Z]{2,4}\d+$/i.test(sig.chainId)) {
+                    // Legacy non-deterministic counter fallback only (never closes unrelated deterministic chainIds)
                     closeChain(Array.from(openChainsMap.keys())[0], sig, sig.tag || act.toLowerCase());
                 } else if (!sig.chainId && openChainsMap.size) {
                     for (const cid of Array.from(openChainsMap.keys())) closeChain(cid, sig, sig.tag || 'exit');
@@ -392,8 +399,9 @@
                 const firstCh = openChainsMap.get(firstKey);
                 if (firstCh && firstCh.direction !== direction) {
                     closeChain(firstKey, sig, 'reverse');
-                } else {
-                    continue; // Sequential mode: skip same-side duplicate entry while open
+                } else if (!sig.chainId || firstKey !== sig.chainId) {
+                    if (sig.chainId) skippedChainIds.add(sig.chainId);
+                    continue; // Sequential mode: skip new/same-side chain while another is open
                 }
             }
 
@@ -401,15 +409,18 @@
                 ? sig.chainId
                 : (sig.chainId || `C${chainSeq}`);
             if (allowConcurrentChains && maxConcurrentChains > 0 && !openChainsMap.has(cid) && openChainsMap.size >= maxConcurrentChains) {
+                if (sig.chainId) skippedChainIds.add(sig.chainId);
                 continue; // Global Max Parallel Chains limit
             }
             const qty = sig.qty > 0 ? sig.qty : defaultQty;
+            const entryDir = direction === 'LONG' ? 1 : -1;
+            const fillEntry = Number(sig.price) + entryDir * halfSpread;
             const entryLeg = {
                 tradeNumber: tradeSeq++,
                 chainId: cid,
                 action: act,
                 time: sig.time,
-                price: sig.price,
+                price: Number(fillEntry.toFixed(6)),
                 qty,
                 pnl: 0,
                 cumulativeEquity: equity,
@@ -430,7 +441,7 @@
                     legs: [entryLeg],
                     openQty: qty,
                     totalEntryQty: qty,
-                    avgEntryPrice: sig.price,
+                    avgEntryPrice: fillEntry,
                     netPnL: 0,
                     returnPct: 0,
                     unrealizedPnL: 0,
@@ -440,7 +451,7 @@
             } else {
                 const ch = openChainsMap.get(cid);
                 const newTotal = ch.totalEntryQty + qty;
-                ch.avgEntryPrice = ((ch.avgEntryPrice * ch.totalEntryQty) + (sig.price * qty)) / newTotal;
+                ch.avgEntryPrice = ((ch.avgEntryPrice * ch.totalEntryQty) + (fillEntry * qty)) / newTotal;
                 ch.totalEntryQty = newTotal;
                 ch.openQty = Number((ch.openQty + qty).toFixed(6));
                 ch.entries.push(entryLeg);
@@ -469,6 +480,9 @@
             isLiveEnd: win.isLiveEnd,
             initialCapital,
             fixedLots: defaultQty,
+            commissionPerLot: commPerLot,
+            spreadPips,
+            contractSize: explicitCs || inferContractSize(defaultSymbol, 0),
             sourceMode: 'sandbox',
             accountId: '__sandbox__',
             accountName: 'Temp Sandbox',
@@ -492,6 +506,7 @@
 
     function buildResultsFromPaperAccount(strategyName, acc, positions, historyRows, opts = {}) {
         const init = Math.max(10, num(acc && (acc.initialBalance || acc.balance), 100000));
+        const explicitCs = num(opts.contractSize, 0);
         const rows = (Array.isArray(historyRows) ? historyRows : [])
             .filter((r) => r && parseChainComment(r.comment || r.openComment))
             .slice()
@@ -540,7 +555,7 @@
             ch.endTime = Math.max(ch.endTime || 0, tClose);
             ch.totalEntryQty = Number((ch.totalEntryQty + lots).toFixed(6));
             ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
-            const notional = Math.max(1e-9, entryPx * ch.totalEntryQty);
+            const notional = Math.max(1e-9, computePositionNotional(r.symbol || opts.symbol || '', entryPx, ch.totalEntryQty, explicitCs));
             ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
             equitySeries.push({ time: tClose, equity });
         }
@@ -560,7 +575,7 @@
                 entries: [eLeg], exits: [], legs: [eLeg],
                 openQty: lots, totalEntryQty: lots, avgEntryPrice: entryPx,
                 netPnL: 0, returnPct: 0,
-                unrealizedPnL: u, unrealizedReturnPct: Number(((u / Math.max(1e-9, entryPx * lots)) * 100).toFixed(2)),
+                unrealizedPnL: u, unrealizedReturnPct: Number(((u / Math.max(1e-9, computePositionNotional(p.symbol || opts.symbol || '', entryPx, lots, explicitCs))) * 100).toFixed(2)),
                 status: 'OPEN',
             };
         });

@@ -119,6 +119,7 @@
         }
 
         const Std = {
+            n: (ctx) => (ctx && ctx.symbol ? Number(ctx.symbol.index || 0) : NaN),
             time: (ctx) => { const b = curBar(ctx); return b ? Number(b.time) : NaN; },
             open: (ctx) => { const b = curBar(ctx); return b ? Number(b.open) : NaN; },
             high: (ctx) => { const b = curBar(ctx); return b ? Number(b.high) : NaN; },

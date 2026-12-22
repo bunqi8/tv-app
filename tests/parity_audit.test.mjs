@@ -121,7 +121,8 @@ test('bridge_ui formats DD/MM/YY table dates with auto-year, hides duplicate doc
     const popSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/dock_popout.js'), 'utf8');
     assert.ok(popSrc.includes("['mt5', 'fyers', 'paper']"), 'universal popout must cover mt5, fyers, and paper');
     const setSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
-    assert.ok(setSrc.includes('parseScriptInputs') && setSrc.includes('tvss-cap') && setSrc.includes('tvss-lots'));
+    const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
+    assert.ok(setSrc.includes('parseScriptInputs') && spuiSrc.includes('tvss-cap') && spuiSrc.includes('tvss-lots'));
 });
 
 test('paper_strategy_tabs merges Analytics into P&L and keeps Chains/Strategy with Paper Backtest/Live/Replay modes', () => {
@@ -132,7 +133,8 @@ test('paper_strategy_tabs merges Analytics into P&L and keeps Chains/Strategy wi
     assert.ok(pst.includes('tv-pst-pnl-diag') && pst.includes('injectPnlDiagnostics'), 'strategy diagnostics must inject into native P&L tab');
     const settingsSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
     assert.ok(settingsSrc.includes('sum.winRate') && settingsSrc.includes('sum.profitFactor'), 'Card 1 KPIs must read sim.summary');
-    assert.ok(pst.includes('data-rm="backtest"') && pst.includes('data-rm="live"') && pst.includes('data-rm="replay"'));
+    const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
+    assert.ok(spuiSrc.includes('data-rm="backtest"') && spuiSrc.includes('data-rm="live"') && spuiSrc.includes('data-rm="replay"'));
     const dock = fs.readFileSync(path.resolve('public/features/bottom_dock.js'), 'utf8');
     assert.ok(dock.includes('TVPaperStrategyTabs.isUnifiedMode()'), 'bottom_dock must hide separate Strategy tab in unified mode');
     const runner = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
@@ -212,9 +214,9 @@ test('strategy execution is strictly Paper-only across all modes with zero broke
         assert.ok(!/MT5API\.(place|modify|close|cancel)/i.test(src), `${file} must never call MT5API order methods`);
         assert.ok(!/FyersAPI\.(place|modify|close|cancel|send)/i.test(src), `${file} must never call FyersAPI order methods`);
     }
-    const pstSrc = fs.readFileSync(path.join(dir, 'paper_strategy_tabs.js'), 'utf8');
-    assert.ok(pstSrc.includes('● Paper Live') && pstSrc.includes('▶ Paper Replay'), 'UI must clearly label Paper Live / Paper Replay');
-    assert.ok(pstSrc.includes('Paper Only · No Broker Orders'), 'UI must show explicit Paper Only safety badge');
+    const spuiSrc = fs.readFileSync(path.join(dir, 'strategy_panel_ui.js'), 'utf8');
+    assert.ok(spuiSrc.includes('● Live') && spuiSrc.includes('▶ Replay'), 'UI must clearly label Live / Replay');
+    assert.ok(spuiSrc.includes('Paper Only') && spuiSrc.includes('Zero broker orders'), 'UI must show explicit Paper Only safety badge');
 
     const Runner = require('../public/features/indicator_strategy/runner.js');
     const Store = require('../public/features/indicator_strategy/store.js');
@@ -257,9 +259,10 @@ test('Backtest/Paper Live/Paper Replay are mutually exclusive, Temp Paper config
     assert.ok(runnerSrc.includes("if (rm === 'live' && inReplay) continue;"), 'live mode must pause during Bar Replay');
     assert.ok(runnerSrc.includes("if (rm === 'replay' && !inReplay) continue;"), 'replay mode must ignore live non-replay ticks');
     assert.ok(storeSrc.includes("rec.accountId.startsWith('paper_temp_')"), 'paper_temp_* runtime configs must stay in-memory only');
-    assert.ok(bridgeUiSrc.includes('grid-template-columns:repeat(auto-fit,minmax(275px,1fr))') && !bridgeUiSrc.includes('max-width:760px'), 'Strategy settings must fill full width');
+    const spuiSrc = fs.readFileSync(path.join(dir, 'strategy_panel_ui.js'), 'utf8');
+    assert.ok(spuiSrc.includes('grid-template-columns:minmax(275px,1.08fr) minmax(250px,0.96fr) minmax(285px,1.16fr)') && !spuiSrc.includes('max-width:760px'), 'Strategy panel must fill full width with 3 balanced cards');
     assert.ok(!settingsSrc.includes('tvss-open-paper'), 'must not render duplicate Open in Paper button inside Paper');
-    assert.ok(pstSrc.includes('tvss-mode-strip') && pstSrc.includes('TVStrategyBridgeUI?.injectStyles'), 'Strategy tab must show live mode strip and ensure styles');
+    assert.ok(spuiSrc.includes('tvsp-topbar') && pstSrc.includes('TVStrategyPanelUI'), 'Strategy tab must render unified top bar via TVStrategyPanelUI');
 
     const M = require('../public/features/indicator_strategy/chain_math.js');
     assert.equal(M.normalizeConfig({ enabled: true, runMode: 'replay' }).runMode, 'replay', 'normalizeConfig must preserve runMode=replay');
@@ -300,8 +303,8 @@ test('Signal Source toggle isolates TV Chart Only from Headless and summarizeSig
 
     const tbSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
     assert.ok(tbSrc.includes('getSignalSource') && tbSrc.includes('setSignalSource') && tbSrc.includes('opts.compareOnly'), 'tester_bridge must gate headless via signalSource and support compareOnly');
-    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
-    assert.ok(pstSrc.includes('data-src="tv_chart"') && pstSrc.includes('data-src="headless"') && pstSrc.includes('tv-pst-compare-btn'), 'Strategy tab must expose Headless/TV Chart Only toggle and Compare TV vs HL button');
+    const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
+    assert.ok(spuiSrc.includes('data-src="tv_chart"') && spuiSrc.includes('data-src="headless"') && spuiSrc.includes('tv-pst-compare-btn'), 'Strategy tab must expose Headless/TV Chart toggle and Compare button');
     const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
     assert.ok(paSrc.includes('TV Chart Rendered') && paSrc.includes('Headless Internal') && paSrc.includes('tv-parity-run-hl'), 'Parity Audit modal must render side-by-side comparison and snapshot button');
 });
@@ -364,7 +367,8 @@ test('signalDedupKey ignores shifting chainId and summarizeSignals computes real
     const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
     assert.ok(paSrc.includes("parity.status === 'pending' ?"), 'must not claim Zero mismatches when headless has 0 signals');
     const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
-    assert.ok(ssSrc.includes('ls.filterChains(') && ssSrc.includes('Live Chains'), 'Strategy tab Card 1 must filter chains cleanly in Live/Replay mode');
+    const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
+    assert.ok(ssSrc.includes('ls.filterChains(') && spuiSrc.includes("m.isLiveOrRep ? 'Live' : 'Chains'"), 'Strategy tab Card 1 must filter chains cleanly in Live/Replay mode');
 });
 
 test('Strategy-Only lock blocks manual orders and enforces strict indicator/symbol/broker/server/TF combo', async () => {
@@ -637,9 +641,9 @@ test('All 8 edge cases: TF-aware cutoff, closed-only catch-up, monotonic waterma
         globalThis.TVStrategyTesterMath = prevTM;
     }
 
-    // #7 #8 Status strip warnings in paper_strategy_tabs.js
-    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
-    assert.ok(pstSrc.includes('Study not plotted — no TV signals') && pstSrc.includes('Waiting on '), 'must render clear #7 and #8 warning pills');
+    // #7 #8 Status bar warning pills in strategy_panel_ui.js
+    const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
+    assert.ok(spuiSrc.includes('Study hidden') && spuiSrc.includes('tv-pst-jump-bound'), 'must render clear #7 and #8 warning pills');
 });
 
 test('paper_strategy_tabs uses capture-phase delegation before broker_panel detaches clicked subtab and strategy_settings never renders blank Locked label', () => {
@@ -651,5 +655,5 @@ test('paper_strategy_tabs uses capture-phase delegation before broker_panel deta
     assert.ok(pstSrc.includes('.tv-bp-paper-inspect-acc'), 'inspect-account buttons must also dismiss strategy pane');
     assert.ok(pstSrc.includes("bpBody.style.display === 'none'"), 'must self-heal hidden native body when _activeSub is empty');
     const ssSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_settings.js'), 'utf8');
-    assert.ok(ssSrc.includes('cfgNow?.boundSymbol') && ssSrc.includes("lockShort ? `\\u{1F512} Locked: ${esc(lockShort)}` : '\\u{1F512} Locked'"), 'Locked button must fall back cleanly without trailing colon');
+    assert.ok(ssSrc.includes('cfgNow?.boundSymbol') && ssSrc.includes("lockShort ? `\\u{1F512} ${esc(lockShort)}` : '\\u{1F512} Locked'"), 'Locked button must fall back cleanly without trailing colon');
 });

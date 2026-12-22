@@ -1,0 +1,283 @@
+/**
+ * Redesigned Strategy Sub-Tab UI (`window.TVStrategyPanelUI`)
+ * -----------------------------------------------------------
+ * Zero `<head>` bytes; theme-aware (light + dark).
+ * Replaces the stacked noisy strips and mismatched 3-card layout with:
+ *   1. One crisp unified top action bar (Run · Source · Status · Actions)
+ *   2. Three balanced equal-height cards:
+ *      - Execution & Data (Global Seq/Overlap + Range + TF + KPIs + Legend)
+ *      - Broker & Position Sizing (Live Broker Spec chip + 2x2 inputs)
+ *      - Strategy Parameters (Uniform 2-col aligned grid + checkboxes + Lock)
+ *   3. One unified action footer (`Reset Defaults`, `+ Save to Paper`, `Apply & Re-run`)
+ */
+(function (root) {
+    'use strict';
+
+    const CSS_ID = 'tv-spui-css';
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+    function isDark() {
+        try {
+            if (root.TVBrokerPanel?.getTheme) return Boolean(root.TVBrokerPanel.getTheme().isDark);
+            return String(document.documentElement?.getAttribute('data-theme') || '').toLowerCase() === 'dark'
+                || Boolean(document.body?.classList?.contains('dark'));
+        } catch (_) { return false; }
+    }
+
+    function injectStyles() {
+        if (typeof document === 'undefined' || document.getElementById(CSS_ID)) return;
+        const st = document.createElement('style');
+        st.id = CSS_ID;
+        st.textContent = `
+            #tv-dock-slot-paper.tv-pst-open .tv-bp-subtools { display:none !important; }
+            .tvsp-root {
+                --sp-bg:#ffffff; --sp-card:#f8fafc; --sp-bd:#e2e8f0; --sp-bd2:#cbd5e1;
+                --sp-fg:#0f172a; --sp-mut:#64748b; --sp-inp:#ffffff; --sp-hov:#f1f5f9;
+                --sp-acc:#2563eb; --sp-acc-bg:rgba(37,99,235,0.09); --sp-ok:#047857;
+                --sp-ok-bg:rgba(5,150,105,0.1); --sp-warn:#b45309; --sp-warn-bg:rgba(245,158,11,0.14);
+                --sp-bad:#dc2626; --sp-bad-bg:rgba(239,68,68,0.1);
+                display:flex; flex-direction:column; gap:8px; color:var(--sp-fg); font-size:11.5px;
+            }
+            .tvsp-root.is-dark {
+                --sp-bg:#131722; --sp-card:#1e222d; --sp-bd:#2a2e39; --sp-bd2:#363a45;
+                --sp-fg:#e2e8f0; --sp-mut:#94a3b8; --sp-inp:#131722; --sp-hov:#2a2e39;
+                --sp-acc:#3b82f6; --sp-acc-bg:rgba(59,130,246,0.18); --sp-ok:#34d399;
+                --sp-ok-bg:rgba(16,185,129,0.15); --sp-warn:#fbbf24; --sp-warn-bg:rgba(245,158,11,0.16);
+                --sp-bad:#f87171; --sp-bad-bg:rgba(239,68,68,0.16);
+            }
+            .tvsp-topbar {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px;
+                padding:6px 10px; border:1px solid var(--sp-bd); border-radius:8px; background:var(--sp-card);
+            }
+            .tvsp-grp { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+            .tvsp-lbl-inline { font-size:10.5px; font-weight:700; color:var(--sp-mut); letter-spacing:.01em; }
+            .tvsp-seg { display:inline-flex; padding:2px; border-radius:7px; background:var(--sp-bg); border:1px solid var(--sp-bd2); gap:2px; }
+            .tvsp-seg button {
+                height:22px; padding:0 9px; border:0; border-radius:5px; background:transparent;
+                color:var(--sp-mut); font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap; transition:all .12s;
+            }
+            .tvsp-seg button:hover { color:var(--sp-fg); background:var(--sp-hov); }
+            .tvsp-seg button.active { background:var(--sp-acc); color:#fff; box-shadow:0 1px 2px rgba(0,0,0,.15); }
+            .tvsp-seg button.live.active { background:#059669; }
+            .tvsp-seg button.replay.active { background:#d97706; }
+            .tvsp-pill {
+                display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:999px;
+                border:1px solid var(--sp-bd); background:var(--sp-bg); color:var(--sp-mut);
+                font-size:10.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap;
+            }
+            .tvsp-pill.ok { color:var(--sp-ok); background:var(--sp-ok-bg); border-color:rgba(5,150,105,0.3); }
+            .tvsp-pill.warn { color:var(--sp-warn); background:var(--sp-warn-bg); border-color:rgba(217,119,6,0.35); cursor:pointer; }
+            .tvsp-pill.spec { border-radius:6px; justify-content:flex-start; color:var(--sp-fg); background:var(--sp-acc-bg); border-color:rgba(37,99,235,0.28); font-size:10.5px; font-weight:700; width:100%; box-sizing:border-box; height:24px; }
+            .tvsp-grid { display:grid; grid-template-columns:minmax(275px,1.08fr) minmax(250px,0.96fr) minmax(285px,1.16fr); gap:8px; align-items:stretch; }
+            .tvsp-card {
+                border:1px solid var(--sp-bd); border-radius:9px; background:var(--sp-card);
+                padding:9px 11px; display:flex; flex-direction:column; gap:7px; min-width:0; box-sizing:border-box;
+            }
+            .tvsp-chdr { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:20px; }
+            .tvsp-ctitle { font-size:11.5px; font-weight:700; color:var(--sp-fg); white-space:nowrap; }
+            .tvsp-csub { font-size:10px; font-weight:600; color:var(--sp-mut); font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .tvsp-pol-row { display:flex; align-items:center; gap:6px; }
+            .tvsp-pol-row .tvsp-seg { flex:1 1 auto; display:flex; }
+            .tvsp-pol-row .tvsp-seg button { flex:1 1 0; height:25px; }
+            .tvsp-maxpar { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:700; color:var(--sp-mut); flex-shrink:0; }
+            .tvsp-maxpar input { width:44px; height:26px; padding:0 6px; border-radius:6px; border:1px solid var(--sp-bd2); background:var(--sp-inp); color:var(--sp-fg); font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
+            .tvsp-ranges { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+            .tvsp-rbtn {
+                height:23px; padding:0 7px; border-radius:5px; border:1px solid var(--sp-bd2); background:var(--sp-inp);
+                color:var(--sp-mut); font-size:10.5px; font-weight:600; cursor:pointer; white-space:nowrap; transition:all .12s;
+            }
+            .tvsp-rbtn:hover { background:var(--sp-hov); color:var(--sp-fg); }
+            .tvsp-rbtn.active { background:var(--sp-fg); border-color:var(--sp-fg); color:var(--sp-bg); }
+            .tvsp-rbtn.accent { color:var(--sp-acc); border-color:rgba(37,99,235,0.38); }
+            .tvsp-rbtn.ok { color:var(--sp-ok); border-color:rgba(5,150,105,0.38); }
+            .tvsp-rbtn.bad { color:var(--sp-bad); border-color:rgba(239,68,68,0.38); }
+            .tvsp-tf-lbl { display:inline-flex; align-items:center; gap:4px; margin-left:auto; font-size:10.5px; font-weight:700; color:var(--sp-mut); }
+            .tvsp-tf-lbl select { height:23px; padding:0 5px; border-radius:5px; border:1px solid var(--sp-bd2); background:var(--sp-inp); color:var(--sp-fg); font-size:11px; font-weight:700; cursor:pointer; }
+            .tvsp-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin-top:auto; }
+            .tvsp-kpi { padding:5px 7px; border-radius:6px; background:var(--sp-inp); border:1px solid var(--sp-bd); min-width:0; }
+            .tvsp-kpi .kl { font-size:9.5px; color:var(--sp-mut); font-weight:600; }
+            .tvsp-kpi .kv { font-size:11.5px; color:var(--sp-fg); font-weight:700; font-variant-numeric:tabular-nums; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .tvsp-fgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 8px; align-items:end; }
+            .tvsp-field { display:flex; flex-direction:column; gap:3px; min-width:0; }
+            .tvsp-field > span { font-size:10.5px; color:var(--sp-mut); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .tvsp-field input, .tvsp-field select {
+                height:28px; padding:0 8px; border:1px solid var(--sp-bd2); border-radius:6px;
+                background:var(--sp-inp); color:var(--sp-fg); font-size:11.5px; font-variant-numeric:tabular-nums;
+                width:100%; box-sizing:border-box;
+            }
+            .tvsp-field input:focus, .tvsp-field select:focus { outline:none; border-color:var(--sp-acc); box-shadow:0 0 0 2px var(--sp-acc-bg); }
+            .tvsp-checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; padding-top:2px; }
+            .tvsp-chk { display:flex; align-items:center; gap:6px; font-size:10.5px; font-weight:600; color:var(--sp-fg); cursor:pointer; min-width:0; }
+            .tvsp-chk input { width:14px; height:14px; margin:0; accent-color:var(--sp-acc); flex-shrink:0; cursor:pointer; }
+            .tvsp-chk span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .tvsp-pgrid-wrap { display:flex; flex-direction:column; gap:7px; max-height:165px; overflow-y:auto; padding-right:2px; }
+            .tvsp-legend { font-size:10px; color:var(--sp-mut); opacity:.9; line-height:1.2; }
+            .tvsp-btn {
+                height:27px; padding:0 10px; border-radius:6px; border:1px solid var(--sp-bd2);
+                background:var(--sp-inp); color:var(--sp-fg); font-size:11px; font-weight:600;
+                cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; transition:all .12s;
+            }
+            .tvsp-btn:hover { background:var(--sp-hov); }
+            .tvsp-btn:active { transform:scale(.97); }
+            .tvsp-btn.primary { background:var(--sp-acc); border-color:transparent; color:#fff; font-weight:700; padding:0 14px; }
+            .tvsp-btn.primary:hover { filter:brightness(0.95); }
+            .tvsp-btn.danger { color:var(--sp-bad); border-color:rgba(239,68,68,0.35); background:var(--sp-bad-bg); }
+            .tvsp-btn.sm { height:24px; padding:0 8px; font-size:10.5px; }
+            .tvsp-footer {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px;
+                padding:6px 10px; border:1px solid var(--sp-bd); border-radius:8px; background:var(--sp-card);
+            }
+            .tvsp-status { font-size:10.5px; color:var(--sp-mut); font-weight:500; }
+            @media (max-width:960px) { .tvsp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+            @media (max-width:640px) { .tvsp-grid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
+        `;
+        document.head.appendChild(st);
+    }
+
+    function renderInputControl(inp, origIdx, saved) {
+        const val = (saved && Object.prototype.hasOwnProperty.call(saved, inp.id))
+            ? saved[inp.id]
+            : ((saved && saved[origIdx] !== undefined) ? saved[origIdx] : inp.defval);
+        const lbl = String(inp.name || inp.id || '');
+        const attr = `data-sinp-idx="${origIdx}" data-sinp-id="${esc(inp.id)}"`;
+        if (Array.isArray(inp.options) && inp.options.length) {
+            const optsHtml = inp.options.map((op) => `<option value="${esc(op)}"${String(op) === String(val) ? ' selected' : ''}>${esc(op)}</option>`).join('');
+            return `<label class="tvsp-field"><span title="${esc(lbl)}">${esc(lbl)}</span><select ${attr} data-sinp-type="text">${optsHtml}</select></label>`;
+        }
+        if (inp.type === 'text') {
+            return `<label class="tvsp-field"><span title="${esc(lbl)}">${esc(lbl)}</span><input type="text" ${attr} data-sinp-type="text" value="${esc(val ?? '')}" /></label>`;
+        }
+        const step = inp.type === 'integer' ? '1' : 'any';
+        return `<label class="tvsp-field"><span title="${esc(lbl)}">${esc(lbl)}</span><input type="number" step="${step}" ${attr} data-sinp-type="${inp.type === 'integer' ? 'integer' : 'float'}" value="${esc(val)}" /></label>`;
+    }
+
+    function renderCheckControl(inp, origIdx, saved) {
+        const val = (saved && Object.prototype.hasOwnProperty.call(saved, inp.id))
+            ? saved[inp.id]
+            : ((saved && saved[origIdx] !== undefined) ? saved[origIdx] : inp.defval);
+        const lbl = String(inp.name || inp.id || '');
+        return `<label class="tvsp-chk" title="${esc(lbl)}"><input type="checkbox" data-sinp-idx="${origIdx}" data-sinp-id="${esc(inp.id)}" data-sinp-type="bool"${val ? ' checked' : ''} /><span>${esc(lbl)}</span></label>`;
+    }
+
+    function renderTopBarHtml(m) {
+        const warnStudy = (m.isTvOnly && !m.chartStudy)
+            ? '<span class="tvsp-pill warn" title="Plot the study on chart so TradingView emits signals">⚠ Study hidden</span>' : '';
+        const warnCombo = (!m.comboOk && m.boundLbl)
+            ? `<button type="button" class="tvsp-pill warn" id="tv-pst-jump-bound" title="Switch chart to bound symbol &amp; timeframe">⚠ ${esc(m.boundLbl)} ↗</button>` : '';
+        return `
+            <div class="tvsp-topbar">
+                <div class="tvsp-grp">
+                    <span class="tvsp-lbl-inline">Run</span>
+                    <div class="tvsp-seg">
+                        <button type="button" class="${m.runMode === 'backtest' ? 'active' : ''}" data-rm="backtest">Backtest</button>
+                        <button type="button" class="live ${m.runMode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
+                        <button type="button" class="replay ${m.runMode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
+                    </div>
+                    <span class="tvsp-lbl-inline" style="margin-left:4px;">Source</span>
+                    <div class="tvsp-seg">
+                        <button type="button" class="${m.srcMode === 'headless' ? 'active' : ''}" data-src="headless">Headless</button>
+                        <button type="button" class="${m.srcMode === 'tv_chart' ? 'active' : ''}" data-src="tv_chart">TV Chart</button>
+                    </div>
+                    <span class="tvsp-pill ok" title="Strategies execute strictly in Paper accounts only — real MT5/Fyers orders are blocked">Paper Only</span>
+                    ${warnStudy}${warnCombo}
+                </div>
+                <div class="tvsp-grp">
+                    ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
+                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="Compare TradingView Chart vs Headless signals">Compare</button>
+                    <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle">${m.chartStudy ? 'Hide Chart' : 'Plot Chart'}</button>
+                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test">✕ Close</button>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderPanelHtml(m) {
+        const bd = m.brokerDefaults || {};
+        const curSym = bd.curSym || '$';
+        const fmtPnl = (n) => `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(Number(n || 0)).toFixed(2)}`;
+        const netCol = m.netProfit > 0 ? 'var(--sp-ok)' : (m.netProfit < 0 ? 'var(--sp-bad)' : 'var(--sp-fg)');
+        const fields = m.scriptInputs.filter((inp) => inp.type !== 'bool');
+        const checks = m.scriptInputs.filter((inp) => inp.type === 'bool');
+        const paramsHtml = (fields.length || checks.length)
+            ? `<div class="tvsp-pgrid-wrap">
+                ${fields.length ? `<div class="tvsp-fgrid">${fields.map((inp) => renderInputControl(inp, m.allScriptInputs.indexOf(inp), m.opts.inputs)).join('')}</div>` : ''}
+                ${checks.length ? `<div class="tvsp-checks">${checks.map((inp) => renderCheckControl(inp, m.allScriptInputs.indexOf(inp), m.opts.inputs)).join('')}</div>` : ''}
+               </div>`
+            : `<div class="tvsp-status" style="padding:8px 0;">No strategy-specific inputs exposed by this script.</div>`;
+        const sizeLabel = bd.lotUnitLabel === 'qty' ? 'Order Qty' : 'Order Lots';
+        const lotVal = m.opts._sizingCustom ? Number(m.opts.fixedLots || bd.defaultLots || 0.01) : Number(bd.defaultLots || m.opts.fixedLots || 0.01);
+        const commVal = m.opts._sizingCustom ? Number(m.opts.commissionPerLot || 0) : Number(bd.commissionPerLot || m.opts.commissionPerLot || 0);
+        const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(bd.spreadPips || m.opts.spreadPips || 0);
+        const spreadHint = bd.liveSpreadPips > 0 ? `Spread (live ${bd.liveSpreadPips}p)` : 'Spread (pips)';
+        const isCon = m.curMode === 'concurrent';
+
+        return `
+            <div class="tvsp-root${isDark() ? ' is-dark' : ''}">
+                ${m.includeTopBar ? renderTopBarHtml(m) : ''}
+                <div class="tvsp-grid">
+                    <div class="tvsp-card">
+                        <div class="tvsp-chdr">
+                            <span class="tvsp-ctitle">Execution &amp; Data</span>
+                            <span class="tvsp-csub" title="${esc(m.spanTxt)}">${esc(m.spanTxt)}</span>
+                        </div>
+                        <div class="tvsp-pol-row">
+                            <div class="tvsp-seg tvss-seg">
+                                <button type="button" data-mode="sequential" class="${!isCon ? 'active' : ''}">Sequential</button>
+                                <button type="button" data-mode="concurrent" class="${isCon ? 'active' : ''}">Overlapping</button>
+                            </div>
+                            <label class="tvsp-maxpar" id="tvss-maxpar-wrap" style="display:${isCon ? 'inline-flex' : 'none'};" title="Global max parallel chains (1–20)">
+                                Max <input id="tvss-maxpar" type="number" min="1" max="20" step="1" value="${m.maxPar}" />
+                            </label>
+                        </div>
+                        <div class="tvsp-ranges">
+                            ${m.rangeBtnsHtml}
+                            <label class="tvsp-tf-lbl">TF <select id="tvss-tf-sel" title="Strategy timeframe">${m.tfOptsHtml}</select></label>
+                        </div>
+                        <div class="tvsp-ranges">${m.actionBtnsHtml}</div>
+                        <div class="tvsp-kpis">
+                            <div class="tvsp-kpi"><div class="kl">${m.isLiveOrRep ? 'Live' : 'Chains'}</div><div class="kv">${m.chainsKpi}</div></div>
+                            <div class="tvsp-kpi"><div class="kl">Win Rate</div><div class="kv">${m.wr}</div></div>
+                            <div class="tvsp-kpi"><div class="kl">PF</div><div class="kv">${m.pf}</div></div>
+                            <div class="tvsp-kpi"><div class="kl">Net P&amp;L</div><div class="kv" style="color:${netCol};">${m.hasSim ? esc(fmtPnl(m.netProfit)) : '—'}</div></div>
+                        </div>
+                        <div class="tvsp-legend" title="Unified native TradingView markers across every strategy">${esc(m.legendTxt)}</div>
+                    </div>
+
+                    <div class="tvsp-card">
+                        <div class="tvsp-chdr">
+                            <span class="tvsp-ctitle">Broker &amp; Position Sizing</span>
+                            <button type="button" id="tvss-broker-defaults" class="tvsp-rbtn accent" title="Fill exact broker-native lot size, step, commission &amp; spread">Broker Defaults</button>
+                        </div>
+                        <div class="tvsp-pill spec" title="Resolved from active broker symbol specification">${esc(bd.summaryText || 'Inferred defaults')}</div>
+                        <div class="tvsp-fgrid">
+                            <label class="tvsp-field"><span>Initial Capital (${esc(curSym)})</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(m.opts.initialCapital || 100000)}" /></label>
+                            <label class="tvsp-field"><span>${esc(sizeLabel)} (min ${esc(bd.minLot || 0.01)})</span><input id="tvss-lots" type="number" min="${esc(bd.minLot || 0.0001)}" step="${esc(bd.lotStep || 0.01)}" value="${esc(lotVal)}" /></label>
+                            <label class="tvsp-field"><span>Comm / Lot (${esc(curSym)})</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${esc(commVal)}" /></label>
+                            <label class="tvsp-field"><span title="${esc(spreadHint)}">${esc(spreadHint)}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
+                        </div>
+                    </div>
+
+                    <div class="tvsp-card">
+                        <div class="tvsp-chdr">
+                            <span class="tvsp-ctitle">Strategy Parameters</span>
+                            <button type="button" id="tvss-lock" class="tvsp-rbtn${m.locked ? ' accent' : ''}" title="Lock strategy to this symbol/TF or follow active chart">${m.lockLabel}</button>
+                        </div>
+                        ${paramsHtml}
+                    </div>
+                </div>
+                <div class="tvsp-footer">
+                    <span class="tvsp-status" id="tvss-status">${esc(m.statusText || 'Applies Broker Sizing & Strategy Parameters together · Zero broker orders.')}</span>
+                    <div class="tvsp-grp">
+                        <button type="button" id="tvss-reset" class="tvsp-btn">Reset Defaults</button>
+                        ${m.isTemp ? '<button type="button" id="tvss-save-paper" class="tvsp-btn">+ Save to Paper</button>' : ''}
+                        <button type="button" id="tvss-apply" class="tvsp-btn primary">Apply &amp; Re-run</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const api = { injectStyles, isDark, renderTopBarHtml, renderPanelHtml };
+    if (root) root.TVStrategyPanelUI = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

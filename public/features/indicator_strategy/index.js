@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isE';
+    const VER = '20261223isF';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -102,6 +102,7 @@
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chain_protocol.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}broker_defaults.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
@@ -111,6 +112,7 @@
                 root.TVLazyLoadFeature(`${BASE}trade_mark_nav.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_patches.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}strategy_panel_ui.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_settings.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}live_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}cache_autosync.js?v=${VER}`, { immediate: true }),

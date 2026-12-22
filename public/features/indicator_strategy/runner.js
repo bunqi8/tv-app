@@ -22,7 +22,7 @@
         if (!_runtimeByAccount.has(id)) {
             const M = getMath();
             _runtimeByAccount.set(id, {
-                state: { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '' },
+                state: { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '', openChainIds: new Set(), openChainsCount: 0 },
                 repaint: M ? new M.RepaintTracker() : { repaintCount: 0, recordClosedBar: () => false, reset: () => {} },
                 barIndex: 0,
                 prevBar: null,
@@ -49,8 +49,10 @@
             if (symClean && String(p.symbol || '').split(':').pop().toUpperCase() !== symClean) return false;
             return Boolean(M && M.parseChainComment(p.comment));
         });
+        const openIds = new Set(stratPos.map((p) => M?.parseChainComment?.(p.comment)?.chainId).filter(Boolean));
         rt.state.openLegs = stratPos.length;
-        rt.state.openChainsCount = new Set(stratPos.map((p) => M?.parseChainComment?.(p.comment)?.chainId).filter(Boolean)).size;
+        rt.state.openChainIds = openIds;
+        rt.state.openChainsCount = openIds.size;
         if (stratPos.length > 0) {
             const last = stratPos[stratPos.length - 1];
             const parsed = M ? M.parseChainComment(last.comment) : null;

@@ -366,41 +366,7 @@
         const isTemp = accId.startsWith('paper_temp_');
         const chartStudy = findChartStudy(stratName);
         const srcMode = (br.getSignalSource && br.getSignalSource(stratName)) || 'headless';
-        const modeBar = document.createElement('div');
-        modeBar.className = 'tv-pst-bar';
-        modeBar.innerHTML = `
-            <div class="tv-pst-grp">
-                <span style="font-size:11px;font-weight:700;color:#334155;">Run:</span>
-                <div class="tv-pst-mode-seg">
-                    <button type="button" class="tv-pst-mode-btn ${mode === 'backtest' ? 'active' : ''}" data-rm="backtest" title="Simulated backtest on historical bars (Paper only)">Backtest</button>
-                    <button type="button" class="tv-pst-mode-btn live ${mode === 'live' ? 'active' : ''}" data-rm="live" title="Simulated realtime execution on live candles — Paper account only, NEVER sends real broker orders">● Paper Live</button>
-                    <button type="button" class="tv-pst-mode-btn replay ${mode === 'replay' ? 'active' : ''}" data-rm="replay" title="Simulated execution in Bar Replay — Paper account only, NEVER sends real broker orders">▶ Paper Replay</button>
-                </div>
-                <span style="font-size:11px;font-weight:700;color:#334155;margin-left:4px;">Source:</span>
-                <div class="tv-pst-mode-seg">
-                    <button type="button" class="tv-pst-mode-btn ${srcMode === 'headless' ? 'active' : ''}" data-src="headless" title="Uses internal Headless JS engine over All Cached bars (works even with Plot OFF)">Headless</button>
-                    <button type="button" class="tv-pst-mode-btn ${srcMode === 'tv_chart' ? 'active' : ''}" data-src="tv_chart" title="Uses ONLY signals emitted by TradingView's plotted chart indicator (zero internal calculation)">TV Chart Only</button>
-                </div>
-                <span class="tv-pst-pill" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);color:#047857;" title="Strategies run strictly in Paper accounts only — real MT5/Fyers broker orders are NEVER executed here. Verified strategies will run on the dedicated bridge later.">Paper Only · No Broker Orders</span>
-                ${mode === 'replay' && !isReplayActive ? '<button type="button" class="tv-pst-btn" id="tv-pst-start-replay">Open Bar Replay</button>' : ''}
-                ${isTemp && mode !== 'backtest' ? '<button type="button" class="tv-pst-btn primary" id="tv-pst-save-live">+ Save to Paper</button>' : ''}
-            </div>
-            <div class="tv-pst-grp">
-                <button type="button" class="tv-pst-btn" id="tv-pst-compare-btn" title="Compare TradingView Chart-rendered signals vs internal Headless calculation">Compare TV vs HL</button>
-                <button type="button" class="tv-pst-btn" id="tv-pst-plot-toggle" title="${chartStudy ? 'Remove this indicator from the chart' : 'Plot this strategy indicator onto the chart'}">${chartStudy ? 'Remove from Chart' : 'Plot on Chart'}</button>
-                <button type="button" class="tv-pst-btn" id="tv-pst-close-test" style="color:#dc2626;border-color:rgba(239,68,68,0.4);">✕ Close Test</button>
-            </div>
-        `;
-        const modeMsg = mode === 'live'
-            ? (isReplayActive
-                ? '<b>Paper Live paused</b> — Bar Replay is active. Exit Replay or switch to <b>Paper Replay</b>.'
-                : `<b>Listening to live candle closes</b> → executes simulated trades into <b>${isTemp ? 'Temp Paper' : 'Saved Paper'}</b> only.${chartStudy ? '' : ' Click <b>Plot on Chart</b> to stream hook signals.'}`)
-            : (mode === 'replay'
-                ? (isReplayActive
-                    ? '<b>Replay active</b> — simulated signals on each Bar Replay candle execute into this Paper account only.'
-                    : '<b>Waiting for Bar Replay</b> — live ticks are ignored. Click <b>Open Bar Replay</b> to start stepping bars.')
-                : '<b>Historical Backtest only</b> — live &amp; replay ticks are ignored. Run All Cached populates Chains, History &amp; Analytics.');
-        // Edge-case status pills: study not plotted in TV Chart Only mode + mismatched chart symbol/TF/server
+        const isDarkTheme = Boolean(root.TVStrategyPanelUI?.isDark?.());
         const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
         const runner = root.TVIndicatorStrategyRunner;
         let curSym = '', curRes = '';
@@ -410,30 +376,21 @@
             ? true
             : runner.checkStrategyCombo(cfgNow, { indicatorName: stratName, symbol: curSym, resolution: curRes, broker: feedNow.broker, server: feedNow.server });
         const boundLbl = [cfgNow?.boundSymbol, cfgNow?.boundRes, cfgNow?.boundServer].filter(Boolean).join(' · ');
-        const warnPills = [
-            (srcMode === 'tv_chart' && !chartStudy)
-                ? '<span class="tv-pst-pill" style="color:#b45309;background:rgba(217,119,6,0.12);border-color:rgba(217,119,6,0.35);">Study not plotted — no TV signals</span>'
-                : '',
-            (!comboOk && boundLbl)
-                ? `<button type="button" class="tv-pst-btn" id="tv-pst-jump-bound" style="height:20px;padding:0 7px;font-size:10px;color:#b45309;background:rgba(217,119,6,0.12);border-color:rgba(217,119,6,0.35);" title="Switch chart to this strategy's bound symbol &amp; timeframe">Waiting on ${esc(boundLbl)} · Go ↗</button>`
-                : '',
-        ].filter(Boolean).join('');
-        const statusStrip = document.createElement('div');
-        statusStrip.className = `tvss-mode-strip ${mode}`;
-        statusStrip.innerHTML = `
-            <span>${modeMsg}</span>
-            <span class="tv-pst-grp">
-                ${warnPills}
-                <span class="tv-pst-pill">${chartStudy ? 'Chart: Plotted' : 'Chart: Hidden'}</span>
-                <span class="tv-pst-pill">${isReplayActive ? 'Replay: Active' : 'Replay: Off'}</span>
-                <span class="tv-pst-pill">${isTemp ? 'Account: Temp' : 'Account: Saved'}</span>
-                <span class="tv-pst-pill" style="color:#047857;">Broker: Blocked</span>
-            </span>
-        `;
+        const spui = root.TVStrategyPanelUI;
+        spui?.injectStyles?.();
+        const topWrap = document.createElement('div');
+        topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
+        topWrap.style.marginBottom = '8px';
+        topWrap.innerHTML = spui?.renderTopBarHtml
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl })
+            : '';
         const bodyWrap = document.createElement('div');
-        pane.innerHTML = ''; pane.appendChild(modeBar); pane.appendChild(statusStrip); pane.appendChild(bodyWrap);
+        pane.innerHTML = '';
+        pane.appendChild(topWrap);
+        pane.appendChild(bodyWrap);
         if (root.TVStrategySettings?.render) root.TVStrategySettings.render(bodyWrap, br, stratName);
 
+        const modeBar = topWrap;
         modeBar.querySelectorAll('[data-rm]').forEach((b) => {
             b.onclick = () => {
                 const next = b.getAttribute('data-rm');
@@ -476,7 +433,7 @@
         });
         modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         const curAccId = () => getInspectedAccountId();
-        statusStrip.querySelector('#tv-pst-jump-bound')?.addEventListener('click', () => {
+        topWrap.querySelector('#tv-pst-jump-bound')?.addEventListener('click', () => {
             const aid = curAccId();
             if (aid && root.TVStrategyPlotController?.jumpToTarget) root.TVStrategyPlotController.jumpToTarget(aid);
         });
@@ -526,6 +483,7 @@
     function hidePane() {
         const slot = document.getElementById('tv-dock-slot-paper');
         if (!slot) return;
+        slot.classList.remove('tv-pst-open');
         const pane = slot.querySelector(`#${PANE_ID}`);
         if (pane) pane.style.display = 'none';
         const bpBody = slot.querySelector('.tv-bp-body');
@@ -587,6 +545,7 @@
             }
             if (!pane) return;
             if (bpBody) bpBody.style.display = 'none';
+            slot.classList.add('tv-pst-open');
             pane.style.display = 'block';
             syncActiveTabHighlight(slot);
             // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)

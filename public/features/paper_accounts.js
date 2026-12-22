@@ -1638,16 +1638,31 @@
         const mt5Info = (window.MT5API && typeof window.MT5API.getSymbolInfo === 'function')
             ? window.MT5API.getSymbolInfo(clean)
             : null;
+        const mt5Spec = (window.MT5API && typeof window.MT5API.getSymbolSpec === 'function')
+            ? window.MT5API.getSymbolSpec(symbol)
+            : null;
+        const fySpec = (window.FyersSymbolSpec && typeof window.FyersSymbolSpec.getCachedOnly === 'function')
+            ? window.FyersSymbolSpec.getCachedOnly(symbol)
+            : null;
+        const upSym = String(symbol || '').toUpperCase();
+        const isFyersSym = upSym.startsWith('NSE:') || upSym.startsWith('BSE:') || upSym.startsWith('MCX:') || Boolean(fySpec && fySpec.symbol);
         let contractSize = 1;
         let pipUnit = 0.01;
         let minLot = 0.01;
         let lotStep = 0.01;
 
-        if (mt5Info && Number(mt5Info.trade_contract_size) > 0) {
-            contractSize = Number(mt5Info.trade_contract_size);
-            minLot = Number(mt5Info.volume_min || 0.01);
-            lotStep = Number(mt5Info.volume_step || 0.01);
-            const digits = Number(mt5Info.digits != null ? mt5Info.digits : 2);
+        if (isFyersSym && !mt5Info && !mt5Spec) {
+            const isMcx = upSym.startsWith('MCX:') || (fySpec && fySpec.exchange === 'MCX');
+            minLot = Math.max(1, Math.round(Number((fySpec && (fySpec.min_lot || fySpec.lot_size)) || 1)));
+            lotStep = Math.max(1, Math.round(Number((fySpec && fySpec.lot_step) || minLot)));
+            const qm = Math.max(1, Number((fySpec && (fySpec.qty_multiplier || fySpec.qty_mul)) || 1));
+            contractSize = isMcx && qm > 1 ? qm : 1;
+            pipUnit = Number((fySpec && fySpec.tick_size) || 0.05) || 0.05;
+        } else if ((mt5Spec && Number(mt5Spec.contract_size) > 0) || (mt5Info && Number(mt5Info.trade_contract_size) > 0)) {
+            contractSize = Number((mt5Spec && mt5Spec.contract_size) || mt5Info.trade_contract_size);
+            minLot = Number((mt5Spec && mt5Spec.min_lot) || (mt5Info && mt5Info.volume_min) || 0.01);
+            lotStep = Number((mt5Spec && mt5Spec.lot_step) || (mt5Info && mt5Info.volume_step) || 0.01);
+            const digits = Number((mt5Spec && mt5Spec.digits != null ? mt5Spec.digits : (mt5Info && mt5Info.digits != null ? mt5Info.digits : 2)));
             pipUnit = digits >= 5 ? 0.0001 : (digits === 3 ? 0.01 : Math.pow(10, -Math.max(1, digits)));
         } else if (clean.includes('XAU') || clean.includes('GOLD')) {
             contractSize = 100; pipUnit = 0.01;
@@ -1657,8 +1672,6 @@
             contractSize = 1; pipUnit = 0.01;
         } else if (clean.includes('US30') || clean.includes('NAS') || clean.includes('USTEC') || clean.includes('US500') || clean.includes('GER') || clean.includes('NIFTY') || clean.includes('BANKNIFTY')) {
             contractSize = 1; pipUnit = 1.0;
-        } else if (String(symbol || '').toUpperCase().startsWith('NSE:') || String(symbol || '').toUpperCase().startsWith('BSE:')) {
-            contractSize = 1; pipUnit = 0.05; minLot = 1; lotStep = 1;
         } else if (/^[A-Z]{6}$/.test(clean)) {
             contractSize = 100000;
             pipUnit = clean.includes('JPY') ? 0.01 : 0.0001;

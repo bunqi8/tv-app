@@ -203,17 +203,22 @@
 
     function applyChainPolicy(cfg, rawIntent, state) {
         const c = normalizeConfig(cfg);
-        const st = state || { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '' };
+        const st = state || { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '', openChainIds: new Set() };
+        const openSet = st.openChainIds instanceof Set
+            ? st.openChainIds
+            : (Array.isArray(st.openChainIds) ? new Set(st.openChainIds) : null);
         const act = String(rawIntent?.action || '').toUpperCase();
+        const explicitId = rawIntent?.chainId ? String(rawIntent.chainId) : '';
         const out = [];
         if (act === 'CLOSE' || act === 'EXIT') {
             if (st.openLegs > 0) {
-                out.push({ action: 'CLOSE', chainId: rawIntent.chainId || st.activeChainId || '1', tag: rawIntent.tag || 'exit' });
+                if (explicitId && openSet && openSet.size > 0 && !openSet.has(explicitId)) return out;
+                out.push({ action: 'CLOSE', chainId: explicitId || st.activeChainId || '1', tag: rawIntent.tag || 'exit' });
             }
             return out;
         }
         if (act !== 'BUY' && act !== 'SELL') return out;
-        const explicitId = rawIntent.chainId ? String(rawIntent.chainId) : '';
+        const isKnownOpen = Boolean(explicitId && (openSet ? openSet.has(explicitId) : (st.activeChainId && explicitId === st.activeChainId)));
         if (st.openLegs > 0 && st.openSide && st.openSide !== act) {
             if (c.reverseOnOpposite) {
                 out.push({ action: 'CLOSE', chainId: st.activeChainId || explicitId || '1', tag: 'reverse' });
@@ -221,12 +226,11 @@
                 return out;
             }
         } else if (st.openLegs > 0 && st.openSide === act) {
-            if (c.chainMode === 'sequential') return out;
+            if (c.chainMode === 'sequential' && !isKnownOpen) return out;
             if (c.chainMode === 'pyramid' && st.openLegs >= c.maxLegs) return out;
             if (c.chainMode === 'concurrent' && c.maxConcurrentChains > 0) {
-                const openChains = Number(st.openChainsCount ?? (st.openLegs > 0 ? 1 : 0));
-                const isNewChain = !explicitId || (st.activeChainId && explicitId !== st.activeChainId);
-                if (isNewChain && openChains >= c.maxConcurrentChains) return out;
+                const openChains = openSet ? openSet.size : Number(st.openChainsCount ?? (st.openLegs > 0 ? 1 : 0));
+                if (!isKnownOpen && openChains >= c.maxConcurrentChains) return out;
             }
         }
         const chainId = explicitId || (st.openLegs > 0 && c.chainMode === 'pyramid' && st.openSide === act
@@ -340,8 +344,15 @@
         let equity = initBal, peak = initBal, maxDd = 0;
         const openPos = [];
         const closedTrades = [];
-        const state = { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '' };
+        const state = { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '', openChainIds: new Set(), openChainsCount: 0 };
         let prevPlots = null;
+        const syncOpenState = () => {
+            state.openLegs = openPos.length;
+            state.openChainIds = new Set(openPos.map((p) => p.chainId).filter(Boolean));
+            state.openChainsCount = state.openChainIds.size;
+            state.openSide = openPos.length ? openPos[openPos.length - 1].side : '';
+            state.activeChainId = openPos.length ? openPos[openPos.length - 1].chainId : '';
+        };
 
         const closeMatching = (chainId, exitPx, exitTime, reason) => {
             const closeAll = !chainId || reason === 'reverse' || reason === 'exit_rule' || reason === 'end_of_bars';
@@ -360,9 +371,7 @@
                 if (dd > maxDd) maxDd = dd;
             }
             openPos.length = 0; openPos.push(...keep);
-            state.openLegs = openPos.length;
-            state.openSide = openPos.length ? openPos[openPos.length - 1].side : '';
-            state.activeChainId = openPos.length ? openPos[openPos.length - 1].chainId : '';
+            syncOpenState();
         };
         const closeAllOpen = (exitPx, exitTime, reason) => closeMatching('', exitPx, exitTime, reason);
 
@@ -389,9 +398,7 @@
                     } else keep.push(p);
                 }
                 openPos.length = 0; openPos.push(...keep);
-                state.openLegs = openPos.length;
-                state.openSide = openPos.length ? openPos[0].side : '';
-                if (!openPos.length) state.activeChainId = '';
+                syncOpenState();
             }
 
             const intents = c.ruleMode === 'plot_rule'
@@ -411,7 +418,7 @@
                     const tp = it.tp > 0 ? it.tp : calcSlTp.tp;
                     const lots = it.qty > 0 ? it.qty : computeOrderLots(c, equity, entryPx, sl, opts.contractSize || 1);
                     openPos.push({ chainId: it.chainId, side: it.action, entryPrice: entryPx, entryTime: bar.time, lots, sl, tp, tag: it.tag });
-                    state.openLegs = openPos.length; state.openSide = it.action; state.activeChainId = it.chainId;
+                    syncOpenState();
                 }
             }
             prevPlots = plots;
