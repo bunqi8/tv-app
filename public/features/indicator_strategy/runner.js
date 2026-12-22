@@ -513,22 +513,26 @@
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
                     if (chunk.length) await opts.evaluator.feedChunk(chunk);
-                    if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)));
-                    await new Promise((r) => setTimeout(r, 0));
+                    if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'stream', new Date(cTo * 1000).getUTCFullYear());
+                    if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
                 }
                 const streamed = opts.evaluator.finish();
                 return { bars: [], streamed, broker, sourceRes: readRes, aggTo: '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
             if (willAggregate && (endSec - startSec) > YEAR_SEC) {
                 // Stream 1-year chunks so multi-year 1m caches (e.g. 4.7M BTCUSD bars) never spike V8 JS heap
+                const totalSpan = Math.max(1, endSec - startSec);
                 const bucketMap = new Map();
                 for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
-                    if (!chunk.length) continue;
-                    const agg = aggregateBars(chunk, aggArg);
-                    for (let i = 0; i < agg.length; i++) bucketMap.set(agg[i].time, agg[i]);
+                    if (chunk.length) {
+                        const agg = aggregateBars(chunk, aggArg);
+                        for (let i = 0; i < agg.length; i++) bucketMap.set(agg[i].time, agg[i]);
+                    }
+                    if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'load', new Date(cTo * 1000).getUTCFullYear());
+                    if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
                 }
                 bars = Array.from(bucketMap.values()).sort((a, b) => a.time - b.time);
             } else {

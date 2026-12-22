@@ -561,6 +561,7 @@
         if (!tabsBar) return;
         let badge = tabsBar.querySelector('#tv-pst-mode-badge');
         const accId = getInspectedAccountId();
+        root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });
         if (!stratName) { badge?.remove(); tabsBar.querySelector('#tv-pst-lock-badge')?.remove(); return; }
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';

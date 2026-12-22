@@ -135,3 +135,38 @@ test('PineJS.Std.n returns bar index and strategy_panel_ui hides Paper subtools 
     assert.ok(html.includes('Order Qty (min 75)'));
     assert.ok(html.includes('Apply &amp; Re-run'));
 });
+
+test('strategy_panel_ui syncProgress tracks busy/done/error cleanly and runner emits progress in both load & stream loops', () => {
+    const busy = SPUI.syncProgress(35, '1/3 Reading 2018 · DERIV:XAUUSD 5 (78%)…', { busy: true });
+    assert.equal(busy.busy, true);
+    assert.equal(busy.done, false);
+    assert.equal(busy.error, false);
+    assert.equal(busy.pct, 35);
+    assert.ok(busy.startedAt > 0);
+
+    const err = SPUI.syncProgress(0, 'No cached bars', { error: true });
+    assert.equal(err.busy, false);
+    assert.equal(err.error, true);
+
+    const done = SPUI.syncProgress(100, '✓ Done · 1,115,545 bars', { done: true });
+    assert.equal(done.busy, false);
+    assert.equal(done.done, true);
+    assert.equal(done.pct, 100);
+
+    // Clear auto-hide timer cleanly so Node exits immediately
+    const idle = SPUI.syncProgress(0, '');
+    assert.equal(idle.busy, false);
+    assert.equal(idle.done, false);
+    assert.equal(idle.error, false);
+
+    const runnerSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
+    assert.ok(runnerSrc.includes("'stream', new Date(cTo * 1000).getUTCFullYear()"));
+    assert.ok(runnerSrc.includes("'load', new Date(cTo * 1000).getUTCFullYear()"));
+
+    const brSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    assert.ok(brSrc.includes('root.TVStrategyPanelUI?.syncProgress?.(pct, label, meta)'));
+    assert.ok(brSrc.includes('if (!finishedOk) setProgress(0);'), 'must not wipe completion banner in finally');
+
+    const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('root.TVStrategyPanelUI?.ensureProgressMount?.(slot)'));
+});

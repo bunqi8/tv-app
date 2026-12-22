@@ -128,6 +128,35 @@
                 padding:6px 10px; border:1px solid var(--sp-bd); border-radius:8px; background:var(--sp-card);
             }
             .tvsp-status { font-size:10.5px; color:var(--sp-mut); font-weight:500; }
+            @keyframes tvsp-spin { to { transform:rotate(360deg); } }
+            @keyframes tvsp-shimmer { 0% { background-position:0 0; } 100% { background-position:28px 0; } }
+            .tvsp-prog {
+                display:none; align-items:center; gap:9px; padding:5px 10px; box-sizing:border-box;
+                border-bottom:1px solid #cbd5e1; background:#eff6ff; color:#0f172a;
+                font-size:11px; font-weight:600; font-variant-numeric:tabular-nums;
+            }
+            .tvsp-prog.is-dark { background:#172554; border-bottom-color:#1e3a8a; color:#e2e8f0; }
+            .tvsp-prog.is-done { background:#ecfdf5; border-bottom-color:#a7f3d0; color:#065f46; }
+            .tvsp-prog.is-done.is-dark { background:#064e3b; border-bottom-color:#065f46; color:#a7f3d0; }
+            .tvsp-prog.is-err { background:#fef2f2; border-bottom-color:#fecaca; color:#991b1b; }
+            .tvsp-prog.is-err.is-dark { background:#450a0a; border-bottom-color:#7f1d1d; color:#fecaca; }
+            .tvsp-prog-spin {
+                width:12px; height:12px; border-radius:50%; flex-shrink:0;
+                border:2px solid rgba(37,99,235,0.25); border-top-color:#2563eb; animation:tvsp-spin .75s linear infinite;
+            }
+            .tvsp-prog.is-dark .tvsp-prog-spin { border-color:rgba(147,197,253,0.25); border-top-color:#60a5fa; }
+            .tvsp-prog.is-done .tvsp-prog-spin, .tvsp-prog.is-err .tvsp-prog-spin { display:none; }
+            .tvsp-prog-lbl { flex:0 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52%; }
+            .tvsp-prog-track { flex:1 1 120px; height:7px; border-radius:999px; background:rgba(15,23,42,0.12); overflow:hidden; min-width:80px; }
+            .tvsp-prog.is-dark .tvsp-prog-track { background:rgba(255,255,255,0.14); }
+            .tvsp-prog-fill {
+                height:100%; width:0%; border-radius:999px; transition:width .18s linear;
+                background:linear-gradient(45deg,#2563eb 25%,#3b82f6 25%,#3b82f6 50%,#2563eb 50%,#2563eb 75%,#3b82f6 75%);
+                background-size:28px 28px; animation:tvsp-shimmer .85s linear infinite;
+            }
+            .tvsp-prog.is-done .tvsp-prog-fill { background:#059669; animation:none; }
+            .tvsp-prog.is-err .tvsp-prog-fill { background:#dc2626; animation:none; }
+            .tvsp-prog-meta { flex-shrink:0; font-size:10.5px; font-weight:700; opacity:.9; white-space:nowrap; }
             @media (max-width:960px) { .tvsp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
             @media (max-width:640px) { .tvsp-grid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
         `;
@@ -277,7 +306,87 @@
         `;
     }
 
-    const api = { injectStyles, isDark, renderTopBarHtml, renderPanelHtml };
+    const PROG_ID = 'tvsp-prog-bar';
+    let _prog = { pct: 0, label: '', busy: false, done: false, error: false, startedAt: 0, elapsedMs: 0 };
+    let _progHideTid = null, _progTickTid = null;
+
+    function fmtElapsed(ms) { return `${(Math.max(0, Number(ms) || 0) / 1000).toFixed(1)}s`; }
+    function ensureProgressMount(slot) {
+        if (typeof document === 'undefined') return null;
+        const host = slot || document.getElementById('tv-dock-slot-paper');
+        if (!host) return null;
+        let el = host.querySelector(`#${PROG_ID}`);
+        if (!el) {
+            injectStyles();
+            el = document.createElement('div');
+            el.id = PROG_ID;
+            el.className = 'tvsp-prog';
+            el.setAttribute('role', 'status');
+            el.setAttribute('aria-live', 'polite');
+            el.innerHTML = '<span class="tvsp-prog-spin"></span><span class="tvsp-prog-lbl"></span><div class="tvsp-prog-track"><div class="tvsp-prog-fill"></div></div><span class="tvsp-prog-meta"></span>';
+            const anchor = host.querySelector('#tv-pst-pane') || host.querySelector('.tv-bp-body');
+            if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(el, anchor);
+            else host.appendChild(el);
+        }
+        paintProgressEl(el);
+        return el;
+    }
+    function paintProgressEl(el) {
+        if (!el) return;
+        const show = _prog.busy || _prog.done || _prog.error;
+        el.style.display = show ? 'flex' : 'none';
+        el.classList.toggle('is-dark', isDark());
+        el.classList.toggle('is-done', Boolean(_prog.done));
+        el.classList.toggle('is-err', Boolean(_prog.error));
+        const applyBtn = document.getElementById('tvss-apply');
+        if (!show) {
+            if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = 'Apply & Re-run'; }
+            return;
+        }
+        const pct = Math.max(0, Math.min(100, Math.round(_prog.pct || 0)));
+        const lbl = el.querySelector('.tvsp-prog-lbl');
+        const fill = el.querySelector('.tvsp-prog-fill');
+        const meta = el.querySelector('.tvsp-prog-meta');
+        if (lbl) lbl.textContent = _prog.label || (_prog.busy ? 'Running headless backtest…' : '');
+        if (fill) fill.style.width = `${_prog.error ? 100 : pct}%`;
+        const ms = _prog.busy && _prog.startedAt ? (Date.now() - _prog.startedAt) : _prog.elapsedMs;
+        if (meta) meta.textContent = _prog.error ? fmtElapsed(ms) : `${pct}% · ${fmtElapsed(ms)}`;
+        const stEl = document.getElementById('tvss-status');
+        if (stEl && (_prog.busy || _prog.done || _prog.error)) stEl.textContent = _prog.busy ? `${_prog.label} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label} (${fmtElapsed(ms)})`;
+        if (applyBtn) {
+            applyBtn.disabled = _prog.busy;
+            applyBtn.textContent = _prog.busy ? `Running ${pct}%…` : 'Apply & Re-run';
+        }
+    }
+    function syncProgress(pct, label, meta = null) {
+        if (_progHideTid) { clearTimeout(_progHideTid); _progHideTid = null; }
+        const m = meta && typeof meta === 'object' ? meta : {};
+        const pNum = Math.max(0, Math.min(100, Number(pct) || 0));
+        const isDone = Boolean(m.done || (pNum >= 100 && !m.error));
+        const isErr = Boolean(m.error);
+        const isBusy = Boolean(!isDone && !isErr && (m.busy || pNum > 0));
+        if (isBusy) {
+            if (!_prog.busy || !_prog.startedAt) _prog.startedAt = Date.now();
+            _prog = { pct: pNum, label: label || _prog.label || 'Running headless backtest…', busy: true, done: false, error: false, startedAt: _prog.startedAt, elapsedMs: Date.now() - _prog.startedAt };
+            if (!_progTickTid && typeof setInterval === 'function') {
+                _progTickTid = setInterval(() => {
+                    if (!_prog.busy) { clearInterval(_progTickTid); _progTickTid = null; return; }
+                    paintProgressEl(ensureProgressMount());
+                }, 250);
+            }
+        } else {
+            if (_progTickTid) { clearInterval(_progTickTid); _progTickTid = null; }
+            const elap = _prog.startedAt ? (Date.now() - _prog.startedAt) : _prog.elapsedMs;
+            _prog = { pct: isDone ? 100 : pNum, label: label || '', busy: false, done: isDone, error: isErr, startedAt: 0, elapsedMs: elap };
+            if ((isDone || isErr) && typeof setTimeout === 'function') {
+                _progHideTid = setTimeout(() => { _progHideTid = null; _prog = { pct: 0, label: '', busy: false, done: false, error: false, startedAt: 0, elapsedMs: 0 }; paintProgressEl(ensureProgressMount()); }, isErr ? 4500 : 2800);
+            }
+        }
+        paintProgressEl(ensureProgressMount());
+        return { ..._prog };
+    }
+
+    const api = { injectStyles, isDark, renderTopBarHtml, renderPanelHtml, syncProgress, ensureProgressMount, getProgressState: () => ({ ..._prog }) };
     if (root) root.TVStrategyPanelUI = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
