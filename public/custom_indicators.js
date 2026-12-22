@@ -55,11 +55,19 @@ window.sanitizeIndicatorName = function(name) {
     return clean;
 };
 
+window.__tvStorageBoot=window.__tvStorageBoot||(()=>{const p={backup:null,archives:[],mt5Symbols:{},deletedMt5Ids:[]},q=e=>e&&(e.name==="QuotaExceededError"||e.name==="NS_ERROR_DOM_QUOTA_REACHED"||e.code===22||e.code===1014||/quota/i.test(String(e.message||e))),po=r=>{try{const x=JSON.parse(r||"");return x&&typeof x==="object"&&!Array.isArray(x)?x:null;}catch(_){return null;}},rc=ls=>{let pri=po(ls.getItem("tv_local_indicators")),bak=po(ls.getItem("tv_local_indicators_backup"));if((!pri||!Object.keys(pri).length)&&bak&&Object.keys(bak).length){try{ls.removeItem("tv_local_indicators_archive");ls.setItem("tv_local_indicators",JSON.stringify(bak));pri=bak;}catch(_){}}try{const ar=JSON.parse(ls.getItem("tv_local_indicators_archive")||"null");if(Array.isArray(ar)&&ar.length)p.archives=ar.concat(p.archives).slice(0,5);ls.removeItem("tv_local_indicators_archive");}catch(_){}if(bak&&pri&&Object.keys(pri).length>=Object.keys(bak).length){p.backup=bak;ls.removeItem("tv_local_indicators_backup");}for(let i=ls.length-1;i>=0;i--){const k=ls.key(i);if(k&&k.startsWith("mt5_symbols_")){try{const a=JSON.parse(ls.getItem(k)||"null");if(Array.isArray(a)&&a.length)p.mt5Symbols[k.slice(12)]=a;}catch(_){}ls.removeItem(k);}}},b={pending:p,setItem(k,r,l){if(window.TVStorageVault)return window.TVStorageVault.safeSetRaw(localStorage,k,r,{pending:p,mt5Cache:window.MT5API?._accountSymbolsCache,label:l});try{localStorage.setItem(k,r);}catch(e){if(!q(e))throw e;rc(localStorage);localStorage.setItem(k,r);}},putIndicatorBackup(o){if(window.TVStorageVault)window.TVStorageVault.putIndicatorBackup(o).catch(()=>{});else p.backup=o;},appendIndicatorArchive(o,r){if(window.TVStorageVault)window.TVStorageVault.appendIndicatorArchive(o,r).catch(()=>{});else{p.archives.unshift({timestamp:Date.now(),reason:r,count:Object.keys(o||{}).length,data:o});if(p.archives.length>5)p.archives=p.archives.slice(0,5);}},getMt5Symbols(id){const a=String(id||"").trim();if(!a)return null;if(Array.isArray(p.mt5Symbols[a])&&p.mt5Symbols[a].length)return p.mt5Symbols[a];try{const s=JSON.parse(localStorage.getItem("mt5_symbols_"+a)||"null");return Array.isArray(s)&&s.length?s:null;}catch(_){return null;}},putMt5Symbols(id,s){const a=String(id||"").trim();if(!a||!Array.isArray(s)||!s.length)return;if(window.TVStorageVault)window.TVStorageVault.putMt5Symbols(a,s,null,localStorage).catch(()=>{});else{p.mt5Symbols[a]=s;try{localStorage.removeItem("mt5_symbols_"+a);}catch(_){}}},deleteMt5Symbols(id){const a=String(id||"").trim();if(!a)return;delete p.mt5Symbols[a];try{localStorage.removeItem("mt5_symbols_"+a);}catch(_){}if(window.TVStorageVault)window.TVStorageVault.deleteMt5Symbols(a,null,localStorage).catch(()=>{});else p.deletedMt5Ids.push(a);}};return b;})();
+window.__tvSafeSet=(k,r,l)=>{const b=window.__tvStorageBoot;if(b)return b.setItem(k,r,l);localStorage.setItem(k,r);};
+
 // --- ROBUST LOCAL INDICATOR STORAGE & AUTO-HEALING ENGINE ---
 window.TVLocalStore = window.TVLocalStore || {
     PRIMARY_KEY: 'tv_local_indicators',
     BACKUP_KEY: 'tv_local_indicators_backup',
     ARCHIVE_KEY: 'tv_local_indicators_archive',
+
+    _savePrimary: function(obj, label) {
+        window.__tvSafeSet(this.PRIMARY_KEY, JSON.stringify(obj), label || 'indicator');
+        window.__tvStorageBoot.putIndicatorBackup(obj);
+    },
 
     getIndicators: function() {
         let primary = {};
@@ -98,25 +106,8 @@ window.TVLocalStore = window.TVLocalStore || {
             }
         }
 
-        let backupUpdated = false;
-        for (const k in primary) {
-            if (!backup[k] && primary[k]) {
-                backup[k] = primary[k];
-                backupUpdated = true;
-            }
-        }
-
-        if (healed) {
-            try {
-                localStorage.setItem(this.PRIMARY_KEY, JSON.stringify(primary));
-                console.log("[TVLocalStore] Auto-healed primary storage from backup.");
-            } catch (_) {}
-        }
-        if (backupUpdated) {
-            try {
-                localStorage.setItem(this.BACKUP_KEY, JSON.stringify(backup));
-            } catch (_) {}
-        }
+        if (healed) { try { this._savePrimary(primary, 'indicators'); } catch (_) {} }
+        else window.__tvStorageBoot.putIndicatorBackup(Object.keys(primary).length ? primary : backup);
 
         // Auto-sanitize existing stored indicators: strip creator suffixes ([LuxAlgo], [LazyBear], (by ChartArt), etc.)
         let sanitized = false;
@@ -135,11 +126,7 @@ window.TVLocalStore = window.TVLocalStore || {
         }
         if (sanitized) {
             primary = cleanedPrimary;
-            try {
-                localStorage.setItem(this.PRIMARY_KEY, JSON.stringify(primary));
-                localStorage.setItem(this.BACKUP_KEY, JSON.stringify(primary));
-                console.log("[TVLocalStore] Auto-migrated stored indicators to clean creator-free names.");
-            } catch (_) {}
+            try { this._savePrimary(primary, 'indicators'); } catch (_) {}
 
             try {
                 let favs = JSON.parse(localStorage.getItem('tv_favorite_indicators') || '[]');
@@ -162,20 +149,18 @@ window.TVLocalStore = window.TVLocalStore || {
         current[name] = code;
 
         try {
-            localStorage.setItem(this.PRIMARY_KEY, JSON.stringify(current));
-            localStorage.setItem(this.BACKUP_KEY, JSON.stringify(current));
+            this._savePrimary(current, 'indicator');
             this._recordArchive(current, `Saved "${name}"`);
-
-            // Persist script metadata & update timestamp
-            const meta = JSON.parse(localStorage.getItem('tv_scripts_metadata') || '{}');
-            meta[name] = {
-                updatedAt: Date.now(),
-                createdAt: (existingName && meta[existingName] && meta[existingName].createdAt) || (meta[name] && meta[name].createdAt) || Date.now()
-            };
-            if (existingName && existingName !== name && meta[existingName]) delete meta[existingName];
-            localStorage.setItem('tv_scripts_metadata', JSON.stringify(meta));
+            try {
+                const meta = JSON.parse(localStorage.getItem('tv_scripts_metadata') || '{}');
+                meta[name] = { updatedAt: Date.now(), createdAt: (existingName && meta[existingName]?.createdAt) || meta[name]?.createdAt || Date.now() };
+                if (existingName && existingName !== name && meta[existingName]) delete meta[existingName];
+                window.__tvSafeSet('tv_scripts_metadata', JSON.stringify(meta), 'script metadata');
+            } catch (_) {}
         } catch (e) {
             console.error("[TVLocalStore] Failed to save indicator:", e);
+            window.TVStorageVault?.notifySaveFailure('indicator', e);
+            throw e;
         }
         return current;
     },
@@ -187,16 +172,15 @@ window.TVLocalStore = window.TVLocalStore || {
             this._recordArchive(current, `Pre-delete "${name}"`);
             delete current[name];
             try {
-                localStorage.setItem(this.PRIMARY_KEY, JSON.stringify(current));
-                localStorage.setItem(this.BACKUP_KEY, JSON.stringify(current));
-
-                const meta = JSON.parse(localStorage.getItem('tv_scripts_metadata') || '{}');
-                if (meta[name]) {
-                    delete meta[name];
-                    localStorage.setItem('tv_scripts_metadata', JSON.stringify(meta));
-                }
+                this._savePrimary(current, 'indicator');
+                try {
+                    const meta = JSON.parse(localStorage.getItem('tv_scripts_metadata') || '{}');
+                    if (meta[name]) { delete meta[name]; window.__tvSafeSet('tv_scripts_metadata', JSON.stringify(meta), 'script metadata'); }
+                } catch (_) {}
             } catch (e) {
                 console.error("[TVLocalStore] Failed to delete indicator:", e);
+                window.TVStorageVault?.notifySaveFailure('indicator delete', e);
+                throw e;
             }
         }
         return current;
@@ -235,8 +219,7 @@ window.TVLocalStore = window.TVLocalStore || {
                     count++;
                 }
             }
-            localStorage.setItem(this.PRIMARY_KEY, JSON.stringify(current));
-            localStorage.setItem(this.BACKUP_KEY, JSON.stringify(current));
+            this._savePrimary(current, 'backup import');
             this._recordArchive(current, `Imported ${count} scripts`);
             return { success: true, count };
         } catch (e) {
@@ -245,13 +228,7 @@ window.TVLocalStore = window.TVLocalStore || {
     },
 
     _recordArchive: function(data, reason) {
-        try {
-            let list = JSON.parse(localStorage.getItem(this.ARCHIVE_KEY) || '[]');
-            if (!Array.isArray(list)) list = [];
-            list.unshift({ timestamp: Date.now(), reason, count: Object.keys(data).length, data });
-            if (list.length > 5) list = list.slice(0, 5);
-            localStorage.setItem(this.ARCHIVE_KEY, JSON.stringify(list));
-        } catch (_) {}
+        try { window.__tvStorageBoot.appendIndicatorArchive(data, reason); } catch (_) {}
     }
 };
 
@@ -836,10 +813,7 @@ window.getCustomIndicators = function (PineJS) {
             }
 
             if (storageNeedsResave && window.TVLocalStore) {
-                try {
-                    localStorage.setItem(window.TVLocalStore.PRIMARY_KEY, JSON.stringify(stored));
-                    localStorage.setItem(window.TVLocalStore.BACKUP_KEY, JSON.stringify(stored));
-                } catch (_) {}
+                try { window.TVLocalStore._savePrimary(stored, 'indicators'); } catch (_) {}
             }
         } catch (e) {
             console.error("Failed to read tv_local_indicators", e);

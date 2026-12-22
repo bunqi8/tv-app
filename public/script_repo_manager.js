@@ -134,11 +134,7 @@
                         }
                     }
                 }
-                if (updatedAny) {
-                    try {
-                        localStorage.setItem(REMOTE_INDICATORS_KEY, JSON.stringify(loaded));
-                    } catch (_) {}
-                }
+                if (updatedAny) { try { window.__tvSafeSet ? window.__tvSafeSet(REMOTE_INDICATORS_KEY, JSON.stringify(loaded), 'remote indicators') : localStorage.setItem(REMOTE_INDICATORS_KEY, JSON.stringify(loaded)); } catch (_) {} }
                 // Release static 524 KB bundle strings once synced into localStorage
                 try { window.PRESEEDED_REMOTE_INDICATORS = null; } catch (_) {}
             }
@@ -146,7 +142,8 @@
         }
 
         _saveRemoteIndicators() {
-            localStorage.setItem(REMOTE_INDICATORS_KEY, JSON.stringify(this.remoteIndicators));
+            const raw = JSON.stringify(this.remoteIndicators);
+            window.__tvSafeSet ? window.__tvSafeSet(REMOTE_INDICATORS_KEY, raw, 'remote indicators') : localStorage.setItem(REMOTE_INDICATORS_KEY, raw);
             window.dispatchEvent(new CustomEvent('tv_remote_scripts_updated', { detail: this.remoteIndicators }));
         }
 
@@ -736,7 +733,8 @@
                     localStored = JSON.parse(localStorage.getItem('tv_local_indicators') || '{}');
                 } catch (_) {}
                 localStored[displayName] = code;
-                localStorage.setItem('tv_local_indicators', JSON.stringify(localStored));
+                const raw = JSON.stringify(localStored);
+                window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', raw, 'indicator') : localStorage.setItem('tv_local_indicators', raw);
             }
 
             return {

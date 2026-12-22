@@ -124,7 +124,8 @@ function safeGet(key, defaultValue = '[]') {
 }
 
 function safeSet(key, value) {
-    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+    const r = JSON.stringify(value), k = STORAGE_PREFIX + key;
+    if (window.__tvSafeSet) window.__tvSafeSet(k, r, key); else localStorage.setItem(k, r);
 }
 
 const TRANSIENT_TRADING_TOOL_TYPES = new Set([
@@ -372,7 +373,7 @@ const localSaveLoadAdapter = {
     saveDrawingTemplate: function(toolName, templateName, content) {
         return new Promise((resolve) => {
             const key = STORAGE_PREFIX + `drawing_${toolName}_${templateName}`;
-            localStorage.setItem(key, content);
+            if (window.__tvSafeSet) window.__tvSafeSet(key, content, 'drawing'); else localStorage.setItem(key, content);
             resolve();
         });
     },
@@ -713,17 +714,19 @@ function bootWidget() {
         // A better check: wait 500ms and see if the URL updated to a layout ID, 
         // but actually if charts.length === 0, we definitively know it's brand new.
         if (charts.length === 0) {
-            widget.saveChartToServer({ chartName: 'Unnamed' });
+            Promise.resolve(widget.saveChartToServer({ chartName: 'Unnamed' })).catch(() => {});
         }
 
-        // Debounced auto-save: batch rapid chart/study mutations without stalling ticks or forcing hidden full-chart clones
         let _autoSaveTimer = null;
+        const runSaveNow = () => Promise.resolve(widget.saveChartToServer()).catch((e) => { try { window.TVStorageVault?.notifySaveFailure?.('chart', e); } catch (_) {} });
+        window.__tvFlushChartSave = (ms = 700) => {
+            if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; }
+            try { return Promise.race([runSaveNow(), new Promise(r => setTimeout(r, ms))]); } catch (_) { return Promise.resolve(); }
+        };
+        document.addEventListener('visibilitychange', () => { if (document.hidden && _autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; runSaveNow(); } });
         widget.subscribe('onAutoSaveNeeded', () => {
             if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
-            _autoSaveTimer = setTimeout(() => {
-                _autoSaveTimer = null;
-                try { if (!document.hidden) widget.saveChartToServer(); } catch (_) {}
-            }, 4000);
+            _autoSaveTimer = setTimeout(() => { _autoSaveTimer = null; if (!document.hidden) runSaveNow(); }, 2500);
         });
 
         const activeChart = widget.activeChart();
@@ -997,7 +1000,7 @@ const _tvAppBootOnLoad = function() {
         bootWidget();
         setTimeout(() => {
             window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261223sd4', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
-            try { if (localStorage.getItem('tv_local_folder_linked') === '1') window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs4', { immediate: true }).catch(() => {}); } catch (_) {}
+            try { if (localStorage.getItem('tv_local_folder_linked') === '1') window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs5', { immediate: true }).catch(() => {}); } catch (_) {}
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261221bd8', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
@@ -1057,6 +1060,7 @@ const _tvAppBootOnLoad = function() {
     });
 
     window.TVOnChartReady(() => {
+        window.TVLazyLoadFeature('features/storage_quota_vault.js?v=20261223sqv1', { immediate: true }).catch(() => {});
         const orderUiKitPromise = window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true })
             .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
         window.__tvHoverScalePromise = orderUiKitPromise

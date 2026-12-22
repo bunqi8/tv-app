@@ -1429,7 +1429,7 @@ function setupCustomIndicatorsDialog(widget) {
         actionsBar.querySelector('#tv-action-repos').onclick = () => openRepoManagerModal();
         actionsBar.querySelector('#tv-action-local-folder').onclick = async () => {
             if (!window.TVLocalFolderSync && typeof window.TVLazyLoadFeature === 'function') {
-                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs4', { immediate: true });
+                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs5', { immediate: true });
             }
             if (window.TVLocalFolderSync) window.TVLocalFolderSync.openPanel();
         };
@@ -1614,7 +1614,8 @@ function setupCustomIndicatorsDialog(widget) {
                             window.TVLocalStore.deleteIndicator(scriptName);
                         } else {
                             delete storedLocal[scriptName];
-                            localStorage.setItem('tv_local_indicators', JSON.stringify(storedLocal));
+                            const r = JSON.stringify(storedLocal);
+                            window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r);
                         }
 
                         let fs = getFavorites();
@@ -1839,16 +1840,19 @@ function setupCustomIndicatorsDialog(widget) {
                             delete stored[existingName];
                         }
                         stored[scriptName] = code;
-                        localStorage.setItem('tv_local_indicators', JSON.stringify(stored));
+                        const r = JSON.stringify(stored);
+                        window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r);
                     }
                     
                     if (cleanupEditorFn) cleanupEditorFn();
                     sessionStorage.setItem('tv_indicators_active_tab', 'custom');
                     sessionStorage.setItem('tv_auto_reload_study', scriptName);
                     showToast(`Saved "${scriptName}" to Local scripts.`);
-                    setTimeout(() => location.reload(), 400);
+                    (typeof window.__tvFlushChartSave === 'function' ? window.__tvFlushChartSave(700) : Promise.resolve())
+                        .finally(() => setTimeout(() => location.reload(), 150));
                 } catch (err) {
-                    errorDiv.textContent = 'Validation / Syntax Error: ' + err.message;
+                    const isQuota = err && (err.name === 'QuotaExceededError' || /quota|storage/i.test(String(err.message || err)));
+                    errorDiv.textContent = (isQuota ? 'Save Failed (Storage Quota): ' : 'Validation / Syntax Error: ') + err.message;
                     errorDiv.style.display = 'block';
                 }
             };
@@ -2563,7 +2567,8 @@ function setupCustomIndicatorsDialog(widget) {
                                 window.TVLocalStore.deleteIndicator(item.name);
                             } else {
                                 delete storedLocal[item.name];
-                                localStorage.setItem('tv_local_indicators', JSON.stringify(storedLocal));
+                                const r = JSON.stringify(storedLocal);
+                                window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r);
                             }
                             let fs = getFavorites();
                             if (fs.includes(item.name)) {

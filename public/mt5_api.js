@@ -3065,18 +3065,12 @@
             for (const acc of byPhys.values()) {
                 const aid = String(acc.id);
                 let catalog = (this._accountSymbolsCache && this._accountSymbolsCache.get(aid)) || null;
-                if (!catalog) {
-                    try {
-                        const raw = localStorage.getItem(`mt5_symbols_${aid}`);
-                        if (raw) {
-                            const p = JSON.parse(raw);
-                            if (Array.isArray(p) && p.length > 0) {
-                                if (!this._accountSymbolsCache) this._accountSymbolsCache = new Map();
-                                this._accountSymbolsCache.set(aid, p);
-                                catalog = p;
-                            }
-                        }
-                    } catch (_) {}
+                if (!catalog && window.__tvStorageBoot) {
+                    catalog = window.__tvStorageBoot.getMt5Symbols(aid);
+                    if (catalog) {
+                        if (!this._accountSymbolsCache) this._accountSymbolsCache = new Map();
+                        this._accountSymbolsCache.set(aid, catalog);
+                    }
                 }
                 let supportsSymbol = true;
                 let symbolKnown = false;
@@ -3127,64 +3121,30 @@
                 }
             }
 
-            if (symbols.length <= 2) {
-                try {
-                    const localSyms = localStorage.getItem(`mt5_symbols_${targetId}`);
-                    if (localSyms) {
-                        const parsed = JSON.parse(localSyms);
-                        if (Array.isArray(parsed) && parsed.length > 2) {
-                            symbols = parsed;
-                            this._accountSymbolsCache.set(targetId, symbols);
-                        } else {
-                            localStorage.removeItem(`mt5_symbols_${targetId}`);
-                        }
-                    }
-                } catch (_) {}
+            if (symbols.length <= 2 && window.__tvStorageBoot) {
+                const storedSyms = window.__tvStorageBoot.getMt5Symbols(targetId);
+                if (Array.isArray(storedSyms) && storedSyms.length > 2) {
+                    symbols = storedSyms;
+                    this._accountSymbolsCache.set(targetId, symbols);
+                } else window.__tvStorageBoot.deleteMt5Symbols(targetId);
             }
 
+            const ep = this.getEndpointForAccount(targetId);
+            const pullSyms = () => (ep && ep.url) ? fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(targetId)}`, { headers: this.getReqHeaders(ep) })
+                .then(r => r.ok ? r.json() : null)
+                .then(d => {
+                    if (d?.symbols?.length > 2) {
+                        this._accountSymbolsCache.set(targetId, d.symbols);
+                        window.__tvStorageBoot?.putMt5Symbols(targetId, d.symbols);
+                        return d.symbols;
+                    }
+                    return null;
+                }).catch(() => null) : Promise.resolve(null);
             if (symbols.length <= 2) {
                 if (onProgress) onProgress(2, 'Loading Supported Tickers', 'Querying broker symbols and market watch...', 50);
-                try {
-                    const ep = this.getEndpointForAccount(targetId);
-                    if (ep && ep.url) {
-                        const accParam = `?account_id=${encodeURIComponent(targetId)}`;
-                        const res = await fetch(`${ep.url}/api/symbols${accParam}`, {
-                            headers: this.getReqHeaders(ep)
-                        });
-                        if (res.ok) {
-                            const data = await res.json();
-                            if (data.symbols && data.symbols.length > 2) {
-                                symbols = data.symbols;
-                                this._accountSymbolsCache.set(targetId, symbols);
-                                try {
-                                    const lean = symbols.length > 500
-                                        ? symbols.map(s => ({ name: s.name || s.symbol, category: s.category || s.type || 'Other', digits: s.digits, min_lot: s.min_lot, max_lot: s.max_lot, lot_step: s.lot_step, description: s.description }))
-                                        : symbols;
-                                    localStorage.setItem(`mt5_symbols_${targetId}`, JSON.stringify(lean));
-                                } catch (_) {}
-                            }
-                        }
-                    }
-                } catch (e) {}
-            } else {
-                const ep = this.getEndpointForAccount(targetId);
-                if (ep && ep.url) {
-                    const accParam = `?account_id=${encodeURIComponent(targetId)}`;
-                    fetch(`${ep.url}/api/symbols${accParam}`, { headers: this.getReqHeaders(ep) })
-                        .then(r => r.ok ? r.json() : null)
-                        .then(data => {
-                            if (data && data.symbols && data.symbols.length > 2) {
-                                this._accountSymbolsCache.set(targetId, data.symbols);
-                                try {
-                                    const lean = data.symbols.length > 500
-                                        ? data.symbols.map(s => ({ name: s.name || s.symbol, category: s.category || s.type || 'Other', digits: s.digits, min_lot: s.min_lot, max_lot: s.max_lot, lot_step: s.lot_step, description: s.description }))
-                                        : data.symbols;
-                                    localStorage.setItem(`mt5_symbols_${targetId}`, JSON.stringify(lean));
-                                } catch (_) {}
-                            }
-                        }).catch(() => {});
-                }
-            }
+                const got = await pullSyms();
+                if (got) symbols = got;
+            } else { pullSyms(); }
 
             if (onProgress) onProgress(3, 'Fetching Active Positions', 'Retrieving open trades and floating PnL...', 75);
             let positions = [];
@@ -4372,7 +4332,8 @@
                     this.pausedAccountIds.delete(did);
                     this.multiAccountSelection.delete(did);
                     if (this._accountSymbolsCache) this._accountSymbolsCache.delete(did);
-                    localStorage.removeItem(`mt5_symbols_${did}`);
+                    if (window.__tvStorageBoot) window.__tvStorageBoot.deleteMt5Symbols(did);
+                    else localStorage.removeItem(`mt5_symbols_${did}`);
                 });
 
                 if (this.activeAccountId && deletedIds.has(String(this.activeAccountId))) {
@@ -4463,17 +4424,14 @@
                 if (Array.isArray(mem) && mem.length > 0) return mem;
             }
 
-            // 2. localStorage cache hit
-            try {
-                const local = localStorage.getItem(`mt5_symbols_${accId}`);
-                if (local) {
-                    const parsed = JSON.parse(local);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
-                        this._accountSymbolsCache.set(accId, parsed);
-                        return parsed;
-                    }
+            // 2. Storage vault / legacy cache hit
+            if (window.__tvStorageBoot) {
+                const stored = window.__tvStorageBoot.getMt5Symbols(accId);
+                if (Array.isArray(stored) && stored.length > 0) {
+                    this._accountSymbolsCache.set(accId, stored);
+                    return stored;
                 }
-            } catch (_) {}
+            }
 
             // 3. Direct fetch from bridge (WebSocket RPC first, HTTP fallback)
             try {
@@ -4487,12 +4445,7 @@
                         }, 10000);
                         if (wsRes && wsRes.symbols && wsRes.symbols.length > 0) {
                             this._accountSymbolsCache.set(accId, wsRes.symbols);
-                            try {
-                                const lean = wsRes.symbols.length > 500
-                                    ? wsRes.symbols.map(s => ({ name: s.name || s.symbol, category: s.category || s.type || 'Other', digits: s.digits, min_lot: s.min_lot, max_lot: s.max_lot, lot_step: s.lot_step, description: s.description }))
-                                    : wsRes.symbols;
-                                localStorage.setItem(`mt5_symbols_${accId}`, JSON.stringify(lean));
-                            } catch (_) {}
+                            window.__tvStorageBoot?.putMt5Symbols(accId, wsRes.symbols);
                             return wsRes.symbols;
                         }
                     } catch (_) {}
@@ -4508,12 +4461,7 @@
                             const syms = data.symbols || [];
                             if (syms.length > 0) {
                                 this._accountSymbolsCache.set(accId, syms);
-                                try {
-                                    const lean = syms.length > 500
-                                        ? syms.map(s => ({ name: s.name || s.symbol, category: s.category || s.type || 'Other', digits: s.digits, min_lot: s.min_lot, max_lot: s.max_lot, lot_step: s.lot_step, description: s.description }))
-                                        : syms;
-                                    localStorage.setItem(`mt5_symbols_${accId}`, JSON.stringify(lean));
-                                } catch (_) {}
+                                window.__tvStorageBoot?.putMt5Symbols(accId, syms);
                                 return syms;
                             }
                         }
@@ -6505,18 +6453,13 @@
                 const hit = findInList(this._allSymbols);
                 if (hit) return this._normalizeSymbolSpec(hit);
             }
-            if (targetId) {
-                try {
-                    const rawLocal = localStorage.getItem(`mt5_symbols_${targetId}`);
-                    if (rawLocal) {
-                        const parsed = JSON.parse(rawLocal);
-                        if (Array.isArray(parsed) && parsed.length > 0 && this._accountSymbolsCache) {
-                            this._accountSymbolsCache.set(targetId, parsed);
-                        }
-                        const hit = findInList(parsed);
-                        if (hit) return this._normalizeSymbolSpec(hit);
-                    }
-                } catch (_) {}
+            if (targetId && window.__tvStorageBoot) {
+                const stored = window.__tvStorageBoot.getMt5Symbols(targetId);
+                if (Array.isArray(stored) && stored.length > 0) {
+                    if (this._accountSymbolsCache) this._accountSymbolsCache.set(targetId, stored);
+                    const hit = findInList(stored);
+                    if (hit) return this._normalizeSymbolSpec(hit);
+                }
             }
             return null;
         }

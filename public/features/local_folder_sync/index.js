@@ -11,7 +11,7 @@
     var HANDLE_KEY = 'local_indicators_dir';
     var PREFS_KEY = 'tv_local_folder_sync_prefs';
     var WATCH_MS = 2000;
-    var VER = '20261223lfs4';
+    var VER = '20261223lfs5';
     var BRAVE_FLAG_URL = 'brave://flags/#file-system-access-api';
 
     var _core = root.TVLocalFolderSyncCore || null;
@@ -213,28 +213,44 @@
             };
         });
 
-        var updated = [];
+        var updated = [], failed = [];
         if (diff.changed.length > 0 && root.TVLocalStore && typeof root.TVLocalStore.saveIndicator === 'function') {
             for (var c = 0; c < diff.changed.length; c++) {
                 var item = diff.changed[c];
-                root.TVLocalStore.saveIndicator(item.name, item.code, item.existingName);
-                updated.push(item.name);
+                try {
+                    root.TVLocalStore.saveIndicator(item.name, item.code, item.existingName);
+                    updated.push(item.name);
+                } catch (e) {
+                    var errMsg = (e && e.message) ? e.message : String(e || 'Save failed');
+                    failed.push(item.name + ': ' + errMsg);
+                    diff.errors.push({ file: item.relPath || item.name, error: errMsg });
+                }
             }
-            try {
-                root.dispatchEvent(new CustomEvent('tv:localFolderSynced', { detail: { updated: updated, errors: diff.errors } }));
-            } catch (_) {}
+            if (updated.length > 0) {
+                try {
+                    root.dispatchEvent(new CustomEvent('tv:localFolderSynced', { detail: { updated: updated, errors: diff.errors } }));
+                } catch (_) {}
+            }
         }
 
+        var flushAndReload = function () {
+            (typeof root.__tvFlushChartSave === 'function' ? root.__tvFlushChartSave(700) : Promise.resolve())
+                .finally(function () { location.reload(); });
+        };
+
+        if (failed.length > 0) {
+            toast('Failed to save ' + failed.length + ' script(s): ' + failed[0]);
+        }
         if (updated.length > 0) {
             var prefs = readPrefs();
             var summary = 'Synced ' + updated.length + ' local script' + (updated.length > 1 ? 's' : '') + ': ' + updated.join(', ');
-            if (prefs.autoReload) {
+            if (prefs.autoReload && failed.length === 0) {
                 toast(summary + ' — Reloading...');
-                setTimeout(function () { location.reload(); }, 500);
+                setTimeout(flushAndReload, 250);
             } else {
-                toast(summary, 'Reload chart', function () { location.reload(); });
+                toast(summary, 'Reload chart', flushAndReload);
             }
-        } else if (o && o.interactive) {
+        } else if (failed.length === 0 && o && o.interactive) {
             toast(diff.errors.length
                 ? ('Up to date (' + diff.errors.length + ' error' + (diff.errors.length > 1 ? 's' : '') + ')')
                 : ('All ' + diff.skipped + ' local scripts already up to date.'));
