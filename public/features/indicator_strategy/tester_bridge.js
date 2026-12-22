@@ -80,8 +80,8 @@
             const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(selId) : null;
             if (acc && acc.currency) return String(acc.currency).toUpperCase() === 'INR' ? 'INR' : 'USD';
         }
-        const { symbol } = resolveChartTarget();
-        const up = String(symbol || '').toUpperCase();
+        const buf = _signalBuffers.get(normKey(name));
+        const up = String((buf && buf.targetSym) || resolveChartTarget().symbol || _lastSymbol || '').toUpperCase();
         if (/^(NSE|BSE|MCX):/.test(up) || /NIFTY|SENSEX|BANKEX|FINNIFTY|MIDCPNIFTY/.test(up)) return 'INR';
         return up ? 'USD' : 'INR';
     }

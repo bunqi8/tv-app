@@ -110,7 +110,7 @@
             .tvsp-chk { display:flex; align-items:center; gap:6px; font-size:10.5px; font-weight:600; color:var(--sp-fg); cursor:pointer; min-width:0; }
             .tvsp-chk input { width:14px; height:14px; margin:0; accent-color:var(--sp-acc); flex-shrink:0; cursor:pointer; }
             .tvsp-chk span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-            .tvsp-pgrid-wrap { display:flex; flex-direction:column; gap:7px; max-height:165px; overflow-y:auto; padding-right:2px; }
+            .tvsp-pgrid-wrap { display:flex; flex-direction:column; gap:6px; max-height:240px; overflow-y:auto; padding-right:2px; }
             .tvsp-legend { font-size:10px; color:var(--sp-mut); opacity:.9; line-height:1.2; }
             .tvsp-btn {
                 height:27px; padding:0 10px; border-radius:6px; border:1px solid var(--sp-bd2);
@@ -232,8 +232,8 @@
                         <div class="tvsp-ranges">
                             ${m.rangeBtnsHtml}
                             <label class="tvsp-tf-lbl">TF <select id="tvss-tf-sel" title="Strategy timeframe">${m.tfOptsHtml}</select></label>
+                            ${m.actionBtnsHtml}
                         </div>
-                        <div class="tvsp-ranges">${m.actionBtnsHtml}</div>
                         <div class="tvsp-kpis">
                             <div class="tvsp-kpi"><div class="kl">${m.isLiveOrRep ? 'Live' : 'Chains'}</div><div class="kv">${m.chainsKpi}</div></div>
                             <div class="tvsp-kpi"><div class="kl">Win Rate</div><div class="kv">${m.wr}</div></div>
