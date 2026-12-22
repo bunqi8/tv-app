@@ -148,6 +148,9 @@
         const clean = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
         const sim = TM.simulateSignals(String(name || 'Compare'), clean, {
             allowConcurrentChains: Boolean(opts?.allowConcurrentChains),
+            maxConcurrentChains: Number(opts?.maxConcurrentChains || 0),
+            symbol: opts?.symbol || '',
+            contractSize: Number(opts?.contractSize || 0),
             initialCapital: Math.max(10, Number(opts?.initialCapital || 100000)),
             fixedLots: Math.max(0.0001, Number(opts?.fixedLots || 0.01)),
             commissionPerLot: Math.max(0, Number(opts?.commissionPerLot || 0)),

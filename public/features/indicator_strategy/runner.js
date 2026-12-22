@@ -590,6 +590,8 @@
                 commissionPerLot: acc ? Number(acc.commissionPerLot || 0) : 0,
                 allowConcurrentChains: cfg.chainMode === 'concurrent',
                 maxConcurrentChains: Number(cfg.maxConcurrentChains || 0),
+                symbol: sym,
+                contractSize: Number(getPaper()?.getSymbolSpec?.(sym)?.contractSize || 0),
                 markPrice: bars.length ? Number(bars[bars.length - 1].close || 0) : 0,
             });
             const s = sim.summary || {};

@@ -130,3 +130,39 @@ test('TVChainProtocol reads standardized native plots from TrendlineBreaksHAStra
     assert.equal(parsed.counts.chain_sl, 0);
     assert.equal(parsed.firstEventMs, bars[6].time);
 });
+
+test('tester_math and chain_math apply exact instrument contractSize and USDxxx conversion', () => {
+    const t0 = Date.UTC(2026, 11, 22, 18, 0);
+    // Exact trade from user screenshot: DERIV:XAUUSD BUY 0.01 lot 3590.16 -> 3586.23 = -$3.93 (NOT -$0.04)
+    const xauSim = testerMath.simulateSignals('Gold', [
+        { time: t0, action: 'BUY', chainId: 'G1', symbol: 'DERIV:XAUUSD', price: 3590.16, open: 3590, high: 3591, low: 3589, close: 3590.16, tag: 'HA_GREEN_ENTRY' },
+        { time: t0 + 1500000, action: 'CLOSE', chainId: 'G1', symbol: 'DERIV:XAUUSD', price: 3586.23, open: 3587, high: 3588, low: 3586, close: 3586.23, tag: 'HA_RED_EXIT' },
+    ], { fixedLots: 0.01, initialCapital: 100000, commissionPerLot: 0 });
+    assert.equal(xauSim.closedChains[0].netPnL, -3.93);
+    assert.equal(xauSim.summary.netProfit, -3.93);
+    assert.equal(xauSim.closedChains[0].returnPct, -0.11);
+
+    // Open unrealized P&L on Gold uses contractSize=100 too
+    const xauOpen = testerMath.simulateSignals('GoldOpen', [
+        { time: t0, action: 'BUY', chainId: 'G2', symbol: 'DERIV:XAUUSD', price: 3590.00, open: 3590, high: 3591, low: 3589, close: 3590, tag: 'entry' },
+    ], { fixedLots: 0.01, markPrice: 3594.00 });
+    assert.equal(xauOpen.openChains[0].unrealizedPnL, 4.00);
+
+    // EURUSD 0.01 lot +10 pips (0.0010) = +$1.00 ($0.10/pip); USDJPY converts quote JPY to USD
+    assert.equal(Number(testerMath.computePositionGross('EURUSD', 1.1000, 1.1010, 1, 0.01).toFixed(2)), 1.00);
+    assert.equal(Number(testerMath.computePositionGross('USDJPY', 150.00, 151.50, 1, 0.01).toFixed(2)), 9.90);
+    assert.equal(Number(testerMath.computePositionGross('DERIV:BTCUSD', 46000, 47000, 1, 0.01).toFixed(2)), 10.00);
+    // Explicit broker contractSize overrides inferred default
+    assert.equal(Number(testerMath.computePositionGross('DERIV:XAUUSD', 3590.00, 3594.00, 1, 0.01, 50).toFixed(2)), 2.00);
+
+    // chain_math.runBacktestOnBars honors contractSize
+    const cfg = chainMath.normalizeConfig({ ruleMode: 'hook', execTiming: 'intrabar', chainMode: 'sequential', warmupBars: 0, fixedLots: 0.01 });
+    const btBars = [
+        { time: t0, open: 3590.16, high: 3591, low: 3589, close: 3590.16, volume: 10 },
+        { time: t0 + 60000, open: 3588, high: 3588.5, low: 3586, close: 3586.23, volume: 10 },
+    ];
+    const bt = chainMath.runBacktestOnBars(cfg, btBars, (_b, i) => ({
+        __intents: i === 0 ? [{ action: 'BUY', chainId: 'G1' }] : [{ action: 'CLOSE', chainId: 'G1' }],
+    }), { contractSize: 100 });
+    assert.equal(bt.trades[0].pnl, -3.93);
+});

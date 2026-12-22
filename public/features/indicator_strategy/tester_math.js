@@ -278,6 +278,35 @@
         };
     }
 
+    function inferContractSize(symbol, explicitCs = 0) {
+        const exp = num(explicitCs, 0);
+        if (exp > 0) return exp;
+        const raw = String(symbol || '').trim().toUpperCase();
+        const clean = raw.split(':').pop().trim();
+        if (!clean) return 1;
+        if (clean.includes('XAU') || clean.includes('GOLD')) return 100;
+        if (clean.includes('XAG')) return 5000;
+        if (clean.includes('BTC') || clean.includes('ETH') || clean.includes('SOL')) return 1;
+        if (clean.includes('US30') || clean.includes('NAS') || clean.includes('USTEC') || clean.includes('US500') || clean.includes('GER') || clean.includes('NIFTY') || clean.includes('BANKNIFTY')) return 1;
+        if (raw.startsWith('NSE:') || raw.startsWith('BSE:')) return 1;
+        if (/^[A-Z]{6}$/.test(clean)) return 100000;
+        return 1;
+    }
+
+    function computePositionGross(symbol, entryPrice, exitPrice, dir, qty, explicitCs = 0) {
+        const cs = inferContractSize(symbol, explicitCs);
+        const clean = String(symbol || '').trim().split(':').pop().toUpperCase();
+        let raw = (exitPrice - entryPrice) * dir * qty * cs;
+        if (/^USD[A-Z]{3}$/.test(clean) && exitPrice > 0 && cs >= 1000) raw = raw / exitPrice;
+        return raw;
+    }
+
+    function computePositionNotional(symbol, entryPrice, qty, explicitCs = 0) {
+        const cs = inferContractSize(symbol, explicitCs);
+        const clean = String(symbol || '').trim().split(':').pop().toUpperCase();
+        return (/^USD[A-Z]{3}$/.test(clean) && cs >= 1000) ? (qty * cs) : (entryPrice * qty * cs);
+    }
+
     function simulateSignals(strategyName, rawSignals, opts = {}) {
         const list = (Array.isArray(rawSignals) ? rawSignals : [])
             .filter(Boolean)
@@ -301,13 +330,16 @@
         const equitySeries = [];
         if (filtered.length) equitySeries.push({ time: filtered[0].time, equity: initialCapital });
 
+        const defaultSymbol = String(opts.symbol || (list.find((s) => s && s.symbol)?.symbol) || '').trim();
+        const explicitCs = num(opts.contractSize, 0);
         const closeChain = (chainId, sig, reason) => {
             const ch = openChainsMap.get(chainId);
             if (!ch) return;
             openChainsMap.delete(chainId);
             const exitAction = ch.direction === 'LONG' ? 'SELL' : 'BUY';
             const dir = ch.direction === 'LONG' ? 1 : -1;
-            const gross = (sig.price - ch.avgEntryPrice) * dir * ch.openQty;
+            const sym = ch.symbol || sig.symbol || defaultSymbol;
+            const gross = computePositionGross(sym, ch.avgEntryPrice, sig.price, dir, ch.openQty, explicitCs);
             const fee = commPerLot * ch.openQty * 2;
             const pnl = Number((gross - fee).toFixed(2));
             equity = Number((equity + pnl).toFixed(2));
@@ -327,7 +359,7 @@
             ch.legs.push(exitLeg);
             ch.endTime = sig.time;
             ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
-            const notional = Math.max(1e-9, ch.avgEntryPrice * ch.totalEntryQty);
+            const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.totalEntryQty, explicitCs));
             ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
             ch.bars = Math.max(1, ch.bars + 1);
             ch.status = 'CLOSED';
@@ -387,6 +419,7 @@
             if (!openChainsMap.has(cid)) {
                 openChainsMap.set(cid, {
                     chainId: cid,
+                    symbol: sig.symbol || defaultSymbol,
                     chainNumber: chainSeq++,
                     direction,
                     startTime: sig.time,
@@ -419,8 +452,9 @@
         const openChains = Array.from(openChainsMap.values()).map((ch) => {
             if (markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;
-                const u = Number(((markPx - ch.avgEntryPrice) * dir * ch.openQty).toFixed(2));
-                const notional = Math.max(1e-9, ch.avgEntryPrice * ch.openQty);
+                const sym = ch.symbol || defaultSymbol;
+                const u = Number(computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs).toFixed(2));
+                const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.openQty, explicitCs));
                 return { ...ch, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
             }
             return ch;
@@ -570,6 +604,8 @@
         resolveSignalTrigger,
         shouldAcceptSignal,
         normalizeSignalEvent,
+        inferContractSize,
+        computePositionGross,
         signalDedupKey,
         resolveDateWindow,
         buildSummaryMetrics,

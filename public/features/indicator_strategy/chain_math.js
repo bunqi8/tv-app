@@ -336,6 +336,7 @@
         const initBal = Math.max(100, num(opts.initialBalance, 100000));
         const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
         const slippagePts = Math.max(0, num(opts.slippagePts, 0));
+        const contractSize = num(opts.contractSize, 0) > 0 ? num(opts.contractSize, 0) : 1;
         let equity = initBal, peak = initBal, maxDd = 0;
         const openPos = [];
         const closedTrades = [];
@@ -349,7 +350,7 @@
                 if (!closeAll && p.chainId !== chainId) { keep.push(p); continue; }
                 const dir = p.side === 'BUY' ? 1 : -1;
                 const fillExit = exitPx - dir * slippagePts;
-                const gross = (fillExit - p.entryPrice) * dir * p.lots;
+                const gross = (fillExit - p.entryPrice) * dir * p.lots * contractSize;
                 const fees = commPerLot * p.lots * 2;
                 const pnl = Number((gross - fees).toFixed(2));
                 equity = Number((equity + pnl).toFixed(2));
@@ -379,7 +380,7 @@
                     if (hitSl || hitTp) {
                         const exitPx = hitSl ? p.sl : p.tp;
                         const dir = p.side === 'BUY' ? 1 : -1;
-                        const pnl = Number(((exitPx - p.entryPrice) * dir * p.lots - commPerLot * p.lots * 2).toFixed(2));
+                        const pnl = Number(((exitPx - p.entryPrice) * dir * p.lots * contractSize - commPerLot * p.lots * 2).toFixed(2));
                         equity = Number((equity + pnl).toFixed(2));
                         closedTrades.push({ ...p, exitPrice: exitPx, exitTime: bar.time, pnl, reason: hitSl ? 'SL' : 'TP' });
                         if (equity > peak) peak = equity;
