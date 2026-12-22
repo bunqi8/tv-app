@@ -81,12 +81,13 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
         [107, 112, 106, 111], // 4
         [111, 113, 108, 110], // 5
         [110, 111, 106, 107], // 6 <- confirmBar (bearish HA arms immediately!)
-        [107, 115, 106, 114], // 7 <- HA green -> BUY @ real close 114, R1 = 14, TP = 128
-        [108, 109, 101, 102], // 8 <- HA red (haC=105 < haO≈109.7) -> EXIT @ real close 102 (realizedPnL = -12)
-        [105, 120, 105, 119], // 9 <- HA green (haC=112.25 > haO≈107.3) -> RE-ENTRY @ real close 119, rem = 14-(-12)=26 -> TP = 145
-        [119, 146, 118, 144], // 10 <- real high 146 >= TP 145 -> TL_TP_1R @ 145 (net setup = -12 + 26 = +14 = +1R!)
-        [144, 145, 120, 121], // 11 <- post-TP red should NOT re-enter same line
-        [121, 140, 121, 139]  // 12 <- post-TP green should NOT re-enter same line
+        [107, 115, 106, 114], // 7 <- HA green -> BUY @ real close 114 (entryLow = 106), R1 = 14, TP = 128
+        [107, 108, 105, 106], // 8 <- HA red (haC=106.5 < haO≈109.7) BUT close=106 is NOT < entryLow(106) -> HOLD!
+        [106, 107, 101, 102], // 9 <- HA red AND close=102 < entryLow(106) -> TEMP EXIT @ 102 (realizedPnL = -12)
+        [105, 120, 105, 119], // 10 <- HA green -> RE-ENTRY @ 119 (new entryLow = 105), rem = 14-(-12)=26 -> TP = 145
+        [119, 146, 118, 144], // 11 <- real high 146 >= TP 145 -> TL_TP_1R @ 145 (net setup = -12 + 26 = +14 = +1R!)
+        [144, 145, 120, 121], // 12 <- post-TP red should NOT re-enter same line
+        [121, 140, 121, 139]  // 13 <- post-TP green should NOT re-enter same line
     ];
     const bars = raw.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3]));
 
@@ -127,6 +128,7 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     assert.equal(sigs[0].tp, 128);
     assert.equal(sigs[1].action, 'CLOSE');
     assert.equal(sigs[1].tag, 'HA_RED_EXIT');
+    assert.equal(sigs[1].time, bars[9].time, 'Bar 8 (HA red, close >= entryLow) must hold; bar 9 (< entryLow) exits');
     assert.equal(sigs[1].price, 102);
     assert.equal(sigs[2].action, 'BUY');
     assert.equal(sigs[2].tag, 'HA_GREEN_REENTRY');
