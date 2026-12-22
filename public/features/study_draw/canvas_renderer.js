@@ -387,6 +387,29 @@
                 else if (style === 'label_left') rxL = qx + dxPx + 5;
                 else if (style === 'label_right') rxL = qx + dxPx - bw - 5;
 
+                // O(1)-bounded zero-allocation collision stagger for stacked pill labels
+                if (scratch.placed && scratch.placedCount < 256) {
+                    var stepY = style === 'label_up' ? (bh + 3) : -(bh + 3);
+                    for (var tryS = 0; tryS < 5; tryS++) {
+                        var hitPill = false;
+                        for (var pi = 0; pi < scratch.placedCount; pi++) {
+                            var pb = scratch.placed[pi];
+                            if (!(rxL + bw + 2 < pb.x1 || rxL > pb.x2 + 2 || ryT + bh + 2 < pb.y1 || ryT > pb.y2 + 2)) {
+                                hitPill = true;
+                                break;
+                            }
+                        }
+                        if (!hitPill) break;
+                        ryT += stepY;
+                        if (ryT < 4) { ryT = 4; break; }
+                        if (ryT + bh > paneH - 4) { ryT = Math.max(4, paneH - bh - 4); break; }
+                    }
+                    var pRec = scratch.placed[scratch.placedCount];
+                    if (!pRec) { pRec = { x1: 0, y1: 0, x2: 0, y2: 0 }; scratch.placed[scratch.placedCount] = pRec; }
+                    pRec.x1 = rxL; pRec.y1 = ryT; pRec.x2 = rxL + bw; pRec.y2 = ryT + bh;
+                    scratch.placedCount++;
+                }
+
                 ctx.fillStyle = lb.bgColor || 'rgba(30,34,45,0.88)';
                 ctx.beginPath();
                 if (typeof ctx.roundRect === 'function') ctx.roundRect(rxL, ryT, bw, bh, 3);
@@ -463,8 +486,8 @@
         var cv = ctx.canvas;
         var paneW = (cv && cv.clientWidth > 0) ? cv.clientWidth : ((meta && Number(meta.mediaSize && meta.mediaSize.width) > 0) ? meta.mediaSize.width : 1200);
         var paneH = (cv && cv.clientHeight > 0) ? cv.clientHeight : ((meta && Number(meta.mediaSize && meta.mediaSize.height) > 0) ? meta.mediaSize.height : 600);
-        var scratch = pw._tvSdScratch || (pw._tvSdScratch = { hitCount: 0, hits: [], stepSec: 60 });
-        if (layer === 'fg') scratch.hitCount = 0;
+        var scratch = pw._tvSdScratch || (pw._tvSdScratch = { hitCount: 0, hits: [], placedCount: 0, placed: [], stepSec: 60 });
+        if (layer === 'fg') { scratch.hitCount = 0; scratch.placedCount = 0; if (!scratch.placed) scratch.placed = []; }
 
         // Visible time window for O(log N + visible) binary-search culling
         var items = axes.items;
