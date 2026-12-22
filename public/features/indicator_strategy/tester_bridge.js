@@ -41,7 +41,7 @@
         if (s === '1MO' || s === '1MN' || s === 'MN1' || s === 'MN' || s === 'MONTH' || s === 'MONTHLY') return 'M';
         return s;
     }
-    function targetKey(sym, res) { return `${String(sym || '').toUpperCase()}|${normRes(res)}`; }
+    function targetKey(sym, res) { return `${String(sym || '').trim().split(':').pop().toUpperCase()}|${normRes(res)}`; }
     function resetBufferForTarget(buf, sym, res) {
         if (!buf) return;
         const nextKey = targetKey(sym, res);
@@ -382,6 +382,7 @@
         }
         resetBufferForTarget(buf, sig.symbol || target.symbol, target.resolution);
         if (!buf.targetSym) buf.targetSym = sig.symbol || target.symbol;
+        else if (!buf.targetSym.includes(':') && (sig.symbol || '').includes(':')) buf.targetSym = sig.symbol;
         if (!buf.targetRes) buf.targetRes = normRes(target.resolution);
         const dk = M.signalDedupKey(sig);
         if (!buf.chartSeen.has(dk)) {
@@ -528,6 +529,7 @@
             root.StrategyTesterUI?.show?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
         }
+        if (getSignalSource(buf.name) === 'tv_chart' && buf.signals.length > 0) recalculate(buf.name);
         return runAllCachedForStrategy(buf.name, { symbol: buf.targetSym, resolution: buf.targetRes, broker: buf.targetBroker, force: true });
     }
 

@@ -288,14 +288,12 @@
             const liveIds = new Set(studies.map((s) => String(s?.id || '')));
             const keptStudyIds = new Set();
             const managedNames = new Set();
-            const matchingNames = new Set();
 
             for (const e of _entries.values()) {
                 if (!e?.strategyName) continue;
                 const nmLow = e.strategyName.toLowerCase();
                 managedNames.add(nmLow);
                 const match = Boolean(e.plotEnabled && matchesCombo(e, ctx));
-                if (match) matchingNames.add(nmLow);
                 if (!match && e.studyId) {
                     if (liveIds.has(String(e.studyId)) && typeof chart.removeEntity === 'function') {
                         try { chart.removeEntity(e.studyId); liveIds.delete(String(e.studyId)); } catch (_) {}
@@ -331,14 +329,14 @@
                 }
             }
 
-            // Remove orphan auto-saved copies of managed strategies on non-matching charts
+            // Remove orphan or duplicate unowned copies of managed strategies (even on matching charts!)
             if (managedNames.size > 0 && typeof chart.removeEntity === 'function') {
                 studies = getStudies();
                 for (const s of studies) {
                     const id = String(s?.id || '');
                     const nm = String(s?.name || '').toLowerCase();
                     if (!id || keptStudyIds.has(id)) continue;
-                    if (managedNames.has(nm) && !matchingNames.has(nm)) {
+                    if (managedNames.has(nm)) {
                         try { chart.removeEntity(id); } catch (_) {}
                     }
                 }

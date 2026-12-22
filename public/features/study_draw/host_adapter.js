@@ -148,6 +148,12 @@
                 if (sc && sc.studyId && sc.instanceId !== m.instanceId) claimed.add(sc.studyId);
             }
         }
+        var om = getOwnerMap(cw, false);
+        if (om) {
+            for (var pair of om.entries()) {
+                if (pair[1] && pair[1].inst !== instance) claimed.add(pair[0]);
+            }
+        }
         var targetName = normBaseStudyName(m.name);
         if (!targetName) return null;
         try {

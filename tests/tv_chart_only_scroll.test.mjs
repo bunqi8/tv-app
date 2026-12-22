@@ -124,6 +124,35 @@ test('tester_bridge keeps chartSignals and signals chronologically sorted on lef
     assert.equal(buf.signals[0].chainId, 'TLB_a');
 });
 
+test('tester_bridge targetKey normalizes bare XAUUSD vs prefixed DERIV:XAUUSD without dropping signals', () => {
+    const code = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    const lsMap = new Map();
+    const sb = {
+        window: null,
+        console,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        localStorage: { getItem: (k) => lsMap.get(k) || null, setItem: (k, v) => lsMap.set(k, String(v)), removeItem: (k) => lsMap.delete(k) },
+        TVStrategyTesterMath: testerMath,
+        tvWidget: { activeChart: () => ({ symbol: () => 'DERIV:XAUUSD', resolution: () => '5' }) },
+        CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+        dispatchEvent: () => {},
+        addEventListener: () => {},
+    };
+    sb.window = sb;
+    vm.runInNewContext(code, sb);
+    const br = sb.TVStrategyTesterBridge;
+    br.setSignalSource('GoldStrat', 'tv_chart');
+    // Simulate openStandaloneTest setting bare "XAUUSD" while TradingView reports "DERIV:XAUUSD"
+    br.openStandaloneTest('GoldStrat', 'XAUUSD', '5', { plotted: true });
+    assert.equal(br.recordStudySignal('GoldStrat', { time: Date.UTC(2026, 11, 22, 10, 0), open: 3590, high: 3600, low: 3588, close: 3595 }, { action: 'BUY', chainId: 'TLB_g1', tag: 'HA_GREEN_ENTRY' }, { symbol: 'DERIV:XAUUSD', closed: true }), true);
+    assert.equal(br.recordStudySignal('GoldStrat', { time: Date.UTC(2026, 11, 22, 10, 5), open: 3595, high: 3602, low: 3593, close: 3601 }, { action: 'CLOSE', chainId: 'TLB_g1', tag: 'TL_TP_1R' }, { symbol: 'DERIV:XAUUSD', closed: true }), true);
+    const b2 = br.getBuffer('GoldStrat');
+    assert.equal(b2.chartSignals.length, 2);
+    assert.equal(b2.signals.length, 2);
+    assert.equal(b2.targetSym, 'DERIV:XAUUSD');
+});
+
 test('TVTradeMarkNav.loadOlderOnChart shifts viewport left past firstBarSec without requiring chain HUD', async () => {
     const prevWidget = globalThis.tvWidget;
     const prevBridge = globalThis.TVStrategyTesterBridge;

@@ -294,3 +294,53 @@ test('MT5 enforces per-server isolation across all modules while FYERS treats al
     assert.equal(mmFyers.stratLabel, 'NIFTY50-INDEX · 5m (FYERS)');
     assert.equal(mmFyers.chartLabel, 'NIFTY50-INDEX · 5m (FYERS)');
 });
+
+test('plot_controller removes duplicate unowned copies of a managed strategy even on a matching chart', async () => {
+    const code = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/plot_controller.js'), 'utf8');
+    const studies = [
+        { id: 's1', name: 'Trendline Breaks HA Strategy' },
+        { id: 's2', name: 'Trendline Breaks HA Strategy' },
+        { id: 'v1', name: 'Volume' },
+    ];
+    const removed = [];
+    const sb = {
+        window: null,
+        console,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        localStorage: { getItem: () => null, setItem: () => {} },
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        CustomEvent: class CustomEvent { constructor(t) { this.type = t; } },
+        dispatchEvent: () => {},
+        addEventListener: () => {},
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => ({ broker: 'mt5', server: 'Deriv-Demo' }) },
+        tvWidget: {
+            activeChart: () => ({
+                symbol: () => 'DERIV:XAUUSD',
+                resolution: () => '5',
+                getAllStudies: () => studies.slice(),
+                removeEntity: (id) => {
+                    removed.push(id);
+                    const i = studies.findIndex((s) => s.id === id);
+                    if (i >= 0) studies.splice(i, 1);
+                },
+                getStudyById: () => null,
+                createStudy: async () => 's3',
+            }),
+        },
+    };
+    sb.window = sb;
+    vm.runInNewContext(code, sb);
+    sb.TVStrategyPlotController.register({
+        accountId: 'paper_temp_tl_xau_5',
+        strategyName: 'Trendline Breaks HA Strategy',
+        symbol: 'XAUUSD',
+        res: '5',
+        broker: 'mt5',
+        server: 'Deriv-Demo',
+        plotEnabled: true,
+    });
+    await sb.TVStrategyPlotController.syncActiveChart();
+    assert.deepEqual(removed, ['s2']);
+    assert.deepEqual(studies.map((s) => s.id), ['s1', 'v1']);
+});

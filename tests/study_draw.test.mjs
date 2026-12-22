@@ -517,4 +517,16 @@ test('Global single-owner guard prevents duplicate scene/label stacking on hide/
     sb.TVStudyDraw.destroyInstance(i3);
     sb.TVStudyDraw.destroyInstance(iB);
     assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 0);
+
+    // Two identical copies omitting explicit studyId claim separate IDs (st_a, st_b) so destroying copy 2 preserves copy 1!
+    const c1 = {}, c2 = {};
+    sb.TVStudyDraw.registerStudyMeta(c1, { name: 'Supertrend + HH/LL Flow Merged' });
+    sb.TVStudyDraw.registerStudyMeta(c2, { name: 'Supertrend + HH/LL Flow Merged' });
+    sb.TVStudyDraw.syncScene(c1, chart, { labels: [{ t: 1000, price: 10, text: 'C1', style: 'label_down', bgColor: '#089' }] }, { name: 'Supertrend + HH/LL Flow Merged' });
+    sb.TVStudyDraw.syncScene(c2, chart, { labels: [{ t: 1200, price: 12, text: 'C2', style: 'label_down', bgColor: '#c00' }] }, { name: 'Supertrend + HH/LL Flow Merged' });
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 2);
+    sb.TVStudyDraw.destroyInstance(c2);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 1);
+    sb.TVStudyDraw.destroyInstance(c1);
+    assert.equal(sb.TVStudyDraw.getStats(chart).scenes, 0);
 });
