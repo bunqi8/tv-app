@@ -233,6 +233,58 @@ test('custom_indicators_ui and local_folder_sync flush pending chart save before
 
     assert.match(mainCode, /window\.__tvFlushChartSave\s*=/);
     assert.match(mainCode, /TVLazyLoadFeature\('features\/storage_quota_vault\.js/);
+    assert.match(mainCode, /valid\.length\s*!==\s*ch\.length/);
+    assert.match(mainCode, /window\.addEventListener\('pagehide',\s*flushIfDirty\)/);
     assert.match(uiCode, /window\.__tvFlushChartSave/);
+    assert.match(uiCode, /if \(sameOnChart\) return;/);
     assert.match(lfsCode, /root\.__tvFlushChartSave/);
+});
+
+test('safeSetRaw Tier-2 reclaims disposable caches while sparing core charts and indicators', () => {
+    const ls = new QuotaStorage(5000);
+    const ind = { KeepMe: '(() => ({ name: "KeepMe" }))' };
+    ls.setItem('tv_local_indicators', JSON.stringify(ind));
+    ls.setItem('tv_asset_manifest_snap_v1::https://example.test/old/', 'x'.repeat(140));
+    ls.setItem('mt5_history_cache_111', JSON.stringify([{ ticket: 1, pad: 'h'.repeat(90) }]));
+    ls.setItem('tv_fr_timeline_ring', JSON.stringify([{ t: 1, p: 'z'.repeat(80) }]));
+    ls.maxChars = ls.usedChars() + 20;
+
+    const ok = TVStorageVault.safeSetRaw(ls, 'tv_charts', JSON.stringify([{ id: 'c2', content: 'y'.repeat(120) }]), { label: 'charts' });
+    assert.equal(ok, true);
+    assert.equal(ls.quotaErrors, 2); // Tier 1 retry hits quota -> Tier 2 reclaims -> retry succeeds
+    assert.equal(ls.getItem('tv_asset_manifest_snap_v1::https://example.test/old/'), null);
+    assert.equal(ls.getItem('mt5_history_cache_111'), null);
+    assert.equal(ls.getItem('tv_fr_timeline_ring'), null);
+    assert.deepEqual(JSON.parse(ls.getItem('tv_local_indicators')), ind);
+});
+
+test('migrateLegacyToIdb backs up valid tv_charts and recovers wiped/corrupt tv_charts', async () => {
+    const idb = createFakeIndexedDB();
+    const charts = [{ id: 'layout_1', name: 'Main', symbol: 'XAUUSD', resolution: '5', content: '{"charts":[]}' }];
+    const ls1 = new QuotaStorage(5000);
+    ls1.setItem('tv_charts', JSON.stringify(charts));
+    await TVStorageVault.migrateLegacyToIdb({ ls: ls1, idb });
+
+    const ls2 = new QuotaStorage(5000);
+    ls2.setItem('tv_charts', '[]');
+    const res = await TVStorageVault.migrateLegacyToIdb({ ls: ls2, idb });
+    assert.equal(res.recoveredCharts, true);
+    assert.deepEqual(JSON.parse(ls2.getItem('tv_charts')), charts);
+});
+
+test('installGlobalQuotaShield heals native TradingView Storage.prototype.setItem quota failures', () => {
+    const ls = new QuotaStorage(5000);
+    ls.setItem('tv_local_indicators', JSON.stringify({ Ind: '(() => ({ name: "Ind" }))' }));
+    ls.setItem('tv_local_indicators_archive', JSON.stringify([{ timestamp: 1, data: { x: 'a'.repeat(120) } }]));
+    ls.maxChars = ls.usedChars() + 10;
+
+    function MockStorage() {}
+    MockStorage.prototype.setItem = function (k, v) { return ls.setItem(k, v); };
+    const win = { Storage: MockStorage, localStorage: ls };
+    const wrapped = TVStorageVault.installGlobalQuotaShield(win);
+    assert.equal(wrapped, true);
+
+    MockStorage.prototype.setItem.call(ls, 'tradingview.chartproperties', 'v'.repeat(90));
+    assert.equal(ls.getItem('tv_local_indicators_archive'), null);
+    assert.equal(ls.getItem('tradingview.chartproperties'), 'v'.repeat(90));
 });

@@ -424,12 +424,9 @@ function bootWidget() {
     urlSymbol = urlSymbol || 'NIFTY50-INDEX';
     urlInterval = urlInterval || '1D';
 
-    // 2. Safely clean up any completely corrupted caches from previous crashes
     try {
-        const charts = safeGet('charts');
-        if (charts.length > 0 && typeof charts[0].content !== 'string') {
-            localStorage.removeItem(STORAGE_PREFIX + 'charts');
-        }
+        const ch = safeGet('charts'), valid = ch.filter(c => c && typeof c === 'object' && typeof c.content === 'string');
+        if (valid.length !== ch.length) { if (valid.length) safeSet('charts', valid); else localStorage.removeItem(STORAGE_PREFIX + 'charts'); }
     } catch (e) {}
 
     const widgetOptions = {
@@ -714,20 +711,16 @@ function bootWidget() {
         // A better check: wait 500ms and see if the URL updated to a layout ID, 
         // but actually if charts.length === 0, we definitively know it's brand new.
         if (charts.length === 0) {
-            Promise.resolve(widget.saveChartToServer({ chartName: 'Unnamed' })).catch(() => {});
+            (window.__tvStorageVaultLoad || Promise.resolve()).then(() => { if (!safeGet('charts').length) Promise.resolve(widget.saveChartToServer({ chartName: 'Unnamed' })).catch(() => {}); });
         }
 
         let _autoSaveTimer = null;
         const runSaveNow = () => Promise.resolve(widget.saveChartToServer()).catch((e) => { try { window.TVStorageVault?.notifySaveFailure?.('chart', e); } catch (_) {} });
-        window.__tvFlushChartSave = (ms = 700) => {
-            if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; }
-            try { return Promise.race([runSaveNow(), new Promise(r => setTimeout(r, ms))]); } catch (_) { return Promise.resolve(); }
-        };
-        document.addEventListener('visibilitychange', () => { if (document.hidden && _autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; runSaveNow(); } });
-        widget.subscribe('onAutoSaveNeeded', () => {
-            if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
-            _autoSaveTimer = setTimeout(() => { _autoSaveTimer = null; if (!document.hidden) runSaveNow(); }, 2500);
-        });
+        window.__tvFlushChartSave = (ms = 700) => { if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; } try { return Promise.race([runSaveNow(), new Promise(r => setTimeout(r, ms))]); } catch (_) { return Promise.resolve(); } };
+        const flushIfDirty = () => { if (_autoSaveTimer) window.__tvFlushChartSave(400); };
+        document.addEventListener('visibilitychange', () => { if (document.hidden) flushIfDirty(); });
+        window.addEventListener('pagehide', flushIfDirty);
+        widget.subscribe('onAutoSaveNeeded', () => { if (_autoSaveTimer) clearTimeout(_autoSaveTimer); _autoSaveTimer = setTimeout(() => { _autoSaveTimer = null; if (!document.hidden) runSaveNow(); }, 1200); });
 
         const activeChart = widget.activeChart();
 
@@ -1060,7 +1053,7 @@ const _tvAppBootOnLoad = function() {
     });
 
     window.TVOnChartReady(() => {
-        window.TVLazyLoadFeature('features/storage_quota_vault.js?v=20261223sqv1', { immediate: true }).catch(() => {});
+        window.__tvStorageVaultLoad = window.TVLazyLoadFeature('features/storage_quota_vault.js?v=20261223sqv2', { immediate: true }).catch(() => {});
         const orderUiKitPromise = window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true })
             .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
         window.__tvHoverScalePromise = orderUiKitPromise

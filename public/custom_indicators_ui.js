@@ -30,56 +30,37 @@ function setupCustomIndicatorsDialog(widget) {
             _monacoLoadPromise.then((m) => { if (m) onReady(); });
         }
 
-        // --- 1. AUTO REMOVE & RE-ADD (Hot Reload Workflow) ---
-        const autoLoad = sessionStorage.getItem('tv_auto_reload_study');
-        if (autoLoad) {
+        const autoLoadRaw = sessionStorage.getItem('tv_auto_reload_study');
+        if (autoLoadRaw) {
             sessionStorage.removeItem('tv_auto_reload_study');
-            setTimeout(async () => {
+            let autoMeta = { name: autoLoadRaw, prev: null, isNew: true };
+            try { if (autoLoadRaw.trim().startsWith('{')) autoMeta = Object.assign(autoMeta, JSON.parse(autoLoadRaw)); } catch (_) {}
+            const autoLoad = String(autoMeta.name || '').trim();
+            if (autoLoad) setTimeout(async () => {
                 try {
                     const chart = widget.chart();
                     if (!chart) return;
-                    const studies = (typeof chart.getAllStudies === 'function') ? chart.getAllStudies() : [];
-                    const autoLoadLower = autoLoad.toLowerCase();
-                    const exists = studies.find(s => (s.name && s.name.toLowerCase() === autoLoadLower) || (s.description && s.description.toLowerCase() === autoLoadLower));
-                    if (exists) {
-                        chart.removeEntity(exists.id);
-                    }
+                    const studies = chart.getAllStudies?.() || [];
+                    const autoLow = autoLoad.toLowerCase(), prevLow = autoMeta.prev ? String(autoMeta.prev).trim().toLowerCase() : '';
+                    const findSt = (low) => low && studies.find(s => s.name?.toLowerCase() === low || s.description?.toLowerCase() === low);
+                    const sameOnChart = findSt(autoLow);
+                    if (sameOnChart) return;
+                    const renamedFrom = (prevLow && prevLow !== autoLow) ? findSt(prevLow) : null;
+                    let savedInputs;
+                    if (renamedFrom) {
+                        try { savedInputs = chart.getStudyById?.(renamedFrom.id)?.getInputValues?.(); chart.removeEntity(renamedFrom.id); } catch (_) {}
+                    } else if (!autoMeta.isNew) return;
                     setTimeout(async () => {
-                        try {
-                            const resPromise = chart.createStudy(autoLoad, false, false);
-                            if (resPromise && typeof resPromise.then === 'function') {
-                                await resPromise.catch(async err => {
-                                    console.warn(`[AutoReload] Direct createStudy('${autoLoad}') failed:`, err);
-                                    // Fallback 1: try unversioned base name
-                                    const baseName = autoLoad.replace(/\s*\([vV]?\d+(\.\d+)*\)/i, '').replace(/\s+[vV]\d+(\.\d+)*/i, '').trim();
-                                    if (baseName && baseName.toLowerCase() !== autoLoadLower) {
-                                        try {
-                                            return await chart.createStudy(baseName, false, false);
-                                        } catch (_) {}
-                                    }
-                                    // Fallback 2: search registered studies in TradingView
-                                    try {
-                                        const rawList = (typeof widget.getStudiesList === 'function') ? (widget.getStudiesList() || []) : [];
-                                        const match = rawList.find(s => {
-                                            const sLow = (typeof s === 'string' ? s : (s.name || s.description || '')).toLowerCase();
-                                            return sLow === autoLoadLower || sLow.includes(autoLoadLower) || autoLoadLower.includes(sLow) || (baseName && sLow.includes(baseName.toLowerCase()));
-                                        });
-                                        if (match) {
-                                            return await chart.createStudy(typeof match === 'string' ? match : (match.name || match.description), false, false);
-                                        }
-                                    } catch (e2) {
-                                        console.warn(`[AutoReload] Fallback createStudy failed:`, e2);
-                                    }
-                                });
-                            }
-                        } catch (err) {
-                            console.warn("[AutoReload] Handled error in study reload:", err);
-                        }
+                        const add = async (n) => { try { return await chart.createStudy(n, false, false, savedInputs); } catch (e) { return null; } };
+                        if (await add(autoLoad)) return;
+                        const base = autoLoad.replace(/\s*\([vV]?\d+(\.\d+)*\)/i, '').replace(/\s+[vV]\d+(\.\d+)*/i, '').trim();
+                        if (base && base.toLowerCase() !== autoLow && await add(base)) return;
+                        const list = widget.getStudiesList?.() || [];
+                        const hit = list.find(s => { const l = (typeof s === 'string' ? s : (s.name || s.description || '')).toLowerCase(); return l === autoLow || l.includes(autoLow) || autoLow.includes(l) || (base && l.includes(base.toLowerCase())); });
+                        if (hit) await add(typeof hit === 'string' ? hit : (hit.name || hit.description));
                     }, 200);
-                } catch (e) {
-                    console.error("Hot-swap failed", e);
-                }
-            }, 1500);
+                } catch (e) { console.error("Hot-swap failed", e); }
+            }, 900);
         }
 
         // --- 1b. SYNC ACTIVE STRATEGY STATE ON RELOAD ---
@@ -1846,7 +1827,7 @@ function setupCustomIndicatorsDialog(widget) {
                     
                     if (cleanupEditorFn) cleanupEditorFn();
                     sessionStorage.setItem('tv_indicators_active_tab', 'custom');
-                    sessionStorage.setItem('tv_auto_reload_study', scriptName);
+                    sessionStorage.setItem('tv_auto_reload_study', JSON.stringify({ name: scriptName, prev: isFork ? null : existingName, isNew: !existingName || Boolean(isFork) }));
                     showToast(`Saved "${scriptName}" to Local scripts.`);
                     (typeof window.__tvFlushChartSave === 'function' ? window.__tvFlushChartSave(700) : Promise.resolve())
                         .finally(() => setTimeout(() => location.reload(), 150));

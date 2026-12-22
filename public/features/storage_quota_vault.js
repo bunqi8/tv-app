@@ -18,6 +18,8 @@
     const MT5_PREFIX = 'mt5_symbols_';
 
     let _dbPromise = null;
+    let _initPromise = null;
+    let _chartsVaultChecked = false;
     let _lastNotifyAt = 0;
 
     function isQuotaError(err) {
@@ -115,7 +117,7 @@
      * Synchronously frees localStorage bloat when QuotaExceededError happens so
      * tv_charts / tv_local_indicators writes can retry immediately without data loss.
      */
-    function reclaimQuotaFromStorage(ls, pending, mt5Cache) {
+    function reclaimQuotaFromStorage(ls, pending, mt5Cache, opts = {}) {
         const out = { freedChars: 0, removedKeys: [] };
         if (!ls) return out;
         const p = ensurePendingState(pending);
@@ -164,6 +166,29 @@
                 }
                 ls.removeItem(k);
                 out.freedChars += raw.length;
+                out.removedKeys.push(k);
+            }
+        }
+
+        // Tier-2 disposable caches (only shed when Tier-1 recovery was not enough)
+        if (opts && opts.tier2) {
+            const curSnapKey = (root && root.TV_APP_BASE) ? ('tv_asset_manifest_snap_v1::' + String(root.TV_APP_BASE)) : '';
+            const evictKeys = [];
+            for (let i = 0; i < ls.length; i++) {
+                const k = ls.key(i);
+                if (!k) continue;
+                if ((k.startsWith('tv_asset_manifest_snap_v1::') && k !== curSnapKey)
+                    || k.startsWith('mt5_history_cache_')
+                    || k === 'tv_fr_last_crash_report'
+                    || k === 'tv_fr_timeline_ring'
+                    || k === 'tv_fr_errors_ring') {
+                    evictKeys.push(k);
+                }
+            }
+            for (const k of evictKeys) {
+                const raw = ls.getItem(k);
+                ls.removeItem(k);
+                if (raw) out.freedChars += raw.length;
                 out.removedKeys.push(k);
             }
         }
@@ -273,6 +298,18 @@
             key: 'backup',
             data,
             count: Object.keys(data).length,
+            updatedAt: Date.now()
+        }, idbFactory);
+    }
+
+    async function putChartsBackup(charts, idbFactory) {
+        if (!Array.isArray(charts)) return false;
+        const valid = charts.filter((c) => c && typeof c === 'object' && typeof c.content === 'string');
+        if (valid.length === 0) return false;
+        return idbPutAndVerify(STORE_IND_VAULT, 'key', {
+            key: 'charts_backup',
+            data: valid,
+            count: valid.length,
             updatedAt: Date.now()
         }, idbFactory);
     }
@@ -441,6 +478,27 @@
             }
         }
 
+        // 5. Mirror / recover saved tv_charts layout backup via IDB
+        stats.recoveredCharts = false;
+        const rawCharts = parseArray(ls.getItem('tv_charts'));
+        const validCharts = rawCharts ? rawCharts.filter((c) => c && typeof c === 'object' && typeof c.content === 'string') : [];
+        if (validCharts.length > 0) {
+            _chartsVaultChecked = true;
+            await putChartsBackup(validCharts, idbFactory);
+        } else {
+            const idbCharts = await idbGet(STORE_IND_VAULT, 'charts_backup', idbFactory);
+            const backed = idbCharts && Array.isArray(idbCharts.data)
+                ? idbCharts.data.filter((c) => c && typeof c === 'object' && typeof c.content === 'string')
+                : [];
+            _chartsVaultChecked = true;
+            if (backed.length > 0) {
+                try {
+                    safeSetRaw(ls, 'tv_charts', JSON.stringify(backed), { pending, mt5Cache, label: 'charts' });
+                    stats.recoveredCharts = true;
+                } catch (_) {}
+            }
+        }
+
         return stats;
     }
 
@@ -472,25 +530,78 @@
     function safeSetRaw(ls, fullKey, rawStr, opts = {}) {
         const storage = ls || (root && root.localStorage);
         if (!storage) throw new Error('localStorage unavailable');
+        const setDirect = opts.rawSet || ((k, v) => storage.setItem(k, v));
         try {
-            storage.setItem(fullKey, rawStr);
-            return true;
+            setDirect(fullKey, rawStr);
         } catch (err) {
             if (!isQuotaError(err)) throw err;
-            reclaimQuotaFromStorage(storage, opts.pending, opts.mt5Cache);
+            reclaimQuotaFromStorage(storage, opts.pending, opts.mt5Cache, { tier2: false });
             try {
-                storage.setItem(fullKey, rawStr);
-                Promise.resolve().then(() => migrateLegacyToIdb({
-                    ls: storage,
-                    pending: opts.pending,
-                    mt5Cache: opts.mt5Cache
-                })).catch(() => {});
-                return true;
-            } catch (err2) {
-                notifySaveFailure(opts.label || fullKey, err2);
-                throw err2;
+                setDirect(fullKey, rawStr);
+            } catch (err1b) {
+                if (!isQuotaError(err1b)) throw err1b;
+                reclaimQuotaFromStorage(storage, opts.pending, opts.mt5Cache, { tier2: true });
+                try {
+                    setDirect(fullKey, rawStr);
+                } catch (err2) {
+                    notifySaveFailure(opts.label || fullKey, err2);
+                    throw err2;
+                }
+            }
+            Promise.resolve().then(() => migrateLegacyToIdb({
+                ls: storage,
+                pending: opts.pending,
+                mt5Cache: opts.mt5Cache
+            })).catch(() => {});
+        }
+        if (fullKey === 'tv_charts' && _chartsVaultChecked) {
+            const parsed = parseArray(rawStr);
+            if (parsed && parsed.length > 0) {
+                Promise.resolve().then(() => putChartsBackup(parsed)).catch(() => {});
             }
         }
+        return true;
+    }
+
+    /** Wraps Storage.prototype.setItem (parent & same-origin chart iframe) so native TV saves auto-heal quota. */
+    function installGlobalQuotaShield(win) {
+        const target = win || root;
+        if (!target || !target.Storage || !target.Storage.prototype) return false;
+        const proto = target.Storage.prototype;
+        if (proto.__tvQuotaShielded) return true;
+        const prevSet = proto.setItem;
+        const boot = root && root.__tvStorageBoot;
+        const mt5Cache = root && root.MT5API && root.MT5API._accountSymbolsCache;
+        proto.setItem = function tvQuotaShieldSetItem(k, v) {
+            const flushMig = (lsObj, pendingObj) => {
+                Promise.resolve().then(() => migrateLegacyToIdb({ ls: lsObj, pending: pendingObj, mt5Cache })).catch(() => {});
+            };
+            try {
+                return prevSet.call(this, k, v);
+            } catch (err) {
+                if (!isQuotaError(err) || (target.localStorage && this !== target.localStorage)) throw err;
+                const pending = (boot && boot.pending) ? boot.pending : {};
+                reclaimQuotaFromStorage(this, pending, mt5Cache, { tier2: false });
+                try {
+                    const res = prevSet.call(this, k, v);
+                    flushMig(this, pending);
+                    return res;
+                } catch (err1b) {
+                    if (!isQuotaError(err1b)) throw err1b;
+                    reclaimQuotaFromStorage(this, pending, mt5Cache, { tier2: true });
+                    try {
+                        const res2 = prevSet.call(this, k, v);
+                        flushMig(this, pending);
+                        return res2;
+                    } catch (err2) {
+                        notifySaveFailure(String(k || 'storage'), err2);
+                        throw err2;
+                    }
+                }
+            }
+        };
+        proto.__tvQuotaShielded = true;
+        return true;
     }
 
     function getStorageHealth(ls) {
@@ -519,14 +630,41 @@
         const pending = boot && boot.pending ? boot.pending : {};
         const mt5Cache = root && root.MT5API && root.MT5API._accountSymbolsCache;
         const before = getStorageHealth();
+        installGlobalQuotaShield(root);
+        try {
+            const ifr = typeof document !== 'undefined' && document.querySelector('iframe[id^="tradingview_"]');
+            if (ifr && ifr.contentWindow) installGlobalQuotaShield(ifr.contentWindow);
+        } catch (_) {}
         const mig = await migrateLegacyToIdb({ pending, mt5Cache });
         let hydrated = 0;
         if (mt5Cache) hydrated = await hydrateMt5Symbols(mt5Cache);
         const after = getStorageHealth();
-        if (mig.migrated.length > 0 || mig.recoveredPrimary) {
+        if (hydrated > 0 && typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            try { root.dispatchEvent(new CustomEvent('tv:mt5SymbolsHydrated', { detail: { count: hydrated } })); } catch (_) {}
+        }
+        if (mig.recoveredCharts && typeof document !== 'undefined' && document.body) {
+            try {
+                const n = document.createElement('div');
+                n.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:999999;background:#1e3a8a;color:#fff;padding:10px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.3);font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;gap:10px;';
+                n.innerHTML = '<span>Recovered saved chart layout from backup.</span>';
+                const btn = document.createElement('button');
+                btn.textContent = 'Restore Chart';
+                btn.style.cssText = 'background:#fff;color:#1e3a8a;border:none;border-radius:5px;padding:4px 10px;font-weight:600;cursor:pointer;';
+                btn.onclick = () => location.reload();
+                n.appendChild(btn);
+                document.body.appendChild(n);
+                setTimeout(() => { try { n.remove(); } catch (_) {} }, 12000);
+            } catch (_) {}
+        }
+        if (mig.migrated.length > 0 || mig.recoveredPrimary || mig.recoveredCharts) {
             console.log(`[TVStorageVault] Migrated ${mig.migrated.length} key(s) to IndexedDB (${Math.round(mig.freedChars * 2 / 1024)} KB freed in localStorage; now ${after.usedMB} MB).`);
         }
-        return { before, after, migrated: mig.migrated, hydrated, recoveredPrimary: mig.recoveredPrimary };
+        return { before, after, migrated: mig.migrated, hydrated, recoveredPrimary: mig.recoveredPrimary, recoveredCharts: mig.recoveredCharts };
+    }
+
+    function ensureReady() {
+        if (!_initPromise) _initPromise = init().catch(() => null);
+        return _initPromise;
     }
 
     const api = {
@@ -538,14 +676,17 @@
         safeSetRaw,
         migrateLegacyToIdb,
         putIndicatorBackup,
+        putChartsBackup,
         appendIndicatorArchive,
         putMt5Symbols,
         deleteMt5Symbols,
         hydrateMt5Symbols,
+        installGlobalQuotaShield,
         idbGet,
         idbGetAll,
         notifySaveFailure,
         getStorageHealth,
+        ensureReady,
         init
     };
 
@@ -553,7 +694,7 @@
     if (root) {
         root.TVStorageVault = api;
         if (typeof root.localStorage !== 'undefined' && typeof root.document !== 'undefined') {
-            Promise.resolve().then(() => init()).catch(() => {});
+            ensureReady();
         }
     }
 })(typeof window !== 'undefined' ? window : globalThis);

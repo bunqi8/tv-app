@@ -3130,16 +3130,7 @@
             }
 
             const ep = this.getEndpointForAccount(targetId);
-            const pullSyms = () => (ep && ep.url) ? fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(targetId)}`, { headers: this.getReqHeaders(ep) })
-                .then(r => r.ok ? r.json() : null)
-                .then(d => {
-                    if (d?.symbols?.length > 2) {
-                        this._accountSymbolsCache.set(targetId, d.symbols);
-                        window.__tvStorageBoot?.putMt5Symbols(targetId, d.symbols);
-                        return d.symbols;
-                    }
-                    return null;
-                }).catch(() => null) : Promise.resolve(null);
+            const pullSyms = () => (ep && ep.url) ? this._fetchSymbolsHttp(targetId, ep, 3, 20000) : Promise.resolve(null);
             if (symbols.length <= 2) {
                 if (onProgress) onProgress(2, 'Loading Supported Tickers', 'Querying broker symbols and market watch...', 50);
                 const got = await pullSyms();
@@ -4413,58 +4404,51 @@
             return this._loadingSymbolsPromise;
         }
 
+        async _fetchSymbolsHttp(accId, ep, minCount = 1, timeoutMs = 25000) {
+            if (!ep || !ep.url) return null;
+            try {
+                const res = await fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(accId)}`, {
+                    headers: this.getReqHeaders(ep),
+                    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
+                });
+                if (!res.ok) return null;
+                const d = await res.json();
+                const syms = d && d.symbols;
+                if (Array.isArray(syms) && syms.length >= minCount) {
+                    this._accountSymbolsCache.set(accId, syms);
+                    window.__tvStorageBoot?.putMt5Symbols(accId, syms);
+                    return syms;
+                }
+            } catch (_) {}
+            return null;
+        }
+
         async getSymbolsForAccount(accountId) {
             if (!accountId) return this._allSymbols || [];
             const accId = String(accountId);
             if (!this._accountSymbolsCache) this._accountSymbolsCache = new Map();
+            const hit = (m) => (Array.isArray(m) && m.length > 0) ? m : null;
+            if (hit(this._accountSymbolsCache.get(accId))) return this._accountSymbolsCache.get(accId);
 
-            // 1. In-memory cache hit
-            if (this._accountSymbolsCache.has(accId)) {
-                const mem = this._accountSymbolsCache.get(accId);
-                if (Array.isArray(mem) && mem.length > 0) return mem;
-            }
+            if (window.__tvStorageVaultLoad) { try { await Promise.race([window.__tvStorageVaultLoad, new Promise(r => setTimeout(r, 450))]); await window.TVStorageVault?.ensureReady?.(); } catch (_) {} }
+            if (hit(this._accountSymbolsCache.get(accId))) return this._accountSymbolsCache.get(accId);
+            const stored = window.__tvStorageBoot?.getMt5Symbols(accId);
+            if (hit(stored)) { this._accountSymbolsCache.set(accId, stored); return stored; }
 
-            // 2. Storage vault / legacy cache hit
-            if (window.__tvStorageBoot) {
-                const stored = window.__tvStorageBoot.getMt5Symbols(accId);
-                if (Array.isArray(stored) && stored.length > 0) {
-                    this._accountSymbolsCache.set(accId, stored);
-                    return stored;
-                }
-            }
-
-            // 3. Direct fetch from bridge (WebSocket RPC first, HTTP fallback)
             try {
                 const ep = this.getEndpointForAccount(accId);
                 if (ep) {
-                    // Try WebSocket RPC
                     try {
-                        const wsRes = await this.wsRequest(ep.id, {
-                            action: 'get_symbols',
-                            account_id: accId
-                        }, 10000);
-                        if (wsRes && wsRes.symbols && wsRes.symbols.length > 0) {
+                        const wsRes = await this.wsRequest(ep.id, { action: 'get_symbols', account_id: accId }, 10000);
+                        if (hit(wsRes?.symbols)) {
                             this._accountSymbolsCache.set(accId, wsRes.symbols);
                             window.__tvStorageBoot?.putMt5Symbols(accId, wsRes.symbols);
                             return wsRes.symbols;
                         }
                     } catch (_) {}
-
-                    // HTTP fallback
                     if (this._canFetchResource(ep, accId)) {
-                        const res = await fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(accId)}`, {
-                            headers: this.getReqHeaders(ep),
-                            signal: AbortSignal.timeout(25000)
-                        });
-                        if (res.ok) {
-                            const data = await res.json();
-                            const syms = data.symbols || [];
-                            if (syms.length > 0) {
-                                this._accountSymbolsCache.set(accId, syms);
-                                window.__tvStorageBoot?.putMt5Symbols(accId, syms);
-                                return syms;
-                            }
-                        }
+                        const syms = await this._fetchSymbolsHttp(accId, ep, 1, 25000);
+                        if (syms) return syms;
                     }
                 }
             } catch (e) {
