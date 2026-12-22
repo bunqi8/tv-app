@@ -266,7 +266,7 @@
             if (!buf) continue;
             ensureStrategyTabVisible(buf.name);
             const tp = getTempPaper();
-            if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID) {
+            if (tp && getSelectedAccountId(buf.name) === SANDBOX_ID && !getPaper()?._meta?.accounts?.some((a) => a && a.ephemeral && normKey(a.strategyName) === normKey(buf.name))) {
                 tp.ensureTempAccount(buf.name, { currency: resolveDisplayCurrency(buf.name), initialBalance: 100000 });
             }
             syncControlsUI(buf.name);
@@ -527,7 +527,7 @@
             const tid = getSelectedAccountId(buf.name) === SANDBOX_ID ? (buf.tempAccountId || tp?.getTempAccountId?.(buf.name)) : getSelectedAccountId(buf.name);
             if (tid && pt?.selectTabAccount) pt.selectTabAccount(tid, false);
             if (root.TVBrokerPanel && tid) root.TVBrokerPanel.inspectedPaperAccountId = tid;
-            root.TVPaperStrategyTabs.openSubTab('chains');
+            const cur = root.TVPaperStrategyTabs; if (cur && cur.isUnifiedMode?.()) cur.openSubTab(opts.activeSub || 'chains');
         } else {
             root.StrategyTesterUI?.show?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });
@@ -569,7 +569,7 @@
         }
 
         const buf = _signalBuffers.get(key);
-        if (!buf || !buf.signals.length) return null;
+        if (!buf || !buf.signals.length || root.TVStratTabSession?.isDismissed?.(buf.name)) return null;
         const markPx = getMarkPrice();
         const barWindow = (buf.cachedInfo && buf.cachedInfo.startMs > 0)
             ? { startMs: buf.cachedInfo.startMs, endMs: buf.cachedInfo.endMs, barsCount: buf.cachedInfo.barsCount }
@@ -584,7 +584,7 @@
         const tp = getTempPaper();
         const curRm = String(opts.runMode || 'backtest').toLowerCase();
         // NEVER overwrite Temp Paper's live/replay ledger with historical chart-backtest trades!
-        if (tp && res && curRm === 'backtest') {
+        if (tp && res && curRm === 'backtest' && !root.TVStratTabSession?.isDismissed?.(buf.name)) {
             const { symbol } = resolveChartTarget();
             tp.syncSimResult(buf.name, res, { accountId: buf.tempAccountId, symbol: buf.targetSym || symbol || _lastSymbol || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
         } else if (curRm !== 'backtest') {

@@ -285,7 +285,7 @@ test('Strategy Launcher defaults Plot OFF for Backtest / ON for Live & Replay an
     assert.ok(lSrc.includes('pt.selectTabAccount(paperAccId, false)'), 'launcher must activate selected Paper account on this tab');
     assert.ok(lSrc.includes("if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName, combo);"), 'Live/Replay launch on Temp Paper must start clean with 0 historical trades');
     const tbSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
-    assert.ok(tbSrc.includes("if (tp && res && curRm === 'backtest')"), 'syncSimResult must NEVER overwrite Temp Paper ledger during Paper Live or Paper Replay');
+    assert.ok(tbSrc.includes("if (tp && res && curRm === 'backtest'") && tbSrc.includes('isDismissed'), 'syncSimResult must NEVER overwrite Temp Paper ledger during Paper Live/Replay or after close');
 });
 
 test('Signal Source toggle isolates TV Chart Only from Headless and summarizeSignals computes side-by-side totals', () => {

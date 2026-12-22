@@ -64,7 +64,14 @@
         const cur = getTabStrategy();
         if (!cur) return null;
         if (patch.strategyName && normKey(patch.strategyName) !== normKey(cur.strategyName)) return cur;
-        return saveTabStrategy({ ...cur, ...patch });
+        const next = {
+            ...cur,
+            ...patch,
+            strategyName: cur.strategyName,
+            updatedAt: Date.now(),
+        };
+        writeJson(root.sessionStorage, SS_ACTIVE_KEY, next);
+        return next;
     }
 
     function clearTabStrategy(strategyName = '') {
@@ -123,7 +130,8 @@
         const name = String(strategyName || '').trim();
         const want = normKey(name);
         const aid = String(explicitAccountId || '').trim();
-        const isTempTarget = !aid || aid.startsWith('paper_temp_') || aid === '__sandbox__';
+        const isSavedStratAcc = Boolean(aid && aid.startsWith('paper_') && !aid.startsWith('paper_temp_') && aid !== 'paper_default' && root.TVIndicatorStrategyStore?.getConfigSync?.(aid)?.indicatorName);
+        const isTempTarget = !isSavedStratAcc;
         if (!want) return { removedAccounts: 0, removedStudies: 0 };
 
         if (isTempTarget) markDismissed(name);
@@ -214,24 +222,27 @@
                 server: rec.server || '', plotEnabled: Boolean(rec.plotEnabled),
             });
         }
-        if (rec.runMode === 'backtest' && br?.openStandaloneTest) {
-            await br.openStandaloneTest(rec.strategyName, rec.symbol, rec.res, {
-                plotted: Boolean(rec.plotEnabled), broker: rec.server ? `MT5@${rec.server}` : rec.broker, accountId: effAccId,
-            });
-        }
+        // Select & inspect BEFORE opening dock/sub-tab so openSubTab resolves the exact strategy account immediately
         if (effAccId && pt?.selectTabAccount) pt.selectTabAccount(effAccId, false);
         if (effAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = effAccId;
+        const wantSub = rec.activeSub || (rec.runMode === 'backtest' ? 'chains' : 'positions');
         if (rec.dockOpen !== false) {
             root.TVBottomDock?.openTab?.('paper');
-            if (rec.activeSub === 'chains' || rec.activeSub === 'strategy') {
-                root.TVPaperStrategyTabs?.openSubTab?.(rec.activeSub);
-            } else {
-                if (root.TVBrokerPanel && rec.activeSub) root.TVBrokerPanel.subTabs.paper = rec.activeSub;
+            if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub);
+            else {
+                if (root.TVBrokerPanel) root.TVBrokerPanel.subTabs.paper = wantSub;
                 root.TVBrokerPanel?.renderOrPatch?.('paper', true);
                 root.TVPaperStrategyTabs?.injectSubTabs?.();
             }
         }
-        return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: rec.activeSub };
+        if (rec.runMode === 'backtest' && br?.openStandaloneTest) {
+            // Fire async backtest without overwriting the restored sub-tab or blocking boot UI
+            Promise.resolve(br.openStandaloneTest(rec.strategyName, rec.symbol, rec.res, {
+                plotted: Boolean(rec.plotEnabled), broker: rec.server ? `MT5@${rec.server}` : rec.broker,
+                accountId: effAccId, activeSub: wantSub,
+            })).catch(() => {});
+        }
+        return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: wantSub };
     }
 
     const api = {

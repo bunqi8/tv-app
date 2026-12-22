@@ -137,8 +137,26 @@ test('restoreTabStrategy skips dismissed strategy and prunes deleted saved accou
         assert.equal(r1.restored, false);
         assert.equal(r1.reason, 'account_deleted');
         assert.equal(TS.getTabStrategy(), null);
+
+        // Even if active account fell back to paper_default, closing must still delete temp strategy & mark dismissed
+        TS.saveTabStrategy({ strategyName: 'TempFallback', accountId: 'paper_temp_fallback', symbol: 'DERIV:XAUUSD', res: '5' });
+        globalThis.PaperTrading = {
+            _meta: { accounts: [{ id: 'paper_default', ephemeral: false }, { id: 'paper_temp_fallback', strategyName: 'TempFallback', ephemeral: true }] },
+            _hotCache: {}, _historyMemCache: new Map(), _tempLedgerMap: new Map(), _statsCache: new Map(),
+            getTabAccountId: () => 'paper_default', selectTabAccount: () => {}, notifyListeners: () => {},
+        };
+        globalThis.TVTempPaper = TP;
+        const out = TS.cleanupTempStrategy('TempFallback', 'paper_default');
+        assert.equal(out.removedAccounts, 1);
+        assert.equal(TS.isDismissed('TempFallback'), true);
+        assert.equal(TS.getTabStrategy(), null);
+
+        // patchTabStrategy must NEVER clear dismissed flag
+        TS.patchTabStrategy({ strategyName: 'TempFallback', runMode: 'backtest' });
+        assert.equal(TS.isDismissed('TempFallback'), true);
     } finally {
         delete globalThis.sessionStorage;
         delete globalThis.PaperTrading;
+        delete globalThis.TVTempPaper;
     }
 });
