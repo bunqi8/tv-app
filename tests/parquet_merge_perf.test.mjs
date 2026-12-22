@@ -164,3 +164,32 @@ test('mt5_wrap defers saveBars immediately after cache_read_timeout instead of b
     const mt5Code = fs.readFileSync(path.resolve('public/mt5_api.js'), 'utf8');
     assert.ok(mt5Code.includes('Number(window._tvGetBarsInFlight || 0) > 0) return;'));
 });
+
+test('saveBarsIntoLargeParquet defers < 5000-bar tail writes while getBars is in flight or chart not ready', async () => {
+    const src = fs.readFileSync(path.resolve('public/features/tv_bar_cache/parquet_merge.js'), 'utf8');
+    const runWith = async (inFlight, ready) => {
+        const queries = [];
+        const sb = {
+            window: null, console, _tvGetBarsInFlight: inFlight, __tvChartReady: ready,
+            db: { registerFileBuffer: async () => {}, registerFileText: async () => {}, dropFile: async () => {}, copyFileToBuffer: async () => new Uint8Array([1]), connect: async () => ({ close: async () => {}, query: async (sql) => { queries.push(sql); return { toArray: () => [{ cnt: 1, min_t: 1, max_t: 2 }] }; } }) },
+            TVParquetRead: { getActiveReadCount: () => 0, invalidate: () => {} },
+            Uint8Array, Number, String, Array, Map, Set, Math, Promise,
+        };
+        sb.window = sb; sb.globalThis = sb;
+        vm.runInNewContext(src, sb);
+        const res = await sb.TVParquetMerge.saveBarsIntoLargeParquet(
+            { mergeCoverageRanges: (r) => r, subtractCoveredFromSpans: (s) => s, schemaVer: 2, metaStore: 'm', blobStore: 'b', idbPutMany: async () => true, setMemMeta: () => {}, getClearEpoch: () => 1 },
+            { barCount: 5560264, codec: 'parquet_zstd', ranges: [], compressedBytes: 80000000 },
+            { codec: 'parquet_zstd', payload: new Uint8Array([1]) },
+            [{ time: 1796766000000, open: 1, high: 2, low: 1, close: 1.5, volume: 1 }],
+            { start: 1, end: 2 }, { isEnd: false }, 'k1', Date.now(), 1
+        );
+        return { res, queries };
+    };
+    const rBusy = await runWith(1, true);
+    assert.equal(rBusy.res.deferredByRead, true);
+    assert.equal(rBusy.queries.length, 0);
+    const rBoot = await runWith(0, false);
+    assert.equal(rBoot.res.deferredByRead, true);
+    assert.equal(rBoot.queries.length, 0);
+});

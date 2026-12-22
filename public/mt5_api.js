@@ -2130,6 +2130,7 @@
             const isSeverelyStaleBar = Boolean(hasBar && lastBarObj && lastBarObj.time && ((Date.now() - Number(lastBarObj.time)) > 3600 * 1000));
             if (!chartHasRenderedBars || !hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
                 const nowMs = Date.now(), bypass = Boolean(opts && opts.bypassCooldown);
+                if (!chartHasRenderedBars && Number(window._tvGetBarsInFlight || 0) > 0) return;
                 if (!bypass && this._lastChartResetAt && (nowMs - this._lastChartResetAt) < 5000) return;
                 if (this.isConnected || chartHasRenderedBars) this._lastChartResetAt = nowMs;
                 if (window._tvPendingTailStitch) {

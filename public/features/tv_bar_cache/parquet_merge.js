@@ -205,7 +205,8 @@
         // just to append a small/medium live tail (< 5000 bars). Full historical writes (isEnd / >= 5000 bars) proceed.
         const isInteractiveTail = cleanIncoming.length < 5000 && !coverageInfo?.isEnd;
         const prevAt = _lastLargeMergeAt.get(key) || 0;
-        if (_mergeInFlight.has(key) || (isInteractiveTail && root.TVParquetRead?.getActiveReadCount?.() > 0) || (isInteractiveTail && prevAt > 0 && (nowMs - prevAt) < LARGE_MERGE_COOLDOWN_MS)) {
+        const chartBusy = Number(root._tvGetBarsInFlight || 0) > 0 || root.__tvChartReady === false;
+        if (_mergeInFlight.has(key) || (isInteractiveTail && (chartBusy || root.TVParquetRead?.getActiveReadCount?.() > 0)) || (isInteractiveTail && prevAt > 0 && (nowMs - prevAt) < LARGE_MERGE_COOLDOWN_MS)) {
             return { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, deferredByRead: true };
         }
         _mergeInFlight.add(key);

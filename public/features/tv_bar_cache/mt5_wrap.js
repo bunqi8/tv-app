@@ -314,6 +314,19 @@
             new Promise((resolve) => setTimeout(() => resolve({ readFailed: true, readError: 'cache_read_timeout', covered: false, bars: [] }), READ_BARS_TIMEOUT_MS)),
         ]);
 
+        const scheduleBgPersist = (fn, delayMs) => {
+            if (typeof setTimeout !== 'function') { Promise.resolve().then(fn); return; }
+            let tries = 0;
+            const run = () => {
+                if ((Number(global._tvGetBarsInFlight || 0) > 0 || global.__tvChartReady === false) && tries++ < 25) {
+                    setTimeout(run, 1000);
+                    return;
+                }
+                fn();
+            };
+            setTimeout(run, delayMs);
+        };
+
         mt5Api.fetchBars = async function (symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
             const cleanSym = cleanSymToken(symbol);
             const acc = resolveMt5Account(mt5Api, accountId);
@@ -379,9 +392,7 @@
                             gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
                             if (cached && (cached.isLargeParquet || cached.readFailed)) {
                                 const saveNs = gMeta?.brokerNs || brokerNs;
-                                const bgGap = () => { persistFetchOutcome(bc, saveNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta).catch(() => {}); };
-                                if (typeof setTimeout === 'function') setTimeout(bgGap, 400);
-                                else Promise.resolve().then(bgGap);
+                                scheduleBgPersist(() => { persistFetchOutcome(bc, saveNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta).catch(() => {}); }, 800);
                             } else {
                                 await persistFetchOutcome(bc, gMeta?.brokerNs || brokerNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta);
                             }
@@ -414,9 +425,8 @@
             const deferPersist = Boolean((opts && (opts.fastBoot || opts.liveGap || opts.deferPersist)) || (cached && (cached.isLargeParquet || cached.readFailed)));
             if (deferPersist) {
                 if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
-                const bg = () => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); };
-                if (typeof setTimeout === 'function') setTimeout(bg, (cached && (cached.isLargeParquet || cached.readFailed)) ? 400 : 150);
-                else Promise.resolve().then(bg);
+                const delayMs = (opts && opts.fastBoot) ? 2500 : ((cached && (cached.isLargeParquet || cached.readFailed)) ? 800 : 250);
+                scheduleBgPersist(() => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); }, delayMs);
             } else {
                 await persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta);
             }
