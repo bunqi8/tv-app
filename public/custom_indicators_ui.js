@@ -1384,6 +1384,11 @@ function setupCustomIndicatorsDialog(widget) {
                     <span>Repositories</span>
                     <span class="tv-repo-badge" id="tv-actions-repo-count" style="display:none;"></span>
                 </button>
+                <button type="button" class="tv-btn-action tv-btn-subtle" id="tv-action-local-folder" title="Link a local folder (e.g. /mac/tv/local-indicators) to auto-sync edits without copy/paste">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                    <span>Local Folder</span>
+                    <span id="tv-local-folder-dot" style="display:none;width:7px;height:7px;border-radius:50%;background:#089981;"></span>
+                </button>
                 <div class="tv-action-sep"></div>
                 <button type="button" class="tv-btn-action tv-btn-subtle" id="tv-action-backup" title="Export Backup JSON">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -1422,6 +1427,12 @@ function setupCustomIndicatorsDialog(widget) {
         actionsBar.querySelector('#tv-action-add-ind').onclick = () => showEditor();
         actionsBar.querySelector('#tv-action-add-strat').onclick = () => showEditor('', null, true);
         actionsBar.querySelector('#tv-action-repos').onclick = () => openRepoManagerModal();
+        actionsBar.querySelector('#tv-action-local-folder').onclick = async () => {
+            if (!window.TVLocalFolderSync && typeof window.TVLazyLoadFeature === 'function') {
+                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs1', { immediate: true });
+            }
+            if (window.TVLocalFolderSync) window.TVLocalFolderSync.openPanel();
+        };
         actionsBar.querySelector('#tv-action-backup').onclick = () => {
             if (window.TVLocalStore) window.TVLocalStore.exportBackupJson();
         };

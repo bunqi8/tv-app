@@ -21,12 +21,12 @@
     { src: 'custom_indicators.js?v=20261222sd1' },
     { src: 'fyers_api.js?v=20261220fyers7' },
     { src: 'mt5_api.js?v=20261210fyers4' },
-    { src: 'main.js?v=20261222sd1' }
+    { src: 'main.js?v=20261223sd2' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
     { src: 'dataset_timing.js?v=20261209tip1' },
-    { src: 'custom_indicators_ui.js?v=20261207mob15' },
+    { src: 'custom_indicators_ui.js?v=20261223lfs1' },
     { src: 'strategy_engine.js?v=20261125exec1' },
     { src: 'strategy_tester_ui.js?v=20261221smart2' },
     { src: 'fyers_ui.js?v=20261209tip2' },
