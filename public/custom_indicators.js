@@ -33,12 +33,7 @@ SmartDrawingPool.prototype.clearAll=function(ch){this._gen++;var t=ch||this._cha
 window.SmartDrawingPool=SmartDrawingPool;
 })();
 
-window.isStrategyScript = function(code) {
-    if (!code || typeof code !== 'string') return false;
-    const hasBuy = /this\.strategy\.buy|strategy\.buy|action\s*:\s*['"]BUY['"]/i.test(code);
-    const hasSell = /this\.strategy\.sell|strategy\.sell|action\s*:\s*['"]SELL['"]/i.test(code);
-    return hasBuy && hasSell;
-};
+window.isStrategyScript=function(c){if(!c||typeof c!=='string')return false;const b=/this\.strategy\.buy|strategy\.buy|action\s*:\s*['"]BUY['"]/i.test(c),s=/this\.strategy\.sell|strategy\.sell|action\s*:\s*['"]SELL['"]/i.test(c),x=/action\s*:\s*['"](?:CLOSE|EXIT)['"]|this\.strategy\.(?:close|exit)/i.test(c);return(b&&s)||((b||s)&&x);};
 
 // Sanitizes indicator/strategy titles by removing creator tags like [LuxAlgo], [LazyBear], (by ChartArt), etc.
 window.sanitizeIndicatorName = function(name) {

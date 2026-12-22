@@ -335,9 +335,11 @@
         const state = { activeChainId: '', nextChainSeq: 1, openLegs: 0, openSide: '' };
         let prevPlots = null;
 
-        const closeAllOpen = (exitPx, exitTime, reason) => {
-            while (openPos.length) {
-                const p = openPos.pop();
+        const closeMatching = (chainId, exitPx, exitTime, reason) => {
+            const closeAll = !chainId || reason === 'reverse' || reason === 'exit_rule' || reason === 'end_of_bars';
+            const keep = [];
+            for (const p of openPos) {
+                if (!closeAll && p.chainId !== chainId) { keep.push(p); continue; }
                 const dir = p.side === 'BUY' ? 1 : -1;
                 const fillExit = exitPx - dir * slippagePts;
                 const gross = (fillExit - p.entryPrice) * dir * p.lots;
@@ -349,8 +351,12 @@
                 const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
                 if (dd > maxDd) maxDd = dd;
             }
-            state.openLegs = 0; state.openSide = ''; state.activeChainId = '';
+            openPos.length = 0; openPos.push(...keep);
+            state.openLegs = openPos.length;
+            state.openSide = openPos.length ? openPos[openPos.length - 1].side : '';
+            state.activeChainId = openPos.length ? openPos[openPos.length - 1].chainId : '';
         };
+        const closeAllOpen = (exitPx, exitTime, reason) => closeMatching('', exitPx, exitTime, reason);
 
         for (let i = 0; i < list.length; i++) {
             const bar = list[i];
@@ -388,7 +394,7 @@
 
             const fillBase = (c.execTiming === 'bar_close' && i + 1 < list.length) ? num(list[i + 1].open, bar.close) : num(bar.close, 0);
             for (const it of intents) {
-                if (it.action === 'CLOSE') closeAllOpen(fillBase, bar.time, it.tag || 'signal_exit');
+                if (it.action === 'CLOSE') closeMatching(it.chainId, fillBase, bar.time, it.tag || 'signal_exit');
                 else if (it.action === 'BUY' || it.action === 'SELL') {
                     const dir = it.action === 'BUY' ? 1 : -1;
                     const entryPx = fillBase + dir * slippagePts;

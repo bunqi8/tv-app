@@ -50,8 +50,9 @@
             }
             var hasBuy = /this\.strategy\.buy|strategy\.buy|action\s*:\s*['"]BUY['"]/i.test(code);
             var hasSell = /this\.strategy\.sell|strategy\.sell|action\s*:\s*['"]SELL['"]/i.test(code);
-            if (hasBuy !== hasSell) {
-                return { ok: false, error: 'Strategy must define both Buy and Sell logic' };
+            var hasClose = /action\s*:\s*['"](?:CLOSE|EXIT)['"]|this\.strategy\.(?:close|exit)/i.test(code);
+            if ((hasBuy || hasSell) && !(hasBuy && hasSell) && !hasClose) {
+                return { ok: false, error: 'Strategy must define both Buy and Sell (or Close/Exit) logic' };
             }
             return {
                 ok: true,
@@ -59,7 +60,7 @@
                 id: String(meta.id || ''),
                 description: String(meta.description || name),
                 version: String(obj.version || meta.version || ''),
-                isStrategy: Boolean(hasBuy && hasSell)
+                isStrategy: Boolean((hasBuy && hasSell) || ((hasBuy || hasSell) && hasClose))
             };
         } catch (err) {
             return { ok: false, error: err && err.message ? err.message : String(err) };

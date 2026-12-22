@@ -1410,7 +1410,7 @@ function setupCustomIndicatorsDialog(widget) {
         actionsBar.querySelector('#tv-action-repos').onclick = () => openRepoManagerModal();
         actionsBar.querySelector('#tv-action-local-folder').onclick = async () => {
             if (!window.TVLocalFolderSync && typeof window.TVLazyLoadFeature === 'function') {
-                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs5', { immediate: true });
+                await window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs6', { immediate: true });
             }
             if (window.TVLocalFolderSync) window.TVLocalFolderSync.openPanel();
         };
@@ -1787,14 +1787,8 @@ function setupCustomIndicatorsDialog(widget) {
                     if (!obj.metainfo) obj.metainfo = {};
                     if (!obj.metainfo.description) obj.metainfo.description = scriptName;
                     
-                    const hasBuy = /this\.strategy\.buy|strategy\.buy|action\s*:\s*['"]BUY['"]/i.test(code);
-                    const hasSell = /this\.strategy\.sell|strategy\.sell|action\s*:\s*['"]SELL['"]/i.test(code);
-                    if (hasBuy && !hasSell) {
-                        throw new Error("Invalid Strategy: Found Buy logic but no Sell logic. A strategy must contain both Buy and Sell operations.");
-                    }
-                    if (hasSell && !hasBuy) {
-                        throw new Error("Invalid Strategy: Found Sell logic but no Buy logic. A strategy must contain both Buy and Sell operations.");
-                    }
+                    const hb = /this\.strategy\.buy|strategy\.buy|action\s*:\s*['"]BUY['"]/i.test(code), hs = /this\.strategy\.sell|strategy\.sell|action\s*:\s*['"]SELL['"]/i.test(code), hc = /action\s*:\s*['"](?:CLOSE|EXIT)['"]|this\.strategy\.(?:close|exit)/i.test(code);
+                    if ((hb || hs) && !(hb && hs) && !hc) throw new Error("Invalid Strategy: Add matching opposite action or CLOSE/EXIT logic.");
 
                     // Guarantee separate unique ID in metainfo if it's a fork, clone, or matches a remote/default script ID
                     const remoteStored = (window.ScriptRepoManager && window.ScriptRepoManager.remoteIndicators) || {};

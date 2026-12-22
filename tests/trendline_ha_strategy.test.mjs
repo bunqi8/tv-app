@@ -1,0 +1,212 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const LOCAL_IND_ROOT = path.resolve(ROOT, '..', 'local-indicators');
+
+const syncCore = require(path.join(ROOT, 'public/features/local_folder_sync/sync_core.js'));
+const chainMath = require(path.join(ROOT, 'public/features/indicator_strategy/chain_math.js'));
+const headlessPine = require(path.join(ROOT, 'public/features/indicator_strategy/headless_pine.js'));
+
+function makeBar(i, o, h, l, c) {
+    return { time: 1700000000000 + i * 60000, open: o, high: h, low: l, close: c, volume: 100 };
+}
+
+test('sync_core.parseScriptMeta and isStrategyScript accept Buy-only (BUY+CLOSE) and reject orphan BUY', () => {
+    const buyOnly = `({ name: "Long Only", metainfo: { id: "LongOnly@tv-basicstudies-1", description: "Long Only" }, constructor: function() { this.signals = () => [{ action: "BUY" }, { action: "CLOSE" }]; } })`;
+    const orphanBuy = `({ name: "Bad Strat", metainfo: { id: "Bad@tv-basicstudies-1", description: "Bad Strat" }, constructor: function() { this.signals = () => [{ action: "BUY" }]; } })`;
+    const m1 = syncCore.parseScriptMeta(buyOnly);
+    assert.equal(m1.ok, true);
+    assert.equal(m1.isStrategy, true);
+    assert.equal(syncCore.parseScriptMeta(orphanBuy).ok, false);
+
+    const ciCode = fs.readFileSync(path.join(ROOT, 'public/custom_indicators.js'), 'utf8');
+    const sb = { window: null, localStorage: { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null }, console, Blob: globalThis.Blob, URL: globalThis.URL, document: { createElement: () => ({ click() {} }), body: { appendChild() {}, removeChild() {} } } };
+    sb.window = sb;
+    vm.runInNewContext(ciCode, sb);
+    assert.equal(sb.isStrategyScript(buyOnly), true);
+    assert.equal(sb.isStrategyScript(orphanBuy), false);
+});
+
+test('chain_math.simulateBacktest CLOSE closes only matching chainId in concurrent mode', () => {
+    const bars = [
+        makeBar(0, 100, 101, 99, 100),
+        makeBar(1, 100, 102, 99, 101),
+        makeBar(2, 101, 103, 100, 102),
+        makeBar(3, 102, 105, 101, 104)
+    ];
+    const intentsByBar = [
+        [{ action: 'BUY', chainId: 'TLB1', sl: 90, tp: 150, tag: 'entry1' }],
+        [{ action: 'BUY', chainId: 'TLB2', sl: 92, tp: 150, tag: 'entry2' }],
+        [{ action: 'CLOSE', chainId: 'TLB2', tag: 'HA_RED_EXIT' }],
+        []
+    ];
+    const cfg = chainMath.normalizeConfig({ ruleMode: 'hook', execTiming: 'intrabar', chainMode: 'concurrent', warmupBars: 0, fixedLots: 1 });
+    const res = chainMath.runBacktestOnBars(cfg, bars, (_b, i) => ({ __intents: intentsByBar[i] || [] }));
+    const t2 = res.trades.find((t) => t.chainId === 'TLB2');
+    const t1 = res.trades.find((t) => t.chainId === 'TLB1');
+    assert.equal(t2.reason, 'HA_RED_EXIT');
+    assert.equal(t2.exitTime, bars[2].time);
+    assert.equal(t1.reason, 'end_of_bars');
+    assert.equal(t1.exitTime, bars[3].time);
+});
+
+const stratPath = path.join(LOCAL_IND_ROOT, 'strategies/TrendlineBreaksHAStrategy.js');
+const panePath = path.join(LOCAL_IND_ROOT, 'indicators/HeikinAshiPane.js');
+const hasLocalScripts = fs.existsSync(stratPath) && fs.existsSync(panePath);
+
+test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cumulative 1:1 TP, SL cancel, Sequential vs Overlapping', { skip: !hasLocalScripts }, () => {
+    const stratCode = fs.readFileSync(stratPath, 'utf8');
+    const paneCode = fs.readFileSync(panePath, 'utf8');
+
+    const mStrat = syncCore.parseScriptMeta(stratCode);
+    const mPane = syncCore.parseScriptMeta(paneCode);
+    assert.equal(mStrat.ok, true);
+    assert.equal(mStrat.isStrategy, true);
+    assert.equal(mPane.ok, true);
+    assert.equal(mPane.isStrategy, false);
+
+    // Build deterministic bars with pivot low len=3 at bar 3 (low=100), confirmed strictly at bar 6
+    const raw = [
+        [120, 121, 118, 119], // 0
+        [119, 120, 114, 115], // 1
+        [115, 116, 108, 109], // 2
+        [109, 110, 100, 107], // 3 <- pivot low = 100
+        [107, 112, 106, 111], // 4
+        [111, 113, 108, 110], // 5
+        [110, 111, 106, 107], // 6 <- confirmBar (bearish HA arms immediately!)
+        [107, 115, 106, 114], // 7 <- HA green -> BUY @ real close 114, R1 = 14, TP = 128
+        [108, 109, 101, 102], // 8 <- HA red (haC=105 < haO≈109.7) -> EXIT @ real close 102 (realizedPnL = -12)
+        [105, 120, 105, 119], // 9 <- HA green (haC=112.25 > haO≈107.3) -> RE-ENTRY @ real close 119, rem = 14-(-12)=26 -> TP = 145
+        [119, 146, 118, 144], // 10 <- real high 146 >= TP 145 -> TL_TP_1R @ 145 (net setup = -12 + 26 = +14 = +1R!)
+        [144, 145, 120, 121], // 11 <- post-TP red should NOT re-enter same line
+        [121, 140, 121, 139]  // 12 <- post-TP green should NOT re-enter same line
+    ];
+    const bars = raw.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3]));
+
+    // 1. Verify exact HA formula parity in HeikinAshiPane.js
+    const PineJS = headlessPine.createPineJS();
+    const paneObj = headlessPine.compileScript(paneCode, PineJS);
+    const paneInst = new paneObj.constructor();
+    const ctxP = headlessPine.createPineContext(bars);
+    paneInst.init(ctxP, () => undefined);
+    let refO = NaN, refC = NaN;
+    for (let i = 0; i < bars.length; i++) {
+        ctxP._resetBar(i);
+        const out = paneInst.main(ctxP, () => undefined);
+        const b = bars[i];
+        const hc = (b.open + b.high + b.low + b.close) / 4;
+        const ho = (Number.isFinite(refO) && Number.isFinite(refC)) ? (refO + refC) / 2 : (b.open + b.close) / 2;
+        const hh = Math.max(b.high, ho, hc);
+        const hl = Math.min(b.low, ho, hc);
+        assert.ok(Math.abs(out[0] - ho) < 1e-9);
+        assert.ok(Math.abs(out[1] - hh) < 1e-9);
+        assert.ok(Math.abs(out[2] - hl) < 1e-9);
+        assert.ok(Math.abs(out[3] - hc) < 1e-9);
+        refO = ho; refC = hc;
+    }
+
+    // 2. Verify Strategy: zero lookahead, entry1, HA red exit, cumulative 1:1 TP re-entry, TP close, no post-TP entries
+    const res1 = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', bars, {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential', in_rrRatio: 1.0 }
+    });
+    assert.equal(res1.ok, true);
+    const sigs = res1.signals;
+    assert.ok(sigs.every((s) => s.time > bars[6].time), 'Zero lookahead: no signal on/before confirmBar');
+    assert.equal(sigs.length, 4, `Expected 4 signals (BUY, HA_RED_EXIT, REENTRY, TP), got: ${JSON.stringify(sigs)}`);
+    assert.equal(sigs[0].action, 'BUY');
+    assert.equal(sigs[0].price, 114);
+    assert.equal(sigs[0].sl, 100);
+    assert.equal(sigs[0].tp, 128);
+    assert.equal(sigs[1].action, 'CLOSE');
+    assert.equal(sigs[1].tag, 'HA_RED_EXIT');
+    assert.equal(sigs[1].price, 102);
+    assert.equal(sigs[2].action, 'BUY');
+    assert.equal(sigs[2].tag, 'HA_GREEN_REENTRY');
+    assert.equal(sigs[2].price, 119);
+    assert.equal(sigs[2].tp, 145); // 119 + (14 - (-12)) = 145 -> exact cumulative +1R!
+    assert.equal(sigs[3].action, 'CLOSE');
+    assert.equal(sigs[3].tag, 'TL_TP_1R');
+    assert.equal(sigs[3].price, 145);
+
+    // 3. Same-bar SL & TP collision resolves to SL first + flat SL cancel check
+    const rawSLTP = raw.slice(0, 8).concat([
+        [114, 150, 99, 130] // 8: hits BOTH high>=128 AND low<=100 -> must close TL_SL @ 100!
+    ]);
+    const resSLTP = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', rawSLTP.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3])), {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential' }
+    });
+    assert.equal(resSLTP.signals[1].tag, 'TL_SL');
+    assert.equal(resSLTP.signals[1].price, 100);
+
+    // 4. Flat SL cancel (never even enters if low touches SL while waiting flat)
+    const rawCancel = raw.slice(0, 7).concat([
+        [107, 108, 99.5, 105], // 7: low <= 100 cancels setup while flat
+        [105, 116, 105, 115]   // 8: HA green must NOT enter cancelled line
+    ]);
+    const resCancel = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', rawCancel.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3])), {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential' }
+    });
+    assert.equal(resCancel.signals.length, 0);
+
+    // 5. Sequential vs Overlapping mode with TWO confirmed pivot lows while setup #1 is still active
+    const rawTwo = [
+        [120, 121, 118, 119], // 0
+        [119, 120, 114, 115], // 1
+        [115, 116, 108, 109], // 2
+        [109, 110, 100, 107], // 3 <- PL1 = 100 (confirmed @ 6)
+        [107, 112, 106, 111], // 4
+        [111, 113, 108, 110], // 5
+        [110, 111, 106, 107], // 6 <- confirm PL1 (TLB1)
+        [107, 115, 106, 114], // 7 <- TLB1 BUY @ 114 (SL 100, TP 128)
+        [114, 115, 109, 110], // 8
+        [110, 111, 103, 107], // 9 <- PL2 = 103 (confirmed @ 12)
+        [107, 112, 106, 111], // 10
+        [111, 114, 108, 113], // 11
+        [107, 108, 104, 105], // 12 <- confirm PL2 (TLB2, haC=106 < haO≈109.7 -> HA bearish, arms TLB2!)
+        [106, 118, 106, 117]  // 13 <- HA green: Overlapping enters TLB2 too; Sequential does NOT
+    ];
+    const twoBars = rawTwo.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3]));
+    const seqRes = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', twoBars, {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential' }
+    });
+    const ovlRes = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', twoBars, {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Overlapping', in_maxOverlap: 5 }
+    });
+    const seqChains = new Set(seqRes.signals.map((s) => s.chainId));
+    const ovlChains = new Set(ovlRes.signals.map((s) => s.chainId));
+    assert.deepEqual(Array.from(seqChains), ['TLB1']);
+    assert.deepEqual(Array.from(ovlChains).sort(), ['TLB1', 'TLB2']);
+
+    // 6. Live forming-bar tick rewind safety: multiple ticks on same bar timestamp must match single call
+    const stratObj = headlessPine.compileScript(stratCode, PineJS);
+    const tickInst = new stratObj.constructor();
+    const tickBars = bars.slice(0, 8);
+    const tickCtx = headlessPine.createPineContext(tickBars);
+    const getInp = (idx) => ([3, 1.0, 'Atr', 'Sequential', 5, 1.0, false, true])[idx];
+    tickInst.init(tickCtx, getInp);
+    for (let i = 0; i < 7; i++) { tickCtx._resetBar(i); tickInst.main(tickCtx, getInp); tickInst.signals(); }
+    // Simulate 3 intrabar ticks on bar 7 (same time) ending at final bar 7 OHLC
+    tickBars[7] = { time: bars[7].time, open: 107, high: 108, low: 101, close: 102 };
+    tickCtx._resetBar(7); tickInst.main(tickCtx, getInp); tickInst.signals();
+    tickBars[7] = { time: bars[7].time, open: 107, high: 112, low: 101, close: 111 };
+    tickCtx._resetBar(7); tickInst.main(tickCtx, getInp); tickInst.signals();
+    tickBars[7] = { ...bars[7] };
+    tickCtx._resetBar(7); tickInst.main(tickCtx, getInp);
+    const tickFinalSigs = tickInst.signals();
+    assert.equal(tickFinalSigs.length, 1);
+    assert.equal(tickFinalSigs[0].action, 'BUY');
+    assert.equal(tickFinalSigs[0].price, 114);
+    assert.equal(tickFinalSigs[0].tp, 128);
+});
