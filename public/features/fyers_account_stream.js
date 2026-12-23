@@ -466,13 +466,15 @@
                 data: { sec: [], min: [] },
                 tx: { sec: [], min: [] }
             };
-            this.backoffUntil = { data: 0, tx: 0 };
-            this.consecutive429 = { data: 0, tx: 0 };
-            this.consecutive5xx = { data: 0, tx: 0 };
-            this.backoffReason = { data: '', tx: '' };
-            this.reportStamps = [];
-            this.lastReportEndAt = 0;
-            this.daily = this._loadDaily();
+            this.backoffUntil = { data: 0, tx: 0 }; this.lastBackoffAt = { data: 0, tx: 0 }; this.endpointBackoffUntil = {};
+            this.consecutive429 = { data: 0, tx: 0 }; this.consecutive5xx = { data: 0, tx: 0 }; this.backoffReason = { data: '', tx: '' };
+            this.reportStamps = []; this.lastReportEndAt = 0; this.daily = this._loadDaily(); this._loadBackoff();
+        }
+        _loadBackoff() {
+            try { const raw = localStorage.getItem('tv_fyers_rate_backoff_v1'); if (!raw) return; const p = JSON.parse(raw), now = Date.now(); for (const c of ['data', 'tx']) if (p?.[c] > now && p[c] > (this.backoffUntil[c] || 0)) { this.backoffUntil[c] = p[c]; this.backoffReason[c] = p[c + 'Reason'] || 'rate_limit'; } for (const [ep, u] of Object.entries(p?.endpoints || {})) if (Number(u) > now && Number(u) > (this.endpointBackoffUntil[ep] || 0)) this.endpointBackoffUntil[ep] = Number(u); } catch (_) {}
+        }
+        _saveBackoff() {
+            try { const now = Date.now(), endpoints = {}; for (const [ep, u] of Object.entries(this.endpointBackoffUntil || {})) if (Number(u) > now) endpoints[ep] = Number(u); localStorage.setItem('tv_fyers_rate_backoff_v1', JSON.stringify({ data: this.backoffUntil.data || 0, dataReason: this.backoffReason.data || '', tx: this.backoffUntil.tx || 0, txReason: this.backoffReason.tx || '', endpoints })); } catch (_) {}
         }
 
         getPlan() {
@@ -531,17 +533,12 @@
             return w;
         }
 
-        canAcquire(category = 'tx') {
+        canAcquire(category = 'tx', endpoint = '') {
             const cat = category === 'data' ? 'data' : 'tx';
             const now = Date.now();
-            const cap = this.getCaps()[cat];
-            if (now < (this.backoffUntil[cat] || 0)) {
-                return {
-                    allowed: false,
-                    reason: 'backoff',
-                    retryAfterMs: this.backoffUntil[cat] - now
-                };
-            }
+            this._loadBackoff(); const cap = this.getCaps()[cat];
+            if (endpoint && now < (this.endpointBackoffUntil[endpoint] || 0)) return { allowed: false, reason: 'backoff', retryAfterMs: this.endpointBackoffUntil[endpoint] - now };
+            if (now < (this.backoffUntil[cat] || 0)) return { allowed: false, reason: 'backoff', retryAfterMs: this.backoffUntil[cat] - now };
             const w = this._prune(cat, now);
             if ((this.daily[cat] || 0) >= cap.perDay) {
                 return { allowed: false, reason: 'daily_cap', retryAfterMs: 60000 };
@@ -567,14 +564,18 @@
             this._saveDaily();
         }
 
-        triggerBackoff(category = 'tx', headerRetryMs = 0, reason = 'rate_limit') {
+        triggerBackoff(category = 'tx', headerRetryMs = 0, reason = 'rate_limit', endpoint = '') {
             const cat = category === 'data' ? 'data' : 'tx';
+            const now = Date.now();
             const n = (this.consecutive429[cat] || 0) + 1;
             this.consecutive429[cat] = n;
             const expMs = Math.min(60000, 15000 * Math.pow(2, Math.min(2, n - 1)));
             const waitMs = Math.max(expMs, Number(headerRetryMs || 0));
-            this.backoffUntil[cat] = Date.now() + waitMs;
+            this.backoffUntil[cat] = Math.max(this.backoffUntil[cat] || 0, now + waitMs);
+            this.lastBackoffAt[cat] = now;
+            if (endpoint) this.endpointBackoffUntil[endpoint] = Math.max(this.endpointBackoffUntil[endpoint] || 0, now + waitMs);
             this.backoffReason[cat] = reason || 'rate_limit';
+            this._saveBackoff();
             return waitMs;
         }
 
@@ -600,12 +601,14 @@
             }
         }
 
-        clear429(category = 'tx') {
+        clear429(category = 'tx', reqStartedAt = 0, endpoint = '') {
             const cat = category === 'data' ? 'data' : 'tx';
+            if (reqStartedAt > 0 && (this.lastBackoffAt[cat] || 0) >= reqStartedAt) return; // never wipe a newer 429 from a parallel request
             this.consecutive429[cat] = 0;
             this.consecutive5xx[cat] = 0;
             this.backoffUntil[cat] = 0;
             this.backoffReason[cat] = '';
+            if (endpoint && this.endpointBackoffUntil[endpoint]) delete this.endpointBackoffUntil[endpoint];
         }
 
         recordReportComplete() {
@@ -1687,7 +1690,7 @@
                 return await this._inFlightByEndpoint.get(endpoint);
             }
 
-            const gate = this.rateLimiter.canAcquire(category);
+            const gate = this.rateLimiter.canAcquire(category, endpoint);
             if (!gate.allowed) {
                 const isSrvLimit = gate.reason === 'backoff' && this.rateLimiter.backoffReason[category === 'data' ? 'data' : 'tx'] === 'server_limit';
                 return {
@@ -1701,6 +1704,7 @@
             }
 
             const execOnce = async () => {
+                const reqStartedAt = Date.now();
                 this.rateLimiter.recordRequest(category);
                 const res = await fetch(`${BASE_API_URL}${endpoint}`, {
                     method: 'GET',
@@ -1712,7 +1716,7 @@
                 const isRateLimit = (res && res.status === 429) || (data && (Number(data.code) === -429 || String(data.message || '').toLowerCase().includes('rate limit')));
                 if (isRateLimit) {
                     const hRetryMs = Number(res.headers.get('X-Retry-After-Ms') || 0) || (Number(res.headers.get('Retry-After') || 0) * 1000);
-                    const waitMs = this.rateLimiter.triggerBackoff(category, hRetryMs, 'rate_limit');
+                    const waitMs = this.rateLimiter.triggerBackoff(category, hRetryMs, 'rate_limit', endpoint);
                     this.state.lastError = `Rate limit hit (429). Paused ${Math.ceil(waitMs / 1000)}s.`;
                     return { s: 'error', code: -429, rateLimited: true, retryAfterMs: waitMs, message: this.state.lastError };
                 }
@@ -1732,7 +1736,7 @@
                 }
 
                 if (res && res.ok) {
-                    this.rateLimiter.clear429(category);
+                    this.rateLimiter.clear429(category, reqStartedAt, endpoint);
                 }
                 const httpStatus = res ? Number(res.status || 0) : 0;
                 const httpOk = Boolean(res && res.ok);
@@ -3444,18 +3448,14 @@
 
             this._snapshotPromise = (async () => {
                 try {
-                    // Gently stagger live calls into 2 micro-waves instead of bursting all 6 simultaneously
-                    const wave1 = await Promise.all([
-                        this.fetchFunds(),
-                        this.fetchPositions(),
-                        this.fetchOrders()
-                    ]);
-                    if (wave1.some((r) => r && r.rateLimited)) {
-                        const rl = wave1.find((r) => r && r.rateLimited);
-                        this.state.lastError = rl.message;
-                        return { success: false, rateLimited: true, error: rl.message };
+                    // Gently stagger live calls (no simultaneous burst against FYERS /orders throttle)
+                    const wave1 = [];
+                    for (const fn of [() => this.fetchFunds(), () => this.fetchPositions(), () => this.fetchOrders()]) {
+                        const r = await fn();
+                        wave1.push(r);
+                        if (r && r.rateLimited) { this.state.lastRestSyncMs = Date.now(); this.state.lastError = r.message; return { success: false, rateLimited: true, error: r.message }; }
+                        await new Promise((res) => setTimeout(res, 150));
                     }
-                    await new Promise((r) => setTimeout(r, 120));
                     const wave2Calls = [
                         this.fetchTradebook(),
                         this.fetchHoldings({ force: Boolean(opts.force) })

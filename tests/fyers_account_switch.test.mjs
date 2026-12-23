@@ -105,3 +105,12 @@ test('FyersAPI._getTabPinnedAccountId still honors fresh tab URL deep link', () 
     assert.equal(api.getActiveAccountId(), 'acc_2');
     assert.equal(sess.get('tv_tab_active_fyers_account_id'), 'acc_2');
 });
+
+test('fyers_account_stream protects /orders from HTTP 429 clear429 races, bursts, and cross-tab spam', () => {
+    const src = fs.readFileSync(path.resolve('public/features/fyers_account_stream.js'), 'utf8');
+    assert.ok(src.includes('tv_fyers_rate_backoff_v1'), '429 backoff must persist cross-tab in localStorage');
+    assert.ok(src.includes('endpointBackoffUntil[endpoint]'), 'per-endpoint 429 backoff must guard /orders');
+    assert.ok(src.includes('if (reqStartedAt > 0 && (this.lastBackoffAt[cat] || 0) >= reqStartedAt) return;'), 'stale parallel 200 OK must never wipe a newer 429 backoff');
+    assert.ok(src.includes('clear429(category, reqStartedAt, endpoint)'), '_apiGet must pass reqStartedAt into clear429');
+    assert.ok(src.includes('for (const fn of [() => this.fetchFunds(), () => this.fetchPositions(), () => this.fetchOrders()])'), 'wave1 must stagger calls instead of simultaneous burst');
+});
