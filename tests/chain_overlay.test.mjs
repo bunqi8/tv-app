@@ -451,4 +451,13 @@ test('TVChainOverlay prevents flicker on candle-marker hover while auto-fitting 
     assert.equal(autoScale, true, 'Escape must restore autoScale');
     assert.equal(Math.round(curRange.from), 3590);
     assert.equal(Math.round(curRange.to), 3620);
+
+    // 5. Pressing Escape WHILE cursor is still parked on a bottom rail MUST still restore!
+    handlers.onHoverGroup('ov:r:WIDE#1');
+    handlers.onClickGroup('ov:r:WIDE#1');
+    assert.ok(curRange.from < 3500 && curRange.to > 3700, 'rail pin must expand');
+    handlers.onEscape();
+    assert.equal(autoScale, true, 'Escape while hovered on rail must still restore autoScale');
+    assert.equal(Math.round(curRange.from), 3590);
+    assert.equal(Math.round(curRange.to), 3620);
 });

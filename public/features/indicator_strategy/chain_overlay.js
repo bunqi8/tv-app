@@ -23,6 +23,7 @@
     let _wired = false;
     let _hoveredChainKey = '';
     let _hoverSource = ''; // 'rail' | 'marker' (prevents price-scale auto-fit flicker on candle hover!)
+    let _dismissedHoverKey = ''; // suppresses re-fit after Escape / ✕ until cursor moves to another rail
     let _pinnedChainKey = '';
     let _xhairMatches = [];
     let _xhairMs = 0;
@@ -36,6 +37,7 @@
     let _restoringPs = null;
     let _psAnimRaf = 0;
     let _psFittedKey = '';
+    let _psFittedRange = null; // { from, to } to detect manual zoom/resize drift
     let _lastLayout = { paneH: 520, railH: 66 };
 
     function getPsApi() {
@@ -80,14 +82,20 @@
         _psAnimRaf = raf(step);
     }
 
-    function fitPriceScaleForChain(ch) {
+    function fitPriceScaleForChain(ch, force = false) {
         if (!ch || !(ch.sl > 0 || ch.tp > 0 || ch.beTrigger > 0)) return;
         const ck = ch.key || ch.id;
-        if (_psFittedKey === ck) return;
         const psApi = getPsApi();
         if (!psApi) return;
         const cur = psApi.getVisiblePriceRange?.();
         if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
+        // Skip only if we already fitted this exact chain AND the user didn't zoom/resize away
+        if (!force && _psFittedKey === ck) {
+            if (!_psFittedRange) return;
+            const fSpan = Math.max(1e-6, _psFittedRange.to - _psFittedRange.from);
+            const drift = Math.max(Math.abs(cur.from - _psFittedRange.from), Math.abs(cur.to - _psFittedRange.to));
+            if (drift < fSpan * 0.08) return;
+        }
         const base = (_savedPs && _savedPs.psApi === psApi) ? _savedPs
             : ((_restoringPs && _restoringPs.psApi === psApi) ? _restoringPs : {
                 psApi,
@@ -107,22 +115,25 @@
         if (!chainPrices.length) return;
         const M = root.TVChainOverlayMath;
         const fit = M && typeof M.computeChainPriceRange === 'function'
-            ? M.computeChainPriceRange(base, chainPrices, _lastLayout)
+            ? M.computeChainPriceRange(force ? { from: cur.from, to: cur.to } : base, chainPrices, _lastLayout)
             : { changed: false };
         if (!fit.changed) {
-            if (_savedPs) restorePriceScale();
+            if (_savedPs && !force) restorePriceScale();
             _psFittedKey = ck;
+            _psFittedRange = { from: cur.from, to: cur.to };
             return;
         }
         _restoringPs = null;
         _savedPs = base;
         _psFittedKey = ck;
+        _psFittedRange = { from: fit.from, to: fit.to };
         try { if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false); } catch (_) {}
         animatePriceRange(psApi, fit.from, fit.to);
     }
 
     function restorePriceScale() {
         _psFittedKey = '';
+        _psFittedRange = null;
         if (!_savedPs) return;
         const saved = _savedPs;
         _savedPs = null;
@@ -144,13 +155,14 @@
         return { src: 'rail', key: rest };
     }
 
-    function syncPriceScaleFocus() {
+    function syncPriceScaleFocus(force = false) {
         // Auto-fit price scale ONLY when pinned (clicked) OR hovered from the stationary bottom rail!
         // Never shift price scale on transient candle-marker hover (otherwise marker moves out from under cursor -> flicker).
-        const key = _pinnedChainKey || (_hoverSource === 'rail' ? _hoveredChainKey : '');
+        const hoverOk = _hoverSource === 'rail' && _hoveredChainKey && _hoveredChainKey !== _dismissedHoverKey;
+        const key = _pinnedChainKey || (hoverOk ? _hoveredChainKey : '');
         if (!key || !_enabled || !_cachedIndex) { restorePriceScale(); return; }
         const ch = _cachedIndex.items.find((x) => (x.key || x.id) === key);
-        if (ch) fitPriceScaleForChain(ch);
+        if (ch) fitPriceScaleForChain(ch, force);
     }
 
     function loadEnabled() {
@@ -378,9 +390,14 @@
         const laneGap = 3;
         const railH = lanesShown * (laneH + laneGap) + 7;
         const railTop = paneH - railH - 2;
+        const prevH = _lastLayout.paneH;
         _lastLayout = { paneH, railH };
+        if (Math.abs(paneH - prevH) > 40 && _pinnedChainKey) {
+            _psFittedKey = '';
+            syncPriceScaleFocus(true);
+        }
         const ts = axes.ts, ps = axes.ps, fv = axes.firstVal, items = axes.items, stepSec = scratch.stepSec;
-        const activeKey = _pinnedChainKey || _hoveredChainKey;
+        const activeKey = _pinnedChainKey || (_hoveredChainKey && _hoveredChainKey !== _dismissedHoverKey ? _hoveredChainKey : '');
         const hasCard = Boolean(root.TVChainInspectorCard);
         let activeChainObj = null;
 
@@ -511,6 +528,7 @@
 
     function onHoverGroup(groupId) {
         const parsed = parseGroup(groupId);
+        if (parsed.key !== _dismissedHoverKey) _dismissedHoverKey = '';
         if (parsed.key === _hoveredChainKey && parsed.src === _hoverSource) return;
         _hoveredChainKey = parsed.key;
         _hoverSource = parsed.src;
@@ -522,19 +540,28 @@
         if (!_enabled) return;
         const parsed = parseGroup(groupId);
         if (parsed.key) {
-            _pinnedChainKey = _pinnedChainKey === parsed.key ? '' : parsed.key;
-            syncPriceScaleFocus();
+            if (_pinnedChainKey === parsed.key) {
+                _pinnedChainKey = '';
+                _dismissedHoverKey = _hoveredChainKey;
+                syncPriceScaleFocus();
+            } else {
+                _dismissedHoverKey = '';
+                _pinnedChainKey = parsed.key;
+                syncPriceScaleFocus(true);
+            }
             requestRepaint();
         } else if (_pinnedChainKey) {
             _pinnedChainKey = '';
+            _dismissedHoverKey = _hoveredChainKey;
             syncPriceScaleFocus();
             requestRepaint();
         }
     }
 
     function onEscape() {
-        if (!_pinnedChainKey) return;
+        if (!_pinnedChainKey && !_hoveredChainKey) return;
         _pinnedChainKey = '';
+        _dismissedHoverKey = _hoveredChainKey;
         syncPriceScaleFocus();
         requestRepaint();
     }
@@ -578,7 +605,7 @@
     function bindUiEvents() {
         if (typeof document === 'undefined') return;
         root.TVChainInspectorCard?.bindHandlers?.({
-            onUnpin: () => { _pinnedChainKey = ''; syncPriceScaleFocus(); requestRepaint(); },
+            onUnpin: () => { _pinnedChainKey = ''; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus(); requestRepaint(); },
             onStep: stepPinned,
             onPickXhair: () => {
                 if (!_xhairMatches.length) return;

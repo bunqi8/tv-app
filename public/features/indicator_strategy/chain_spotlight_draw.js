@@ -93,7 +93,7 @@
             ? M.getChainStatusInfo(ch, curSym)
             : { short: ch.isOpen ? 'RUNNING' : (ch.outcome || 'CLOSED'), label: ch.isOpen ? 'RUNNING' : (ch.outcome || 'CLOSED'), color: spanCol };
         const endTxt = ch.isOpen ? (ch.outcome === 'WAIT' ? 'WAITING' : 'RUNNING') : M.formatShortTs(ch.endMs);
-        const topY = 31;
+        const topY = plotW < 460 ? 50 : 31;
         if (ex - sx >= 225 && !startClipped && !endClipped) {
             const sTxt = `${sideLbl} · ${M.formatShortTs(ch.startMs)}`;
             const eTxt = stInfo.label;
@@ -173,7 +173,7 @@
         }
         if (pills.length) {
             ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
-            const minPillY = Math.min(54, Math.max(30, railTop - pills.length * 16 - 44));
+            const minPillY = Math.min(topY + 22, Math.max(topY + 14, railTop - pills.length * 16 - 44));
             const maxPillY = Math.max(minPillY + 16, railTop - (plotW < 420 ? 42 : 52));
             resolvePillYs(pills, minPillY, maxPillY, 16);
             for (let i = 0; i < pills.length; i++) {
