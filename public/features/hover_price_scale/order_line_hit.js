@@ -29,6 +29,21 @@
         return false;
     }
 
+    function isPassiveHoverBlockedByTool(evOpt = null, scope = globalScope) {
+        try {
+            const dm = scope && scope.TVDraftOrderModes;
+            if (!dm) return false;
+            if (typeof dm.isCleanChartMode === 'function' && dm.isCleanChartMode()) return true;
+            if (typeof dm.isPointerBlockedByDrawingTool === 'function') {
+                const opts = evOpt && typeof evOpt === 'object'
+                    ? { target: evOpt.target, clientX: evOpt.clientX, clientY: evOpt.clientY, chartLocalPoint: evOpt.chartLocalPoint, passiveHover: true }
+                    : { passiveHover: true };
+                if (dm.isPointerBlockedByDrawingTool(opts)) return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
     function isPointInRect(c, localX, localY, padX = 6, padY = 5) {
         return Boolean(
             c
@@ -207,7 +222,7 @@
         return detail ? detail.data : null;
     }
 
-    function findBarePosLineHitAtPoint(ui, canvasEl, localX, localY) {
+    function findBarePosLineHitAtPoint(ui, canvasEl, localX, localY, opts = null) {
         if (!ui || !ui.nativeLines || ui.nativeLines.size === 0) return null;
         const visiblePosEntries = [];
         for (const data of ui.nativeLines.values()) {
@@ -224,7 +239,8 @@
                 targetPaneState = cb.findPaneStateForCanvas(chart, canvasEl) || null;
             }
         } catch (_) {}
-        return resolvePosLineDragHitDetail(ui, visiblePosEntries, targetPaneState, localX, localY, { bareOnly: true });
+        const bareTolPx = (opts && Number.isFinite(opts.bareTolPx)) ? opts.bareTolPx : BARE_LINE_TOL_PX;
+        return resolvePosLineDragHitDetail(ui, visiblePosEntries, targetPaneState, localX, localY, { bareOnly: true, bareTolPx });
     }
 
     function pickTouchBareLineCandidate(itemList, localY, isTicketPinnedFn, opts = null) {
@@ -424,6 +440,7 @@
         TOUCH_UNPINNED_TOL_PX,
         TOUCH_PINNED_TOL_PX,
         isOrderInteractionBlockedByTool,
+        isPassiveHoverBlockedByTool,
         resolveOrderCardCleanMode,
         resolveCardCleanStateForDraw,
         resolveExecArrowAlpha,

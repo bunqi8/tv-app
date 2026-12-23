@@ -3168,16 +3168,16 @@
             try {
                 if (state.toolActive || state.toolPlacing || state.toolEditing) return true;
                 if (!isDraggingOrderLine()) {
-                    const { model } = getChartModelCtx();
+                    const passive = Boolean(evOpt && evOpt.passiveHover); const { model } = getChartModelCtx();
                     if (model) {
                         const crNow = model.lineBeingCreated ? model.lineBeingCreated() : null;
                         if (crNow && isUserDrawingSource(crNow) && (state.toolActive || state.pointerDownInChart)) return true;
                         if (isUserDrawingSource(model.lineBeingEdited && model.lineBeingEdited())) return true;
-                        if (isUserDrawingSource(model.hoveredSource && model.hoveredSource())) return true;
+                        if (!passive && isUserDrawingSource(model.hoveredSource && model.hoveredSource())) return true;
                         const moved = model.sourcesBeingMoved ? model.sourcesBeingMoved() : null;
                         if (Array.isArray(moved) && moved.some(isUserDrawingSource)) return true;
                     }
-                    if (isPointNearSelectedDrawingHandle(evOpt)) return true;
+                    if (!passive && isPointNearSelectedDrawingHandle(evOpt)) return true;
                 }
             } catch (_) {}
             return false;

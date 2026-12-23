@@ -8750,12 +8750,16 @@
                 return;
             }
             ui._lastParentMouse = null;
-            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
-                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
+            const hoverBlocked = window.TVOrderLineHit?.isPassiveHoverBlockedByTool
+                ? window.TVOrderLineHit.isPassiveHoverBlockedByTool(e)
+                : Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
+            if (hoverBlocked) {
                 if (e.target && e.target.style && (e.target.style.cursor === 'ns-resize' || e.target.style.cursor === 'pointer')) {
                     e.target.style.cursor = '';
                 }
                 ui._hoveredOrderTicket = null;
+                ui._hoveredLineAdapter = null;
+                ui._hoveredLineTarget = null;
                 ui._hoveredClusterKey = null;
                 ui._clearOrderHoverDwell();
                 ui._hideLineHoverProjection();
@@ -9123,7 +9127,8 @@
                 if (foundTicket == null && e.target.style.cursor === 'pointer') {
                     e.target.style.cursor = '';
                 }
-                if (foundTicket == null && !foundCluster && !execHit && !ui._mouseIsDownInChart && !ui._pendingTargetConfirm && window.TVOrderLineHit?.findBarePosLineHitAtPoint?.(ui, e.target, localX, localY)) {
+                const curBareTol = e.target.style.cursor === 'ns-resize' ? 6.5 : 4.5;
+                if (foundTicket == null && !foundCluster && !execHit && !ui._mouseIsDownInChart && !ui._pendingTargetConfirm && window.TVOrderLineHit?.findBarePosLineHitAtPoint?.(ui, e.target, localX, localY, { bareTolPx: curBareTol })) {
                     if (e.target.style.cursor !== 'ns-resize') e.target.style.cursor = 'ns-resize';
                 } else if (e.target.style.cursor === 'ns-resize') {
                     e.target.style.cursor = '';
@@ -11374,8 +11379,7 @@
                 const m = origGetHitMetrics.apply(this, arguments);
                 if (!m || !m.cache) return m;
                 const d = window.TVDraftOrderModes;
-                if (d && ((typeof d.isCleanChartMode === 'function' && d.isCleanChartMode())
-                    || (typeof d.isPointerBlockedByDrawingTool === 'function' && d.isPointerBlockedByDrawingTool()))) {
+                if (d && typeof d.isCleanChartMode === 'function' && d.isCleanChartMode()) {
                     return { ...m, cache: null };
                 }
                 return m;
@@ -11891,11 +11895,6 @@
             sig: ''
         };
         if (!ui) return res;
-        const cleanHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
-        if (cleanHide) {
-            res.ready = true;
-            return res;
-        }
         const legs = _collectExecFillLegs(ui);
         res.legCount = legs.length;
         if (!legs.length) {

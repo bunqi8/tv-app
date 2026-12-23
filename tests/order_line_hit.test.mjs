@@ -342,3 +342,34 @@ test('resolveExecArrowAlpha dims execution arrows by device and tool state witho
     assert.equal(hit.resolveExecArrowAlphaForDraw(dm, { innerWidth: 390, matchMedia: () => ({ matches: false }) }), 0.40);
     assert.equal(hit.resolveExecArrowAlphaForDraw(dm, { innerWidth: 1440, matchMedia: () => ({ matches: true }) }), 0.40);
 });
+
+test('isPassiveHoverBlockedByTool forwards passiveHover and findBarePosLineHitAtPoint honors bareTolPx hysteresis', () => {
+    let seenOpts = null;
+    const hit = loadOrderLineHit({
+        TVDraftOrderModes: {
+            isCleanChartMode: () => false,
+            isPointerBlockedByDrawingTool: (opts) => { seenOpts = opts; return false; }
+        }
+    });
+    assert.equal(hit.isPassiveHoverBlockedByTool({ clientX: 50, clientY: 80 }), false);
+    assert.equal(seenOpts.passiveHover, true);
+    assert.equal(seenOpts.clientX, 50);
+
+    const posA = { pos: { ticket: '1' }, posLine: makeLine('p1', 100) };
+    const ui = makeUi([posA], [['1', posA]]);
+    // At 5.5px: misses default 4.5px enter tol, stays hit under 6.5px exit hysteresis
+    assert.equal(hit.findBarePosLineHitAtPoint(ui, null, 120, 105.5), null);
+    assert.ok(hit.findBarePosLineHitAtPoint(ui, null, 120, 105.5, { bareTolPx: 6.5 }));
+
+    // draft_order_modes honors passiveHover to avoid flicker on hoveredSource
+    const dmSrc = fs.readFileSync(path.join(REPO, 'public/features/draft_order_modes.js'), 'utf8');
+    assert.match(dmSrc, /!passive\s*&&\s*isUserDrawingSource\(model\.hoveredSource/);
+    assert.match(dmSrc, /!passive\s*&&\s*isPointNearSelectedDrawingHandle/);
+
+    // _computeExecCandleRenderData must not short-circuit on isCleanChartMode (dimming happens in draw)
+    const hpsSrc = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
+    const compBlock = hpsSrc.match(/function _computeExecCandleRenderData\([\s\S]*?const legs = _collectExecFillLegs/);
+    assert.ok(compBlock, '_computeExecCandleRenderData header found');
+    assert.equal(compBlock[0].includes('isCleanChartMode'), false, '_computeExecCandleRenderData must not hide arrows during tool mode');
+    assert.equal(hpsSrc.includes("d.isPointerBlockedByDrawingTool()"), false, '_getLineCanvasHitMetrics wrapper must not call zero-arg isPointerBlockedByDrawingTool()');
+});

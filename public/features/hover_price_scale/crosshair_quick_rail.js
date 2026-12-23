@@ -353,7 +353,7 @@
             const dm = globalScope.TVDraftOrderModes;
             const drawBlocked = Boolean(dm && (
                 (typeof dm.isDrawingToolCleanMode === 'function' ? dm.isDrawingToolCleanMode() : (typeof dm.isCleanChartMode === 'function' && dm.isCleanChartMode()))
-                || (typeof dm.isPointerBlockedByDrawingTool === 'function' && dm.isPointerBlockedByDrawingTool(e))
+                || (typeof dm.isPointerBlockedByDrawingTool === 'function' && dm.isPointerBlockedByDrawingTool(e ? { target: e.target, clientX: e.clientX, clientY: e.clientY, passiveHover: true } : { passiveHover: true }))
             ));
             if (drawBlocked) {
                 hideCrosshairQuickRail(ui);
