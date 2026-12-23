@@ -93,6 +93,17 @@ test('hover_price_scale delegates bracket/safe-zone rendering to TVSafeHoverZone
 
     const psz = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/price_scale_zoom.js'), 'utf8');
     assert.match(psz, /if \(state\._needsBracketSync\) ui\._renderOrderGroupBracket/);
+    assert.match(psz, /const nextLocalY = clientY - cvRect\.top;/);
+    assert.doesNotMatch(psz, /if \(ui\._hoverScaleState && ui\._hoverScaleState\.userModifiedScale\) return;/);
+
+    const tui = fs.readFileSync(path.join(REPO, 'public/trade_ui.js'), 'utf8');
+    const dmStart = tui.indexOf('_onPosLineDragMove(e, iframeDoc) {');
+    const dmEnd = tui.indexOf('_onPosLineDragEnd(e, iframeDoc) {');
+    const deEnd = tui.indexOf('if (!session) return;', dmEnd);
+    assert.ok(dmStart > 0 && dmEnd > dmStart && deEnd > dmEnd);
+    assert.match(tui.slice(dmStart, dmEnd), /syncDragPriceRange\(this, curPos\.ticket, rounded, e\.clientY, curLineObj \|\| null\)/);
+    assert.match(tui.slice(dmEnd, deEnd), /stopDragPriceRange\(this\)/);
+
     assert.match(src, /const dwellMs = curTicketStr !== '' \? 0 : 20;/);
     assert.match(src, /const exitGraceMs = \(ui\._hoverScaleState && ui\._hoverScaleState\.isExpanded\) \? 180 : 120;/);
 
@@ -165,6 +176,32 @@ test('TVSafeHoverZone caches railZ, skips unchanged dock writes, uses translate3
     shz.syncDockOverlap(idoc, null, null, cache, 200);
     assert.equal(opWrites, 2);
     assert.equal(opVal, '1');
+
+    // 4b. Left-side zone hides overlapping indicator legend row (via tight Range rect) and toggler; right-side zone does NOT
+    const legRow = idoc.createElement('div');
+    legRow._rect = { left: 60, top: 166, right: 1784, bottom: 190, width: 1724, height: 24 };
+    legRow._textRect = { left: 60, top: 166, right: 320, bottom: 190, width: 260, height: 24 };
+    const togEl = idoc.createElement('div');
+    togEl._rect = { left: 60, top: 334, right: 107, bottom: 361, width: 47, height: 27 };
+    const swWrap = { childElementCount: 1, querySelectorAll: (sel) => (sel.includes('sources-') ? [legRow] : []) };
+    idoc.createRange = () => {
+        let tgt = null;
+        return { selectNodeContents: (el) => { tgt = el; }, getBoundingClientRect: () => tgt._textRect || tgt._rect };
+    };
+    idoc.querySelector = (sel) => {
+        if (sel.includes('legend-toggler-wrapper')) return togEl;
+        if (sel.includes('legend-sources-wrapper')) return swWrap;
+        return null;
+    };
+    const cLeg = shz.createCache();
+    shz.syncDockOverlap(idoc, { bx: 1450, by: 100, bw: 260, bh: 300 }, { left: 0, top: 0, width: 1728, height: 826 }, cLeg, 100);
+    assert.notEqual(legRow.style.opacity, '0', 'right-side zone must not hide left-side indicator row');
+    shz.syncDockOverlap(idoc, { bx: 10, by: 100, bw: 400, bh: 300 }, { left: 0, top: 0, width: 1728, height: 826 }, cLeg, 120);
+    assert.equal(legRow.style.opacity, '0', 'left-side zone hides overlapping indicator row');
+    assert.equal(togEl.style.opacity, '0', 'left-side zone hides overlapping legend chevron');
+    shz.syncDockOverlap(idoc, null, null, cLeg, 160);
+    assert.equal(legRow.style.opacity, '1', 'restores indicator row on unhover');
+    assert.equal(togEl.style.opacity, '1', 'restores legend chevron on unhover');
 
     // 5. updateRailLines reuses DOM nodes across frames (no innerHTML churn)
     const lines = idoc.createElement('div');

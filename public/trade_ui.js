@@ -3057,11 +3057,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
             const curLineObj = nextType === 'tp' ? data.tpLine : data.slLine;
             this._renderRRGuides(data, curPos, nextType, rounded, { lineObj: curLineObj || data.posLine, clickable: false });
+            if (Number.isFinite(e.clientY)) window._lastPointerClientY = e.clientY;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.syncDragPriceRange === 'function') {
+                window.TVHoverPriceScale.syncDragPriceRange(this, curPos.ticket, rounded, e.clientY, curLineObj || null);
+            }
         }
 
         _onPosLineDragEnd(e, iframeDoc) {
             const session = this._posDragSession;
             this._posDragSession = null;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             if (!session) return;
 
             try { if (iframeDoc && iframeDoc.body) iframeDoc.body.style.cursor = ''; } catch (_) {}

@@ -140,18 +140,51 @@
         return out;
     }
 
+    function _collectOverlayItems(iframeDoc) {
+        const items = [];
+        for (let i = 0; i < DOCK_IDS.length; i++) {
+            const el = iframeDoc.getElementById(DOCK_IDS[i]);
+            if (el) items.push({ el, tight: false });
+        }
+        if (typeof iframeDoc.querySelector === 'function') {
+            const tog = iframeDoc.querySelector('[data-qa-id="legend-toggler-wrapper"]');
+            if (tog) items.push({ el: tog, tight: false });
+            const sw = iframeDoc.querySelector('[data-qa-id="legend-sources-wrapper"]');
+            if (sw && typeof sw.querySelectorAll === 'function') {
+                const rows = sw.querySelectorAll('[class*="sources-"] > div');
+                for (let i = 0; i < rows.length; i++) items.push({ el: rows[i], tight: true });
+            }
+        }
+        return items;
+    }
+
+    function _measureOverlayRect(iframeDoc, item) {
+        const el = item && item.el;
+        if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+        const r = el.getBoundingClientRect();
+        if (!r || !(r.height > 0)) return r;
+        if (item.tight && typeof iframeDoc.createRange === 'function') {
+            try {
+                const rg = iframeDoc.createRange();
+                rg.selectNodeContents(el);
+                const tr = rg.getBoundingClientRect();
+                if (tr && tr.width > 0 && tr.height > 0) return tr;
+            } catch (_) {}
+        }
+        return r;
+    }
+
     function syncDockOverlap(iframeDoc, zoneCfg, cRect, cache, ts) {
         try {
             if (!iframeDoc || typeof iframeDoc.getElementById !== 'function') return;
             const c = cache || createCache();
+            const sw = typeof iframeDoc.querySelector === 'function' ? iframeDoc.querySelector('[data-qa-id="legend-sources-wrapper"] [class*="sources-"]') : null;
+            const srcCnt = sw ? sw.childElementCount : 0;
             let docks = c.dockEls;
-            if (c.dockDoc !== iframeDoc || !docks.length || docks.some((el) => !el || !el.isConnected)) {
-                docks = [];
-                for (let i = 0; i < DOCK_IDS.length; i++) {
-                    const el = iframeDoc.getElementById(DOCK_IDS[i]);
-                    if (el) docks.push(el);
-                }
+            if (c.dockDoc !== iframeDoc || c.dockSrcCnt !== srcCnt || !docks.length || docks.some((it) => !it || !it.el || !it.el.isConnected)) {
+                docks = _collectOverlayItems(iframeDoc);
                 c.dockDoc = iframeDoc;
+                c.dockSrcCnt = srcCnt;
                 c.dockEls = docks;
                 c.dockRects = null;
             }
@@ -179,7 +212,7 @@
 
             const dockKey = `${cRect ? Math.round(cRect.width) : 0}:${cRect ? Math.round(cRect.height) : 0}`;
             if (!c.dockRects || c.dockRects.length !== docks.length || c.dockKey !== dockKey || (ts - c.dockRectsAt) >= DOCK_RECT_TTL_MS) {
-                c.dockRects = docks.map((el) => (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null));
+                c.dockRects = docks.map((it) => _measureOverlayRect(iframeDoc, it));
                 c.dockKey = dockKey;
                 c.dockRectsAt = ts;
             }
@@ -196,7 +229,7 @@
             const pkB = hasP ? (pRect.bottom - ifRect.top) : 0;
 
             for (let i = 0; i < docks.length; i++) {
-                const dockW = docks[i];
+                const dockW = docks[i].el;
                 const dr = c.dockRects[i];
                 let hideDock = false;
                 if (dr && dr.width > 0 && dr.height > 0) {

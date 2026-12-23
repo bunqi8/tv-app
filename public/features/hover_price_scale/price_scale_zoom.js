@@ -192,7 +192,6 @@
         if (!ui || ticket == null || !(dragPrice > 0)) return;
         const psCtx = getMainPriceScaleApi();
         if (!psCtx) return;
-        if (ui._hoverScaleState && ui._hoverScaleState.userModifiedScale) return;
 
         const { psApi, paneHeight, isLog } = psCtx;
         const toS = (v) => (isLog ? Math.log(v) : v);
@@ -203,8 +202,9 @@
             const cur = psApi.getVisiblePriceRange();
             if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
             const hSt = ui._hoverScaleState;
-            const bFrom = (hSt && Number.isFinite(hSt.baselineFrom)) ? hSt.baselineFrom : cur.from;
-            const bTo = (hSt && Number.isFinite(hSt.baselineTo)) ? hSt.baselineTo : cur.to;
+            const useHoverBase = Boolean(hSt && !hSt.userModifiedScale && Number.isFinite(hSt.baselineFrom) && Number.isFinite(hSt.baselineTo));
+            const bFrom = useHoverBase ? hSt.baselineFrom : cur.from;
+            const bTo = useHoverBase ? hSt.baselineTo : cur.to;
             let anchorY = paneHeight * 0.5;
             try {
                 const foundA = typeof ui._getAllChartGroupEntries === 'function'
@@ -255,7 +255,7 @@
                 const cv = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
                 const cvRect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
                 if (cvRect) {
-                    const nextLocalY = clientY - (iframeRect.top + cvRect.top);
+                    const nextLocalY = clientY - cvRect.top;
                     st.prevLocalY = st.localY != null ? st.localY : nextLocalY;
                     st.localY = nextLocalY;
                 }
