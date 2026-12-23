@@ -96,16 +96,20 @@
     }
 
     function bindTooltipListener(pw) {
-        if (!pw || pw._tvSdTipBound) return;
-        var cv = typeof pw.canvas === 'function' ? pw.canvas() : pw._canvas;
-        if (!cv && pw._topCanvasBinding) cv = pw._topCanvasBinding.canvasElement;
-        if (!cv || typeof cv.addEventListener !== 'function') return;
+        if (!pw) return;
+        var targets = [];
+        var c1 = typeof pw.canvas === 'function' ? pw.canvas() : pw._canvas;
+        var c2 = pw._topCanvasBinding && pw._topCanvasBinding.canvasElement;
+        if (c1 && typeof c1.addEventListener === 'function') targets.push(c1);
+        if (c2 && c2 !== c1 && typeof c2.addEventListener === 'function') targets.push(c2);
+        if (!targets.length) return;
         pw._tvSdTipBound = true;
         var downX = 0, downY = 0, downHit = false;
-        var hitAt = function (e) {
+        var hitAt = function (e, refEl) {
             var sc = pw._tvSdScratch;
             if (!sc || !sc.hitCount) return null;
-            var rect = cv.getBoundingClientRect();
+            var el = refEl || targets[0];
+            var rect = el.getBoundingClientRect();
             var mx = e.clientX - rect.left, my = e.clientY - rect.top;
             for (var i = sc.hitCount - 1; i >= 0; i--) {
                 var hb = sc.hits[i];
@@ -113,47 +117,52 @@
             }
             return null;
         };
-        var onMove = function (e) {
-            var sc = pw._tvSdScratch;
-            var hit = hitAt(e);
-            var nextGrp = hit && hit.groupId ? hit.groupId : '';
-            if (sc && nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
-            if (cv.style) {
-                var wantCur = nextGrp ? 'pointer' : '';
-                if (cv.style.cursor !== wantCur) cv.style.cursor = wantCur;
-            }
-            if (!hit || !hit.tip) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
-            var el = ensureTooltipEl();
-            if (!el) return;
-            var dark = getThemeIsDark();
-            el.style.background = dark ? '#1e222d' : '#ffffff';
-            el.style.color = dark ? '#d1d4dc' : '#131722';
-            el.textContent = hit.tip;
-            el.style.left = Math.min((root.innerWidth || 1200) - 220, Math.round(e.clientX + 12)) + 'px';
-            el.style.top = Math.min((root.innerHeight || 800) - 80, Math.round(e.clientY + 12)) + 'px';
-            el.style.display = 'block';
+        var bindCanvas = function (cv) {
+            if (!cv || cv._tvSdBound) return;
+            cv._tvSdBound = true;
+            var onMove = function (e) {
+                var sc = pw._tvSdScratch;
+                var hit = hitAt(e, cv);
+                var nextGrp = hit && hit.groupId ? hit.groupId : '';
+                if (sc && nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
+                if (cv.style) {
+                    var wantCur = nextGrp ? 'pointer' : '';
+                    if (cv.style.cursor !== wantCur) cv.style.cursor = wantCur;
+                }
+                if (!hit || !hit.tip) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
+                var el = ensureTooltipEl();
+                if (!el) return;
+                var dark = getThemeIsDark();
+                el.style.background = dark ? '#1e222d' : '#ffffff';
+                el.style.color = dark ? '#d1d4dc' : '#131722';
+                el.textContent = hit.tip;
+                el.style.left = Math.min((root.innerWidth || 1200) - 220, Math.round(e.clientX + 12)) + 'px';
+                el.style.top = Math.min((root.innerHeight || 800) - 80, Math.round(e.clientY + 12)) + 'px';
+                el.style.display = 'block';
+            };
+            var onDown = function (e) {
+                downX = e.clientX || 0; downY = e.clientY || 0;
+                downHit = Boolean(pw._tvSdScratch && pw._tvSdScratch.hitCount);
+            };
+            var onUp = function (e) {
+                if (!downHit) return;
+                if (Math.hypot((e.clientX || 0) - downX, (e.clientY || 0) - downY) > 6) return;
+                var hit = hitAt(e, cv);
+                notifyClickGroup(hit && hit.groupId ? hit.groupId : '');
+            };
+            var onLeave = function () {
+                var sc = pw._tvSdScratch;
+                if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
+                if (cv.style && cv.style.cursor) cv.style.cursor = '';
+                if (_tooltipEl) _tooltipEl.style.display = 'none';
+            };
+            cv.addEventListener('mousemove', onMove, { passive: true });
+            cv.addEventListener('pointerdown', onDown, { passive: true });
+            cv.addEventListener('pointerup', onUp, { passive: true });
+            cv.addEventListener('mouseleave', onLeave, { passive: true });
         };
-        var onDown = function (e) {
-            downX = e.clientX || 0; downY = e.clientY || 0;
-            downHit = Boolean(pw._tvSdScratch && pw._tvSdScratch.hitCount);
-        };
-        var onUp = function (e) {
-            if (!downHit) return;
-            if (Math.hypot((e.clientX || 0) - downX, (e.clientY || 0) - downY) > 6) return;
-            var hit = hitAt(e);
-            notifyClickGroup(hit && hit.groupId ? hit.groupId : '');
-        };
-        var onLeave = function () {
-            var sc = pw._tvSdScratch;
-            if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
-            if (cv.style && cv.style.cursor) cv.style.cursor = '';
-            if (_tooltipEl) _tooltipEl.style.display = 'none';
-        };
-        cv.addEventListener('mousemove', onMove, { passive: true });
-        cv.addEventListener('pointerdown', onDown, { passive: true });
-        cv.addEventListener('pointerup', onUp, { passive: true });
-        cv.addEventListener('mouseleave', onLeave, { passive: true });
-        var od = cv.ownerDocument;
+        for (var ti = 0; ti < targets.length; ti++) bindCanvas(targets[ti]);
+        var od = targets[0].ownerDocument;
         if (od && !od._tvSdEscBound && typeof od.addEventListener === 'function') {
             od._tvSdEscBound = true;
             od.addEventListener('keydown', function (e) {

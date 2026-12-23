@@ -25,6 +25,7 @@
     let _hoverSource = ''; // 'rail' | 'marker' (prevents price-scale auto-fit flicker on candle hover!)
     let _dismissedHoverKey = ''; // suppresses re-fit after Escape / ✕ until cursor moves to another rail
     let _pinnedChainKey = '';
+    let _lastCanvasClickAt = 0;
     let _xhairMatches = [];
     let _xhairMs = 0;
     let _xhairChart = null;
@@ -368,6 +369,21 @@
         return { left: 56, bottom: 68, right: 74 };
     }
 
+    function barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, ms) {
+        try {
+            const sec = ms >= 1e10 ? Math.floor(ms / 1000) : Math.floor(ms);
+            const idx = sdMath.binarySearchBarIndex(items, sec, { stepSec, interpolate: false });
+            if (!Number.isFinite(idx)) return null;
+            const arrIdx = Math.max(0, Math.min(items.length - 1, Math.round(idx - firstItemIdx)));
+            const row = items[arrIdx];
+            const v = row && row.value;
+            if (!v || v.length < 4) return null;
+            const yHigh = sdMath.clampCoord(ps.priceToCoordinate(Number(v[2]), fv), 16000);
+            const yLow = sdMath.clampCoord(ps.priceToCoordinate(Number(v[3]), fv), 16000);
+            return (Number.isFinite(yHigh) && Number.isFinite(yLow)) ? { yHigh: Math.min(yHigh, yLow), yLow: Math.max(yHigh, yLow) } : null;
+        } catch (_) { return null; }
+    }
+
     function drawOverlay(ctx, axes, paneW, paneH, scratch, _visFromSec, pushHit, isDark, curSym, curRes) {
         if (!_enabled) return;
         const M = root.TVChainOverlayMath;
@@ -406,6 +422,7 @@
             syncPriceScaleFocus(true);
         }
         const ts = axes.ts, ps = axes.ps, fv = axes.firstVal, items = axes.items, stepSec = scratch.stepSec;
+        const firstItemIdx = sdMath.itemIndex(items[0], 0);
         const activeKey = _pinnedChainKey || (_hoveredChainKey && _hoveredChainKey !== _dismissedHoverKey ? _hoveredChainKey : '');
         const hasCard = Boolean(root.TVChainInspectorCard);
         let activeChainObj = null;
@@ -497,19 +514,36 @@
             }
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
-            // Invisible hitboxes over native candle entry/exit/`+` markers (uses `ov:m:` so hovering never shifts price scale!)
-            for (let k = 0; k < drawLegs.length; k++) {
-                const lg = drawLegs[k];
-                if (lg.xtMs < win.visFromMs || lg.etMs > win.visToMs) continue;
-                const x1 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.etMs);
-                const y1 = sdMath.clampCoord(ps.priceToCoordinate(lg.ep, fv), 16000);
-                const x2 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.xtMs);
-                const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
-                if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
-                if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
-                if (lod !== 'far' || isHot) {
-                    pushHit(scratch, x1 - 10, y1 - 18, x1 + 10, y1 + 18, tip, markGrp);
-                    pushHit(scratch, x2 - 10, y2 - 18, x2 + 10, y2 + 18, tip, markGrp);
+            // Hitboxes over native TradingView AboveBar/BelowBar arrows (`▼`/`▲`/`+`/`×`/`●`) + fill prices
+            if (lod !== 'far' || isHot) {
+                if (ch.startMs >= win.visFromMs && ch.startMs <= win.visToMs) {
+                    const xStart = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
+                    const hlStart = Number.isFinite(xStart) ? barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, ch.startMs) : null;
+                    if (hlStart) pushHit(scratch, xStart - 12, hlStart.yLow - 4, xStart + 12, hlStart.yLow + 42, tip, markGrp);
+                }
+                for (let k = 0; k < drawLegs.length; k++) {
+                    const lg = drawLegs[k];
+                    if (lg.xtMs < win.visFromMs || lg.etMs > win.visToMs) continue;
+                    const x1 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.etMs);
+                    const y1 = sdMath.clampCoord(ps.priceToCoordinate(lg.ep, fv), 16000);
+                    const x2 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.xtMs);
+                    const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
+                    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+                    if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
+                    const hl1 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.etMs);
+                    pushHit(scratch, x1 - 12, y1 - 14, x1 + 12, y1 + 14, tip, markGrp);
+                    if (hl1) {
+                        if (ch.dir === 'SHORT') pushHit(scratch, x1 - 12, hl1.yHigh - 42, x1 + 12, hl1.yHigh + 4, tip, markGrp);
+                        else pushHit(scratch, x1 - 12, hl1.yLow - 4, x1 + 12, hl1.yLow + 42, tip, markGrp);
+                    }
+                    if (!ch.isOpen || lg.xtMs < win.lastBarMs) {
+                        const hl2 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.xtMs);
+                        pushHit(scratch, x2 - 12, y2 - 14, x2 + 12, y2 + 14, tip, markGrp);
+                        if (hl2) {
+                            pushHit(scratch, x2 - 12, hl2.yHigh - 42, x2 + 12, hl2.yHigh + 4, tip, markGrp);
+                            pushHit(scratch, x2 - 12, hl2.yLow - 4, x2 + 12, hl2.yLow + 42, tip, markGrp);
+                        }
+                    }
                 }
             }
 
@@ -551,6 +585,7 @@
 
     function onClickGroup(groupId) {
         if (!_enabled) return;
+        _lastCanvasClickAt = Date.now();
         const parsed = parseGroup(groupId);
         if (parsed.key) {
             if (_pinnedChainKey === parsed.key) {
@@ -634,7 +669,7 @@
         if (host && !host._tvChainClickBound) {
             host._tvChainClickBound = true;
             host.addEventListener('click', (e) => {
-                if (!_enabled) return;
+                if (!_enabled || (Date.now() - _lastCanvasClickAt) < 300) return;
                 if (e.target?.closest?.(`#${PILL_ID}, #tv-chain-card, #tv-chain-xhair-chip`)) return;
                 if (_hoveredChainKey) {
                     _pinnedChainKey = _pinnedChainKey === _hoveredChainKey ? '' : _hoveredChainKey;

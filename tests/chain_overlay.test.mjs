@@ -604,3 +604,58 @@ test('TVChainInspectorCard renders SL/TP distances, R:R badge, and compact numer
     assert.equal(hud.style.right, '94px');
     assert.equal(hud.style.bottom, '71px');
 });
+
+test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents double-toggle clicks, and binds topCanvas', () => {
+    const t0 = Date.UTC(2026, 11, 22, 10, 0);
+    const t1 = t0 + 300_000;
+    const mathMod = loadModule('public/features/study_draw/anchor_math.js').TVStudyDrawMath;
+    const ovMath = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const sim = {
+        closedChains: [{
+            chainId: 'SHORT_TALL', direction: 'SHORT', startTime: t0, endTime: t1, netPnL: 10, status: 'CLOSED',
+            entries: [{ time: t0, price: 3590 }], exits: [{ time: t1, price: 3580, pnl: 10, tag: 'TL_TP' }],
+        }],
+        openChains: [],
+    };
+    let capturedOv = null;
+    const fakeCanvas = { clientWidth: 600, clientHeight: 400 };
+    const ctx = {
+        canvas: fakeCanvas, save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, fill() {}, stroke() {}, fillText() {}, setLineDash() {}, measureText: () => ({ width: 20 }),
+        globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+    };
+    const fakeItems = [
+        { index: 0, value: [Math.floor(t0 / 1000), 3600, 3650, 3580, 3590] }, // tall wick: high 3650 (y=50), fill 3590 (y=110)
+        { index: 1, value: [Math.floor(t1 / 1000), 3590, 3610, 3570, 3580] },
+    ];
+    const axes = {
+        items: fakeItems,
+        ts: { indexToCoordinate: (i) => 100 + i * 40, visibleBarsStrictRange: () => ({ firstBar: () => 0, lastBar: () => 1 }) },
+        ps: { priceToCoordinate: (p) => 3700 - p }, // 3650 -> y=50, 3590 -> y=110, 3580 -> y=120, 3570 -> y=130
+        firstVal: 3600,
+    };
+    const sb = loadModule('public/features/indicator_strategy/chain_overlay.js', {
+        TVChainOverlayMath: ovMath,
+        TVStudyDrawMath: mathMod,
+        TVStrategyTesterBridge: { getActiveStrategyName: () => 'S', getBuffer: () => ({ targetSym: 'XAUUSD', targetRes: '5' }), resolveDisplayCurrency: () => 'USD' },
+        StrategyEngine: { resultsByStrategy: new Map([['S', sim]]) },
+        TVStudyDrawRenderer: { registerOverlay: (_k, h) => { capturedOv = h; }, ensureAttached: () => {}, requestRepaint: () => {} },
+    });
+    sb.TVChainOverlay.init();
+    assert.ok(capturedOv);
+    const scratch = { hitCount: 0, hits: [], stepSec: 300 };
+    const pushHit = (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; };
+    capturedOv.draw(ctx, axes, 600, 400, scratch, 0, pushHit, false, 'XAUUSD', '5');
+    // Hovering red ▼ AboveBar arrow above candle high (x=100, y=50-24=26) MUST hit `ov:m:SHORT_TALL#...`
+    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 26 >= h.y1 && 26 <= h.y2);
+    assert.ok(hitsArrow.length >= 1, 'SHORT ▼ AboveBar arrow above tall candle wick must be hoverable/clickable');
+    // Hovering blue + BelowBar start marker below candle low (x=100, y=120+24=144) MUST hit `ov:m:`
+    const hitsPlus = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 144 >= h.y1 && 144 <= h.y2);
+    assert.ok(hitsPlus.length >= 1, 'BelowBar + start marker below candle low must be hoverable/clickable');
+
+    // Double-toggle guard & dual-canvas binding present in source
+    const ovSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/chain_overlay.js'), 'utf8');
+    const crSrc = fs.readFileSync(path.join(ROOT, 'public/features/study_draw/canvas_renderer.js'), 'utf8');
+    assert.ok(ovSrc.includes('(Date.now() - _lastCanvasClickAt) < 300'));
+    assert.ok(crSrc.includes('pw._topCanvasBinding && pw._topCanvasBinding.canvasElement') && crSrc.includes('cv._tvSdBound = true'));
+});

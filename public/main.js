@@ -992,7 +992,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
-            window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261223sd4', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
+            window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261223sd8', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
             try { if (localStorage.getItem('tv_local_folder_linked') === '1') window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs6', { immediate: true }).catch(() => {}); } catch (_) {}
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261221bd8', { immediate: true })
@@ -1113,7 +1113,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261223pa17', { immediate: true }),
             window.TVLazyLoadFeature('features/account_switcher_ui.js?v=20261219asw1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261219bamC', { immediate: true }),
-            window.TVLazyLoadFeature('features/indicator_strategy/index.js?v=20261223isAT'),
+            window.TVLazyLoadFeature('features/indicator_strategy/index.js?v=20261223isAU'),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261219devsync7', { immediate: true })
