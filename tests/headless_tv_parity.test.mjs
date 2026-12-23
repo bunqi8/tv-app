@@ -183,3 +183,18 @@ test('temp_paper uses Hedge (mt5) executionMode instead of Hybrid 1-Way for stra
         globalThis.PaperTrading = prevPT;
     }
 });
+
+test('tester_math resolveDateWindow accepts lowercase range presets (1m, 3m, 6m, 1y, custom)', () => {
+    const end = Date.UTC(2026, 11, 23, 0, 0);
+    const start = Date.UTC(2011, 0, 2, 0, 0);
+    const w1m = TM.resolveDateWindow('1m', '', '', true, [start, end], { startMs: start, endMs: end });
+    assert.equal(w1m.startMs, end - 30 * 86400000);
+    const w3m = TM.resolveDateWindow('3m', '', '', true, [start, end], { startMs: start, endMs: end });
+    assert.equal(w3m.startMs, end - 90 * 86400000);
+    const w6m = TM.resolveDateWindow('6m', '', '', true, [start, end], { startMs: start, endMs: end });
+    assert.equal(w6m.startMs, end - 183 * 86400000);
+    const w1y = TM.resolveDateWindow('1y', '', '', true, [start, end], { startMs: start, endMs: end });
+    assert.equal(w1y.startMs, end - 365 * 86400000);
+    const wAll = TM.resolveDateWindow('default', '', '', true, [start, end], { startMs: start, endMs: end });
+    assert.equal(wAll.startMs, start);
+});

@@ -125,8 +125,9 @@
         if (!Number.isFinite(endMs) || endMs <= 0) endMs = dataEnd;
 
         let startMs = 0;
-        const p = String(preset || 'default');
-        if (p === 'custom' && startDateStr) {
+        const rawPreset = String(preset || 'default').trim();
+        const p = rawPreset.toUpperCase();
+        if (p === 'CUSTOM' && startDateStr) {
             const parsed = Date.parse(`${startDateStr}T00:00:00.000Z`);
             startMs = Number.isFinite(parsed) ? parsed : dataStart;
         } else if (p === '1M') startMs = endMs - 30 * DAY_MS;
@@ -136,12 +137,12 @@
         else startMs = dataStart;
 
         if (!(startMs > 0)) startMs = dataStart;
-        if (bwStart > 0 && startMs < bwStart && p !== 'custom') startMs = bwStart;
+        if (bwStart > 0 && startMs < bwStart && p !== 'CUSTOM') startMs = bwStart;
         return {
             startMs,
             endMs,
             isLiveEnd: live,
-            preset: p,
+            preset: rawPreset || 'default',
             firstBarMs: bwStart,
             lastBarMs: bwEnd,
             firstTradeMs: minTs,

@@ -373,7 +373,7 @@
                 : ((dr && dr.firstBarDateStr)
                     ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
                     : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet')));
-        const curRange = String(opts.rangePreset || 'default');
+        const curRange = String(opts.rangePreset || 'default').toLowerCase();
         const rangeBtnsHtml = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
             return `<button type="button" class="tvsp-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
