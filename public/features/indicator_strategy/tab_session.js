@@ -52,6 +52,8 @@
             signalSource: String(patch.signalSource || prev.signalSource || 'headless').toLowerCase() === 'tv_chart' ? 'tv_chart' : 'headless',
             plotEnabled: patch.plotEnabled !== undefined ? Boolean(patch.plotEnabled) : Boolean(prev.plotEnabled),
             rangePreset: String(patch.rangePreset !== undefined ? patch.rangePreset : (prev.rangePreset || 'default')).toLowerCase(),
+            tpMode: String(patch.tpMode !== undefined ? patch.tpMode : (prev.tpMode || 'auto')).toLowerCase() === 'manual' ? 'manual' : 'auto',
+            tpRr: (Number(patch.tpRr !== undefined ? patch.tpRr : prev.tpRr) > 0) ? Number(patch.tpRr !== undefined ? patch.tpRr : prev.tpRr) : 1,
             activeSub: String(patch.activeSub !== undefined ? patch.activeSub : (prev.activeSub || 'chains')),
             dockOpen: patch.dockOpen !== undefined ? Boolean(patch.dockOpen) : (prev.dockOpen !== false),
             updatedAt: Date.now(),
@@ -230,7 +232,7 @@
             if (!exists) { clearTabStrategy(); return { restored: false, reason: 'account_deleted' }; }
         }
         if (br?.setSignalSource) br.setSignalSource(rec.strategyName, rec.signalSource);
-        if (rec.rangePreset && br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) vo.rangePreset = String(rec.rangePreset).toLowerCase(); }
+        if (br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) { if (rec.rangePreset) vo.rangePreset = String(rec.rangePreset).toLowerCase(); if (rec.tpMode) vo.tpMode = rec.tpMode === 'manual' ? 'manual' : 'auto'; if (Number(rec.tpRr) > 0) vo.tpRr = Number(rec.tpRr); } }
         if (br?.setRunMode) await br.setRunMode(rec.strategyName, rec.runMode, isTemp ? (accId.startsWith('paper_temp_') ? accId : undefined) : accId);
         const effAccId = isTemp && tp?.ensureTempAccount
             ? (tp.ensureTempAccount(rec.strategyName, {

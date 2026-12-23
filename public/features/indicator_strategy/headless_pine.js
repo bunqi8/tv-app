@@ -502,6 +502,7 @@
         const sym = String(opts.symbol || '');
         const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
         const signals = [];
+        const tpOv = opts.tpPolicy?.tpMode === 'manual' ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
         try {
             for (let start = 0; start < list.length; start += chunkSize) {
                 if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
@@ -516,10 +517,11 @@
                     const barState = { closed: !isForming, isLastBar: isForming, isForming, isConfirmedClose: !isForming, barTime: Number(bar.time || 0) };
                     const raw = inst.signals(bar, ctx, getInput, mainOut, barState);
                     const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+                    const barDst = tpOv ? [] : signals;
                     for (let j = 0; j < arr.length; j++) {
                         const s = arr[j];
                         if (!s || !s.action) continue;
-                        signals.push({
+                        barDst.push({
                             time: Number(s.time || bar.time || 0), action: String(s.action).toUpperCase().trim(),
                             chainId: String(s.chainId || '').trim(), tag: String(s.tag || '').trim(),
                             price: Number(s.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
@@ -527,6 +529,10 @@
                             close: Number(bar.close || 0), qty: Number(s.qty || 0), sl: Number(s.sl || 0),
                             tp: Number(s.tp || 0), beTrigger: Number(s.beTrigger || 0), replaceChain: Boolean(s.replaceChain), symbol: sym,
                         });
+                    }
+                    if (tpOv) {
+                        const eff = tpOv.onBar(bar, barDst, i);
+                        for (let m = 0; m < eff.length; m++) signals.push(eff[m]);
                     }
                 }
                 if (onProgress) onProgress(Math.round((end / list.length) * 100), end, list.length);
@@ -569,6 +575,7 @@
         const hasSignalsFn = typeof inst.signals === 'function';
         const sym = String(opts.symbol || '');
         const signals = [];
+        const tpOv = opts.tpPolicy?.tpMode === 'manual' ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
         let tail = [], globalIdx = 0, lastSeenTime = 0, rangeStartMs = 0, rangeEndMs = 0;
         const chunkYield = Math.max(2000, Number(opts.chunkSize || 12000));
         return {
@@ -588,16 +595,18 @@
                     const e = Math.min(fresh.length, s + chunkYield);
                     for (let j = s; j < e; j++) {
                         const bar = fresh[j];
-                        ctx._resetBar(globalIdx++, false);
+                        const curIdx = globalIdx++;
+                        ctx._resetBar(curIdx, false);
                         const mainOut = inst.main(ctx, getInput);
                         if (!hasSignalsFn) continue;
                         const barState = { closed: true, isLastBar: false, isForming: false, isConfirmedClose: true, barTime: Number(bar.time || 0) };
                         const raw = inst.signals(bar, ctx, getInput, mainOut, barState);
                         const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+                        const barDst = tpOv ? [] : signals;
                         for (let k = 0; k < arr.length; k++) {
                             const sg = arr[k];
                             if (!sg || !sg.action) continue;
-                            signals.push({
+                            barDst.push({
                                 time: Number(sg.time || bar.time || 0), action: String(sg.action).toUpperCase().trim(),
                                 chainId: String(sg.chainId || '').trim(), tag: String(sg.tag || '').trim(),
                                 price: Number(sg.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
@@ -605,6 +614,10 @@
                                 close: Number(bar.close || 0), qty: Number(sg.qty || 0), sl: Number(sg.sl || 0),
                                 tp: Number(sg.tp || 0), beTrigger: Number(sg.beTrigger || 0), replaceChain: Boolean(sg.replaceChain), symbol: sym,
                             });
+                        }
+                        if (tpOv) {
+                            const eff = tpOv.onBar(bar, barDst, curIdx);
+                            for (let m = 0; m < eff.length; m++) signals.push(eff[m]);
                         }
                     }
                     if (onSubProgress) onSubProgress(e, fresh.length);

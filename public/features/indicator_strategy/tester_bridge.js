@@ -107,7 +107,7 @@
         const key = normKey(strategyName);
         if (!_viewOptsByStrat.has(key)) {
             const pol = root.TVChainProtocol?.loadGlobalPolicy?.() || { allowConcurrentChains: false, maxConcurrentChains: 5 };
-            _viewOptsByStrat.set(key, { allowConcurrentChains: Boolean(pol.allowConcurrentChains), maxConcurrentChains: pol.maxConcurrentChains, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
+            _viewOptsByStrat.set(key, { allowConcurrentChains: Boolean(pol.allowConcurrentChains), maxConcurrentChains: pol.maxConcurrentChains, tpMode: 'auto', tpRr: 1, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
         }
         return _viewOptsByStrat.get(key);
     }
@@ -317,14 +317,14 @@
             const scriptDefs = hp.parseScriptInputsMeta?.(code) || [], chartInputs = root.TVParityAudit?.readChartStudyInputs?.(buf.name) || {}, baseInputs = { ...chartInputs, ...(opts.inputs || (getViewOpts(buf.name).inputs || {})) };
             if (!opts.compareOnly && !Number(root._tvGetBarsInFlight || 0)) { const mr = root.TVChainProtocol?.applyPolicyToChartStudy?.(buf.name, getViewOpts(buf.name), scriptDefs); if (mr?.changed) { buf.chartSignals = []; buf.chartSeen = new Set(); } }
             const effInputs = (!opts.compareOnly && root.TVChainProtocol?.mergePolicyIntoHeadlessInputs) ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(scriptDefs, baseInputs, getViewOpts(buf.name)) : baseInputs;
-            const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, chunkSize: 12000 }) : null;
+            const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, tpPolicy: opts.compareOnly ? null : getViewOpts(buf.name), chunkSize: 12000 }) : null;
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: opts.broker || buf.targetBroker || '', lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, shouldCancel: isCancelled, onProgress: (pct, ph, yr) => { if (isCancelled()) return; const isLoad = ph === 'load'; if (isLoad) didLoadPhase = true; const uiPct = isLoad ? 4 + Math.round(pct * 0.4) : 6 + Math.round(pct * 0.8); const msg = `${isLoad ? '1/3 Reading' : '2/3 Streaming'} ${yr ? `${yr} · ` : ''}${sym} ${res} (${pct}%)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } });
             if (isCancelled() || loaded?.streamed?.cancelled) return null;
             const hasStreamed = Boolean(loaded && loaded.streamed);
             if (!hasStreamed && (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length)) {
                 const em = (loaded && loaded.diag) || 'No cached bars'; buf.cachedRunKey = runKey; buf.cachedInfo = { barsCount: 0, error: em }; setProgress(0, em, { error: true, sym, res }); syncControlsUI(buf.name); return buf.cachedInfo;
             }
-            const evalRes = hasStreamed ? loaded.streamed : (typeof hp.runScriptOnBarsAsync === 'function' ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, { symbol: sym, code, inputs: effInputs, chunkSize: 12000, shouldCancel: isCancelled, onProgress: (pct) => { if (isCancelled()) return; const uiPct = didLoadPhase ? 45 + Math.round(pct * 0.43) : 15 + Math.round(pct * 0.72); const msg = `2/3 Running strategy (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } }) : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code }));
+            const evalRes = hasStreamed ? loaded.streamed : (typeof hp.runScriptOnBarsAsync === 'function' ? await hp.runScriptOnBarsAsync(buf.name, loaded.bars, { symbol: sym, code, inputs: effInputs, tpPolicy: opts.compareOnly ? null : getViewOpts(buf.name), chunkSize: 12000, shouldCancel: isCancelled, onProgress: (pct) => { if (isCancelled()) return; const uiPct = didLoadPhase ? 45 + Math.round(pct * 0.43) : 15 + Math.round(pct * 0.72); const msg = `2/3 Running strategy (${pct}% · ${loaded.bars.length.toLocaleString()} bars)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } }) : hp.runScriptOnBars(buf.name, loaded.bars, { symbol: sym, code }));
             if (isCancelled() || evalRes?.cancelled) return null;
             const barsCnt = hasStreamed ? Number(evalRes?.barsCount || 0) : loaded.bars.length; if (loaded) loaded.bars = null;
             if (!evalRes || !evalRes.ok || !evalRes.hasSignalsFn) {

@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isAK';
+    const VER = '20261223isAL';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -102,6 +102,7 @@
             await Promise.all([
                 root.TVLazyLoadFeature(`${BASE}chain_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chain_protocol.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chain_tp_override.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}broker_defaults.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),

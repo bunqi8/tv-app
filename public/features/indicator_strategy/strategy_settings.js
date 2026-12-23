@@ -491,6 +491,36 @@
                 root.FyersAPI?.showToast?.(`Global Chain Mode: ${isCon ? `Overlapping (max ${opts.maxConcurrentChains})` : 'Sequential (1 chain)'}`, 'info', 2200);
             };
         });
+        const applyTpPolicy = (nextMode, nextRrRaw) => {
+            const tpHelper = root.TVChainTpOverride;
+            const norm = tpHelper?.normalizeTpPolicy
+                ? tpHelper.normalizeTpPolicy({ tpMode: nextMode, tpRr: nextRrRaw })
+                : { tpMode: nextMode === 'manual' ? 'manual' : 'auto', tpRr: Math.max(0.01, Math.min(50, Number(nextRrRaw) || 1)) };
+            opts.tpMode = norm.tpMode;
+            opts.tpRr = norm.tpRr;
+            body.querySelectorAll('.tvss-tp-seg button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tpmode') === norm.tpMode));
+            const rrWrap = body.querySelector('#tvss-tp-rr-wrap');
+            if (rrWrap) rrWrap.style.display = norm.tpMode === 'manual' ? 'inline-flex' : 'none';
+            const rrInp = body.querySelector('#tvss-tp-rr');
+            if (rrInp) rrInp.value = String(norm.tpRr);
+            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: norm.tpMode, tpRr: norm.tpRr });
+            if (isTvOnly) {
+                root.FyersAPI?.showToast?.(norm.tpMode === 'manual' ? `Saved TP ${tpHelper?.formatRr ? tpHelper.formatRr(norm.tpRr) : `1:${norm.tpRr}`} (applies in Headless mode)` : 'TP Mode: Auto (strategy code)', 'info', 2600);
+                return;
+            }
+            bridge.runAllCachedForStrategy?.(name, { force: true });
+            root.FyersAPI?.showToast?.(norm.tpMode === 'manual' ? `TP Mode: Manual ${tpHelper?.formatRr ? tpHelper.formatRr(norm.tpRr) : `1:${norm.tpRr}`} — re-running…` : 'TP Mode: Auto (strategy code) — re-running…', 'info', 2200);
+        };
+        body.querySelectorAll('.tvss-tp-seg button').forEach((btn) => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                applyTpPolicy(btn.getAttribute('data-tpmode'), body.querySelector('#tvss-tp-rr')?.value || opts.tpRr || 1);
+            };
+        });
+        body.querySelector('#tvss-tp-rr')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            applyTpPolicy('manual', e.target.value);
+        });
         body.querySelector('#tvss-maxpar')?.addEventListener('change', (e) => {
             e.stopPropagation();
             const v = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 5)));
@@ -597,6 +627,9 @@
             e.stopPropagation();
             opts.allowConcurrentChains = false;
             opts.maxConcurrentChains = 5;
+            opts.tpMode = 'auto';
+            opts.tpRr = 1;
+            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: 'auto', tpRr: 1, rangePreset: 'default' });
             cp?.saveGlobalPolicy?.(opts);
             cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
             opts._sizingCustom = false;
