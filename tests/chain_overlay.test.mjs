@@ -126,3 +126,21 @@ test('TVStudyDrawRenderer runs registered overlay on empty scene store (main pan
     assert.equal(pw._tvSdScratch.hits[0].groupId, 'ov:C1');
     assert.equal(lastHitGroup, '');
 });
+
+test('TVChainOverlay defaults enabled, persists toggle, and dispatches tv_chain_overlay_toggled', () => {
+    const store = new Map();
+    const events = [];
+    const O = loadModule('public/features/indicator_strategy/chain_overlay.js', {
+        localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)) },
+        CustomEvent: class { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+        dispatchEvent: (ev) => events.push(ev),
+    }).TVChainOverlay;
+    assert.equal(O.isEnabled(), true);
+    assert.equal(O.toggle(), false);
+    assert.equal(store.get(O.LS_KEY), '0');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'tv_chain_overlay_toggled');
+    assert.equal(events[0].detail.enabled, false);
+    assert.equal(O.toggle(), true);
+    assert.equal(store.get(O.LS_KEY), '1');
+});

@@ -16,6 +16,7 @@
 
     const OVERLAY_KEY = 'tv_chain_overlay';
     const LS_KEY = 'tv_strat_chain_overlay_v1';
+    const PILL_ID = 'tv-chain-ov-pill';
     const MAX_LANES_DRAW = 5;
 
     let _enabled = true;
@@ -43,8 +44,50 @@
             }
         } catch (_) {}
         if (!_enabled) _hoveredChainId = '';
+        syncPill();
+        try { if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') root.dispatchEvent(new CustomEvent('tv_chain_overlay_toggled', { detail: { enabled: _enabled } })); } catch (_) {}
         requestRepaint();
         return _enabled;
+    }
+
+    function syncPill() {
+        if (typeof document === 'undefined') return;
+        const info = resolveActiveResult();
+        const ch = getActiveChart();
+        let show = Boolean(info);
+        if (show && ch) {
+            let cSym = '', cRes = '';
+            try { cSym = normBaseSym(ch.symbol?.() || ''); cRes = normRes(ch.resolution?.() || ''); } catch (_) {}
+            if (info.targetSym && cSym && info.targetSym !== cSym) show = false;
+            if (info.targetRes && cRes && info.targetRes !== cRes) show = false;
+        }
+        let el = document.getElementById(PILL_ID);
+        if (!show) { if (el) el.style.display = 'none'; return; }
+        const host = document.getElementById('tv_chart_container') || document.body;
+        if (!el) {
+            el = document.createElement('button');
+            el.type = 'button';
+            el.id = PILL_ID;
+            el.style.cssText = 'position:absolute;left:56px;bottom:40px;z-index:30;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);';
+            el.onclick = (e) => { e.stopPropagation(); setEnabled(!_enabled); };
+            if (typeof getComputedStyle === 'function' && host !== document.body && getComputedStyle(host).position === 'static') host.style.position = 'relative';
+            host.appendChild(el);
+        }
+        const dark = Boolean(root.TVStudyDrawRenderer ? root.TVStrategyPanelUI?.isDark?.() : false);
+        el.style.display = 'inline-flex';
+        if (_enabled) {
+            el.style.background = dark ? 'rgba(19,23,34,0.88)' : 'rgba(255,255,255,0.92)';
+            el.style.border = dark ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(5,150,105,0.45)';
+            el.style.color = dark ? '#34d399' : '#047857';
+            el.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#10b981;"></span><span>Chains</span>';
+            el.title = 'Click to hide Trade Chain Overlay (keeps chart clean)';
+        } else {
+            el.style.background = dark ? 'rgba(19,23,34,0.72)' : 'rgba(248,250,252,0.88)';
+            el.style.border = dark ? '1px solid rgba(148,163,184,0.3)' : '1px solid rgba(148,163,184,0.5)';
+            el.style.color = dark ? '#94a3b8' : '#475569';
+            el.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#94a3b8;"></span><span>Show Chains</span>';
+            el.title = 'Click to show Trade Chain Overlay';
+        }
     }
 
     function normBaseSym(s) { return String(s || '').trim().split(':').pop().toUpperCase(); }
@@ -361,24 +404,28 @@
     }
 
     function init() {
-        if (_wired) { register(); requestRepaint(); return; }
+        if (_wired) { register(); syncPill(); requestRepaint(); return; }
         _wired = true;
         _enabled = loadEnabled();
         register();
+        syncPill();
         if (typeof root.addEventListener === 'function') {
-            root.addEventListener('tv:studyDrawReady', () => { register(); requestRepaint(); });
-            root.addEventListener('tv:chartReady', () => { register(); requestRepaint(); });
-            root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); requestRepaint(); });
-            root.addEventListener('strategy_list_updated', () => { register(); requestRepaint(); });
+            root.addEventListener('tv:studyDrawReady', () => { register(); syncPill(); requestRepaint(); });
+            root.addEventListener('tv:chartReady', () => { register(); syncPill(); requestRepaint(); });
+            root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
+            root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
+            root.addEventListener('tv_strategy_chart_ctx_changed', () => { syncPill(); requestRepaint(); });
         }
     }
 
     const api = {
         OVERLAY_KEY,
         LS_KEY,
+        PILL_ID,
         isEnabled: () => _enabled,
         setEnabled,
         toggle: () => setEnabled(!_enabled),
+        syncPill,
         requestRepaint,
         init,
     };

@@ -729,6 +729,11 @@
             if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
             else injectPnlDiagnostics();
         });
+        root.addEventListener('tv_chain_overlay_toggled', (ev) => {
+            const on = Boolean(ev?.detail?.enabled ?? root.TVChainOverlay?.isEnabled?.());
+            const b = document.querySelector('#tv-dock-slot-paper [data-pst-act="toggle-ov"]');
+            if (b) { b.classList.toggle('active', on); b.textContent = `Overlay: ${on ? 'ON' : 'OFF'}`; }
+        });
         setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);
     }
 

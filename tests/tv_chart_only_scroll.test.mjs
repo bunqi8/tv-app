@@ -48,8 +48,9 @@ test('parseScriptInputsMeta and parseScriptInputsFromSource handle nested option
     if (fs.existsSync(stratPath)) {
         const realSrc = fs.readFileSync(stratPath, 'utf8');
         const realMeta = headlessPine.parseScriptInputsMeta(realSrc);
-        assert.equal(realMeta.length, 12);
+        assert.equal(realMeta.length, 13);
         assert.ok(realMeta.some((x) => x.id === 'in_showOriginal' && x.defval === false));
+        assert.ok(realMeta.some((x) => x.id === 'in_showBreakLabels' && x.defval === false));
         assert.equal(realMeta.find((x) => x.id === 'in_calcMethod').options.length, 3);
         assert.equal(realMeta.find((x) => x.id === 'in_execMode').options.length, 2);
         assert.equal(realMeta.find((x) => x.id === 'in_pastCount').defval, 2500);
