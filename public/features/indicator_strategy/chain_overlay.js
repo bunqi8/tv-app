@@ -324,7 +324,7 @@
             }
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, grp);
 
-            // Vertical START / END bookend hairlines + subtle span band for the spotlighted chain
+            // Vertical START / END bookend hairlines + subtle span band for the hovered/pinned chain
             if (isHot) {
                 ctx.save();
                 ctx.globalAlpha = isDark ? 0.08 : 0.055;
@@ -358,14 +358,11 @@
                 ctx.restore();
             }
 
-            // Far LOD draws swimlane ribbons only (zero candle vectors / pills for instant 40K zoom-out!)
-            if (lod === 'far' && !isHot) continue;
-
-            // SL/TP dashed guide lines when hovered/pinned (or active open chain in detail mode)
-            if ((isHot || (lod === 'detail' && ch.isOpen)) && (ch.sl > 0 || ch.tp > 0)) {
-                ctx.globalAlpha = isHot ? 0.96 : 0.62;
+            // SL/TP dashed guide lines STRICTLY for the hovered or pinned chain (zero idle clutter!)
+            if (isHot && (ch.sl > 0 || ch.tp > 0)) {
+                ctx.globalAlpha = 0.96;
                 ctx.setLineDash([4, 3]);
-                ctx.lineWidth = 1;
+                ctx.lineWidth = 1.1;
                 if (ch.sl > 0) {
                     const sy = sdMath.clampCoord(ps.priceToCoordinate(ch.sl, fv), 16000);
                     if (Number.isFinite(sy) && sy >= 4 && sy < railTop) {
@@ -387,8 +384,8 @@
                 ctx.setLineDash([]);
             }
 
-            // Connected Entry -> Exit vectors directly on candles
-            ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.85);
+            // Candle vectors & pills draw ONLY when hovered or pinned; idle registers invisible
+            // hitboxes over entry/exit/`+` marker offsets so hovering/clicking candles always works!
             let lastLeg = null;
             for (let k = 0; k < ch.legs.length; k++) {
                 const lg = ch.legs[k];
@@ -400,13 +397,20 @@
                 if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
                 lastLeg = { x1, y1, x2, y2, lg };
 
+                // Generous hitboxes covering native TV BelowBar/AboveBar `+`, `▲`, `▼`, `●`, `×` shapes
+                if (lod !== 'far' || isHot) {
+                    pushHit(scratch, x1 - 10, y1 - 18, x1 + 10, y1 + 18, tip, grp);
+                    pushHit(scratch, x2 - 10, y2 - 18, x2 + 10, y2 + 18, tip, grp);
+                }
+                if (!isHot) continue;
+
+                ctx.globalAlpha = 1;
                 ctx.strokeStyle = lg.open ? ch.color : (lg.pnl >= 0 ? '#059669' : '#d97706');
-                ctx.lineWidth = isHot ? 2.4 : 1.35;
+                ctx.lineWidth = 2.4;
                 if (lg.open) ctx.setLineDash([3, 2]);
                 ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
                 ctx.setLineDash([]);
 
-                // Sampled hitboxes along vector so hovering anywhere on a leg spotlights its chain
                 const segDist = Math.hypot(x2 - x1, y2 - y1);
                 if (segDist > 18) {
                     const steps = Math.min(5, Math.floor(segDist / 28));
@@ -417,39 +421,35 @@
                     }
                 }
 
-                // Entry marker (triangle up for LONG, down for SHORT)
+                // Entry marker
                 ctx.fillStyle = ch.color;
                 ctx.beginPath();
                 if (ch.dir === 'LONG') {
-                    ctx.moveTo(x1, y1 - 4); ctx.lineTo(x1 - 4, y1 + 3.5); ctx.lineTo(x1 + 4, y1 + 3.5);
+                    ctx.moveTo(x1, y1 - 4.5); ctx.lineTo(x1 - 4.5, y1 + 4); ctx.lineTo(x1 + 4.5, y1 + 4);
                 } else {
-                    ctx.moveTo(x1, y1 + 4); ctx.lineTo(x1 - 4, y1 - 3.5); ctx.lineTo(x1 + 4, y1 - 3.5);
+                    ctx.moveTo(x1, y1 + 4.5); ctx.lineTo(x1 - 4.5, y1 - 4); ctx.lineTo(x1 + 4.5, y1 - 4);
                 }
                 ctx.closePath(); ctx.fill();
-                pushHit(scratch, x1 - 7, y1 - 7, x1 + 7, y1 + 7, tip, grp);
 
                 // Exit dot
                 ctx.fillStyle = lg.open ? ch.color : (ch.outcome === 'SL' ? '#dc2626' : (lg.pnl >= 0 ? '#059669' : '#d97706'));
-                ctx.beginPath(); ctx.arc(x2, y2, lg.open ? 3.5 : 3, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(x2, y2, lg.open ? 4 : 3.5, 0, Math.PI * 2); ctx.fill();
                 if (!lg.open) {
                     ctx.strokeStyle = isDark ? '#131722' : '#ffffff';
-                    ctx.lineWidth = 1; ctx.stroke();
+                    ctx.lineWidth = 1.2; ctx.stroke();
                 }
-                pushHit(scratch, x2 - 7, y2 - 7, x2 + 7, y2 + 7, tip, grp);
 
-                // Detail / hover compact leg tags
-                if (isHot || lod === 'detail') {
-                    ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
-                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                    ctx.fillStyle = ch.color;
-                    roundRect(ctx, x1 - 9, y1 + (ch.dir === 'LONG' ? 6 : -18), 18, 12, 3); ctx.fill();
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillText(`E${lg.n}`, x1, y1 + (ch.dir === 'LONG' ? 12.5 : -11.5));
-                }
+                // Compact leg tag (`E1`, `E2`, ...)
+                ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillStyle = ch.color;
+                roundRect(ctx, x1 - 9, y1 + (ch.dir === 'LONG' ? 6 : -18), 18, 12, 3); ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(`E${lg.n}`, x1, y1 + (ch.dir === 'LONG' ? 12.5 : -11.5));
             }
 
-            // One compact end-of-chain outcome chip (never spamming every bar!)
-            if (lastLeg && lastLeg.x2 > -20 && lastLeg.x2 < plotW + 10) {
+            // Outcome chip drawn ONLY for the active hovered/pinned chain
+            if (isHot && lastLeg && lastLeg.x2 > -20 && lastLeg.x2 < plotW + 10) {
                 const chipTxt = M.formatChainChip(ch, info.curSym);
                 ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
                 const cw = Math.ceil(ctx.measureText(chipTxt).width) + 8;
