@@ -10990,14 +10990,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return;
             }
 
+            const scopeMod = window.TVClusterConfirmScope;
+            const clusterScopeHtml = scopeMod ? scopeMod.buildScopeToggleHtml(pending, { isDark, accent: badgeColor }) : '';
             if (isClosePos || isCancelOrder) {
                 const lcActionHtml = (isClosePos && curPos && window.TVDraftOrderModes)
                     ? window.TVDraftOrderModes.buildClosePosLastCloseActionHtml(this, curPos, closeDivider)
                     : '';
                 if (isErr) {
-                    bar.innerHTML = `${inlineErrBadge}`;
-                } else if (pending.clusterBundle) {
-                    bar.innerHTML = `<span style="padding:0 6px;font-weight:800;font-size:10.5px;color:${badgeColor};">${isCancelOrder ? `Cancel ×${pending.clusterBundle.count}?` : `Close All ×${pending.clusterBundle.count}?`}</span>`;
+                    bar.innerHTML = `${inlineErrBadge}${clusterScopeHtml}`;
+                } else if (pending._savedClusterBundle) {
+                    const lbl = pending.clusterBundle ? (isCancelOrder ? `Cancel ×${pending.clusterBundle.count}?` : `Close All ×${pending.clusterBundle.count}?`) : (isCancelOrder ? 'Cancel?' : 'Close?');
+                    bar.innerHTML = `<span style="padding:0 5px;font-weight:800;font-size:10.5px;color:${badgeColor};">${lbl}</span>${clusterScopeHtml}`;
                 } else {
                     bar.innerHTML = '';
                     bar.style.display = 'none';
@@ -11017,6 +11020,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._startConfirmAnchorTracker();
                 this._refreshOrderGroupHighlight();
                 scheduleSlotReposition();
+                if (scopeMod) scopeMod.wireScopeToggleEvents(this, bar, pending);
                 const btnApply = queryBoth('#tv-target-confirm-apply');
                 const btnCancel = queryBoth('#tv-target-confirm-cancel');
                 const btnCloseLastClose = queryBoth('#tv-target-confirm-close-last-close');
@@ -11097,9 +11101,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : '';
             if (isDestructive) {
                 if (isErr) {
-                    bar.innerHTML = `${inlineErrBadge}`;
-                } else if (pending.clusterBundle) {
-                    bar.innerHTML = `<span style="padding:0 6px;font-weight:800;font-size:10.5px;color:${badgeColor};">Remove ×${pending.clusterBundle.count}?</span>`;
+                    bar.innerHTML = `${inlineErrBadge}${clusterScopeHtml}`;
+                } else if (pending._savedClusterBundle) {
+                    const rmLbl = pending.clusterBundle ? `Remove ×${pending.clusterBundle.count}?` : 'Remove?';
+                    bar.innerHTML = `<span style="padding:0 5px;font-weight:800;font-size:10.5px;color:${badgeColor};">${rmLbl}</span>${clusterScopeHtml}`;
                 } else {
                     bar.innerHTML = '';
                     bar.style.display = 'none';
@@ -11107,6 +11112,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             } else {
                 bar.innerHTML = `
                     ${compactPriceHtml()}
+                    ${clusterScopeHtml}
                     ${legTogglesHtml}
                     ${dynControlsHtml}
                     ${!isDynActive ? inlineErrBadge : ''}
@@ -11144,6 +11150,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             bindLegModeAndStealth();
             bindDynControls(() => this._confirmPendingTarget());
+            if (scopeMod) scopeMod.wireScopeToggleEvents(this, bar, pending);
 
             const btnRr = bar.querySelector('#tv-target-confirm-rr');
             const btnEdit = queryBoth('#tv-target-confirm-edit');

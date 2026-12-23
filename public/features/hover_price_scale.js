@@ -1575,6 +1575,9 @@
             };
         }
 
+        const scopeInit = window.TVClusterConfirmScope
+            ? window.TVClusterConfirmScope.initScopeFields(bundle, actionType)
+            : { clusterBundle: bundle };
         ui._pendingTargetConfirm = {
             actionType,
             _openedAt: Date.now(),
@@ -1584,7 +1587,7 @@
             ord: d && d.ord ? d.ord : null,
             fallbackPos: curSubj,
             lineObj: resolvedLine,
-            clusterBundle: bundle,
+            ...scopeInit,
             isTpEdit: role === 'tp',
             field: role === 'dyn' ? 'dyn_sl' : role,
             prevPrice,
@@ -1769,20 +1772,25 @@
             const settled = await Promise.allSettled(tasks);
             let okCount = 0;
             const failMsgs = [];
-            settled.forEach((r, idx) => {
-                const mem = bundle.members[idx];
-                const tStr = mem && mem.ticket ? `#${String(mem.ticket).slice(-4)}` : 'order';
-                if (r.status === 'fulfilled') {
-                    const v = r.value;
-                    if (v && v.success === false) {
-                        failMsgs.push(`${tStr}: ${v.error || v.message || 'rejected'}`);
+            let retryBundle = bundle;
+            if (window.TVClusterConfirmScope && typeof window.TVClusterConfirmScope.narrowFailedBundle === 'function') {
+                const resN = window.TVClusterConfirmScope.narrowFailedBundle(bundle, settled);
+                okCount = resN.okCount;
+                failMsgs.push(...resN.failMsgs);
+                retryBundle = resN.retryBundle;
+            } else {
+                settled.forEach((r, idx) => {
+                    const mem = bundle.members[idx];
+                    const tStr = mem && mem.ticket ? `#${String(mem.ticket).slice(-4)}` : 'order';
+                    if (r.status === 'fulfilled') {
+                        const v = r.value;
+                        if (v && v.success === false) failMsgs.push(`${tStr}: ${v.error || v.message || 'rejected'}`);
+                        else okCount++;
                     } else {
-                        okCount++;
+                        failMsgs.push(`${tStr}: ${(r.reason && r.reason.message) || r.reason || 'failed'}`);
                     }
-                } else {
-                    failMsgs.push(`${tStr}: ${(r.reason && r.reason.message) || r.reason || 'failed'}`);
-                }
-            });
+                });
+            }
             for (const m of bundle.members) {
                 if (m && m.data) {
                     m.data.pendingTpPrice = null;
@@ -1817,6 +1825,10 @@
             if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
             if (ui._pendingTargetConfirm === pending) {
                 if (failMsgs.length > 0) {
+                    if (okCount > 0 && retryBundle && retryBundle !== bundle) {
+                        pending.clusterBundle = retryBundle;
+                        pending._savedClusterBundle = retryBundle;
+                    }
                     pending.status = 'error';
                     pending.statusText = `${okCount}/${bundle.count} ok · ${failMsgs[0]}`;
                     ui._renderTargetConfirmBar();
