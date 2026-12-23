@@ -11184,11 +11184,14 @@
             window.TVTradeMarkNav?.attach?.(el, flowMeta, brokerKey);
         }
 
-        clearHistoryChartHighlight() {
+        clearHistoryChartHighlight(keepJumpWin = false) {
             this._histJumpGen = (this._histJumpGen || 0) + 1;
             this._removeHistoryHighlightOverlay();
             this._clearHistoryFocusMarkers();
             this._histFlowState = null;
+            if (!keepJumpWin && window._tvHistJumpWindow?.active) {
+                try { window.TVHistJumpWindow?.clear?.(window.tvWidget?.activeChart?.(), { restoreRange: false }); } catch (_) {}
+            }
             if (!this._histChartHighlightIds || !this._histChartHighlightIds.length) return;
             try {
                 const chart = window.tvWidget && window.tvWidget.activeChart && window.tvWidget.activeChart();
@@ -11517,15 +11520,16 @@
                 if (typeof chart.getVisibleRange === 'function') prevVisRange = chart.getVisibleRange();
             } catch (_) {}
 
-            if (window.TVBottomDock && typeof window.TVBottomDock.minimizeForChartJump === 'function') {
-                window.TVBottomDock.minimizeForChartJump({ prevSymbol: curFull, prevVisibleRange: prevVisRange });
-            }
+            const prevOrigin = window.TVHistJumpWindow?.getSavedOrigin?.();
+            if (!prevOrigin && window.TVBottomDock?.minimizeForChartJump) window.TVBottomDock.minimizeForChartJump({ prevSymbol: curFull, prevVisibleRange: prevVisRange });
+            const keepOriginSym = prevOrigin?.prevSymbol || curFull;
+            const keepOriginRange = prevOrigin?.prevVisibleRange || prevVisRange;
 
-            this.clearHistoryChartHighlight();
+            this.clearHistoryChartHighlight(true);
             const preZoom = this._captureChartZoomSnapshot(chart);
             const jumpGen = this._histJumpGen;
 
-            const performJumpAndDraw = () => {
+            const performJumpAndDraw = async () => {
                 if (this._histJumpGen !== jumpGen) return;
                 const activeChart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : chart;
                 if (!activeChart) return;
@@ -11543,6 +11547,17 @@
                 const tMin = checkMinSec;
                 const tMax = checkMaxSec;
                 const anchorFocusSec = legFocusSec > 0 ? legFocusSec : tMin;
+                const hj = window.TVHistJumpWindow;
+                if (hj?.planTransition) {
+                    const act = hj.planTransition(activeChart, anchorFocusSec, resSec, resStr);
+                    if (act === 'exit_to_live') { hj.clear(activeChart, { restoreRange: false }); await new Promise((r) => setTimeout(r, 350)); }
+                    else if (act === 'enter' || act === 'switch') {
+                        const resWin = await hj.activate(activeChart, { targetSym: targetSym || rawFull, brokerKey: isIndianSym ? 'fyers' : brokerKey, resStr, resSec, focusSec: anchorFocusSec, snap, prevSymbol: keepOriginSym, prevVisibleRange: keepOriginRange });
+                        if (this._histJumpGen !== jumpGen) return;
+                        if (!resWin?.ok) this._notifyChartJumpError(resWin?.reason || `Historical data unavailable for ${targetSym || rawFull}`, 'warning');
+                    }
+                }
+                const inHistWin = Boolean(window._tvHistJumpWindow?.active);
 
                 let drawn = false;
                 const drawShapes = () => {
@@ -11733,7 +11748,7 @@
                         if (activeLegIdx < 0) activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 60);
                     }
                     const legsCount = totalLegsCount || plottedPoints.length || (Array.isArray(item.legs) ? item.legs.length : 1);
-                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${item.isOpenInventory ? ` · OPEN · ${fmtSignedMoney(net, sym)}` : ` · ${fmtSignedMoney(net, sym)}`}${plotWin.clamped ? ' · range clamped' : ''}`;
+                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${item.isOpenInventory ? ` · OPEN · ${fmtSignedMoney(net, sym)}` : ` · ${fmtSignedMoney(net, sym)}`}${inHistWin ? ' · hist window' : (plotWin.clamped ? ' · range clamped' : '')}`;
                     this._showHistoryHighlightOverlay(item.symbol, flowSummary, brokerKey, {
                         legs: plottedPoints,
                         totalLegsCount: totalLegsCount || plottedPoints.length,
@@ -11742,8 +11757,8 @@
                         anchorSpanSec,
                         pxDec,
                         qtyDec,
-                        prevSymbol: curFull,
-                        prevVisibleRange: prevVisRange,
+                        prevSymbol: keepOriginSym,
+                        prevVisibleRange: keepOriginRange,
                         tradeItem: item,
                         snap
                     });

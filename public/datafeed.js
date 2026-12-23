@@ -698,7 +698,7 @@ function isMcxSymbolInfo(symbolInfo) {
     return n.includes('CRUDE') || n.includes('GOLD') || n.includes('SILVER') || n.includes('NATURALGAS') || n.includes('NATGAS') || n.includes('COPPER') || n.includes('ZINC');
 }
 
-function _isCut(s){return !!(window.TVBarReplayBridge?.isCuttingHistory?.(s)||window.TVChunkRecorder?.isActiveFor?.(s));}
+function _isCut(s){return !!(window.TVBarReplayBridge?.isCuttingHistory?.(s)||window.TVChunkRecorder?.isActiveFor?.(s)||window.TVHistJumpWindow?.isSymbolActive?.(s));}
 function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
     let safeBars = bars;
     const resString = resolution ? resolution.toString() : 'undefined';
@@ -1760,6 +1760,12 @@ const Datafeed = {
         const _rb=window.TVBarReplayBridge,_rByp=!!periodParams._tvReplayBypass;
         if(!_rByp&&window.TVChunkRecorder?.isActiveFor?.(symbolInfo))return TVChunkRecorder.serveGetBars(symbolInfo,resolution,periodParams,onHistoryCallback);
         const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
+        const _hj = Boolean(!_rByp && !_isReplaying && window.TVHistJumpWindow?.isMatch?.(symbolInfo, resolution));
+        if (_hj) {
+            const _hw = window._tvHistJumpWindow;
+            if (firstDataRequest && Array.isArray(_hw?.bars) && _hw.bars.length > 0) { setTimeout(() => onHistoryCallback(_hw.bars, { noData: false }), 0); return; }
+            if (!firstDataRequest && (Number(to || 0) < _hw.minSec || Number(from || 0) > _hw.maxSec)) { setTimeout(() => onHistoryCallback([], { noData: true }), 0); return; }
+        }
         const _rpErr = (e, got = 0) => {
             const msg = String((e && e.message) || e || 'History fetch error');
             if (_rByp && typeof onErrorCallback === 'function') { onErrorCallback(msg); return true; }
@@ -1886,7 +1892,7 @@ const Datafeed = {
         }
 
         // If not firstDataRequest, check if chart symbol/resolution has reached maxBarsLimit
-        if (!firstDataRequest && !_rByp && window.BarLimitManager) {
+        if (!firstDataRequest && !_rByp && !_hj && window.BarLimitManager) {
             const limitKey = getBarLimitCacheKey(symbolInfo, getChartBarScale(resolution).chartRes);
             const currentLoaded = window.BarLimitManager.getBarCount(limitKey);
             if (currentLoaded >= maxBarsLimit) {
@@ -2035,7 +2041,7 @@ const Datafeed = {
                 if (parquetBars.length > 0) {
                     const actualLatestPqSec = Math.floor(parquetBars[parquetBars.length - 1].time / 1000);
                     const nowSec = Math.floor(Date.now() / 1000);
-                    const isTailNeeded = firstDataRequest || (rawTo > actualLatestPqSec);
+                    const isTailNeeded = !_hj && (firstDataRequest || (rawTo > actualLatestPqSec));
                     const stitchUnifiedKey = `${cleanSym}_${resolution}`;
                     if (!window._tvPendingTailStitch) window._tvPendingTailStitch = {};
 
