@@ -11554,7 +11554,7 @@
                     else if (act === 'enter' || act === 'switch') {
                         const resWin = await hj.activate(activeChart, { targetSym: targetSym || rawFull, brokerKey: isIndianSym ? 'fyers' : brokerKey, resStr, resSec, focusSec: anchorFocusSec, snap, prevSymbol: keepOriginSym, prevVisibleRange: keepOriginRange });
                         if (this._histJumpGen !== jumpGen) return;
-                        if (!resWin?.ok) this._notifyChartJumpError(resWin?.reason || `Historical data unavailable for ${targetSym || rawFull}`, 'warning');
+                        if (!resWin?.ok) { this._notifyChartJumpError(resWin?.reason || `Historical data unavailable for ${targetSym || rawFull}`, 'warning'); return; }
                     }
                 }
                 const inHistWin = Boolean(window._tvHistJumpWindow?.active);

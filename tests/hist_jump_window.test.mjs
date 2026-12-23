@@ -125,6 +125,30 @@ test('TVHistJumpWindow activates isolated Jan 30 window from MT5 bridge and clea
     assert.equal(sb._tvHistJumpWindow, null);
 });
 
+test('TVHistJumpWindow ignores Paper snap.targetAccount and resolves real MT5 account for fetchBars', async () => {
+    const usedIds = [];
+    const G = loadMod('public/features/chart_plot_guard.js').TVChartPlotGuard;
+    const tJan30 = 1769711400;
+    const sb = loadMod('public/features/hist_jump_window.js', {
+        TVChartPlotGuard: G,
+        MT5API: {
+            resolveAccountForExchange: (ex) => (ex === 'DERIV' ? { id: 'mt5_deriv_1', server: 'Deriv-Demo' } : null),
+            getActiveAccount: () => ({ id: 'mt5_other', server: 'Other' }),
+            fetchBars: async (_sym, _res, _f, _t, _lim, accId) => {
+                usedIds.push(accId);
+                return [{ time: tJan30 * 1000, open: 5330, high: 5355, low: 5325, close: 5350, volume: 100 }];
+            },
+        },
+    });
+    const bars = await sb.TVHistJumpWindow.fetchWindowBars({
+        targetSym: 'DERIV:XAUUSD', brokerKey: 'paper', resStr: '5', resSec: 300,
+        focusSec: tJan30, fromSec: tJan30 - 86400, toSec: tJan30 + 86400,
+        snap: { brokerKey: 'paper', targetAccount: { id: 'paper_temp_1' } },
+    });
+    assert.equal(bars.length, 1);
+    assert.deepEqual(usedIds, ['mt5_deriv_1']);
+});
+
 test('datafeed.js isolates BarLimitManager, _barsCache, and MT5 tail stitch during hist jump window', () => {
     const src = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
     assert.ok(src.includes('window.TVHistJumpWindow?.isSymbolActive?.(s)'));

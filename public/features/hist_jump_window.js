@@ -174,9 +174,11 @@
             }
         }
 
-        // MT5: try Parquet first (fast offline archival chunks), fall back to live MT5 bridge
-        const acc = snap?.targetAccount
-            || root.MT5API?.resolveAccountForExchange?.(String(targetSym || '').split(':')[0] || 'MT5')
+        // MT5: only trust snap.targetAccount when it's a real MT5 account (never a Paper account id)
+        const snapAcc = (brokerKey === 'mt5' && snap?.targetAccount?.id && snap?.targetAccount?.server) ? snap.targetAccount : null;
+        const exchPrefix = String(targetSym || '').includes(':') ? String(targetSym).split(':')[0] : 'MT5';
+        const acc = snapAcc
+            || root.MT5API?.resolveAccountForExchange?.(exchPrefix)
             || root.MT5API?.getActiveAccount?.()
             || null;
         const srv = acc?.server || '';
