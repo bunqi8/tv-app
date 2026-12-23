@@ -72,22 +72,26 @@
         return fnv1a(JSON.stringify(pairs));
     }
 
-    function policyKey(tpPolicy) {
+    function policyKey(tpPolicy, feeCtx) {
         if (!tpPolicy || typeof tpPolicy !== 'object') return 'auto';
         const tpMode = String(tpPolicy.tpMode || 'auto').toLowerCase();
         const slMode = String(tpPolicy.slMode || 'auto').toLowerCase();
         const tpRr = tpMode === 'manual' ? Number(tpPolicy.tpRr || 1) : 0;
         const slRr = slMode === 'manual' ? Number(tpPolicy.slRr || 1) : 0;
-        return `${tpMode}:${tpRr}|${slMode}:${slRr}`;
+        if (!tpPolicy.coverFeesInTp) return `${tpMode}:${tpRr}|${slMode}:${slRr}`;
+        const fFlags = `${tpPolicy.coverSpread !== false ? 1 : 0}${tpPolicy.coverSlippage !== false ? 1 : 0}${tpPolicy.coverCommission !== false ? 1 : 0}${tpPolicy.coverSwap !== false ? 1 : 0}${tpPolicy.coverBeTp !== false ? 1 : 0}`;
+        const fc = feeCtx && typeof feeCtx === 'object' ? `${fcNum(feeCtx.contractSize)},${fcNum(feeCtx.pipUnit)},${fcNum(feeCtx.spreadPips)},${fcNum(feeCtx.slippagePips)},${fcNum(feeCtx.commissionPerLot)},${fcNum(feeCtx.swapPerLotPerDay)},${fcNum(feeCtx.swapTzOffsetSec)}` : '';
+        return `${tpMode}:${tpRr}|${slMode}:${slRr}|fc:${fFlags}:${fc}`;
     }
+    const fcNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-    function buildKey({ stratName, codeHash, sym, res, broker, barCount, endMs, defs, inputs, tpPolicy }) {
+    function buildKey({ stratName, codeHash, sym, res, broker, barCount, endMs, defs, inputs, tpPolicy, feeCtx }) {
         const sKey = String(stratName || '').trim().toLowerCase();
         const symBare = String(sym || '').trim().split(':').pop().toUpperCase();
         const rNorm = normRes(res);
         const brk = String(broker || '').trim().toUpperCase();
         const sigHash = extractSignalInputsHash(defs, inputs);
-        const pKey = policyKey(tpPolicy);
+        const pKey = policyKey(tpPolicy, feeCtx);
         return `${sKey}|${codeHash || '0'}|${brk}|${symBare}|${rNorm}|${Number(barCount || 0)}|${Number(endMs || 0)}|${sigHash}|${pKey}`;
     }
 

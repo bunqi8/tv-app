@@ -35,7 +35,53 @@
         }
         const tpRr = parseRrValue(r.tpRr, 1);
         const slRr = parseRrValue(r.slRr, tpRr);
-        return { tpMode, tpRr, slMode, slRr };
+        const coverFeesInTp = Boolean(r.coverFeesInTp);
+        return {
+            tpMode, tpRr, slMode, slRr,
+            coverFeesInTp,
+            coverSpread: r.coverSpread !== false,
+            coverSlippage: r.coverSlippage !== false,
+            coverCommission: r.coverCommission !== false,
+            coverSwap: r.coverSwap !== false,
+            coverBeTp: r.coverBeTp !== false,
+        };
+    }
+
+    function calcFeeOffsetPts(polRaw, feeCtx, openMs, curMs) {
+        const pol = normalizeTpPolicy(polRaw);
+        if (!pol.coverFeesInTp || !feeCtx) return 0;
+        const pipUnit = Math.max(1e-8, Number(feeCtx.pipUnit || 0.01));
+        const cs = Math.max(1e-8, Number(feeCtx.contractSize || 1));
+        let pts = 0;
+        if (pol.coverSpread && Number(feeCtx.spreadPips) > 0) pts += Number(feeCtx.spreadPips) * pipUnit;
+        if (pol.coverSlippage && Number(feeCtx.slippagePips) > 0) pts += Number(feeCtx.slippagePips) * pipUnit * 2;
+        if (pol.coverCommission && Number(feeCtx.commissionPerLot) > 0) pts += (Number(feeCtx.commissionPerLot) * 2) / cs;
+        if (pol.coverSwap && Number(feeCtx.swapPerLotPerDay) !== 0 && curMs > openMs) {
+            const tzMs = Number(feeCtx.swapTzOffsetSec || 0) * 1000;
+            const nights = Math.max(0, Math.floor((curMs + tzMs) / 86400000) - Math.floor((openMs + tzMs) / 86400000));
+            if (nights > 0) pts += (Number(feeCtx.swapPerLotPerDay) * nights) / cs;
+        }
+        return pts > 0 ? pts : 0;
+    }
+
+    function buildFeeCtx(opts, bd, explicitCs) {
+        const o = opts && typeof opts === 'object' ? opts : {};
+        const b = bd && typeof bd === 'object' ? bd : {};
+        const custom = Boolean(o._sizingCustom);
+        return {
+            contractSize: Math.max(1e-8, Number(explicitCs || b.contractSize || 1)),
+            pipUnit: Math.max(1e-8, Number(b.pipUnit || 0.01)),
+            spreadPips: Math.max(0, Number(custom ? o.spreadPips : (b.spreadPips ?? o.spreadPips)) || 0),
+            slippagePips: Math.max(0, Number(custom ? o.slippagePips : (b.slippagePips ?? o.slippagePips)) || 0),
+            commissionPerLot: Math.max(0, Number(custom ? o.commissionPerLot : (b.commissionPerLot ?? o.commissionPerLot)) || 0),
+            swapPerLotPerDay: Number(custom ? o.swapPerLotPerDay : (b.swapPerLotPerDay ?? o.swapPerLotPerDay)) || 0,
+            swapTzOffsetSec: Number(b.swapTzOffsetSec || o.swapTzOffsetSec || 0),
+        };
+    }
+
+    function isBeTpCloseTag(tag) {
+        const t = String(tag || '').toUpperCase();
+        return t.includes('BE_TP') || t === 'BE' || t.includes('BREAKEVEN');
     }
 
     function formatRr(rr) {
@@ -84,13 +130,18 @@
         return t.includes('SL') || t.includes('STOP');
     }
 
-    function createBarTpOverride(rawPolicy) {
+    function createBarTpOverride(rawPolicy, feeCtx = null) {
         const pol = normalizeTpPolicy(rawPolicy);
         const isManTp = pol.tpMode === 'manual';
         const isManSl = pol.slMode === 'manual';
-        if (!isManTp && !isManSl) return null;
-        const active = new Map(); // chainId -> { dir, entry, sl, tp, entryBar, beMoved, beBar, symbol }
-        const closed = new Set(); // chainIds already finalized by manual TP/SL
+        const isFeeTp = Boolean(pol.coverFeesInTp && feeCtx);
+        if (!isManTp && !isManSl && !isFeeTp) return null;
+        const active = new Map(); // chainId -> { dir, entry, sl, baseTp, tp, openMs, lastOff, entryBar, beMoved, beBar, symbol }
+        const closed = new Set(); // chainIds already finalized by manual/fee TP/SL
+        const shiftTp = (dir, base, off) => (!(base > 0) ? 0 : (dir > 0 ? base + off : Math.max(1e-9, base - off)));
+        const emitTpMod = (id, rec, bar, effTp, tag, out) => {
+            out.push({ time: Number(bar.time || 0), action: 'UPDATE_TP', chainId: id, tag, price: Number(bar.close || effTp), sl: rec.sl, tp: effTp, beTrigger: 0, symbol: rec.symbol || String(bar.symbol || '') });
+        };
 
         function closeRec(id, bar, price, tag, out) {
             active.delete(id);
@@ -134,9 +185,18 @@
                     continue;
                 }
                 if (rec.beMoved && barIdx <= rec.beBar) continue;
-                const hitTp = isShort ? (lo <= rec.tp) : (hi >= rec.tp);
+                if (isFeeTp && pol.coverSwap && rec.baseTp > 0 && (!rec.beMoved || pol.coverBeTp)) {
+                    const nextOff = calcFeeOffsetPts(pol, feeCtx, rec.openMs, Number(bar.time || 0));
+                    if (Math.abs(nextOff - rec.lastOff) > 1e-8) {
+                        rec.lastOff = nextOff;
+                        rec.tp = shiftTp(rec.dir, rec.baseTp, nextOff);
+                        emitTpMod(id, rec, bar, rec.tp, 'FEE_TP_SWAP', out);
+                    }
+                }
+                const hitTp = rec.tp > 0 && (isShort ? (lo <= rec.tp) : (hi >= rec.tp));
                 if (hitTp) {
-                    closeRec(id, { ...bar, symbol: rec.symbol || sym }, rec.tp, rec.beMoved ? 'MANUAL_BE_TP' : 'MANUAL_TP', out);
+                    const exitTag = rec.beMoved ? (isManTp || isManSl ? 'MANUAL_BE_TP' : 'TL_BE_TP') : (isManTp || isManSl ? 'MANUAL_TP' : 'FEE_TP');
+                    closeRec(id, { ...bar, symbol: rec.symbol || sym }, rec.tp, exitTag, out);
                 }
             }
 
@@ -152,26 +212,31 @@
                     if (act === 'BUY' || act === 'SELL') {
                         closed.delete(cid);
                         const dir = act === 'SELL' ? -1 : 1;
+                        const openMs = Number(sg.time || bar.time || 0);
+                        const off = isFeeTp ? calcFeeOffsetPts(pol, feeCtx, openMs, openMs) : 0;
                         if (isManTp) {
-                            const manualTp = computeManualTp(dir, sg.price, sg.sl, pol.tpRr);
-                            if (manualTp > 0) {
-                                active.set(cid, {
-                                    dir, entry: Number(sg.price), sl: Number(sg.sl), tp: manualTp,
-                                    entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || ''),
-                                });
-                                out.push({ ...sg, tp: manualTp });
+                            const manualBase = computeManualTp(dir, sg.price, sg.sl, pol.tpRr);
+                            if (manualBase > 0) {
+                                const effTp = shiftTp(dir, manualBase, off);
+                                active.set(cid, { dir, entry: Number(sg.price), sl: Number(sg.sl), baseTp: manualBase, tp: effTp, openMs, lastOff: off, entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || '') });
+                                out.push({ ...sg, tp: effTp });
                                 continue;
                             }
                         } else if (isManSl) {
                             const manualSl = computeManualSl(dir, sg.price, sg.tp, pol.slRr);
                             if (manualSl > 0) {
-                                active.set(cid, {
-                                    dir, entry: Number(sg.price), sl: manualSl, tp: Number(sg.tp),
-                                    entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || ''),
-                                });
-                                out.push({ ...sg, sl: manualSl });
+                                const baseTp = Number(sg.tp);
+                                const effTp = shiftTp(dir, baseTp, off);
+                                active.set(cid, { dir, entry: Number(sg.price), sl: manualSl, baseTp, tp: effTp, openMs, lastOff: off, entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || '') });
+                                out.push({ ...sg, sl: manualSl, tp: effTp });
                                 continue;
                             }
+                        } else if (isFeeTp && Number(sg.tp) > 0) {
+                            const baseTp = Number(sg.tp);
+                            const effTp = shiftTp(dir, baseTp, off);
+                            active.set(cid, { dir, entry: Number(sg.price), sl: Number(sg.sl), baseTp, tp: effTp, openMs, lastOff: off, entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || '') });
+                            out.push({ ...sg, tp: effTp });
+                            continue;
                         }
                         out.push(sg);
                         continue;
@@ -183,30 +248,36 @@
                     if (!rec) { out.push(sg); continue; }
 
                     if (act === 'UPDATE_SL' || act === 'MODIFY_SL') {
-                        if (isManTp) {
+                        if (!isManSl) {
                             if (Number(sg.sl) > 0) rec.sl = Number(sg.sl);
                             out.push({ ...sg, tp: rec.tp });
                         }
-                        // In Manual SL mode, ignore strategy SL updates so 1:R SL stays locked
                         continue;
                     }
 
                     if (act === 'UPDATE_TP' || act === 'MODIFY_TP') {
                         const tol = Math.max(1e-6, Math.abs(rec.entry) * 1e-6);
                         if (Number(sg.tp) > 0 && Math.abs(Number(sg.tp) - rec.entry) <= tol) {
-                            // Preserve dynamic breakeven rescue rule from strategy code
-                            rec.tp = rec.entry;
+                            const offBe = (isFeeTp && pol.coverBeTp) ? calcFeeOffsetPts(pol, feeCtx, rec.openMs, Number(sg.time || bar.time || 0)) : 0;
+                            rec.baseTp = rec.entry;
+                            rec.lastOff = offBe;
+                            rec.tp = shiftTp(rec.dir, rec.entry, offBe);
                             rec.beMoved = true;
                             rec.beBar = barIdx;
-                            out.push({ ...sg, sl: rec.sl, tp: rec.entry });
+                            out.push({ ...sg, sl: rec.sl, tp: rec.tp });
+                        } else if (!isManTp && Number(sg.tp) > 0 && isFeeTp) {
+                            const off = calcFeeOffsetPts(pol, feeCtx, rec.openMs, Number(sg.time || bar.time || 0));
+                            rec.baseTp = Number(sg.tp);
+                            rec.lastOff = off;
+                            rec.tp = shiftTp(rec.dir, rec.baseTp, off);
+                            out.push({ ...sg, sl: rec.sl, tp: rec.tp });
                         }
-                        // Ignore non-BE strategy TP updates while overridden
                         continue;
                     }
 
                     if (act === 'CLOSE') {
-                        // Suppress premature strategy TP/SL closes — OHLC override governs exit
                         if (isTpCloseTag(sg.tag)) continue;
+                        if (isFeeTp && pol.coverBeTp && isBeTpCloseTag(sg.tag)) continue;
                         if (isManSl && isSlCloseTag(sg.tag)) continue;
                         active.delete(cid);
                         closed.add(cid);
@@ -224,7 +295,7 @@
         return { policy: pol, onBar, getActiveCount: () => active.size };
     }
 
-    const api = { MIN_RR, MAX_RR, parseRrValue, normalizeTpPolicy, formatRr, computeManualTp, computeManualSl, isTpCloseTag, isSlCloseTag, createBarTpOverride };
+    const api = { MIN_RR, MAX_RR, parseRrValue, normalizeTpPolicy, formatRr, computeManualTp, computeManualSl, calcFeeOffsetPts, buildFeeCtx, isTpCloseTag, isBeTpCloseTag, isSlCloseTag, createBarTpOverride };
     if (root) root.TVChainTpOverride = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

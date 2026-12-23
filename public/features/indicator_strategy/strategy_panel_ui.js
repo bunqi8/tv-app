@@ -316,6 +316,16 @@
                             <label class="tvsp-field"><span title="Adverse slippage applied on BOTH entry &amp; exit (e.g. 70p on XAUUSD = +0.70 Buy, -0.70 Sell)">Slippage / Side (p)</span><input id="tvss-slip" type="number" min="0" step="0.5" value="${esc(slipVal)}" /></label>
                             <label class="tvsp-field"><span title="Avg overnight swap per 1.00 lot/day (e.g. $1 per 0.01 lot/day = 100 here; negative = credit)">Swap / Lot / Day (${esc(curSym)})</span><input id="tvss-swap" type="number" step="1" value="${esc(swapVal)}" /></label>
                         </div>
+                        <div class="tvsp-checks" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--sp-bd);">
+                            <label class="tvsp-chk" title="Add selected fees to TP distance so TP exits net full profit after fees (re-evaluates real OHLC candles)"><input id="tvss-cover-fees" type="checkbox"${m.opts.coverFeesInTp ? ' checked' : ''} /><span><b>Cover Fees in TP</b></span></label>
+                            <span id="tvss-cov-subs" style="display:${m.opts.coverFeesInTp ? 'inline-flex' : 'none'};flex-wrap:wrap;gap:4px 8px;">
+                                <label class="tvsp-chk"><input id="tvss-cov-spread" type="checkbox"${m.opts.coverSpread !== false ? ' checked' : ''} /><span>Spread</span></label>
+                                <label class="tvsp-chk"><input id="tvss-cov-slip" type="checkbox"${m.opts.coverSlippage !== false ? ' checked' : ''} /><span>Slip/Gap</span></label>
+                                <label class="tvsp-chk"><input id="tvss-cov-comm" type="checkbox"${m.opts.coverCommission !== false ? ' checked' : ''} /><span>Comm</span></label>
+                                <label class="tvsp-chk"><input id="tvss-cov-swap" type="checkbox"${m.opts.coverSwap !== false ? ' checked' : ''} /><span>Swap</span></label>
+                                <label class="tvsp-chk"><input id="tvss-cov-be" type="checkbox"${m.opts.coverBeTp !== false ? ' checked' : ''} /><span>BE TP</span></label>
+                            </span>
+                        </div>
                     </div>
 
                     <div class="tvsp-card">

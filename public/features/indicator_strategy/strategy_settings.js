@@ -564,6 +564,7 @@
             opts.spreadPips = brokerDefaults.spreadPips || 0;
             opts.slippagePips = brokerDefaults.slippagePips || 0;
             opts.swapPerLotPerDay = brokerDefaults.swapPerLotPerDay || 0;
+            opts.coverFeesInTp = false; opts.coverSpread = true; opts.coverSlippage = true; opts.coverCommission = true; opts.coverSwap = true; opts.coverBeTp = true;
             bridge.recalculate(name);
             render(body, bridge, name);
             root.FyersAPI?.showToast?.(`Applied broker defaults: ${brokerDefaults.summaryText}`, 'success', 2200);
@@ -584,6 +585,10 @@
         };
         body.querySelectorAll('[data-sinp-idx]').forEach((el) => { el.addEventListener('input', refreshLiveWarmup); el.addEventListener('change', refreshLiveWarmup); });
 
+        const prevFeeSig = `${opts.coverFeesInTp ? 1 : 0}${opts.coverSpread !== false ? 1 : 0}${opts.coverSlippage !== false ? 1 : 0}${opts.coverCommission !== false ? 1 : 0}${opts.coverSwap !== false ? 1 : 0}${opts.coverBeTp !== false ? 1 : 0}:${opts.spreadPips || 0}:${opts.slippagePips || 0}:${opts.commissionPerLot || 0}:${opts.swapPerLotPerDay || 0}`;
+        body.querySelector('#tvss-cover-fees')?.addEventListener('change', (e) => {
+            const sub = body.querySelector('#tvss-cov-subs'); if (sub) sub.style.display = e.target.checked ? 'inline-flex' : 'none';
+        });
         body.querySelector('#tvss-apply').onclick = (e) => {
             e.stopPropagation();
             const rawLots = Number(body.querySelector('#tvss-lots').value);
@@ -596,6 +601,14 @@
             opts.spreadPips = Math.max(0, Number(body.querySelector('#tvss-spread')?.value) || 0);
             opts.slippagePips = Math.max(0, Number(body.querySelector('#tvss-slip')?.value) || 0);
             opts.swapPerLotPerDay = Number(body.querySelector('#tvss-swap')?.value) || 0;
+            opts.coverFeesInTp = Boolean(body.querySelector('#tvss-cover-fees')?.checked);
+            opts.coverSpread = Boolean(body.querySelector('#tvss-cov-spread')?.checked ?? true);
+            opts.coverSlippage = Boolean(body.querySelector('#tvss-cov-slip')?.checked ?? true);
+            opts.coverCommission = Boolean(body.querySelector('#tvss-cov-comm')?.checked ?? true);
+            opts.coverSwap = Boolean(body.querySelector('#tvss-cov-swap')?.checked ?? true);
+            opts.coverBeTp = Boolean(body.querySelector('#tvss-cov-be')?.checked ?? true);
+            const nextFeeSig = `${opts.coverFeesInTp ? 1 : 0}${opts.coverSpread ? 1 : 0}${opts.coverSlippage ? 1 : 0}${opts.coverCommission ? 1 : 0}${opts.coverSwap ? 1 : 0}${opts.coverBeTp ? 1 : 0}:${opts.spreadPips}:${opts.slippagePips}:${opts.commissionPerLot}:${opts.swapPerLotPerDay}`;
+            const feeTpChanged = nextFeeSig !== prevFeeSig && (opts.coverFeesInTp || prevFeeSig.startsWith('1'));
             opts._sizingCustom = true;
             const lotsEl = body.querySelector('#tvss-lots');
             if (lotsEl) lotsEl.value = String(roundedLots);
@@ -640,7 +653,7 @@
                     bridge.recalculate(name);
                     if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update chart study Settings.';
                 }
-            } else if (signalInputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
+            } else if ((signalInputsChanged || feeTpChanged) && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
                 bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {
                     if (stEl) stEl.textContent = 'Updated & re-run complete.';
@@ -685,6 +698,7 @@
             opts.spreadPips = brokerDefaults.spreadPips || 0;
             opts.slippagePips = brokerDefaults.slippagePips || 0;
             opts.swapPerLotPerDay = brokerDefaults.swapPerLotPerDay || 0;
+            opts.coverFeesInTp = false; opts.coverSpread = true; opts.coverSlippage = true; opts.coverCommission = true; opts.coverSwap = true; opts.coverBeTp = true;
             opts.inputs = {};
             opts.rangePreset = 'default';
             opts.isLiveEnd = true;

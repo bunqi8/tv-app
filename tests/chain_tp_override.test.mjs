@@ -156,8 +156,8 @@ test('strategy_panel_ui renders Auto/Manual TP R:R selector and tab_session pers
 test('Manual SL mode computes SL from strategy TP, enforces mutual exclusion, suppresses premature strategy SL, and hits exact 1:R', async () => {
     const TP = loadMod('public/features/indicator_strategy/chain_tp_override.js').TVChainTpOverride;
     // Mutual exclusion
-    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3 }) }, { tpMode: 'manual', tpRr: 2, slMode: 'auto', slRr: 3 });
-    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3, preferSl: true }) }, { tpMode: 'auto', tpRr: 2, slMode: 'manual', slRr: 3 });
+    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3 }) }, { tpMode: 'manual', tpRr: 2, slMode: 'auto', slRr: 3, coverFeesInTp: false, coverSpread: true, coverSlippage: true, coverCommission: true, coverSwap: true, coverBeTp: true });
+    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3, preferSl: true }) }, { tpMode: 'auto', tpRr: 2, slMode: 'manual', slRr: 3, coverFeesInTp: false, coverSpread: true, coverSlippage: true, coverCommission: true, coverSwap: true, coverBeTp: true });
 
     // Math: LONG entry 100, TP 120 (reward=20): 1:2 -> risk=10 -> SL=90; 1:0.5 -> risk=40 -> SL=60
     assert.equal(TP.computeManualSl('LONG', 100, 120, 2), 90);
