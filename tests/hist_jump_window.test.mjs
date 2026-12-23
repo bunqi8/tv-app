@@ -210,6 +210,7 @@ test('TVHistJumpWindow re-enables price scale autoScale on activate & clear and 
     assert.ok(bpSrc.includes("const isTempHistFull = (this.subTabs.paper === 'pnl' || (this.subTabs.paper === 'history' && hasHistFilter))"));
     assert.ok(bpSrc.includes('const pagerHtml = (maxPg > 0 && !isFilteredTemp)'));
     assert.ok(bpSrc.includes("this.setPg('hist', { page: 1 });"));
+    assert.ok(!bpSrc.includes("const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':')"), 'MT5 colon symbols (DERIV:XAUUSD) must not be routed to FYERS');
 });
 
 test('mt5_wrap honors skipPersist and datafeed isolates hist jump window', () => {

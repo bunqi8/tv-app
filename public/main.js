@@ -1143,7 +1143,7 @@ const _tvAppBootOnLoad = function() {
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
                     window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261222fyers26', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261223p28')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261223p29')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {

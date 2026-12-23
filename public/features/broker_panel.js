@@ -11487,7 +11487,7 @@
             const rawSym = cleanSymName(rawFull);
             const curFull = String(typeof chart.symbol === 'function' ? chart.symbol() : '').trim();
             const curChartSym = cleanSymName(curFull);
-            const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
+            const isIndianSym = brokerKey === 'fyers' || /^(NSE|BSE|MCX):/i.test(rawFull) || (!rawFull.includes(':') && window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
             const symAlreadyMatches = (isIndianSym || rawFull.includes(':'))
                 ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || cleanSymName(rawFull) === curChartSym))
                 : (rawSym && rawSym === curChartSym);
@@ -11867,7 +11867,7 @@
             const rawSym = cleanSymName(rawFull);
             const curFull = String(typeof chart.symbol === 'function' ? chart.symbol() : '').trim();
             const curChartSym = cleanSymName(curFull);
-            const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
+            const isIndianSym = brokerKey === 'fyers' || /^(NSE|BSE|MCX):/i.test(rawFull) || (!rawFull.includes(':') && window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
             const symAlreadyMatches = (isIndianSym || rawFull.includes(':'))
                 ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || cleanSymName(rawFull) === curChartSym))
                 : (rawSym && rawSym === curChartSym);
