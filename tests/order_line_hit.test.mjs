@@ -378,3 +378,11 @@ test('isPassiveHoverBlockedByTool forwards passiveHover and findBarePosLineHitAt
     assert.match(sdSrc, /cv\._tvSdCursorOwned\s*=\s*true/);
     assert.equal(sdSrc.includes("var wantCur = nextGrp ? 'pointer' : ''"), false);
 });
+
+test('floating drawing toolbar is protected from pointerdown hook, title mutations, and quick rail overlap', () => {
+    const dmSrc = fs.readFileSync(path.join(REPO, 'public/features/draft_order_modes.js'), 'utf8');
+    assert.match(dmSrc, /closest\?\.\('\.tv-floating-toolbar, \[data-name="drawing-toolbar"\], #overlap-manager-root'\)\) return; state\.pointerDownInChart = isChartPaneTouchTarget/);
+    assert.match(dmSrc, /doc !== document && e\.target\?\.closest\?\.\('\.tv-floating-toolbar, \[data-name="drawing-toolbar"\], #overlap-manager-root'\)\) return;/);
+    const qrSrc = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/crosshair_quick_rail.js'), 'utf8');
+    assert.match(qrSrc, /\.tv-floating-toolbar:not\(\.i-hidden\):not\(\.i-closed\)/);
+});

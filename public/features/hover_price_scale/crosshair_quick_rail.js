@@ -469,6 +469,23 @@
             const minTop = Math.round(ifRect.top + cvRect.top + 24);
             const maxTop = Math.max(minTop, Math.round(vh - (isTouchUiMode ? (m.bottomOffset + railH + 4) : (railH + 24))));
             const topPx = Math.max(minTop, Math.min(maxTop, Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2))));
+            const tvTb = docRef && typeof docRef.querySelectorAll === 'function' ? docRef.querySelectorAll('.tv-floating-toolbar:not(.i-hidden):not(.i-closed)') : null;
+            if (tvTb && tvTb.length > 0) {
+                const rRight = vw - rightPx;
+                const rLeft = rRight - Math.max(120, (railExisting && railExisting.offsetWidth) || 120);
+                for (let ti = 0; ti < tvTb.length; ti++) {
+                    const tr = tvTb[ti].getBoundingClientRect && tvTb[ti].getBoundingClientRect();
+                    if (!tr || tr.width < 10 || tr.height < 10) continue;
+                    const tL = ifRect.left + tr.left - 4;
+                    const tR = ifRect.left + tr.right + 4;
+                    const tT = ifRect.top + tr.top - 4;
+                    const tB = ifRect.top + tr.bottom + 4;
+                    if (rLeft < tR && rRight > tL && topPx < tB && (topPx + railH) > tT) {
+                        hideCrosshairQuickRail(ui);
+                        return false;
+                    }
+                }
+            }
             let rail = railExisting;
             if (!rail) {
                 rail = document.createElement('div');

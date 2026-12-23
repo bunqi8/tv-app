@@ -13,7 +13,7 @@
             load('features/hover_price_scale/order_line_hit.js?v=20261224olh4'),
             load('features/hover_price_scale/price_scale_zoom.js?v=20261218psz1'),
             load('features/hover_price_scale/universal_pill.js?v=20261224uop2'),
-            load('features/hover_price_scale/crosshair_quick_rail.js?v=20261224qr3')
+            load('features/hover_price_scale/crosshair_quick_rail.js?v=20261224qr4')
         ]))
         .then(() => load('features/hover_price_scale.js?v=20261224hps6'));
 })(window);

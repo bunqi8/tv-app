@@ -3082,7 +3082,7 @@
         };
 
         iframeDoc.addEventListener('pointerdown', (e) => {
-            state.pointerDownInChart = true;
+            if (e?.target?.closest?.('.tv-floating-toolbar, [data-name="drawing-toolbar"], #overlap-manager-root')) return; state.pointerDownInChart = isChartPaneTouchTarget(e?.target);
             syncSelectedTool(e);
             setTimeout(() => syncSelectedTool(e), 20);
             if (!e || (e.pointerType !== 'touch' && e.pointerType !== 'pen')) return;
@@ -3384,7 +3384,7 @@
 
         doc.addEventListener('pointerover', (e) => {
             if (!e || e.pointerType === 'touch') return;
-            // Suppress ALL ancestor native OS title attributes immediately so double tooltips can never appear
+            if (doc !== document && e.target?.closest?.('.tv-floating-toolbar, [data-name="drawing-toolbar"], #overlap-manager-root')) return;
             suppressTitlesAlongPath(e.target);
             const el = findTipOwner(e.target);
             if (!el) {
