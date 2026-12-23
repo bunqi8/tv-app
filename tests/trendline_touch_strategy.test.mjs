@@ -303,3 +303,107 @@ test('TrendlineTouchStrategy: 1:1 R:R TP mode sets exact SL-matching TP distance
     assert.equal(simBeS.openChains[0].beMoved, true);
     assert.ok(Math.abs((resBeS.signals[0].price - simBeS.openChains[0].origTp) - (resBeS.signals[0].sl - resBeS.signals[0].price)) < 1e-6);
 });
+
+test('TrendlineTouchStrategy: split same-side line shifts BE trigger only when no opposite line confirmed since entry + draws pivot->confirm dot/tail', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    // len=2, mult=0:
+    // PH #1 at bar 2 (H=200, confirmed bar 4).
+    // Bar 5 touches 200? No, keep bar 5 low=160, high=195; make bar 5 H=201? Wait: if bar 5 touches 200, entry=200 (then no lower PH > 200!).
+    // Use sloped green line (mult=1) OR enter lower: PH #1 at bar 2 (H=200, confirms bar 4), mult=2 so line drops to 160 by bar 5!
+    // Even simpler: use explicit mult=0? No, for SHORT entry < PH2 < PH1 we need a downward-sloping line:
+    // PH #1 = 200 @ bar 2 (confirmed bar 4). With slope > 0, line drops below 180 by bar 5 -> entry @ ~160 (< 180 < 200)!
+    // Then PH #2 = 180 @ bar 6 (confirmed bar 8) while NO red line confirmed after bar 5 -> beTrigger shifts 200 -> 180!
+    const raw = [
+        [170, 175, 165, 170], // 0
+        [175, 185, 170, 180], // 1
+        [185, 200, 180, 190], // 2 <- PH #1 = 200
+        [185, 188, 140, 145], // 3 (strong ATR for slope)
+        [145, 155, 130, 135], // 4 <- confirm PH #1 (slope drops line!)
+        [135, 195, 130, 150], // 5 <- touch line? Let's compute exact lp5 first
+        [150, 180, 145, 160], // 6 <- PH #2 = 180 (> bar 4 H 155, > bar 7 H 160, > bar 8 H 158; wait > bar 5 H -> keep bar 5 H below 180 or probe exact lp5!)
+    ];
+    // Probe with mult=1.5 to verify entryPrice < 180 < 200
+    const base = [
+        [170, 175, 165, 170], // 0
+        [175, 185, 170, 180], // 1
+        [185, 200, 180, 190], // 2 <- PH #1 = 200
+        [185, 188, 140, 145], // 3
+        [145, 150, 135, 140], // 4 <- confirm PH #1 (bar 4 L=135)
+    ];
+    const probe = base.map((r, i) => makeBar(i, ...r));
+    const inst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const ctx = headlessPine.createPineContext(probe);
+    const getInp = (i) => [2, 1.5, 'Atr', 'Overlapping', 5, true, false, 2500, true, false][i];
+    inst.init(ctx, getInp);
+    for (let i = 0; i < probe.length; i++) { ctx._resetBar(i); inst.main(ctx, getInp); inst.signals(); }
+    const s0 = inst._state.active[0];
+    const lp5 = s0.startPrice - s0.slope * (5 - s0.pivotBar);
+    assert.ok(lp5 < 175 && lp5 > 130, `expected lp5 between 130 and 175, got ${lp5}`);
+    // Notice bar 4 had L=135 (< bar 2 L=180, bar 3 L=140). Avoid making bar 4 a PL by giving bar 5 L=130!
+    // Build full series where bar 5 enters SHORT @ lp5, bar 6 is PH #2 = 180 (strictly highest of 4,5,7,8), NO PL confirms in 6..8 (set bar 6,7,8 lows descending or keep bar 5 L=130 & bar 6 L=131 & bar 7 L=132 & bar 8 L=133).
+    const splitRaw = base.concat([
+        [140, lp5 + 1, 130, 145], // 5 <- SELL @ lp5 (< 175); L=130 prevents bar 4 PL
+        [145, 180, 125, 150],     // 6 <- PH #2 = 180; L=125 prevents bar 5 PL
+        [150, 160, 120, 140],     // 7 <- L=120 prevents bar 6 PL
+        [140, 158, 115, 135],     // 8 <- confirm PH #2 = 180! L=115 prevents bar 7 PL (NO red line confirmed since entry!)
+        [135, 181, 134, 155],     // 9 <- hits shifted beTrigger = 180 (< 200!) -> UPDATE_TP to lp5
+        [155, 160, lp5 - 2, lp5], // 10 <- hits moved BE TP @ lp5 -> CLOSE TL_BE_TP
+    ]);
+    const splitBars = splitRaw.map((r, i) => makeBar(i, ...r));
+    const resSplit = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', splitBars, {
+        code, inputs: { in_length: 2, in_mult: 1.5, in_execMode: 'Overlapping', in_maxOverlap: 5 },
+    });
+    const sellSig = resSplit.signals.find((s) => s.action === 'SELL');
+    assert.ok(sellSig, 'expected initial SELL on PH #1');
+    const shiftSig = resSplit.signals.find((s) => s.action === 'UPDATE_LEVEL' && s.chainId === sellSig.chainId);
+    assert.ok(shiftSig, 'split green line with no red line since entry must emit UPDATE_LEVEL');
+    assert.equal(shiftSig.beTrigger, 180);
+    assert.equal(shiftSig.tag, 'BE_TRIG_SPLIT');
+    const beTpSig = resSplit.signals.find((s) => s.action === 'UPDATE_TP' && s.chainId === sellSig.chainId);
+    assert.ok(beTpSig, 'hitting shifted BE trigger 180 must move TP to entry');
+    assert.equal(beTpSig.beTrigger, 180);
+    const beClose = resSplit.signals.find((s) => s.action === 'CLOSE' && s.chainId === sellSig.chainId);
+    assert.equal(beClose?.tag, 'TL_BE_TP');
+
+    // Verify tester_math updates beTrigger on UPDATE_LEVEL WITHOUT falsely flipping beMoved = true
+    const simPreHit = testerMath.simulateSignals('TLT', resSplit.signals.filter((s) => s.time <= splitBars[8].time), { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, contractSize: 1 });
+    const openC = simPreHit.openChains.find((c) => c.chainId === sellSig.chainId);
+    assert.equal(openC.beTrigger, 180);
+    assert.equal(openC.beMoved, false);
+
+    // Intervening red line (PL confirmed at bar 7, AFTER entry bar 5) MUST block BE shift on PH #2 (bar 8)!
+    const blockedRaw = base.concat([
+        [140, lp5 + 1, 100, 145], // 5 <- SELL @ lp5 AND PL = 100 (confirmed at bar 7!)
+        [145, 180, 125, 150],     // 6 <- PH #2 = 180
+        [150, 160, 120, 140],     // 7 <- confirms PL = 100 (red line AFTER entry!)
+        [140, 158, 122, 135],     // 8 <- confirms PH #2 = 180 -> MUST NOT shift BE!
+        [135, 181, 134, 155],     // 9 <- hits 180 (still < 200) -> MUST NOT trigger BE!
+    ]);
+    const resBlocked = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', blockedRaw.map((r, i) => makeBar(i, ...r)), {
+        code, inputs: { in_length: 2, in_mult: 1.5, in_execMode: 'Overlapping', in_maxOverlap: 5 },
+    });
+    const blockedSell = resBlocked.signals.find((s) => s.action === 'SELL');
+    assert.equal(resBlocked.signals.some((s) => s.action === 'UPDATE_LEVEL' && s.chainId === blockedSell.chainId), false, 'intervening red line must block split BE shift');
+    assert.equal(resBlocked.signals.some((s) => s.action === 'UPDATE_TP' && s.chainId === blockedSell.chainId), false, 'original BE 200 must stay untouched');
+
+    // Verify _renderDrawings emits dashed pivot->confirm tail + live "●" dot marker
+    let capturedScene = null;
+    const origWin = globalThis.window;
+    globalThis.window = {
+        tvWidget: { activeChart: () => ({}) },
+        TVStudyDraw: { syncScene: (_i, _c, scene) => { capturedScene = scene; }, clearInstance: () => {}, registerStudyMeta: () => {}, beginGeneration: () => {} },
+    };
+    try {
+        const dInst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+        const dCtx = headlessPine.createPineContext(splitBars);
+        dInst.init(dCtx, getInp);
+        for (let i = 0; i < splitBars.length; i++) { dCtx._resetBar(i); dInst.main(dCtx, getInp); dInst.signals(); }
+        dInst._renderDrawings({ showLines: true, showStatusCard: false, showOriginal: true, showBreakLabels: false, pastCount: 100, isOverlapping: true, realClose: 150 }, Math.floor(splitBars[splitBars.length - 1].time / 1000), splitBars.length - 1);
+    } finally {
+        if (origWin === undefined) delete globalThis.window; else globalThis.window = origWin;
+    }
+    assert.ok(capturedScene, 'syncScene must be called');
+    assert.ok(capturedScene.lines.some((l) => l.style === 'dashed'), 'must draw dashed pivot->confirm tail');
+    assert.ok(capturedScene.lines.some((l) => l.style === 'solid'), 'must draw solid live segment after confirmBar');
+    assert.ok(capturedScene.labels.some((lb) => lb.text === '●' && /live @/.test(lb.tooltip || '')), 'must draw live confirmation dot (●)');
+});

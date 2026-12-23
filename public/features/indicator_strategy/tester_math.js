@@ -64,7 +64,7 @@
     function normalizeSignalEvent(bar, rawIntent, meta = {}) {
         if (!rawIntent || !rawIntent.action) return null;
         const action = String(rawIntent.action).toUpperCase().trim();
-        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_LEG', 'EXIT_LEG', 'CLOSE_CHAIN', 'CANCEL_CHAIN', 'UPDATE_TP', 'MODIFY_TP'].includes(action)) return null;
+        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_LEG', 'EXIT_LEG', 'CLOSE_CHAIN', 'CANCEL_CHAIN', 'UPDATE_TP', 'MODIFY_TP', 'UPDATE_LEVEL'].includes(action)) return null;
         const time = normalizeTsMs((rawIntent && rawIntent.time) || (bar && bar.time) || 0);
         const price = num(rawIntent.price, num(bar && bar.close, 0));
         if (!(time > 0) || !(price > 0)) return null;
@@ -409,12 +409,18 @@
 
         for (const sig of filtered) {
             const act = sig.action;
+            if (act === 'UPDATE_LEVEL') {
+                const uCh = sig.chainId ? openChainsMap.get(sig.chainId) : null;
+                if (uCh && num(sig.beTrigger, 0) > 0) uCh.beTrigger = num(sig.beTrigger, 0);
+                continue;
+            }
             if (act === 'UPDATE_TP' || act === 'MODIFY_TP') {
                 const uCh = sig.chainId ? openChainsMap.get(sig.chainId) : null;
                 if (uCh) {
                     if (!(uCh.origTp > 0) && uCh.tp > 0) uCh.origTp = uCh.tp;
                     if (num(sig.tp, 0) > 0) uCh.tp = num(sig.tp, 0);
                     if (num(sig.sl, 0) > 0) uCh.sl = num(sig.sl, 0);
+                    if (num(sig.beTrigger, 0) > 0) uCh.beTrigger = num(sig.beTrigger, 0);
                     if (/be|breakeven|entry/i.test(String(sig.tag || ''))) uCh.beMoved = true;
                 }
                 continue;
