@@ -112,5 +112,6 @@ test('fyers_account_stream protects /orders from HTTP 429 clear429 races, bursts
     assert.ok(src.includes('endpointBackoffUntil[endpoint]'), 'per-endpoint 429 backoff must guard /orders');
     assert.ok(src.includes('if (reqStartedAt > 0 && (this.lastBackoffAt[cat] || 0) >= reqStartedAt) return;'), 'stale parallel 200 OK must never wipe a newer 429 backoff');
     assert.ok(src.includes('clear429(category, reqStartedAt, endpoint)'), '_apiGet must pass reqStartedAt into clear429');
+    assert.ok(src.includes('if (had) this._saveBackoff();'), 'clear429 must clear persisted backoff only when one was active');
     assert.ok(src.includes('for (const fn of [() => this.fetchFunds(), () => this.fetchPositions(), () => this.fetchOrders()])'), 'wave1 must stagger calls instead of simultaneous burst');
 });

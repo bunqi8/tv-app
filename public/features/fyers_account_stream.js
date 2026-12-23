@@ -604,11 +604,10 @@
         clear429(category = 'tx', reqStartedAt = 0, endpoint = '') {
             const cat = category === 'data' ? 'data' : 'tx';
             if (reqStartedAt > 0 && (this.lastBackoffAt[cat] || 0) >= reqStartedAt) return; // never wipe a newer 429 from a parallel request
-            this.consecutive429[cat] = 0;
-            this.consecutive5xx[cat] = 0;
-            this.backoffUntil[cat] = 0;
-            this.backoffReason[cat] = '';
+            const had = (this.backoffUntil[cat] || 0) > 0 || (endpoint && (this.endpointBackoffUntil[endpoint] || 0) > 0);
+            this.consecutive429[cat] = 0; this.consecutive5xx[cat] = 0; this.backoffUntil[cat] = 0; this.backoffReason[cat] = '';
             if (endpoint && this.endpointBackoffUntil[endpoint]) delete this.endpointBackoffUntil[endpoint];
+            if (had) this._saveBackoff();
         }
 
         recordReportComplete() {
