@@ -652,8 +652,24 @@ test('TVChainOverlay draws tight real execution markers (zero ghost 56px zones),
     assert.equal(stylesMap.tv_entry_short.childs().display.value(), 8);
     assert.equal(stylesMap.custom_line.childs().display.value(), 4294967295);
     assert.ok(cpMod.formatMarkerLegendText().includes('# Overlap'));
-    // Clicking first fanned entry locks it cleanly; disabling restores native plots
-    capturedOv.onClickGroup(entryHits[0].grp);
+    // Hovering slot 0 then slot 1 MUST keep BOTH fanned hitboxes stationary (exact same x1/x2, zero hover shift/flicker loop!)
+    capturedOv.onHoverGroup(entryHits[0].grp);
+    const sHover0 = { hitCount: 0, hits: [], stepSec: 300 };
+    capturedOv.draw(ctx, axes, 600, 400, sHover0, 0, (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; }, false, 'XAUUSD', '5');
+    const h0Entries = sHover0.hits.filter((h) => h.grp.startsWith('ov:p:') && h.x1 < 120);
+    assert.equal(h0Entries.length, 2, 'hovering fanned slot 0 must keep both slot hitboxes');
+    assert.equal(h0Entries[0].x1, entryHits[0].x1, 'slot 0 must not shift on hover');
+    assert.equal(h0Entries[1].x1, entryHits[1].x1, 'slot 1 must not shift on hover');
+    assert.equal(h0Entries[0].x2, h0Entries[1].x1, 'slot 0 and slot 1 hitboxes must meet cleanly without overlapping');
+    capturedOv.onHoverGroup(entryHits[1].grp);
+    const sHover1 = { hitCount: 0, hits: [], stepSec: 300 };
+    capturedOv.draw(ctx, axes, 600, 400, sHover1, 0, (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; }, false, 'XAUUSD', '5');
+    const h1Entries = sHover1.hits.filter((h) => h.grp.startsWith('ov:p:') && h.x1 < 120);
+    assert.equal(h1Entries.length, 2);
+    assert.equal(h1Entries[0].x1, entryHits[0].x1);
+    assert.equal(h1Entries[1].x1, entryHits[1].x1);
+    // Clicking second fanned entry locks it cleanly; disabling restores native plots
+    capturedOv.onClickGroup(entryHits[1].grp);
     assert.equal(sb.TVChainOverlay.setEnabled(false), false);
     assert.equal(stylesMap.tv_chain_start.childs().display.value(), 4294967295);
 });

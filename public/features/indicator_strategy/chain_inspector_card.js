@@ -132,6 +132,7 @@
         if (!el) {
             el = document.createElement('div');
             el.id = CARD_ID;
+            el.addEventListener('pointerenter', () => { if (_handlers.onCardEnter) _handlers.onCardEnter(); });
             el.addEventListener('click', (e) => {
                 const btn = e.target?.closest?.('[data-cc-act]');
                 if (!btn) return;

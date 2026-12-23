@@ -335,13 +335,14 @@
     function drawClusterFan(ctx, fanLayout, isDark, opts = {}) {
         if (!fanLayout || !Array.isArray(fanLayout.slots) || !fanLayout.slots.length) return;
         const dim = Boolean(opts.dim);
+        const activePtKey = String(opts.activePtKey || '');
         ctx.save();
-        ctx.globalAlpha = dim ? 0.16 : 0.96;
-        ctx.fillStyle = isDark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)';
+        ctx.globalAlpha = dim ? 0.16 : 0.98;
+        ctx.fillStyle = isDark ? 'rgba(19,23,34,0.94)' : 'rgba(255,255,255,0.96)';
         roundRect(ctx, fanLayout.bx, fanLayout.by, fanLayout.bw, fanLayout.bh, fanLayout.bh * 0.5);
         ctx.fill();
-        ctx.strokeStyle = isDark ? 'rgba(129,140,248,0.65)' : 'rgba(79,70,229,0.48)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = isDark ? 'rgba(129,140,248,0.72)' : 'rgba(79,70,229,0.58)';
+        ctx.lineWidth = activePtKey ? 1.5 : 1.1;
         roundRect(ctx, fanLayout.bx, fanLayout.by, fanLayout.bw, fanLayout.bh, fanLayout.bh * 0.5);
         ctx.stroke();
         ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.12)';
@@ -352,7 +353,8 @@
         }
         for (let i = 0; i < fanLayout.slots.length; i++) {
             const sl = fanLayout.slots[i];
-            drawPointGlyph(ctx, sl.m.pt, sl.fx, sl.fy, { hot: false, selected: false, isDark });
+            const isSel = Boolean(activePtKey && `${sl.m.chKey}|${sl.m.pt.idx}` === activePtKey);
+            drawPointGlyph(ctx, sl.m.pt, sl.fx, sl.fy, { hot: isSel, selected: isSel, isDark });
         }
         ctx.restore();
     }

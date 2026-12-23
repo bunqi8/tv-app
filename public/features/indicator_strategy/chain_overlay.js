@@ -32,7 +32,7 @@
     let _lastCurSym = '$';
     let _activeClusterItems = [];
     let _activeClusterIdx = 0;
-    let _lastCanvasClickAt = 0;
+    let _lastCanvasClickAt = 0, _hoverLeaveTimer = 0;
     let _xhairMatches = [];
     let _xhairMs = 0;
     let _xhairChart = null;
@@ -427,7 +427,7 @@
         const ts = axes.ts, ps = axes.ps, fv = axes.firstVal, items = axes.items, stepSec = scratch.stepSec;
         const activeKey = _pinnedChainKey || (_hoveredChainKey && _hoveredChainKey !== _dismissedHoverKey ? _hoveredChainKey : '');
         const hasCard = Boolean(root.TVChainInspectorCard);
-        const idleMarkers = [];
+        const idleMarkers = [], activeHotPts = [];
         let activeChainObj = null;
         let activeChainPts = null;
         syncNativeStudyPlotShapes(info, true);
@@ -518,28 +518,18 @@
             }
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
-            // Collect real idle executions (entry, leg entry/exit, final exit ONLY — zero `+` / BE noise)
+            // Collect ALL visible idle execution points (including active/hot chain so clusters NEVER shift or flicker on hover!)
             if (lod !== 'far' || isHot) {
                 const chainPts = typeof M.buildChainPoints === 'function' ? M.buildChainPoints(ch, info.curSym, isHot ? 60 : 20) : [];
-                if (isHot) {
-                    activeChainPts = chainPts;
-                    for (let pi = 0; pi < chainPts.length; pi++) {
-                        const pt = chainPts[pi];
-                        if (pt.timeMs < win.visFromMs || pt.timeMs > win.visToMs) continue;
-                        const px = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, pt.timeMs);
-                        const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
-                        if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > paneW + 10) continue;
-                        pushHit(scratch, px - 11, py - 11, px + 11, py + 11, hasCard ? '' : `${pt.detail}\n${tip}`, `ov:p:${chKey}|${pt.idx}`);
-                    }
-                } else {
-                    for (let pi = 0; pi < chainPts.length; pi++) {
-                        const pt = chainPts[pi];
-                        if (!pt.idle || pt.timeMs < win.visFromMs || pt.timeMs > win.visToMs) continue;
-                        const px = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, pt.timeMs);
-                        const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
-                        if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > plotW + 10) continue;
-                        idleMarkers.push({ ch, chKey, pt, px, py, tip });
-                    }
+                if (isHot) activeChainPts = chainPts;
+                for (let pi = 0; pi < chainPts.length; pi++) {
+                    const pt = chainPts[pi];
+                    if (pt.timeMs < win.visFromMs || pt.timeMs > win.visToMs) continue;
+                    const px = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, pt.timeMs);
+                    const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
+                    if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > (isHot ? paneW : plotW) + 10) continue;
+                    if (isHot) activeHotPts.push({ chKey, pt, px, py, tip });
+                    if (pt.idle && px <= plotW + 10) idleMarkers.push({ ch, chKey, pt, px, py, tip });
                 }
             }
             if (isHot && root.TVChainSpotlightDraw?.drawSpotlight) {
@@ -551,33 +541,44 @@
                 });
             }
         }
-        // 2-3 overlapping points fan out into a glass capsule so every glyph is visible & directly clickable; 4+ / far zoom use count badge + rich switcher
+        // Stationary clustering: 2-3 overlapping points fan out into non-overlapping slots with zero hover shift/flicker
         const clusters = typeof M.clusterIdleMarkers === 'function' ? M.clusterIdleMarkers(idleMarkers, 11) : [];
         _lastClusters = clusters; _lastCurSym = info.curSym || '$'; _clusterByPt.clear();
         const drawGlyph = root.TVChainSpotlightDraw?.drawPointGlyph, drawFan = root.TVChainSpotlightDraw?.drawClusterFan, drawBadge = root.TVChainSpotlightDraw?.drawClusterBadge;
-        const dimIdle = Boolean(activeKey);
+        const dimIdle = Boolean(activeKey), activePtIdxCur = activeKey ? ((_pinnedChainKey === activeKey && _pinnedPointIdx >= 0) ? _pinnedPointIdx : (_hoveredChainKey === activeKey ? _hoveredPointIdx : -1)) : -1;
+        const activePtKey = activeKey && activePtIdxCur >= 0 ? `${activeKey}|${activePtIdxCur}` : '';
+        const clusteredKeys = new Set();
         ctx.globalAlpha = dimIdle ? 0.12 : 0.94;
         for (let ci = 0; ci < clusters.length; ci++) {
             const cl = clusters[ci];
             if (cl.count === 1) {
                 const m = cl.primary;
+                if (m.chKey === activeKey) continue; // drawSpotlight already renders active chain's solo points
                 if (drawGlyph) drawGlyph(ctx, m.pt, cl.px, cl.py, { hot: false, selected: false, isDark });
                 pushHit(scratch, cl.px - 11, cl.py - 11, cl.px + 11, cl.py + 11, hasCard ? '' : `${m.pt.detail}\n${m.tip}`, `ov:p:${m.chKey}|${m.pt.idx}`);
                 continue;
             }
             const chips = typeof M.buildClusterChipItems === 'function' ? M.buildClusterChipItems(cl.items, info.curSym) : cl.items.map((m) => ({ chKey: m.chKey, ptIdx: m.pt.idx, glyph: m.pt.glyph, label: m.ch.id }));
             const fan = (lod !== 'far' && cl.count <= 3 && drawFan && typeof M.layoutClusterFan === 'function') ? M.layoutClusterFan(cl, 3, 14, plotW) : null;
+            const hasActive = cl.items.some((m) => m.chKey === activeKey);
+            for (let k = 0; k < cl.items.length; k++) clusteredKeys.add(`${cl.items[k].chKey}|${cl.items[k].pt.idx}`);
             if (fan) {
-                drawFan(ctx, fan, isDark, { dim: dimIdle });
+                drawFan(ctx, fan, isDark, { dim: dimIdle && !hasActive, activePtKey: hasActive ? activePtKey : '' });
                 for (let s = 0; s < fan.slots.length; s++) {
                     const sl = fan.slots[s], m = sl.m, half = fan.step * 0.5;
                     _clusterByPt.set(`${m.chKey}|${m.pt.idx}`, chips);
                     pushHit(scratch, sl.fx - half, sl.fy - 11, sl.fx + half, sl.fy + 11, hasCard ? '' : `${m.pt.detail}\n${m.tip}`, `ov:p:${m.chKey}|${m.pt.idx}`);
                 }
             } else {
-                if (drawBadge) drawBadge(ctx, cl, isDark, fontBase, { dim: dimIdle });
+                if (drawBadge) drawBadge(ctx, cl, isDark, fontBase, { dim: dimIdle && !hasActive, hot: hasActive });
                 pushHit(scratch, cl.px - 14, cl.py - 12, cl.px + 14, cl.py + 12, hasCard ? '' : `${cl.count} overlapping — hover or click to pick`, `ov:g:${ci}`);
             }
+        }
+        // Push non-clustered active-chain point hitboxes (never overwrite stationary fanned slot hitboxes!)
+        for (let i = 0; i < activeHotPts.length; i++) {
+            const hp = activeHotPts[i];
+            if (clusteredKeys.has(`${hp.chKey}|${hp.pt.idx}`)) continue;
+            pushHit(scratch, hp.px - 11, hp.py - 11, hp.px + 11, hp.py + 11, hasCard ? '' : `${hp.pt.detail}\n${hp.tip}`, `ov:p:${hp.chKey}|${hp.pt.idx}`);
         }
         ctx.restore();
 
@@ -608,6 +609,7 @@
     }
 
     function onHoverGroup(groupId) {
+        if (_hoverLeaveTimer) { clearTimeout(_hoverLeaveTimer); _hoverLeaveTimer = 0; }
         const parsed = parseGroup(groupId);
         if (parsed.src === 'cluster') {
             const cl = _lastClusters[parsed.clusterIdx], first = cl?.primary;
@@ -616,6 +618,10 @@
             if (_hoveredChainKey === first.chKey && _hoveredPointIdx === first.pt.idx && _hoverSource === 'cluster') return;
             _hoveredChainKey = first.chKey; _hoveredPointIdx = first.pt.idx; _hoverSource = 'cluster';
             requestRepaint(); return;
+        }
+        if (!parsed.key && !_pinnedChainKey && _activeClusterItems.length > 1) {
+            _hoverLeaveTimer = setTimeout(() => { _hoverLeaveTimer = 0; _hoveredChainKey = ''; _hoveredPointIdx = -1; _hoverSource = ''; _activeClusterItems = []; _activeClusterIdx = 0; syncPriceScaleFocus(); requestRepaint(); }, 320);
+            return;
         }
         if (parsed.src === 'marker' && parsed.key) syncClusterForPoint(parsed.key, parsed.ptIdx);
         else if (!_pinnedChainKey && !parsed.key) { _activeClusterItems = []; _activeClusterIdx = 0; }
@@ -627,6 +633,7 @@
 
     function onClickGroup(groupId) {
         if (!_enabled) return;
+        if (_hoverLeaveTimer) { clearTimeout(_hoverLeaveTimer); _hoverLeaveTimer = 0; }
         _lastCanvasClickAt = Date.now();
         const parsed = parseGroup(groupId);
         if (parsed.src === 'cluster') {
@@ -703,9 +710,11 @@
     function bindUiEvents() {
         if (typeof document === 'undefined') return;
         root.TVChainInspectorCard?.bindHandlers?.({
-            onUnpin: () => { _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus(); requestRepaint(); },
+            onUnpin: () => { if (_hoverLeaveTimer) { clearTimeout(_hoverLeaveTimer); _hoverLeaveTimer = 0; } _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus(); requestRepaint(); },
+            onCardEnter: () => { if (_hoverLeaveTimer) { clearTimeout(_hoverLeaveTimer); _hoverLeaveTimer = 0; } },
             onStep: stepPinned,
             onPickCluster: (idx) => {
+                if (_hoverLeaveTimer) { clearTimeout(_hoverLeaveTimer); _hoverLeaveTimer = 0; }
                 const it = _activeClusterItems[idx];
                 if (!it) return;
                 _activeClusterIdx = idx; _pinnedChainKey = it.chKey; _pinnedPointIdx = it.ptIdx;
