@@ -166,4 +166,19 @@ test('TVChainOverlayMath assigns unique keys, combines realized+live P&L, and ho
     const waitMl = idx.items.find((x) => x.id === 'WAIT_ML');
     assert.equal(waitMl.outcome, 'WAIT');
     assert.ok(M.formatChainTooltip(waitMl, '$').includes('Live: Waiting'));
+
+    // Crosshair lookup & structured inspector card model
+    const atHits = M.findChainsAtTime(idx, t0 + 1_350_000);
+    assert.deepEqual(Array.from(atHits, (x) => x.id), ['OPEN_ML']);
+    assert.equal(M.findChainsAtTime(idx, t0 + 1_100_000).length, 0);
+    assert.equal(M.formatDuration(45_000), '45s');
+    assert.equal(M.formatDuration(4 * 3600_000 + 20 * 60_000), '4h 20m');
+    assert.equal(M.formatDuration(2 * 86400_000 + 3 * 3600_000), '2d 3h');
+    assert.ok(M.formatChainChip(openMl, '$', { withId: true }).includes('OPEN_ML'));
+    const card = M.buildChainCardModel(openMl, '$');
+    assert.equal(card.id, 'OPEN_ML');
+    assert.equal(card.showSplit, true);
+    assert.equal(card.realizedTxt, '−$15.17');
+    assert.equal(card.liveTxt, '+$14.93');
+    assert.equal(card.legCount, 2);
 });

@@ -21,7 +21,12 @@
 
     let _enabled = true;
     let _wired = false;
-    let _hoveredChainId = '';
+    let _hoveredChainKey = '';
+    let _pinnedChainKey = '';
+    let _xhairMatches = [];
+    let _xhairMs = 0;
+    let _xhairChart = null;
+    let _xhairRaf = 0;
     let _cachedSrcRef = null;
     let _cachedStrat = '';
     let _cachedIndex = null;
@@ -43,7 +48,12 @@
                 root.localStorage.setItem(LS_KEY, v);
             }
         } catch (_) {}
-        if (!_enabled) _hoveredChainId = '';
+        if (!_enabled) {
+            _hoveredChainKey = '';
+            _pinnedChainKey = '';
+            _xhairMatches = [];
+            root.TVChainInspectorCard?.hideAll?.();
+        }
         syncPill();
         try { if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') root.dispatchEvent(new CustomEvent('tv_chain_overlay_toggled', { detail: { enabled: _enabled } })); } catch (_) {}
         requestRepaint();
@@ -62,7 +72,7 @@
             if (info.targetRes && cRes && info.targetRes !== cRes) show = false;
         }
         let el = document.getElementById(PILL_ID);
-        if (!show) { if (el) el.style.display = 'none'; return; }
+        if (!show) { if (el) el.style.display = 'none'; root.TVChainInspectorCard?.hideAll?.(); return; }
         const host = document.getElementById('tv_chart_container') || document.body;
         if (!el) {
             el = document.createElement('button');
@@ -222,16 +232,18 @@
         let maxLane = 0;
         for (let i = 0; i < q.items.length; i++) if (q.items[i].lane > maxLane) maxLane = q.items[i].lane;
         const lanesShown = Math.min(MAX_LANES_DRAW, maxLane + 1);
-        const laneH = lod === 'far' ? 9 : 13;
+        const laneH = lod === 'far' ? 6 : 9;
         const laneGap = 3;
         const railH = lanesShown * (laneH + laneGap) + 7;
         const railTop = paneH - railH - 2;
         const ts = axes.ts, ps = axes.ps, fv = axes.firstVal, items = axes.items, stepSec = scratch.stepSec;
-        const hotId = _hoveredChainId;
+        const activeKey = _pinnedChainKey || _hoveredChainKey;
+        const hasCard = Boolean(root.TVChainInspectorCard);
+        let activeChainObj = null;
 
         ctx.save();
-        // Bottom frosted swimlane strip (zero candle collision)
-        ctx.fillStyle = isDark ? 'rgba(19,23,34,0.88)' : 'rgba(248,250,252,0.9)';
+        // Bottom frosted swimlane strip (slim non-intrusive lanes)
+        ctx.fillStyle = isDark ? 'rgba(19,23,34,0.88)' : 'rgba(248,250,252,0.92)';
         ctx.fillRect(0, railTop, paneW, railH);
         ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)';
         ctx.lineWidth = 1;
@@ -242,11 +254,11 @@
 
         // Right-edge lane badges (`C1`, `C2`, ...)
         if (lod !== 'far') {
-            ctx.font = '600 9px ui-monospace,SFMono-Regular,Menlo,monospace';
+            ctx.font = '600 8.5px ui-monospace,SFMono-Regular,Menlo,monospace';
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
             for (let ln = 0; ln < lanesShown; ln++) {
-                ctx.fillStyle = isDark ? 'rgba(148,163,184,0.8)' : 'rgba(71,85,105,0.8)';
+                ctx.fillStyle = isDark ? 'rgba(148,163,184,0.82)' : 'rgba(71,85,105,0.82)';
                 ctx.fillText(`C${ln + 1}`, paneW - 5, railTop + 4 + ln * (laneH + laneGap) + laneH * 0.5);
             }
         }
@@ -257,46 +269,101 @@
         for (let i = 0; i < q.items.length; i++) {
             const ch = q.items[i];
             const chKey = ch.key || ch.id;
-            const isHovered = Boolean(hotId && hotId === chKey);
-            const dim = Boolean(hotId && !isHovered);
+            const isHot = Boolean(activeKey && activeKey === chKey);
+            if (isHot) activeChainObj = ch;
+            const dim = Boolean(activeKey && !isHot);
             const grp = `ov:${chKey}`;
             const sxRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
             const exRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.endMs);
             if (!Number.isFinite(sxRaw) || !Number.isFinite(exRaw)) continue;
+            const startClipped = sxRaw < 2;
+            const endClipped = exRaw > plotW;
             const sx = Math.max(2, Math.min(plotW, sxRaw));
             const ex = Math.max(sx + 6, Math.min(plotW, exRaw));
             const ly = railTop + 4 + ch.lane * (laneH + laneGap);
-            const tip = M.formatChainTooltip(ch, info.curSym);
+            const tip = hasCard ? '' : M.formatChainTooltip(ch, info.curSym);
 
-            ctx.globalAlpha = dim ? 0.14 : (isHovered ? 0.98 : 0.84);
+            ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.78);
             ctx.fillStyle = ch.color;
-            roundRect(ctx, sx, ly, Math.max(6, ex - sx), laneH, 3);
+            roundRect(ctx, sx, ly, Math.max(6, ex - sx), laneH, 2.5);
             ctx.fill();
 
+            // Crisp Start / End caps (shows whether real chain boundary is visible vs clipped off-screen!)
+            ctx.globalAlpha = dim ? 0.12 : 0.96;
+            if (!startClipped) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(sx, ly, 2, laneH);
+            }
+            if (!endClipped) {
+                if (ch.isOpen) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath(); ctx.moveTo(ex - 4, ly + 1.5); ctx.lineTo(ex - 1, ly + laneH * 0.5); ctx.lineTo(ex - 4, ly + laneH - 1.5); ctx.closePath(); ctx.fill();
+                } else {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(ex - 2, ly, 2, laneH);
+                }
+            }
+
+            // Sticky visible label pinned inside visible portion of long-running chains
             if (lod !== 'far') {
-                // Leg ticks inside swimlane rail
-                ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                ctx.globalAlpha = dim ? 0.12 : 0.98;
+                ctx.fillStyle = 'rgba(255,255,255,0.82)';
                 for (let li = 0; li < ch.legs.length; li++) {
                     const lx = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.legs[li].etMs);
-                    if (Number.isFinite(lx) && lx >= sx && lx <= ex) ctx.fillRect(lx - 1, ly + 2, 2, laneH - 4);
+                    if (Number.isFinite(lx) && lx > sx + 2 && lx < ex - 2) ctx.fillRect(lx - 0.75, ly + 1.5, 1.5, laneH - 3);
                 }
                 const rw = ex - sx;
-                if (rw >= 52) {
-                    ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
+                if (rw >= 58) {
+                    ctx.font = '700 8px ui-monospace,SFMono-Regular,Menlo,monospace';
                     ctx.textAlign = 'left';
                     ctx.textBaseline = 'middle';
                     ctx.fillStyle = '#ffffff';
-                    ctx.fillText(M.formatChainChip(ch, info.curSym), sx + 5, ly + laneH * 0.5 + 0.5);
+                    const lbl = M.formatChainChip(ch, info.curSym, { withId: rw >= 160 });
+                    ctx.fillText(lbl, sx + (startClipped ? 6 : 5), ly + laneH * 0.5 + 0.3, Math.max(0, rw - 12));
                 }
             }
-            pushHit(scratch, sx, ly - 1, ex, ly + laneH + 1, tip, grp);
+            pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, grp);
+
+            // Vertical START / END bookend hairlines + subtle span band for the spotlighted chain
+            if (isHot) {
+                ctx.save();
+                ctx.globalAlpha = isDark ? 0.08 : 0.055;
+                ctx.fillStyle = ch.color;
+                ctx.fillRect(sx, 0, Math.max(2, ex - sx), railTop);
+                ctx.globalAlpha = 0.85;
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1.25;
+                ctx.strokeStyle = ch.color;
+                if (!startClipped) {
+                    ctx.beginPath(); ctx.moveTo(sx + 0.5, 0); ctx.lineTo(sx + 0.5, railTop); ctx.stroke();
+                    const sTxt = `START ${M.formatShortTs(ch.startMs)}`;
+                    ctx.font = `700 8.5px ${fontBase}`;
+                    const sw = Math.ceil(ctx.measureText(sTxt).width) + 8;
+                    const sbx = Math.max(2, Math.min(plotW - sw, sx + 2));
+                    ctx.fillStyle = ch.color; roundRect(ctx, sbx, 6, sw, 14, 3); ctx.fill();
+                    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                    ctx.fillText(sTxt, sbx + 4, 13.5);
+                }
+                if (!endClipped) {
+                    ctx.beginPath(); ctx.moveTo(ex - 0.5, 0); ctx.lineTo(ex - 0.5, railTop); ctx.stroke();
+                    const eTxt = ch.isOpen ? (ch.outcome === 'WAIT' ? 'WAIT' : 'LIVE') : `END ${M.formatShortTs(ch.endMs)}`;
+                    ctx.font = `700 8.5px ${fontBase}`;
+                    const ew = Math.ceil(ctx.measureText(eTxt).width) + 8;
+                    const ebx = Math.max(2, Math.min(plotW - ew, ex - ew - 2));
+                    ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : ch.color; roundRect(ctx, ebx, 6, ew, 14, 3); ctx.fill();
+                    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                    ctx.fillText(eTxt, ebx + 4, 13.5);
+                }
+                ctx.setLineDash([]);
+                ctx.restore();
+            }
 
             // Far LOD draws swimlane ribbons only (zero candle vectors / pills for instant 40K zoom-out!)
-            if (lod === 'far') continue;
+            if (lod === 'far' && !isHot) continue;
 
-            // SL/TP dashed guide lines when hovered (or active open chain in detail mode)
-            if ((isHovered || (lod === 'detail' && ch.isOpen)) && (ch.sl > 0 || ch.tp > 0)) {
-                ctx.globalAlpha = isHovered ? 0.95 : 0.65;
+            // SL/TP dashed guide lines when hovered/pinned (or active open chain in detail mode)
+            if ((isHot || (lod === 'detail' && ch.isOpen)) && (ch.sl > 0 || ch.tp > 0)) {
+                ctx.globalAlpha = isHot ? 0.96 : 0.62;
                 ctx.setLineDash([4, 3]);
                 ctx.lineWidth = 1;
                 if (ch.sl > 0) {
@@ -321,7 +388,7 @@
             }
 
             // Connected Entry -> Exit vectors directly on candles
-            ctx.globalAlpha = dim ? 0.12 : (isHovered ? 1 : 0.86);
+            ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.85);
             let lastLeg = null;
             for (let k = 0; k < ch.legs.length; k++) {
                 const lg = ch.legs[k];
@@ -334,10 +401,21 @@
                 lastLeg = { x1, y1, x2, y2, lg };
 
                 ctx.strokeStyle = lg.open ? ch.color : (lg.pnl >= 0 ? '#059669' : '#d97706');
-                ctx.lineWidth = isHovered ? 2.2 : 1.4;
+                ctx.lineWidth = isHot ? 2.4 : 1.35;
                 if (lg.open) ctx.setLineDash([3, 2]);
                 ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
                 ctx.setLineDash([]);
+
+                // Sampled hitboxes along vector so hovering anywhere on a leg spotlights its chain
+                const segDist = Math.hypot(x2 - x1, y2 - y1);
+                if (segDist > 18) {
+                    const steps = Math.min(5, Math.floor(segDist / 28));
+                    for (let sp = 1; sp <= steps; sp++) {
+                        const fr = sp / (steps + 1);
+                        const hx = x1 + (x2 - x1) * fr, hy = y1 + (y2 - y1) * fr;
+                        pushHit(scratch, hx - 7, hy - 7, hx + 7, hy + 7, tip, grp);
+                    }
+                }
 
                 // Entry marker (triangle up for LONG, down for SHORT)
                 ctx.fillStyle = ch.color;
@@ -360,24 +438,23 @@
                 pushHit(scratch, x2 - 7, y2 - 7, x2 + 7, y2 + 7, tip, grp);
 
                 // Detail / hover compact leg tags
-                if (isHovered || lod === 'detail') {
-                    ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
+                if (isHot || lod === 'detail') {
+                    ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
                     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                    const eTxt = `E${lg.n}`;
                     ctx.fillStyle = ch.color;
                     roundRect(ctx, x1 - 9, y1 + (ch.dir === 'LONG' ? 6 : -18), 18, 12, 3); ctx.fill();
                     ctx.fillStyle = '#ffffff';
-                    ctx.fillText(eTxt, x1, y1 + (ch.dir === 'LONG' ? 12.5 : -11.5));
+                    ctx.fillText(`E${lg.n}`, x1, y1 + (ch.dir === 'LONG' ? 12.5 : -11.5));
                 }
             }
 
             // One compact end-of-chain outcome chip (never spamming every bar!)
             if (lastLeg && lastLeg.x2 > -20 && lastLeg.x2 < plotW + 10) {
                 const chipTxt = M.formatChainChip(ch, info.curSym);
-                ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
+                ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
                 const cw = Math.ceil(ctx.measureText(chipTxt).width) + 8;
                 const cx = Math.max(2, Math.min(plotW - cw, lastLeg.x2 - cw * 0.5));
-                const cy = Math.max(4, Math.min(railTop - 16, lastLeg.y2 + (ch.lane % 2 === 0 ? 9 : -22)));
+                const cy = Math.max(22, Math.min(railTop - 16, lastLeg.y2 + (ch.lane % 2 === 0 ? 9 : -22)));
                 ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : (ch.outcome === 'TP' ? '#059669' : ch.color);
                 roundRect(ctx, cx, cy, cw, 13, 3); ctx.fill();
                 ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -386,13 +463,90 @@
             }
         }
         ctx.restore();
+
+        if (hasCard) {
+            const cardObj = activeChainObj || (activeKey ? index.items.find((x) => (x.key || x.id) === activeKey) : null);
+            const ci = cardObj && _xhairMatches.length ? _xhairMatches.findIndex((x) => (x.key || x.id) === (cardObj.key || cardObj.id)) : -1;
+            root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym) : null, {
+                pinned: Boolean(_pinnedChainKey && cardObj),
+                isDark,
+                cycleIndex: ci >= 0 ? ci : 0,
+                cycleCount: ci >= 0 ? _xhairMatches.length : 0,
+            });
+        }
     }
 
     function onHoverGroup(groupId) {
         const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
-        if (next === _hoveredChainId) return;
-        _hoveredChainId = next;
+        if (next === _hoveredChainKey) return;
+        _hoveredChainKey = next;
         requestRepaint();
+    }
+
+    function stepPinned(delta) {
+        if (!_xhairMatches.length) return;
+        const curIdx = _xhairMatches.findIndex((x) => (x.key || x.id) === _pinnedChainKey);
+        const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + _xhairMatches.length) % _xhairMatches.length;
+        _pinnedChainKey = _xhairMatches[nextIdx].key || _xhairMatches[nextIdx].id;
+        requestRepaint();
+    }
+
+    function bindCrosshair() {
+        const ch = getActiveChart();
+        if (!ch || ch === _xhairChart || typeof ch.crossHairMoved !== 'function') return;
+        _xhairChart = ch;
+        try {
+            ch.crossHairMoved().subscribe(null, (param) => {
+                if (!_enabled) return;
+                const rawT = Number(param && param.time || 0);
+                if (!(rawT > 0)) return;
+                _xhairMs = rawT < 1e11 ? rawT * 1000 : rawT;
+                if (_xhairRaf) return;
+                const raf = typeof root.requestAnimationFrame === 'function' ? root.requestAnimationFrame : (fn) => setTimeout(fn, 16);
+                _xhairRaf = raf(() => {
+                    _xhairRaf = 0;
+                    const info = resolveActiveResult();
+                    const M = root.TVChainOverlayMath;
+                    if (!info || !M || !_cachedIndex) { root.TVChainInspectorCard?.renderXhairChip?.(0, '', false); return; }
+                    const hits = M.findChainsAtTime(_cachedIndex, _xhairMs, 12);
+                    _xhairMatches = hits;
+                    const dark = Boolean(root.TVStrategyPanelUI?.isDark?.());
+                    const hhmm = hits.length ? M.formatShortTs(_xhairMs).split(' ').pop() : '';
+                    root.TVChainInspectorCard?.renderXhairChip?.(hits.length, hhmm, dark);
+                });
+            });
+        } catch (_) {}
+    }
+
+    function bindUiEvents() {
+        if (typeof document === 'undefined') return;
+        root.TVChainInspectorCard?.bindHandlers?.({
+            onUnpin: () => { _pinnedChainKey = ''; requestRepaint(); },
+            onStep: stepPinned,
+            onPickXhair: () => {
+                if (!_xhairMatches.length) return;
+                _pinnedChainKey = _xhairMatches[_xhairMatches.length - 1].key || _xhairMatches[_xhairMatches.length - 1].id;
+                requestRepaint();
+            },
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && _pinnedChainKey) { _pinnedChainKey = ''; requestRepaint(); }
+        });
+        const host = document.getElementById('tv_chart_container');
+        if (host && !host._tvChainClickBound) {
+            host._tvChainClickBound = true;
+            host.addEventListener('click', (e) => {
+                if (!_enabled) return;
+                if (e.target?.closest?.(`#${PILL_ID}, #tv-chain-card, #tv-chain-xhair-chip`)) return;
+                if (_hoveredChainKey) {
+                    _pinnedChainKey = _pinnedChainKey === _hoveredChainKey ? '' : _hoveredChainKey;
+                    requestRepaint();
+                } else if (_pinnedChainKey) {
+                    _pinnedChainKey = '';
+                    requestRepaint();
+                }
+            }, true);
+        }
     }
 
     function register() {
@@ -405,17 +559,19 @@
     }
 
     function init() {
-        if (_wired) { register(); syncPill(); requestRepaint(); return; }
+        if (_wired) { register(); bindCrosshair(); syncPill(); requestRepaint(); return; }
         _wired = true;
         _enabled = loadEnabled();
         register();
+        bindUiEvents();
+        bindCrosshair();
         syncPill();
         if (typeof root.addEventListener === 'function') {
-            root.addEventListener('tv:studyDrawReady', () => { register(); syncPill(); requestRepaint(); });
-            root.addEventListener('tv:chartReady', () => { register(); syncPill(); requestRepaint(); });
+            root.addEventListener('tv:studyDrawReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
+            root.addEventListener('tv:chartReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
-            root.addEventListener('tv_strategy_chart_ctx_changed', () => { syncPill(); requestRepaint(); });
+            root.addEventListener('tv_strategy_chart_ctx_changed', () => { _pinnedChainKey = ''; _xhairMatches = []; root.TVChainInspectorCard?.hideAll?.(); bindCrosshair(); syncPill(); requestRepaint(); });
         }
     }
 

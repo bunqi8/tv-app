@@ -125,6 +125,7 @@
                 retPct: Number(isOpen ? (Number(c.returnPct || 0) + Number(c.unrealizedReturnPct || 0)) : (c.returnPct || 0)),
                 outcome,
                 isOpen,
+                pivotMs: normTsMs(c.pivotTime || c.setupMs || 0),
                 legs,
                 lane: 0,
                 color: '#059669',
@@ -194,16 +195,93 @@
         return { items: matched.slice(matched.length - lim), overflow: true, totalMatched: matched.length };
     }
 
+    function findChainsAtTime(index, tMs, maxOut = 12) {
+        if (!index || !index.items || !index.items.length) return [];
+        const t = normTsMs(tMs);
+        if (!(t > 0)) return [];
+        const q = queryVisibleChains(index, t, t, 200);
+        const out = q.items.filter((it) => it.startMs <= t && it.endMs >= t);
+        if (out.length <= maxOut) return out;
+        return out.slice(out.length - maxOut);
+    }
+
+    function formatDuration(ms) {
+        const sec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+        if (sec < 60) return `${sec}s`;
+        const mins = Math.floor(sec / 60);
+        if (mins < 60) return `${mins}m`;
+        const hrs = Math.floor(mins / 60);
+        const remM = mins % 60;
+        if (hrs < 48) return remM ? `${hrs}h ${remM}m` : `${hrs}h`;
+        const days = Math.floor(hrs / 24);
+        const remH = hrs % 24;
+        return remH ? `${days}d ${remH}h` : `${days}d`;
+    }
+
+    function formatShortTs(ms) {
+        const t = normTsMs(ms);
+        if (!(t > 0)) return '—';
+        try {
+            const d = new Date(t);
+            const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
+            const hh = String(d.getUTCHours()).padStart(2, '0');
+            const mm = String(d.getUTCMinutes()).padStart(2, '0');
+            return `${d.getUTCDate()} ${mon} ${hh}:${mm}`;
+        } catch (_) { return '—'; }
+    }
+
     function fmtMoney(v, curSym = '$') {
         const n = Number(v || 0);
         return `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(n).toFixed(2)}`;
     }
 
-    function formatChainChip(ch, curSym = '$') {
+    function formatChainChip(ch, curSym = '$', opts = {}) {
         if (!ch) return '';
         const lTag = ch.legs.length > 1 ? `${ch.legs.length}L ` : '';
         const cTag = `C${ch.lane + 1} `;
-        return `${cTag}${lTag}${fmtMoney(ch.pnl, curSym)}`;
+        const idTag = opts && opts.withId ? `${ch.id} · ` : '';
+        return `${cTag}${idTag}${lTag}${fmtMoney(ch.pnl, curSym)}`;
+    }
+
+    function buildChainCardModel(ch, curSym = '$') {
+        if (!ch) return null;
+        const isWait = ch.outcome === 'WAIT';
+        const endLbl = ch.isOpen ? (isWait ? 'WAIT' : 'LIVE') : formatShortTs(ch.endMs);
+        const legs = (ch.legs || []).map((lg) => ({
+            n: lg.n,
+            open: Boolean(lg.open),
+            ep: Number(lg.ep || 0).toFixed(2),
+            xp: lg.open ? 'LIVE' : Number(lg.xp || 0).toFixed(2),
+            pnlNum: Number(lg.pnl || 0),
+            pnlTxt: fmtMoney(lg.pnl, curSym),
+            tag: String(lg.tag || (lg.open ? 'Live' : 'exit')),
+            etTxt: formatShortTs(lg.etMs),
+            xtTxt: lg.open ? 'LIVE' : formatShortTs(lg.xtMs),
+        }));
+        return {
+            key: ch.key || ch.id,
+            id: ch.id,
+            lane: `C${ch.lane + 1}`,
+            dir: ch.dir,
+            outcome: ch.outcome,
+            isOpen: Boolean(ch.isOpen),
+            color: ch.color,
+            pnlNum: ch.pnl,
+            pnlTxt: fmtMoney(ch.pnl, curSym),
+            retTxt: `${ch.retPct >= 0 ? '+' : ''}${Number(ch.retPct || 0).toFixed(2)}%`,
+            realizedTxt: fmtMoney(ch.realizedPnl || 0, curSym),
+            liveTxt: isWait ? 'Waiting' : fmtMoney(ch.openPnl || 0, curSym),
+            showSplit: Boolean(ch.isOpen && (ch.legs.some((l) => !l.open) || isWait)),
+            startTxt: formatShortTs(ch.startMs),
+            pivotTxt: ch.pivotMs > 0 ? formatShortTs(ch.pivotMs) : '',
+            endTxt: endLbl,
+            durTxt: formatDuration(ch.endMs - ch.startMs),
+            slTxt: ch.sl > 0 ? ch.sl.toFixed(2) : '—',
+            tpTxt: ch.tp > 0 ? ch.tp.toFixed(2) : '—',
+            legCount: ch.legs.length,
+            legs: legs.slice(0, 8),
+            moreLegs: Math.max(0, legs.length - 8),
+        };
     }
 
     function formatChainTooltip(ch, curSym = '$') {
@@ -234,8 +312,12 @@
         pickLod,
         buildChainIndex,
         queryVisibleChains,
+        findChainsAtTime,
+        formatDuration,
+        formatShortTs,
         formatChainChip,
         formatChainTooltip,
+        buildChainCardModel,
     };
     if (root) root.TVChainOverlayMath = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
