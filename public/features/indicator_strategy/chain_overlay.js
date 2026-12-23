@@ -22,6 +22,7 @@
     let _enabled = true;
     let _wired = false;
     let _hoveredChainKey = '';
+    let _hoverSource = ''; // 'rail' | 'marker' (prevents price-scale auto-fit flicker on candle hover!)
     let _pinnedChainKey = '';
     let _xhairMatches = [];
     let _xhairMs = 0;
@@ -105,7 +106,11 @@
         const pad = span * 0.08;
         const wantLo = rawLo < base.from ? (rawLo - pad) : base.from;
         const wantHi = rawHi > base.to ? (rawHi + pad) : base.to;
-        if (wantLo >= base.from && wantHi <= base.to) { _psFittedKey = ck; return; }
+        if (wantLo >= base.from && wantHi <= base.to) {
+            if (_savedPs) restorePriceScale();
+            _psFittedKey = ck;
+            return;
+        }
         _savedPs = base;
         _psFittedKey = ck;
         try { if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false); } catch (_) {}
@@ -124,8 +129,19 @@
         });
     }
 
+    function parseGroup(raw) {
+        const s = String(raw || '');
+        if (!s.startsWith('ov:')) return { src: '', key: '' };
+        const rest = s.slice(3);
+        if (rest.startsWith('r:')) return { src: 'rail', key: rest.slice(2) };
+        if (rest.startsWith('m:')) return { src: 'marker', key: rest.slice(2) };
+        return { src: 'rail', key: rest };
+    }
+
     function syncPriceScaleFocus() {
-        const key = _pinnedChainKey || _hoveredChainKey;
+        // Auto-fit price scale ONLY when pinned (clicked) OR hovered from the stationary bottom rail!
+        // Never shift price scale on transient candle-marker hover (otherwise marker moves out from under cursor -> flicker).
+        const key = _pinnedChainKey || (_hoverSource === 'rail' ? _hoveredChainKey : '');
         if (!key || !_enabled || !_cachedIndex) { restorePriceScale(); return; }
         const ch = _cachedIndex.items.find((x) => (x.key || x.id) === key);
         if (ch) fitPriceScaleForChain(ch);
@@ -149,6 +165,7 @@
         } catch (_) {}
         if (!_enabled) {
             _hoveredChainKey = '';
+            _hoverSource = '';
             _pinnedChainKey = '';
             _xhairMatches = [];
             restorePriceScale();
@@ -373,7 +390,8 @@
             const isHot = Boolean(activeKey && activeKey === chKey);
             if (isHot) activeChainObj = ch;
             const dim = Boolean(activeKey && !isHot);
-            const grp = `ov:${chKey}`;
+            const railGrp = `ov:r:${chKey}`;
+            const markGrp = `ov:m:${chKey}`;
             const sxRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
             const exRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.endMs);
             if (!Number.isFinite(sxRaw) || !Number.isFinite(exRaw)) continue;
@@ -423,81 +441,9 @@
                     ctx.fillText(lbl, sx + (startClipped ? 6 : 5), ly + laneH * 0.5 + 0.3, Math.max(0, rw - 12));
                 }
             }
-            pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, grp);
+            pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
-            // Vertical START / END bookend hairlines + subtle span band for the hovered/pinned chain
-            if (isHot) {
-                ctx.save();
-                ctx.globalAlpha = isDark ? 0.08 : 0.055;
-                ctx.fillStyle = ch.color;
-                ctx.fillRect(sx, 0, Math.max(2, ex - sx), railTop);
-                ctx.globalAlpha = 0.85;
-                ctx.setLineDash([4, 3]);
-                ctx.lineWidth = 1.25;
-                ctx.strokeStyle = ch.color;
-                if (!startClipped) {
-                    ctx.beginPath(); ctx.moveTo(sx + 0.5, 0); ctx.lineTo(sx + 0.5, railTop); ctx.stroke();
-                    const sTxt = `START ${M.formatShortTs(ch.startMs)}`;
-                    ctx.font = `700 8.5px ${fontBase}`;
-                    const sw = Math.ceil(ctx.measureText(sTxt).width) + 8;
-                    const sbx = Math.max(2, Math.min(plotW - sw, sx + 2));
-                    ctx.fillStyle = ch.color; roundRect(ctx, sbx, 6, sw, 14, 3); ctx.fill();
-                    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-                    ctx.fillText(sTxt, sbx + 4, 13.5);
-                }
-                if (!endClipped) {
-                    ctx.beginPath(); ctx.moveTo(ex - 0.5, 0); ctx.lineTo(ex - 0.5, railTop); ctx.stroke();
-                    const eTxt = ch.isOpen ? (ch.outcome === 'WAIT' ? 'WAIT' : 'LIVE') : `END ${M.formatShortTs(ch.endMs)}`;
-                    ctx.font = `700 8.5px ${fontBase}`;
-                    const ew = Math.ceil(ctx.measureText(eTxt).width) + 8;
-                    const ebx = Math.max(2, Math.min(plotW - ew, ex - ew - 2));
-                    ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : ch.color; roundRect(ctx, ebx, 6, ew, 14, 3); ctx.fill();
-                    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-                    ctx.fillText(eTxt, ebx + 4, 13.5);
-                }
-                ctx.setLineDash([]);
-                ctx.restore();
-            }
-
-            // SL / TP / BE-Trigger dashed guide lines STRICTLY for the hovered or pinned chain
-            if (isHot && (ch.sl > 0 || ch.tp > 0 || ch.beTrigger > 0)) {
-                ctx.globalAlpha = 0.96;
-                ctx.setLineDash([4, 3]);
-                ctx.lineWidth = 1.1;
-                if (ch.sl > 0) {
-                    const sy = sdMath.clampCoord(ps.priceToCoordinate(ch.sl, fv), 16000);
-                    if (Number.isFinite(sy) && sy >= 4 && sy < railTop) {
-                        ctx.strokeStyle = '#dc2626';
-                        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, sy); ctx.stroke();
-                        ctx.font = `700 9px ${fontBase}`; ctx.fillStyle = '#dc2626'; ctx.textAlign = 'right';
-                        ctx.fillText(`C${ch.lane + 1} SL ${ch.sl.toFixed(2)}`, ex, sy - 6);
-                    }
-                }
-                if (ch.tp > 0) {
-                    const ty = sdMath.clampCoord(ps.priceToCoordinate(ch.tp, fv), 16000);
-                    if (Number.isFinite(ty) && ty >= 4 && ty < railTop) {
-                        ctx.strokeStyle = ch.beMoved ? '#d97706' : '#059669';
-                        ctx.beginPath(); ctx.moveTo(sx, ty); ctx.lineTo(ex, ty); ctx.stroke();
-                        ctx.font = `700 9px ${fontBase}`; ctx.fillStyle = ch.beMoved ? '#d97706' : '#059669'; ctx.textAlign = 'right';
-                        ctx.fillText(`C${ch.lane + 1} ${ch.beMoved ? 'TP→BE' : 'TP'} ${ch.tp.toFixed(2)}`, ex, ty - 6);
-                    }
-                }
-                if (ch.beTrigger > 0) {
-                    const by = sdMath.clampCoord(ps.priceToCoordinate(ch.beTrigger, fv), 16000);
-                    if (Number.isFinite(by) && by >= 4 && by < railTop) {
-                        ctx.setLineDash([2, 3]);
-                        ctx.strokeStyle = '#d97706';
-                        ctx.beginPath(); ctx.moveTo(sx, by); ctx.lineTo(ex, by); ctx.stroke();
-                        ctx.font = `700 8.5px ${fontBase}`; ctx.fillStyle = '#b45309'; ctx.textAlign = 'left';
-                        ctx.fillText(ch.beMoved ? `✓ BE Hit ${ch.beTrigger.toFixed(2)}` : `BE Trig ${ch.beTrigger.toFixed(2)} → TP to Entry`, sx + 4, by - 5);
-                    }
-                }
-                ctx.setLineDash([]);
-            }
-
-            // Candle vectors & pills draw ONLY when hovered or pinned; idle registers invisible
-            // hitboxes over entry/exit/`+` marker offsets so hovering/clicking candles always works!
-            let lastLeg = null;
+            // Invisible hitboxes over native candle entry/exit/`+` markers (uses `ov:m:` so hovering never shifts price scale!)
             for (let k = 0; k < ch.legs.length; k++) {
                 const lg = ch.legs[k];
                 const x1 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.etMs);
@@ -506,71 +452,18 @@
                 const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
                 if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
                 if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
-                lastLeg = { x1, y1, x2, y2, lg };
-
-                // Generous hitboxes covering native TV BelowBar/AboveBar `+`, `▲`, `▼`, `●`, `×` shapes
                 if (lod !== 'far' || isHot) {
-                    pushHit(scratch, x1 - 10, y1 - 18, x1 + 10, y1 + 18, tip, grp);
-                    pushHit(scratch, x2 - 10, y2 - 18, x2 + 10, y2 + 18, tip, grp);
+                    pushHit(scratch, x1 - 10, y1 - 18, x1 + 10, y1 + 18, tip, markGrp);
+                    pushHit(scratch, x2 - 10, y2 - 18, x2 + 10, y2 + 18, tip, markGrp);
                 }
-                if (!isHot) continue;
-
-                ctx.globalAlpha = 1;
-                ctx.strokeStyle = lg.open ? ch.color : (lg.pnl >= 0 ? '#059669' : '#d97706');
-                ctx.lineWidth = 2.4;
-                if (lg.open) ctx.setLineDash([3, 2]);
-                ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-                ctx.setLineDash([]);
-
-                const segDist = Math.hypot(x2 - x1, y2 - y1);
-                if (segDist > 18) {
-                    const steps = Math.min(5, Math.floor(segDist / 28));
-                    for (let sp = 1; sp <= steps; sp++) {
-                        const fr = sp / (steps + 1);
-                        const hx = x1 + (x2 - x1) * fr, hy = y1 + (y2 - y1) * fr;
-                        pushHit(scratch, hx - 7, hy - 7, hx + 7, hy + 7, tip, grp);
-                    }
-                }
-
-                // Entry marker
-                ctx.fillStyle = ch.color;
-                ctx.beginPath();
-                if (ch.dir === 'LONG') {
-                    ctx.moveTo(x1, y1 - 4.5); ctx.lineTo(x1 - 4.5, y1 + 4); ctx.lineTo(x1 + 4.5, y1 + 4);
-                } else {
-                    ctx.moveTo(x1, y1 + 4.5); ctx.lineTo(x1 - 4.5, y1 - 4); ctx.lineTo(x1 + 4.5, y1 - 4);
-                }
-                ctx.closePath(); ctx.fill();
-
-                // Exit dot
-                ctx.fillStyle = lg.open ? ch.color : (ch.outcome === 'SL' ? '#dc2626' : (lg.pnl >= 0 ? '#059669' : '#d97706'));
-                ctx.beginPath(); ctx.arc(x2, y2, lg.open ? 4 : 3.5, 0, Math.PI * 2); ctx.fill();
-                if (!lg.open) {
-                    ctx.strokeStyle = isDark ? '#131722' : '#ffffff';
-                    ctx.lineWidth = 1.2; ctx.stroke();
-                }
-
-                // Compact leg tag (`E1`, `E2`, ...)
-                ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
-                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillStyle = ch.color;
-                roundRect(ctx, x1 - 9, y1 + (ch.dir === 'LONG' ? 6 : -18), 18, 12, 3); ctx.fill();
-                ctx.fillStyle = '#ffffff';
-                ctx.fillText(`E${lg.n}`, x1, y1 + (ch.dir === 'LONG' ? 12.5 : -11.5));
             }
 
-            // Outcome chip drawn ONLY for the active hovered/pinned chain
-            if (isHot && lastLeg && lastLeg.x2 > -20 && lastLeg.x2 < plotW + 10) {
-                const chipTxt = M.formatChainChip(ch, info.curSym);
-                ctx.font = '700 9px ui-monospace,SFMono-Regular,Menlo,monospace';
-                const cw = Math.ceil(ctx.measureText(chipTxt).width) + 8;
-                const cx = Math.max(2, Math.min(plotW - cw, lastLeg.x2 - cw * 0.5));
-                const cy = Math.max(22, Math.min(railTop - 16, lastLeg.y2 + (ch.lane % 2 === 0 ? 9 : -22)));
-                ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : (ch.outcome === 'TP' ? '#059669' : ch.color);
-                roundRect(ctx, cx, cy, cw, 13, 3); ctx.fill();
-                ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText(chipTxt, cx + cw * 0.5, cy + 7);
-                pushHit(scratch, cx, cy, cx + cw, cy + 13, tip, grp);
+            if (isHot && root.TVChainSpotlightDraw?.drawSpotlight) {
+                root.TVChainSpotlightDraw.drawSpotlight(ctx, {
+                    ch, M, sdMath, ps, fv, ts, items, stepSec, lastIdx: win.lastIdx,
+                    resolveXMs, sx, ex, startClipped, endClipped, plotW, railTop,
+                    isDark, curSym: info.curSym, fontBase,
+                });
             }
         }
         ctx.restore();
@@ -581,6 +474,7 @@
             root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym) : null, {
                 pinned: Boolean(_pinnedChainKey && cardObj),
                 isDark,
+                railH,
                 cycleIndex: ci >= 0 ? ci : 0,
                 cycleCount: ci >= 0 ? _xhairMatches.length : 0,
             });
@@ -588,18 +482,19 @@
     }
 
     function onHoverGroup(groupId) {
-        const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
-        if (next === _hoveredChainKey) return;
-        _hoveredChainKey = next;
+        const parsed = parseGroup(groupId);
+        if (parsed.key === _hoveredChainKey && parsed.src === _hoverSource) return;
+        _hoveredChainKey = parsed.key;
+        _hoverSource = parsed.src;
         syncPriceScaleFocus();
         requestRepaint();
     }
 
     function onClickGroup(groupId) {
         if (!_enabled) return;
-        const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
-        if (next) {
-            _pinnedChainKey = _pinnedChainKey === next ? '' : next;
+        const parsed = parseGroup(groupId);
+        if (parsed.key) {
+            _pinnedChainKey = _pinnedChainKey === parsed.key ? '' : parsed.key;
             syncPriceScaleFocus();
             requestRepaint();
         } else if (_pinnedChainKey) {
@@ -665,7 +560,7 @@
             },
         });
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && _pinnedChainKey) { _pinnedChainKey = ''; requestRepaint(); }
+            if (e.key === 'Escape' && _pinnedChainKey) onEscape();
         });
         const host = document.getElementById('tv_chart_container');
         if (host && !host._tvChainClickBound) {
@@ -675,9 +570,11 @@
                 if (e.target?.closest?.(`#${PILL_ID}, #tv-chain-card, #tv-chain-xhair-chip`)) return;
                 if (_hoveredChainKey) {
                     _pinnedChainKey = _pinnedChainKey === _hoveredChainKey ? '' : _hoveredChainKey;
+                    syncPriceScaleFocus();
                     requestRepaint();
                 } else if (_pinnedChainKey) {
                     _pinnedChainKey = '';
+                    syncPriceScaleFocus();
                     requestRepaint();
                 }
             }, true);

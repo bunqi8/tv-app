@@ -262,3 +262,150 @@ test('tab_session restoreTabStrategy does NOT force-open a closed bottom dock', 
     assert.equal(opened.length, 0, 'Must never call openTab when dock was closed');
     assert.deepEqual(subCalls, [{ sub: 'chains', silent: true }, { standaloneSilent: true }]);
 });
+
+test('TVChainSpotlightDraw separates overlapping pills and clears HUD/bottom strip', () => {
+    const S = loadModule('public/features/indicator_strategy/chain_spotlight_draw.js').TVChainSpotlightDraw;
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const res = S.resolvePillYs([
+        { y: 120, ry: 120, text: 'TP' },
+        { y: 120, ry: 120, text: 'SELL' },
+        { y: 122, ry: 122, text: 'BE' },
+        { y: 123, ry: 123, text: 'SL' },
+    ], 54, 300, 16);
+    for (let i = 1; i < res.length; i++) {
+        assert.ok(res[i].ry - res[i - 1].ry >= 16, `expected >= 16px gap, got ${res[i].ry - res[i - 1].ry}`);
+    }
+    assert.ok(res[0].ry >= 54 && res[res.length - 1].ry <= 300);
+
+    // Clamp from bottom bound when crowded near bottom
+    const bot = S.resolvePillYs([
+        { y: 298, ry: 298, text: 'A' },
+        { y: 299, ry: 299, text: 'B' },
+        { y: 300, ry: 300, text: 'C' },
+    ], 54, 300, 16);
+    assert.equal(bot[2].ry, 300);
+    assert.equal(bot[1].ry, 284);
+    assert.equal(bot[0].ry, 268);
+
+    // drawSpotlight emits SELL, SL, TP→BE, ORIG TP, BE HIT, keeps top pill at y >= 31, and balances save/restore
+    const texts = [];
+    let saves = 0, restores = 0;
+    const ctx = {
+        save() { saves++; }, restore() { restores++; },
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, arc() {},
+        fill() {}, stroke() {}, fillRect() {}, strokeRect() {}, setLineDash() {},
+        measureText: (t) => ({ width: String(t).length * 6 }),
+        fillText: (t, x, y) => texts.push({ t: String(t), x, y }),
+        globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+    };
+    const ch = {
+        dir: 'SHORT', outcome: 'TP', isOpen: false,
+        startMs: Date.UTC(2026, 11, 23, 0, 30), endMs: Date.UTC(2026, 11, 23, 1, 5),
+        sl: 3616.45, tp: 3605.16, origTp: 3592.00, beTrigger: 3610.00, beMoved: true,
+        legs: [{ n: 1, etMs: Date.UTC(2026, 11, 23, 0, 30), ep: 3605.16, xtMs: Date.UTC(2026, 11, 23, 1, 5), xp: 3605.16, pnl: 0, open: false }],
+    };
+    const sdMath = { clampCoord: (v) => v };
+    const ps = { priceToCoordinate: (p) => 200 - (p - 3605) * 8 };
+    S.drawSpotlight(ctx, {
+        ch, M, sdMath, ps, fv: 3605, ts: {}, items: [], stepSec: 300, lastIdx: 10,
+        resolveXMs: (_ts, _it, _m, _s, _l, ms) => ms === ch.startMs ? 100 : 140,
+        sx: 100, ex: 140, startClipped: false, endClipped: false, plotW: 360, railTop: 420,
+        isDark: false, curSym: '$', fontBase: 'sans-serif',
+    });
+    assert.equal(saves, restores, 'ctx.save() and ctx.restore() must stay balanced');
+    const joined = texts.map((x) => x.t).join(' | ');
+    for (const tok of ['SELL ·', 'SL 3616.45', 'SELL 3605.16', 'TP→BE 3605.16', 'ORIG TP 3592.00', 'BE HIT 3610.00']) {
+        assert.ok(joined.includes(tok), `missing expected spotlight label "${tok}" in: ${joined}`);
+    }
+    const headerPill = texts.find((x) => x.t.startsWith('SELL ·'));
+    assert.ok(headerPill && headerPill.y >= 31, `header pill must clear top-right HUD, got y=${headerPill?.y}`);
+});
+
+test('TVChainOverlay prevents flicker on candle-marker hover while auto-fitting on rail hover & pin', () => {
+    const t0 = Date.UTC(2026, 11, 22, 10, 0);
+    const wideRes = {
+        config: { symbol: 'DERIV:XAUUSD' },
+        closedChains: [
+            { chainId: 'WIDE', chainNumber: 1, direction: 'LONG', startTime: t0, endTime: t0 + 300_000, sl: 3500, tp: 3700, netPnL: 10, status: 'CLOSED', entries: [{ time: t0, price: 3600 }], exits: [{ time: t0 + 300_000, price: 3610, pnl: 10 }] },
+            { chainId: 'SMALL', chainNumber: 2, direction: 'LONG', startTime: t0 + 600_000, endTime: t0 + 900_000, sl: 3595, tp: 3610, netPnL: 5, status: 'CLOSED', entries: [{ time: t0 + 600_000, price: 3600 }], exits: [{ time: t0 + 900_000, price: 3605, pnl: 5 }] },
+        ],
+        openChains: [],
+    };
+    let handlers = null;
+    const psCalls = [];
+    let curRange = { from: 3590, to: 3620 };
+    let autoScale = true;
+    const psApi = {
+        getVisiblePriceRange: () => ({ ...curRange }),
+        setVisiblePriceRange: (r) => { curRange = { ...r }; psCalls.push({ kind: 'range', ...r }); },
+        isAutoScale: () => autoScale,
+        setAutoScale: (v) => { autoScale = Boolean(v); psCalls.push({ kind: 'auto', v: autoScale }); },
+    };
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const sdMath = {
+        itemIndex: (it, fb) => (it?.index ?? fb),
+        itemTimeSec: (it) => Number(it?.value?.[0] || 0),
+        binarySearchBarIndex: () => 1,
+        clampCoord: (v) => v,
+    };
+    const fakeCtx = {
+        save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+        quadraticCurveTo() {}, fill() {}, stroke() {}, fillRect() {}, strokeRect() {},
+        fillText() {}, measureText: () => ({ width: 20 }), setLineDash() {},
+    };
+    let fakeNow = 0;
+    const sb = loadModule('public/features/indicator_strategy/chain_overlay.js', {
+        localStorage: { getItem: () => null, setItem: () => {} },
+        performance: { now: () => fakeNow },
+        requestAnimationFrame: (fn) => { fakeNow += 200; fn(); return 0; },
+        cancelAnimationFrame: () => {},
+        TVChainOverlayMath: M,
+        TVStudyDrawMath: sdMath,
+        TVChartBridge: { getMainPriceScaleApi: () => ({ psApi }) },
+        TVStrategyTesterBridge: { getActiveStrategyName: () => 'S1', getBuffer: () => ({ targetSym: 'XAUUSD', targetRes: '5' }), resolveDisplayCurrency: () => 'USD' },
+        StrategyEngine: { activeStrategyName: 'S1', resultsByStrategy: new Map([['S1', wideRes]]) },
+        TVStudyDrawRenderer: {
+            registerOverlay: (_k, h) => { handlers = h; },
+            ensureAttached: () => {},
+            requestRepaint: () => {},
+        },
+        tvWidget: { activeChart: () => ({ symbol: () => 'XAUUSD', resolution: () => '5' }) },
+    });
+    sb.TVChainOverlay.init();
+    assert.ok(handlers, 'overlay handlers must be registered');
+    // Prime _cachedIndex via one draw pass
+    const axes = {
+        ts: { indexToCoordinate: (i) => i * 20, visibleBarsStrictRange: () => ({ firstBar: () => 0, lastBar: () => 10 }) },
+        ps: { priceToCoordinate: (p) => 200 - (p - 3600) },
+        firstVal: 3600,
+        items: [
+            { index: 0, value: [Math.floor(t0 / 1000), 3600, 3605, 3595, 3600] },
+            { index: 1, value: [Math.floor((t0 + 900_000) / 1000), 3600, 3608, 3596, 3602] },
+        ],
+    };
+    handlers.draw(fakeCtx, axes, 600, 400, { stepSec: 300 }, 0, () => {}, false, 'XAUUSD', '5');
+
+    // 1. Hovering candle marker (ov:m:) MUST NOT shift price scale!
+    handlers.onHoverGroup('ov:m:WIDE#1');
+    assert.equal(psCalls.length, 0, 'marker hover must not change price scale');
+
+    // 2. Hovering bottom rail (ov:r:) MUST fit price scale to include SL 3500 & TP 3700
+    handlers.onHoverGroup('ov:r:WIDE#1');
+    assert.ok(psCalls.some((c) => c.kind === 'auto' && c.v === false), 'rail hover disables autoScale');
+    assert.ok(curRange.from < 3500 && curRange.to > 3700, `expected expanded range, got ${JSON.stringify(curRange)}`);
+
+    // 3. Switching directly from WIDE rail to SMALL rail (fits inside base) restores base range & autoScale
+    handlers.onHoverGroup('ov:r:SMALL#2');
+    assert.equal(autoScale, true, 'switching to smaller chain must restore autoScale');
+    assert.equal(Math.round(curRange.from), 3590);
+    assert.equal(Math.round(curRange.to), 3620);
+
+    // 4. Clicking candle marker pins WIDE -> expands price scale; Escape unpins -> restores!
+    handlers.onHoverGroup('ov:m:WIDE#1');
+    handlers.onClickGroup('ov:m:WIDE#1');
+    assert.ok(curRange.from < 3500 && curRange.to > 3700, 'pinning marker must expand price scale');
+    handlers.onEscape();
+    assert.equal(autoScale, true, 'Escape must restore autoScale');
+    assert.equal(Math.round(curRange.from), 3590);
+    assert.equal(Math.round(curRange.to), 3620);
+});
