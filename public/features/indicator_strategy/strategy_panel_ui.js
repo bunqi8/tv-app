@@ -336,6 +336,10 @@
         return el;
     }
     const DOCK_PROG_ID = 'tvsp-dock-prog';
+    function cleanProgTitle(raw, busy) {
+        const s = String(raw || '').replace(/^\d+\/\d+\s+/, '').replace(/\s*\(\d+%\).*$/, '').replace(/…+$/, '').replace(/\.{3,}$/, '').trim();
+        return s || (busy ? 'Running backtest' : 'Done');
+    }
     function paintClosedDockProgress(show, pct, ms) {
         if (typeof document === 'undefined' || !document.body) return;
         const dockOpen = Boolean(root.TVBottomDock?.isOpen);
@@ -348,25 +352,25 @@
             el = document.createElement('button');
             el.type = 'button';
             el.id = DOCK_PROG_ID;
-            el.style.cssText = 'position:fixed;right:14px;bottom:38px;z-index:2147482000;display:none;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;border:1px solid rgba(37,99,235,0.42);background:rgba(255,255,255,0.96);color:#0f172a;font:600 11px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 4px 16px rgba(15,23,42,.18);backdrop-filter:blur(8px);cursor:pointer;overflow:hidden;max-width:calc(100vw - 28px);';
+            el.style.cssText = 'position:fixed;right:14px;bottom:40px;z-index:2147482000;display:none;flex-direction:column;gap:5px;min-width:228px;max-width:calc(100vw - 28px);padding:7px 11px 8px;border-radius:10px;border:1px solid rgba(37,99,235,0.34);background:rgba(255,255,255,0.97);color:#0f172a;font:600 11px/1.2 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 20px rgba(15,23,42,.16);backdrop-filter:blur(10px);cursor:pointer;text-align:left;box-sizing:border-box;';
             el.title = 'Click to open Strategy progress in Paper dock';
-            el.innerHTML = '<span class="tvsp-dp-bar" style="position:absolute;left:0;bottom:0;height:2px;background:#2563eb;width:0%;transition:width .18s;"></span><span class="tvsp-dp-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>';
+            el.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;"><span class="tvsp-dp-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span><span class="tvsp-dp-meta" style="font:700 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.72;white-space:nowrap;font-variant-numeric:tabular-nums;"></span></div><div style="width:100%;height:3px;border-radius:999px;background:rgba(148,163,184,0.28);overflow:hidden;"><div class="tvsp-dp-bar" style="height:100%;border-radius:999px;background:#2563eb;width:0%;transition:width .18s ease-out;"></div></div>';
             el.onclick = () => { try { root.TVBottomDock?.openTab?.('paper'); root.TVPaperStrategyTabs?.openSubTab?.('strategy'); } catch (_) {} };
             document.body.appendChild(el);
         }
         const dark = isDark();
-        const bg = dark ? 'rgba(22,27,38,0.95)' : 'rgba(255,255,255,0.96)';
+        const bg = dark ? 'rgba(22,27,38,0.95)' : 'rgba(255,255,255,0.97)';
         const fg = dark ? '#e2e8f0' : '#0f172a';
-        const bd = _prog.error ? 'rgba(220,38,38,0.5)' : (_prog.done ? 'rgba(5,150,105,0.5)' : 'rgba(37,99,235,0.42)');
+        const bd = _prog.error ? 'rgba(220,38,38,0.48)' : (_prog.done ? 'rgba(5,150,105,0.48)' : 'rgba(37,99,235,0.34)');
         if (el.style.background !== bg) el.style.background = bg;
         if (el.style.color !== fg) el.style.color = fg;
         if (el.style.borderColor !== bd) el.style.borderColor = bd;
-        if (el.style.display !== 'inline-flex') el.style.display = 'inline-flex';
-        const txt = _prog.busy ? `${_prog.label || 'Running…'} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label || (_prog.done ? 'Done' : 'Error')} (${fmtElapsed(ms)})`;
-        setTxt(el.querySelector('.tvsp-dp-txt'), txt);
+        if (el.style.display !== 'flex') el.style.display = 'flex';
+        setTxt(el.querySelector('.tvsp-dp-txt'), cleanProgTitle(_prog.label, _prog.busy));
+        setTxt(el.querySelector('.tvsp-dp-meta'), _prog.busy ? `${pct}% · ${fmtElapsed(ms)}` : fmtElapsed(ms));
         const bar = el.querySelector('.tvsp-dp-bar');
         const bw = `${_prog.error ? 100 : pct}%`;
-        const bc = _prog.error ? '#dc2626' : (_prog.done ? '#059669' : '#2563eb');
+        const bc = _prog.error ? '#dc2626' : (_prog.done ? '#059669' : 'linear-gradient(90deg,#2563eb,#0ea5e9)');
         if (bar) { if (bar.style.width !== bw) bar.style.width = bw; if (bar.style.background !== bc) bar.style.background = bc; }
     }
     function setTxt(node, val) { if (node && node.textContent !== val) node.textContent = val; }

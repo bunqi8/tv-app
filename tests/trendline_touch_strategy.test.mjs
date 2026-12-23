@@ -117,9 +117,14 @@ test('TrendlineTouchStrategy: LONG touch entry, diff TP/SL, earlier touch ignore
     assert.equal(resSl.signals[2].tag, 'TL_SL');
     assert.equal(resSl.signals[2].price, 70);
 
-    // tester_math ignores UPDATE_TP cleanly and records 0 P&L on BE_TP
+    // tester_math handles UPDATE_TP cleanly, carries beTrigger/origTp/beMoved, and records 0 P&L on BE_TP
+    assert.equal(resBe.signals[0].beTrigger, 100);
     const simBe = testerMath.simulateSignals('TLT', resBe.signals, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, contractSize: 1 });
     assert.equal(simBe.closedChains.length, 1);
+    assert.equal(simBe.closedChains[0].beTrigger, 100);
+    assert.equal(simBe.closedChains[0].beMoved, true);
+    assert.ok(Math.abs(simBe.closedChains[0].origTp - (lp8 + 30)) < 1e-6);
+    assert.ok(Math.abs(simBe.closedChains[0].tp - lp8) < 1e-6);
     assert.equal(simBe.closedChains[0].netPnL, 0);
     assert.equal(simBe.closedChains[0].outcomeTag, 'TL_BE_TP');
 });

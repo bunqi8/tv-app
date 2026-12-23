@@ -25,9 +25,9 @@
         const st = document.createElement('style');
         st.id = CSS_ID;
         st.textContent = `
-            #${HUD_ID}{position:absolute;right:78px;top:46px;z-index:30;display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;max-width:calc(100% - 94px);pointer-events:none;}
+            #${HUD_ID}{position:absolute;right:76px;top:46px;z-index:30;display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;max-width:calc(100% - 92px);pointer-events:none;box-sizing:border-box;}
             #${HUD_ID} > *{pointer-events:auto;}
-            #${CARD_ID}{position:absolute;right:78px;top:74px;z-index:34;width:276px;max-width:calc(100% - 94px);border-radius:10px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.95);color:#0f172a;box-shadow:0 8px 26px rgba(15,23,42,0.16);backdrop-filter:blur(10px);font:11px/1.35 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:9px 10px;pointer-events:none;transition:opacity .12s;}
+            #${CARD_ID}{position:absolute;right:76px;top:74px;z-index:34;width:268px;max-width:calc(100% - 92px);box-sizing:border-box;border-radius:10px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.96);color:#0f172a;box-shadow:0 8px 26px rgba(15,23,42,0.16);backdrop-filter:blur(10px);font:11px/1.35 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:9px 10px;pointer-events:none;transition:opacity .12s;}
             #${CARD_ID}.is-pin{pointer-events:auto;border-color:rgba(37,99,235,0.45);}
             #${CARD_ID}.is-dark{background:rgba(22,27,38,0.94);color:#e2e8f0;border-color:rgba(255,255,255,0.14);box-shadow:0 10px 28px rgba(0,0,0,0.45);}
             #${CARD_ID} .cc-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;}
@@ -151,9 +151,10 @@
                 <span><b>${model.isOpen ? 'NOW' : 'END'}</b> ${esc(model.endTxt)}</span>
             </div>
             <div class="cc-lv">
-                <span>${esc(model.lane)} · SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b> · TP <b style="color:${isDark ? '#34d399' : '#059669'};">${esc(model.tpTxt)}</b></span>
+                <span>${esc(model.lane)} · SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b> · ${model.beMoved ? 'TP→BE' : 'TP'} <b style="color:${model.beMoved ? '#d97706' : (isDark ? '#34d399' : '#059669')};">${esc(model.tpTxt)}</b></span>
                 ${model.showSplit ? `<span style="opacity:.78;">Cl ${esc(model.realizedTxt)} / Live ${esc(model.liveTxt)}</span>` : ''}
             </div>
+            ${model.beTrigTxt ? `<div class="cc-lv" style="margin-top:-2px;font-size:9.5px;color:${model.beMoved ? (isDark ? '#34d399' : '#047857') : (isDark ? '#fbbf24' : '#b45309')};"><span>${model.beMoved ? `✓ BE triggered at <b>${esc(model.beTrigTxt)}</b>${model.origTpTxt ? ` (orig TP ${esc(model.origTpTxt)})` : ''}` : `⚡ Hit <b>${esc(model.beTrigTxt)}</b> → TP shifts to Entry`}</span></div>` : ''}
             <div class="cc-legs">
                 ${model.legs.map((lg) => {
                     const lc = lg.pnlNum >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c');

@@ -31,6 +31,105 @@
     let _cachedStrat = '';
     let _cachedIndex = null;
     let _cachedOpenAt = 0;
+    let _savedPs = null;   // { psApi, autoScale, from, to, key }
+    let _psAnimRaf = 0;
+    let _psFittedKey = '';
+
+    function getPsApi() {
+        try {
+            const b = root.TVChartBridge?.getMainPriceScaleApi?.();
+            if (b && b.psApi) return b.psApi;
+            const ch = getActiveChart();
+            const p = ch?.getPanes?.()?.[0];
+            const ps = p?.getMainSourcePriceScale?.() || p?.getRightPriceScales?.()?.[0] || null;
+            if (!ps || typeof ps.getVisiblePriceRange !== 'function' || typeof ps.setVisiblePriceRange !== 'function') return null;
+            if (typeof ps.isLocked === 'function' && ps.isLocked()) return null;
+            return ps;
+        } catch (_) { return null; }
+    }
+
+    function animatePriceRange(psApi, targetFrom, targetTo, onDone) {
+        if (_psAnimRaf) {
+            try { (root.cancelAnimationFrame || clearTimeout)(_psAnimRaf); } catch (_) {}
+            _psAnimRaf = 0;
+        }
+        const cur = psApi.getVisiblePriceRange?.();
+        if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) {
+            try { psApi.setVisiblePriceRange({ from: targetFrom, to: targetTo }); } catch (_) {}
+            if (onDone) onDone();
+            return;
+        }
+        const f0 = cur.from, t0 = cur.to;
+        if (Math.abs(targetFrom - f0) < 1e-6 && Math.abs(targetTo - t0) < 1e-6) { if (onDone) onDone(); return; }
+        const dur = 180;
+        const start = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        const raf = typeof root.requestAnimationFrame === 'function' ? root.requestAnimationFrame : (fn) => setTimeout(fn, 16);
+        const step = () => {
+            const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            const p = Math.min(1, (now - start) / dur);
+            const ease = 1 - Math.pow(1 - p, 3);
+            try {
+                psApi.setVisiblePriceRange({ from: f0 + (targetFrom - f0) * ease, to: t0 + (targetTo - t0) * ease });
+            } catch (_) { _psAnimRaf = 0; if (onDone) onDone(); return; }
+            if (p < 1) _psAnimRaf = raf(step);
+            else { _psAnimRaf = 0; if (onDone) onDone(); }
+        };
+        _psAnimRaf = raf(step);
+    }
+
+    function fitPriceScaleForChain(ch) {
+        if (!ch || !(ch.sl > 0 || ch.tp > 0 || ch.beTrigger > 0)) return;
+        const ck = ch.key || ch.id;
+        if (_psFittedKey === ck) return;
+        const psApi = getPsApi();
+        if (!psApi) return;
+        const cur = psApi.getVisiblePriceRange?.();
+        if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
+        const base = _savedPs && _savedPs.psApi === psApi ? _savedPs : {
+            psApi,
+            autoScale: typeof psApi.isAutoScale === 'function' ? Boolean(psApi.isAutoScale()) : true,
+            from: cur.from,
+            to: cur.to,
+        };
+        const prices = [base.from, base.to];
+        if (ch.sl > 0) prices.push(ch.sl);
+        if (ch.tp > 0) prices.push(ch.tp);
+        if (ch.origTp > 0) prices.push(ch.origTp);
+        if (ch.beTrigger > 0) prices.push(ch.beTrigger);
+        if (Array.isArray(ch.legs)) for (let i = 0; i < ch.legs.length; i++) {
+            if (ch.legs[i].ep > 0) prices.push(ch.legs[i].ep);
+            if (ch.legs[i].xp > 0) prices.push(ch.legs[i].xp);
+        }
+        const rawLo = Math.min(...prices), rawHi = Math.max(...prices);
+        const span = Math.max(1e-6, rawHi - rawLo);
+        const pad = span * 0.08;
+        const wantLo = rawLo < base.from ? (rawLo - pad) : base.from;
+        const wantHi = rawHi > base.to ? (rawHi + pad) : base.to;
+        if (wantLo >= base.from && wantHi <= base.to) { _psFittedKey = ck; return; }
+        _savedPs = base;
+        _psFittedKey = ck;
+        try { if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false); } catch (_) {}
+        animatePriceRange(psApi, wantLo, wantHi);
+    }
+
+    function restorePriceScale() {
+        _psFittedKey = '';
+        if (!_savedPs) return;
+        const saved = _savedPs;
+        _savedPs = null;
+        animatePriceRange(saved.psApi, saved.from, saved.to, () => {
+            if (saved.autoScale && typeof saved.psApi.setAutoScale === 'function') {
+                try { saved.psApi.setAutoScale(true); } catch (_) {}
+            }
+        });
+    }
+
+    function syncPriceScaleFocus() {
+        const key = _pinnedChainKey || _hoveredChainKey;
+        if (!key || !_enabled || !_cachedIndex) { restorePriceScale(); return; }
+        const ch = _cachedIndex.items.find((x) => (x.key || x.id) === key);
+        if (ch) fitPriceScaleForChain(ch);
+    }
 
     function loadEnabled() {
         try {
@@ -52,6 +151,7 @@
             _hoveredChainKey = '';
             _pinnedChainKey = '';
             _xhairMatches = [];
+            restorePriceScale();
             root.TVChainInspectorCard?.hideAll?.();
         }
         syncPill();
@@ -359,8 +459,8 @@
                 ctx.restore();
             }
 
-            // SL/TP dashed guide lines STRICTLY for the hovered or pinned chain (zero idle clutter!)
-            if (isHot && (ch.sl > 0 || ch.tp > 0)) {
+            // SL / TP / BE-Trigger dashed guide lines STRICTLY for the hovered or pinned chain
+            if (isHot && (ch.sl > 0 || ch.tp > 0 || ch.beTrigger > 0)) {
                 ctx.globalAlpha = 0.96;
                 ctx.setLineDash([4, 3]);
                 ctx.lineWidth = 1.1;
@@ -376,10 +476,20 @@
                 if (ch.tp > 0) {
                     const ty = sdMath.clampCoord(ps.priceToCoordinate(ch.tp, fv), 16000);
                     if (Number.isFinite(ty) && ty >= 4 && ty < railTop) {
-                        ctx.strokeStyle = '#059669';
+                        ctx.strokeStyle = ch.beMoved ? '#d97706' : '#059669';
                         ctx.beginPath(); ctx.moveTo(sx, ty); ctx.lineTo(ex, ty); ctx.stroke();
-                        ctx.font = `700 9px ${fontBase}`; ctx.fillStyle = '#059669'; ctx.textAlign = 'right';
-                        ctx.fillText(`C${ch.lane + 1} TP ${ch.tp.toFixed(2)}`, ex, ty - 6);
+                        ctx.font = `700 9px ${fontBase}`; ctx.fillStyle = ch.beMoved ? '#d97706' : '#059669'; ctx.textAlign = 'right';
+                        ctx.fillText(`C${ch.lane + 1} ${ch.beMoved ? 'TP→BE' : 'TP'} ${ch.tp.toFixed(2)}`, ex, ty - 6);
+                    }
+                }
+                if (ch.beTrigger > 0) {
+                    const by = sdMath.clampCoord(ps.priceToCoordinate(ch.beTrigger, fv), 16000);
+                    if (Number.isFinite(by) && by >= 4 && by < railTop) {
+                        ctx.setLineDash([2, 3]);
+                        ctx.strokeStyle = '#d97706';
+                        ctx.beginPath(); ctx.moveTo(sx, by); ctx.lineTo(ex, by); ctx.stroke();
+                        ctx.font = `700 8.5px ${fontBase}`; ctx.fillStyle = '#b45309'; ctx.textAlign = 'left';
+                        ctx.fillText(ch.beMoved ? `✓ BE Hit ${ch.beTrigger.toFixed(2)}` : `BE Trig ${ch.beTrigger.toFixed(2)} → TP to Entry`, sx + 4, by - 5);
                     }
                 }
                 ctx.setLineDash([]);
@@ -481,6 +591,7 @@
         const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
         if (next === _hoveredChainKey) return;
         _hoveredChainKey = next;
+        syncPriceScaleFocus();
         requestRepaint();
     }
 
@@ -489,9 +600,11 @@
         const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
         if (next) {
             _pinnedChainKey = _pinnedChainKey === next ? '' : next;
+            syncPriceScaleFocus();
             requestRepaint();
         } else if (_pinnedChainKey) {
             _pinnedChainKey = '';
+            syncPriceScaleFocus();
             requestRepaint();
         }
     }
@@ -499,6 +612,7 @@
     function onEscape() {
         if (!_pinnedChainKey) return;
         _pinnedChainKey = '';
+        syncPriceScaleFocus();
         requestRepaint();
     }
 
@@ -507,6 +621,7 @@
         const curIdx = _xhairMatches.findIndex((x) => (x.key || x.id) === _pinnedChainKey);
         const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + _xhairMatches.length) % _xhairMatches.length;
         _pinnedChainKey = _xhairMatches[nextIdx].key || _xhairMatches[nextIdx].id;
+        syncPriceScaleFocus();
         requestRepaint();
     }
 
@@ -540,11 +655,12 @@
     function bindUiEvents() {
         if (typeof document === 'undefined') return;
         root.TVChainInspectorCard?.bindHandlers?.({
-            onUnpin: () => { _pinnedChainKey = ''; requestRepaint(); },
+            onUnpin: () => { _pinnedChainKey = ''; syncPriceScaleFocus(); requestRepaint(); },
             onStep: stepPinned,
             onPickXhair: () => {
                 if (!_xhairMatches.length) return;
                 _pinnedChainKey = _xhairMatches[_xhairMatches.length - 1].key || _xhairMatches[_xhairMatches.length - 1].id;
+                syncPriceScaleFocus();
                 requestRepaint();
             },
         });
@@ -590,7 +706,7 @@
             root.addEventListener('tv:chartReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
-            root.addEventListener('tv_strategy_chart_ctx_changed', () => { _pinnedChainKey = ''; _xhairMatches = []; root.TVChainInspectorCard?.hideAll?.(); bindCrosshair(); syncPill(); requestRepaint(); });
+            root.addEventListener('tv_strategy_chart_ctx_changed', () => { _pinnedChainKey = ''; _xhairMatches = []; restorePriceScale(); root.TVChainInspectorCard?.hideAll?.(); bindCrosshair(); syncPill(); requestRepaint(); });
         }
     }
 

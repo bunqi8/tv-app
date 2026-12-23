@@ -424,6 +424,7 @@
                     qty: Number(s.qty || 0),
                     sl: Number(s.sl || 0),
                     tp: Number(s.tp || 0),
+                    beTrigger: Number(s.beTrigger || 0),
                     replaceChain: Boolean(s.replaceChain),
                     symbol: sym,
                 });
@@ -506,7 +507,7 @@
                             price: Number(s.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
                             high: Number(bar.high || bar.close || 0), low: Number(bar.low || bar.close || 0),
                             close: Number(bar.close || 0), qty: Number(s.qty || 0), sl: Number(s.sl || 0),
-                            tp: Number(s.tp || 0), replaceChain: Boolean(s.replaceChain), symbol: sym,
+                            tp: Number(s.tp || 0), beTrigger: Number(s.beTrigger || 0), replaceChain: Boolean(s.replaceChain), symbol: sym,
                         });
                     }
                 }
@@ -583,7 +584,7 @@
                                 price: Number(sg.price || bar.close || 0), open: Number(bar.open || bar.close || 0),
                                 high: Number(bar.high || bar.close || 0), low: Number(bar.low || bar.close || 0),
                                 close: Number(bar.close || 0), qty: Number(sg.qty || 0), sl: Number(sg.sl || 0),
-                                tp: Number(sg.tp || 0), replaceChain: Boolean(sg.replaceChain), symbol: sym,
+                                tp: Number(sg.tp || 0), beTrigger: Number(sg.beTrigger || 0), replaceChain: Boolean(sg.replaceChain), symbol: sym,
                             });
                         }
                     }

@@ -64,7 +64,7 @@
     function normalizeSignalEvent(bar, rawIntent, meta = {}) {
         if (!rawIntent || !rawIntent.action) return null;
         const action = String(rawIntent.action).toUpperCase().trim();
-        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_LEG', 'EXIT_LEG', 'CLOSE_CHAIN', 'CANCEL_CHAIN'].includes(action)) return null;
+        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_LEG', 'EXIT_LEG', 'CLOSE_CHAIN', 'CANCEL_CHAIN', 'UPDATE_TP', 'MODIFY_TP'].includes(action)) return null;
         const time = normalizeTsMs((rawIntent && rawIntent.time) || (bar && bar.time) || 0);
         const price = num(rawIntent.price, num(bar && bar.close, 0));
         if (!(time > 0) || !(price > 0)) return null;
@@ -85,6 +85,7 @@
             qty: num(rawIntent.qty, 0),
             sl: num(rawIntent.sl, 0),
             tp: num(rawIntent.tp, 0),
+            beTrigger: num(rawIntent.beTrigger, 0),
             tpR: num(rawIntent.tpR, 0),
             slMode: String(rawIntent.slMode || ''),
             legOnly: Boolean(rawIntent.legOnly || action === 'CLOSE_LEG' || action === 'EXIT_LEG'),
@@ -407,6 +408,16 @@
 
         for (const sig of filtered) {
             const act = sig.action;
+            if (act === 'UPDATE_TP' || act === 'MODIFY_TP') {
+                const uCh = sig.chainId ? openChainsMap.get(sig.chainId) : null;
+                if (uCh) {
+                    if (!(uCh.origTp > 0) && uCh.tp > 0) uCh.origTp = uCh.tp;
+                    if (num(sig.tp, 0) > 0) uCh.tp = num(sig.tp, 0);
+                    if (num(sig.sl, 0) > 0) uCh.sl = num(sig.sl, 0);
+                    if (/be|breakeven|entry/i.test(String(sig.tag || ''))) uCh.beMoved = true;
+                }
+                continue;
+            }
             const isLegClose = act === 'CLOSE_LEG' || act === 'EXIT_LEG' || Boolean(sig.legOnly);
             if (isLegClose || act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
                 const closeFn = isLegClose ? closeChainLeg : closeChain;
@@ -478,6 +489,9 @@
                     avgEntryPrice: fillEntry,
                     sl: num(sig.sl, 0),
                     tp: num(sig.tp, 0),
+                    origTp: num(sig.tp, 0),
+                    beTrigger: num(sig.beTrigger, 0),
+                    beMoved: false,
                     netPnL: 0,
                     returnPct: 0,
                     unrealizedPnL: 0,
@@ -497,6 +511,7 @@
                 ch.waitingReentry = false;
                 if (num(sig.sl, 0) > 0) ch.sl = num(sig.sl, 0);
                 if (num(sig.tp, 0) > 0) ch.tp = num(sig.tp, 0);
+                if (num(sig.beTrigger, 0) > 0) ch.beTrigger = num(sig.beTrigger, 0);
                 ch.entries.push(entryLeg);
                 ch.legs.push(entryLeg);
             }
