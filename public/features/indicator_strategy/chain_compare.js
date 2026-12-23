@@ -177,8 +177,9 @@
     };
 
     function renderSideBySide(container, ctx) {
-        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, overlapOnly, onFilter, onPage, onToggleOverlap, onRunHeadless } = ctx;
-        const { onInspectChain } = ctx;
+        const { stratName, tvSignals, hlSignals, res, curSym, fmtTime, simOpts, filter, page, pageSize, overlapOnly, onFilter, onPage, onPageChange, onToggleOverlap, onRunHeadless, onInspectChain } = ctx;
+        const theme = ctx.theme || { isDark: false, bg: '#fff', subBg: '#f8fafc', border: '#e2e8f0', text: '#0f172a', muted: '#64748b', accent: '#2563eb' };
+        const dateMatchFn = typeof ctx.dateMatchFn === 'function' ? ctx.dateMatchFn : null;
         const tvChains = simulateFromSignals(stratName, tvSignals, simOpts);
         let hlChains = simulateFromSignals(stratName, hlSignals, simOpts);
         const dailyMode = isDailyPlus(res);
@@ -198,16 +199,24 @@
         const s = cmp.summary;
         const curFilter = filter || 'all';
         const filtered = cmp.rows.filter((r) => {
+            if (dateMatchFn) {
+                const ref = r.tv || r.hl;
+                if (ref && !dateMatchFn(ref)) return false;
+            }
             if (curFilter === 'diffs') return r.status !== 'EXACT';
             if (curFilter === 'exact') return r.status === 'EXACT';
             if (curFilter === 'tv_only') return r.status === 'TV_ONLY';
             if (curFilter === 'hl_only') return r.status === 'HL_ONLY';
             return true;
         });
-        const PAGE = 100;
-        const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE));
-        const curPage = Math.max(0, Math.min(totalPages - 1, Number(page || 0)));
-        const slice = filtered.slice(curPage * PAGE, (curPage + 1) * PAGE);
+        const kit = root.TVBrokerUIKit;
+        const pg = kit?.paginate
+            ? kit.paginate(filtered, Math.max(1, Number(page || 1)), Number(pageSize || 100))
+            : { rows: filtered.slice(0, 100), total: filtered.length, page: 1, pageSize: 100, totalPages: 1, start: 0, end: Math.min(filtered.length, 100) };
+        const slice = pg.rows;
+        const curPageStart = pg.start;
+        const pagerHtml = kit?.renderPaginationHtml ? kit.renderPaginationHtml('chains_cmp', pg, theme) : '';
+        const csvSvg = kit?.SVG?.csv || '';
         const fmtPnl = (n) => `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(Number(n || 0)).toFixed(2)}`;
         const badgeHtml = (st) => {
             if (st === 'EXACT') return '<span class="tv-pst-badge" style="background:rgba(5,150,105,.12);color:#047857;">EXACT</span>';
@@ -243,12 +252,12 @@
                 <td style="${cellStyle(d.entryPx || d.exitPx)}">${hlPx}</td>
                 <td style="${cellStyle(d.legs)}">${hlLegs}</td>
                 <td style="font-weight:700;${cellStyle(d.pnl)}">${hlPnl} <span style="font-weight:400;color:#64748b;">(${hlRet})</span></td>
-                <td style="border-left:2px solid #cbd5e1;">${fmtDiffChips(r, curSym)}${onInspectChain ? ` <button type="button" class="tv-pst-btn" data-cc-chart="${curPage * PAGE + idxInSlice}" style="margin-left:4px;height:20px;padding:0 6px;font-size:10px;">Chart</button>` : ''}</td>
+                <td style="border-left:2px solid #cbd5e1;">${fmtDiffChips(r, curSym)}${onInspectChain ? ` <button type="button" class="tv-pst-btn" data-cc-chart="${curPageStart + idxInSlice}" style="margin-left:4px;height:20px;padding:0 6px;font-size:10px;">Chart</button>` : ''}</td>
             </tr>`;
         }).join('') : `<tr><td colspan="13" style="text-align:center;color:#64748b;padding:24px;">${s.total === 0 ? 'No TV or Headless chains yet — run <b>⟳ Run All</b> (HL) and/or <b>Record TV Chunks</b> (TV Chart).' : 'No chains match this filter.'}</td></tr>`;
 
         container.innerHTML = `
-            <div class="tv-pst-bar" style="padding:6px 8px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;">
+            <div class="tv-pst-bar" style="padding:6px 8px;border:1px solid ${theme.border};border-radius:7px;background:${theme.subBg};">
                 <div class="tv-pst-grp">
                     <span class="tv-pst-pill" style="color:${s.matchPct >= 99.9 && s.total > 0 ? '#047857' : '#b45309'};">Match ${s.matchPct}%</span>
                     <span class="tv-pst-pill" style="color:#047857;">Exact ${s.exact}</span>
@@ -259,11 +268,13 @@
                 </div>
                 <div class="tv-pst-grp">
                     ${fbtn('all', `All (${s.total})`)}${fbtn('diffs', `Diffs (${s.drift + s.tvOnly + s.hlOnly})`)}${fbtn('exact', 'Exact')}${fbtn('tv_only', 'TV Only')}${fbtn('hl_only', 'HL Only')}
+                    <button type="button" class="tv-bp-btn" data-cc-date="1" style="height:24px;min-block-size:24px;padding:0 8px;font-size:10.5px;background:${ctx.dateActive ? (theme.isDark ? 'rgba(41,98,255,0.22)' : 'rgba(41,98,255,0.10)') : theme.bg};color:${ctx.dateActive ? theme.accent : theme.text};border-color:${ctx.dateActive ? theme.accent : theme.border};" title="Filter comparison by shared Date Range">${esc(ctx.dateLabel || 'All Dates')} ▾</button>
+                    <button type="button" class="tv-bp-btn" data-cc-csv="1" style="height:24px;min-block-size:24px;padding:0 8px;font-size:10.5px;background:${theme.bg};color:${theme.muted};border-color:${theme.border};" title="Export filtered comparison rows as CSV">${csvSvg}<span>CSV</span></button>
                     ${onToggleOverlap && tvChains.length > 0 ? `<button type="button" class="tv-pst-btn ${useOverlap ? 'active' : ''}" data-cc-ovl="1" title="Compare only over the same time window as your TV Chart chains">${useOverlap ? 'Window: Overlap' : 'Window: Full HL'}</button>` : ''}
                     ${onRunHeadless ? `<button type="button" class="tv-pst-btn" data-cc-run-hl="1" style="color:#0f766e;border-color:rgba(15,118,110,.45);" title="Run Headless strictly for comparison (keeps TV Chart Only & Paper account untouched)">${s.hlChains > 0 ? '⟳ Refresh HL' : '⟳ Run HL Snapshot'}</button>` : ''}
                 </div>
             </div>
-            <div style="overflow-x:auto;">
+            <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
                 <table class="tv-pst-tbl" style="font-size:10.5px;">
                     <thead>
                         <tr>
@@ -280,10 +291,24 @@
                     <tbody>${bodyHtml}</tbody>
                 </table>
             </div>
-            ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${curPage + 1} / ${totalPages} (${filtered.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-cc-pg="-1" ${curPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-cc-pg="1" ${curPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
+            ${pagerHtml}
         `;
         container.querySelectorAll('[data-cc-flt]').forEach((b) => b.onclick = () => onFilter?.(b.getAttribute('data-cc-flt')));
-        container.querySelectorAll('[data-cc-pg]').forEach((b) => b.onclick = () => onPage?.(curPage + Number(b.getAttribute('data-cc-pg'))));
+        const dBtn = container.querySelector('[data-cc-date]');
+        if (dBtn) dBtn.onclick = (e) => { e.stopPropagation(); root.TVBrokerPanel?.openDateRangePopover?.('paper', dBtn); };
+        const cBtn = container.querySelector('[data-cc-csv]');
+        if (cBtn) cBtn.onclick = () => {
+            const ctv = root.TVChainsTableView;
+            const rows = ctv?.buildCompareCsvRows ? ctv.buildCompareCsvRows(filtered, fmtTime) : [];
+            const safe = String(stratName || 'strategy').replace(/[^A-Za-z0-9_-]+/g, '_');
+            kit?.downloadCsv?.(`compare_${safe}_${new Date().toISOString().slice(0, 10)}.csv`, ctv?.COMPARE_CSV_HEADERS || [], rows);
+        };
+        if (kit?.bindPagination) {
+            kit.bindPagination(container, (_k, next) => {
+                if (typeof onPageChange === 'function') onPageChange(next);
+                else if (typeof onPage === 'function' && next.page) onPage(next.page - 1);
+            });
+        }
         container.querySelectorAll('[data-cc-chart]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); onInspectChain?.(filtered, Number(b.getAttribute('data-cc-chart'))); });
         container.querySelector('[data-cc-ovl]')?.addEventListener('click', () => onToggleOverlap?.(!useOverlap));
         container.querySelector('[data-cc-run-hl]')?.addEventListener('click', (e) => {

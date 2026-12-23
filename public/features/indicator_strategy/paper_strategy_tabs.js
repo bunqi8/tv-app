@@ -19,10 +19,14 @@
     const PNL_DIAG_ID = 'tv-pst-pnl-diag';
     const SUB_IDS = ['chains', 'strategy'];
     let _activeSub = '';
-    let _chainsPage = 0;
+    let _chainsPage = 1;
+    let _chainsPageSize = 100;
+    let _chainsSearch = '';
+    let _chainsStatus = 'all';
     let _chainsView = 'single'; // 'single' | 'compare'
     let _cmpFilter = 'all';
-    let _cmpPage = 0;
+    let _cmpPage = 1;
+    let _cmpPageSize = 100;
     let _cmpOverlapOnly = true;
     let _stylesDone = false;
     let _observer = null;
@@ -177,12 +181,13 @@
         const open = filtered.open;
         const closed = filtered.closed;
         const all = [...open, ...closed];
-        const PAGE = 100;
-        const totalPages = Math.max(1, Math.ceil(all.length / PAGE));
-        _chainsPage = Math.max(0, Math.min(totalPages - 1, _chainsPage));
-        const slice = all.slice(_chainsPage * PAGE, (_chainsPage + 1) * PAGE);
+        const bp = root.TVBrokerPanel;
+        const theme = (bp && typeof bp.getTheme === 'function') ? bp.getTheme() : { isDark: false, bg: '#fff', subBg: '#f8fafc', border: '#e2e8f0', text: '#0f172a', muted: '#64748b', accent: '#2563eb' };
+        pane.style.background = theme.bg; pane.style.color = theme.text;
+        const dateActive = Boolean(bp && (bp.historyRangePreset !== 'all' || bp.historyFromDate || bp.historyToDate));
+        const dateLabel = (bp && typeof bp.getHistoryDateButtonLabel === 'function') ? bp.getHistoryDateButtonLabel() : 'All Dates';
+        const dateMatchFn = dateActive ? (c) => bp.matchesHistoryDateFilter({ openTime: c.startTime, closeTime: c.endTime || c.startTime }) : null;
         const curSym = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
-        const fmtPnl = (n) => `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(Number(n || 0)).toFixed(2)}`;
         const info = br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
@@ -239,11 +244,12 @@
             const tvMerged = [...(rec?.signals || []), ...(buf?.chartSignals || [])];
             const hlSigs = buf?.headlessSignals || [];
             root.TVChainCompare.renderSideBySide(cBody, {
-                stratName, tvSignals: tvMerged, hlSignals: hlSigs, res: resNow, curSym, fmtTime,
-                simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage, overlapOnly: _cmpOverlapOnly,
-                onFilter: (f) => { _cmpFilter = f; _cmpPage = 0; renderPane(stratName); },
-                onPage: (p) => { _cmpPage = p; renderPane(stratName); },
-                onToggleOverlap: (v) => { _cmpOverlapOnly = v; _cmpPage = 0; renderPane(stratName); },
+                stratName, tvSignals: tvMerged, hlSignals: hlSigs, res: resNow, curSym, fmtTime, theme,
+                dateActive, dateLabel, dateMatchFn,
+                simOpts: br.getViewOpts?.(stratName) || {}, filter: _cmpFilter, page: _cmpPage, pageSize: _cmpPageSize, overlapOnly: _cmpOverlapOnly,
+                onFilter: (f) => { _cmpFilter = f; _cmpPage = 1; renderPane(stratName); },
+                onPageChange: (next) => { if (next.pageSize) _cmpPageSize = next.pageSize; if (next.page) _cmpPage = next.page; renderPane(stratName); },
+                onToggleOverlap: (v) => { _cmpOverlapOnly = v; _cmpPage = 1; renderPane(stratName); },
                 onRunHeadless: async () => {
                     root.FyersAPI?.showToast?.('Running Headless snapshot for comparison (TV Chart Only stays active)…', 'info', 2600);
                     await br.runAllCachedForStrategy?.(stratName, { symbol: symNow, resolution: resNow, force: true, compareOnly: true });
@@ -256,43 +262,26 @@
                     root.TVTradeMarkNav?.openChainOnChart?.(chains, ci, { symbol: symNow, stratName, brokerKey: 'paper', isCompare: true });
                 },
             });
-        } else {
-            cBody.innerHTML = `
-                <div style="overflow-x:auto;">
-                    <table class="tv-pst-tbl">
-                        <thead><tr><th>Chain</th><th>Side</th><th>Start</th><th>End</th><th>Legs</th><th>Net P&amp;L</th><th>Ret %</th><th>Status</th><th>Chart</th></tr></thead>
-                        <tbody>
-                            ${slice.length ? slice.map((c, idxInSlice) => {
-                                const isOpen = c.status === 'OPEN';
-                                const isWait = isOpen && (c.waitingReentry || !(Number(c.openQty) > 0));
-                                const pnl = isOpen ? (Number(c.netPnL || 0) + Number(c.unrealizedPnL || 0)) : Number(c.netPnL || 0);
-                                const dispNum = all.length - (_chainsPage * PAGE + idxInSlice);
-                                return `<tr>
-                                    <td><b>#${dispNum}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
-                                    <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
-                                    <td>${esc(fmtTime(c.startTime))}</td>
-                                    <td>${isOpen ? (isWait ? '<b style="color:#d97706;">Waiting (SL/TP)</b>' : '<b style="color:#047857;">Open (Live)</b>') : esc(fmtTime(c.endTime))}</td>
-                                    <td>${(c.entries || []).length} / ${(c.exits || []).length}</td>
-                                    <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
-                                    <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? (Number(c.returnPct || 0) + Number(c.unrealizedReturnPct || 0)) : c.returnPct) || 0).toFixed(2)}%</td>
-                                    <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? (isWait ? '● WAIT' : '● OPEN') : 'CLOSED'}</span></td>
-                                    <td><button type="button" class="tv-pst-btn" data-pst-chart-idx="${_chainsPage * PAGE + idxInSlice}" title="Plot this chain on chart with Prev/Next navigation">Chart</button></td>
-                                </tr>`;
-                            }).join('') : `<tr><td colspan="9" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}
-                        </tbody>
-                    </table>
-                </div>
-                ${totalPages > 1 ? `<div class="tv-pst-bar" style="margin-top:8px;margin-bottom:0;"><span style="color:#64748b;">Page ${_chainsPage + 1} / ${totalPages} (${all.length} chains)</span><div class="tv-pst-grp"><button type="button" class="tv-pst-btn" data-pst-pg="-1" ${_chainsPage <= 0 ? 'disabled' : ''}>← Prev</button><button type="button" class="tv-pst-btn" data-pst-pg="1" ${_chainsPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button></div></div>` : ''}
-            `;
-            pane.querySelectorAll('[data-pst-pg]').forEach((b) => b.onclick = () => { _chainsPage += Number(b.getAttribute('data-pst-pg')); renderPane(stratName); });
-            pane.querySelectorAll('[data-pst-chart-idx]').forEach((b) => b.onclick = (e) => {
-                e.stopPropagation();
-                const idx = Number(b.getAttribute('data-pst-chart-idx'));
-                const bufNow = br.getBuffer?.(stratName);
-                const accIdNow = getInspectedAccountId();
-                const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
-                const symNow = bufNow?.targetSym || cfgNow?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '';
-                root.TVTradeMarkNav?.openChainOnChart?.(all, idx, { symbol: symNow, stratName, brokerKey: 'paper' });
+        } else if (root.TVChainsTableView?.renderSingleChains) {
+            root.TVChainsTableView.renderSingleChains(cBody, {
+                stratName, allChains: all, curSym, fmtTime, theme, emptyMsg,
+                search: _chainsSearch, statusFilter: _chainsStatus,
+                dateActive, dateLabel, dateMatchFn,
+                page: _chainsPage, pageSize: _chainsPageSize,
+                onSearch: (q) => {
+                    const keepFocus = document.activeElement?.classList?.contains('tv-ctv-search');
+                    _chainsSearch = String(q || ''); _chainsPage = 1; renderPane(stratName);
+                    if (keepFocus) { const el = pane.querySelector('.tv-ctv-search'); if (el) { el.focus(); const len = el.value.length; try { el.setSelectionRange(len, len); } catch (_) {} } }
+                },
+                onStatusFilter: (st) => { _chainsStatus = st || 'all'; _chainsPage = 1; renderPane(stratName); },
+                onPageChange: (next) => { if (next.pageSize) _chainsPageSize = next.pageSize; if (next.page) _chainsPage = next.page; renderPane(stratName); },
+                onInspectChain: (chainsList, idx) => {
+                    const bufNow = br.getBuffer?.(stratName);
+                    const accIdNow = getInspectedAccountId();
+                    const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
+                    const symNow = bufNow?.targetSym || cfgNow?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '';
+                    root.TVTradeMarkNav?.openChainOnChart?.(chainsList, idx, { symbol: symNow, stratName, brokerKey: 'paper' });
+                },
             });
         }
         pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
@@ -739,6 +728,10 @@
         root.addEventListener('tv_paper_state_updated', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('tv_strategy_chart_ctx_changed', () => { const nm = resolveStrategyForAccount(getInspectedAccountId()); if (nm) syncModeBadge(nm); if (_activeSub && nm) scheduleRenderPane(nm); });
+        root.addEventListener('tv_bp_date_filter_changed', () => {
+            _chainsPage = 1; _cmpPage = 1;
+            if (_activeSub === 'chains') scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
+        });
         root.addEventListener('strategy_performance_updated', () => {
             if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
             else injectPnlDiagnostics();

@@ -5113,6 +5113,7 @@
             if (typeof this.setPg === 'function') this.setPg('hist', { page: 1 });
             this.closeDateRangePopover();
             this.renderOrPatch(brokerKey, true);
+            try { window.dispatchEvent(new CustomEvent('tv_bp_date_filter_changed', { detail: { brokerKey, preset: this.historyRangePreset, fromDate: this.historyFromDate, toDate: this.historyToDate } })); } catch (_) {}
         }
 
         getHistoryDateButtonLabel() {
@@ -5857,9 +5858,11 @@
                            </span>`
                         : '';
                     const pagerHtml = (maxPg > 0 && !isFilteredTemp)
-                        ? `<button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="${defBtnStyle}">${BP_SVG.chevLeft}<span>Prev</span></button>
-                           <span style="font-size:11px;color:${theme.muted};font-variant-numeric:tabular-nums;">Page ${pageIdx + 1}/${maxPg + 1} (${tot})</span>
-                           <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="${defBtnStyle}"><span>Next</span>${BP_SVG.chevRight}</button>`
+                        ? `<span class="tv-bp-seg" style="${segBorder};align-items:center;" title="Database page (${tot.toLocaleString()} total records)">
+                               <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="${defBtnStyle};min-width:24px;padding:0 5px;">${BP_SVG.chevLeft}</button>
+                               <span style="padding:0 6px;font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;white-space:nowrap;">DB ${pageIdx + 1}/${maxPg + 1} · ${tot.toLocaleString()}</span>
+                               <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="${defBtnStyle};min-width:24px;padding:0 5px;">${BP_SVG.chevRight}</button>
+                           </span>`
                         : '';
                     historyControlsHtml = `
                         ${viewToggleHtml}

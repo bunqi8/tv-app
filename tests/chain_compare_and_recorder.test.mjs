@@ -244,6 +244,7 @@ test('TVTradeMarkNav converts chains to jumpChartToTrade items, matches History 
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
     const ccSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/chain_compare.js'), 'utf8');
     assert.equal((bpSrc.match(/TVTradeMarkNav\?\.attach\?\./g) || []).length, 1, 'broker_panel must attach TVTradeMarkNav once inside _showHistoryHighlightOverlay');
-    assert.ok(pstSrc.includes('data-pst-chart-idx') && pstSrc.includes('openChainOnChart'), 'Chains Single table must include Chart button');
+    const ctvSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/chains_table_view.js'), 'utf8');
+    assert.ok(ctvSrc.includes('data-pst-chart-idx') && pstSrc.includes('openChainOnChart'), 'Chains Single table must include Chart button');
     assert.ok(ccSrc.includes('data-cc-chart'), 'Chains Compare table must include Chart button');
 });
