@@ -68,24 +68,30 @@
     async function streamToEvaluator(opts = {}) {
         const {
             bc, broker, readSym, readRes, startSec, endSec, totalBarCount,
-            evaluator, willAggregate, aggregateBars, aggArg, onProgress,
+            evaluator, willAggregate, aggregateBars, aggArg, onProgress, shouldCancel,
         } = opts;
         const spanSec = pickChunkSpanSec(totalBarCount);
         const totalSpan = Math.max(1, endSec - startSec);
         const aggStream = willAggregate ? createStreamingAggregator(aggregateBars, aggArg) : null;
         for (let cFrom = startSec; cFrom < endSec; cFrom += spanSec) {
+            if (typeof shouldCancel === 'function' && shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
             const cTo = Math.min(endSec, cFrom + spanSec);
             const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
+            if (typeof shouldCancel === 'function' && shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
             const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
             if (chunk.length) {
                 const feed = aggStream ? aggStream.pushChunk(chunk) : chunk;
-                if (feed.length) await evaluator.feedChunk(feed);
+                if (feed.length) {
+                    const fr = await evaluator.feedChunk(feed, null, shouldCancel);
+                    if (fr === -1 || (typeof shouldCancel === 'function' && shouldCancel())) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
+                }
             }
             if (typeof onProgress === 'function') {
                 onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'stream', new Date(cTo * 1000).getUTCFullYear());
             }
             if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
         }
+        if (typeof shouldCancel === 'function' && shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
         if (aggStream) {
             const tail = aggStream.flush();
             if (tail.length) await evaluator.feedChunk(tail);

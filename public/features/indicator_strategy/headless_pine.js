@@ -487,6 +487,7 @@
         const signals = [];
         try {
             for (let start = 0; start < list.length; start += chunkSize) {
+                if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
                 const end = Math.min(list.length, start + chunkSize);
                 for (let i = start; i < end; i++) {
                     const bar = list[i];
@@ -555,7 +556,8 @@
             ok: true,
             hasSignalsFn,
             name: String(scriptObj.name || (scriptObj.metainfo && scriptObj.metainfo.description) || 'Strategy'),
-            async feedChunk(rawBars, onSubProgress) {
+            async feedChunk(rawBars, onSubProgress, shouldCancel) {
+                if (typeof shouldCancel === 'function' && shouldCancel()) return -1;
                 const fresh = (Array.isArray(rawBars) ? rawBars : []).filter((b) => b && Number(b.time || 0) > lastSeenTime);
                 if (!fresh.length) return 0;
                 const prefixLen = tail.length;
@@ -563,6 +565,7 @@
                 const winBars = prefixLen ? tail.concat(fresh) : fresh;
                 ctx._setWindow(winBars, baseOff);
                 for (let s = 0; s < fresh.length; s += chunkYield) {
+                    if (typeof shouldCancel === 'function' && shouldCancel()) return -1;
                     const e = Math.min(fresh.length, s + chunkYield);
                     for (let j = s; j < e; j++) {
                         const bar = fresh[j];

@@ -656,6 +656,7 @@
         if (typeof document === 'undefined') return false;
         const slot = document.getElementById('tv-dock-slot-paper');
         if (!slot) return false;
+        return runMuted(slot, () => {
         wireSlotDelegation(slot);
         const tabsBar = slot.querySelector('.tv-bp-subtabs');
         if (!tabsBar) return false;
@@ -699,20 +700,38 @@
             _lastStratName = stratName;
         }
         return true;
+        });
     }
 
+    let _inObserver = false;
+    function runMuted(slot, fn) {
+        if (_inObserver) return fn();
+        _inObserver = true;
+        if (_observer && typeof _observer.disconnect === 'function') _observer.disconnect();
+        try { return fn(); }
+        finally {
+            _inObserver = false;
+            if (_observer && slot && typeof _observer.observe === 'function') {
+                if (typeof _observer.takeRecords === 'function') _observer.takeRecords();
+                _observer.observe(slot, { childList: true, subtree: true });
+            }
+        }
+    }
     function watchSlot() {
         if (_observer || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
         const slot = document.getElementById('tv-dock-slot-paper');
         if (!slot) return;
         _observer = new MutationObserver(() => {
-            if (!slot.querySelector('.tv-pst-subtab')) injectSubTabs();
-            else if (!_activeSub) {
-                const pane = slot.querySelector(`#${PANE_ID}`);
-                const bpBody = slot.querySelector('.tv-bp-body');
-                if ((pane && pane.style.display !== 'none') || (bpBody && bpBody.style.display === 'none')) hidePane();
-                else if (root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !slot.querySelector(`#${PNL_DIAG_ID}`)) injectPnlDiagnostics();
-            }
+            if (_inObserver) return;
+            runMuted(slot, () => {
+                if (!slot.querySelector('.tv-pst-subtab')) injectSubTabs();
+                else if (!_activeSub) {
+                    const pane = slot.querySelector(`#${PANE_ID}`);
+                    const bpBody = slot.querySelector('.tv-bp-body');
+                    if ((pane && pane.style.display !== 'none') || (bpBody && bpBody.style.display === 'none')) hidePane();
+                    else if (root.TVBrokerPanel?.subTabs?.paper === 'pnl' && !slot.querySelector(`#${PNL_DIAG_ID}`)) injectPnlDiagnostics();
+                }
+            });
         });
         _observer.observe(slot, { childList: true, subtree: true });
     }

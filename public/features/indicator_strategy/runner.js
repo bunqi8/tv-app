@@ -506,19 +506,21 @@
         try {
             let bars = [];
             if (opts.evaluator && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000 && root.TVStrategyStreamLoader?.streamToEvaluator) {
-                const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars, aggArg, onProgress: opts.onProgress });
+                const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars, aggArg, onProgress: opts.onProgress, shouldCancel: opts.shouldCancel });
                 return { bars: [], streamed, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
             if (opts.evaluator && !willAggregate && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000) {
                 const totalSpan = Math.max(1, endSec - startSec);
                 for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                    if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
-                    if (chunk.length) await opts.evaluator.feedChunk(chunk);
+                    if (chunk.length && await opts.evaluator.feedChunk(chunk, null, opts.shouldCancel) === -1) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                     if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'stream', new Date(cTo * 1000).getUTCFullYear());
                     if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
                 }
+                if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                 const streamed = opts.evaluator.finish();
                 return { bars: [], streamed, broker, sourceRes: readRes, aggTo: '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
@@ -527,6 +529,7 @@
                 const totalSpan = Math.max(1, endSec - startSec);
                 const bucketMap = new Map();
                 for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                    if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], broker, sourceRes: readRes, diag: '' };
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];

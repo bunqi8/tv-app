@@ -554,7 +554,11 @@
         const slot = document.getElementById('tv-dock-slot-paper');
         if (!slot) return;
         _slotObserver = new MutationObserver(() => {
-            if (!slot.querySelector('#tv-open-strat-launcher-btn')) injectPaperLauncherButton();
+            if (!slot.querySelector('#tv-open-strat-launcher-btn')) {
+                _slotObserver.disconnect();
+                try { injectPaperLauncherButton(); }
+                finally { _slotObserver.takeRecords?.(); _slotObserver.observe(slot, { childList: true, subtree: true }); }
+            }
         });
         _slotObserver.observe(slot, { childList: true, subtree: true });
     }

@@ -335,31 +335,34 @@
         paintProgressEl(el);
         return el;
     }
+    function setTxt(node, val) { if (node && node.textContent !== val) node.textContent = val; }
     function paintProgressEl(el) {
         if (!el) return;
         const show = _prog.busy || _prog.done || _prog.error;
-        el.style.display = show ? 'flex' : 'none';
-        el.classList.toggle('is-dark', isDark());
-        el.classList.toggle('is-done', Boolean(_prog.done));
-        el.classList.toggle('is-err', Boolean(_prog.error));
+        const wantDisp = show ? 'flex' : 'none';
+        if (el.style.display !== wantDisp) el.style.display = wantDisp;
+        const d = isDark(); if (el.classList.contains('is-dark') !== d) el.classList.toggle('is-dark', d);
+        const dn = Boolean(_prog.done); if (el.classList.contains('is-done') !== dn) el.classList.toggle('is-done', dn);
+        const er = Boolean(_prog.error); if (el.classList.contains('is-err') !== er) el.classList.toggle('is-err', er);
         const applyBtn = document.getElementById('tvss-apply');
         if (!show) {
-            if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = 'Apply & Re-run'; }
+            if (applyBtn) { if (applyBtn.disabled) applyBtn.disabled = false; setTxt(applyBtn, 'Apply & Re-run'); }
             return;
         }
         const pct = Math.max(0, Math.min(100, Math.round(_prog.pct || 0)));
         const lbl = el.querySelector('.tvsp-prog-lbl');
         const fill = el.querySelector('.tvsp-prog-fill');
         const meta = el.querySelector('.tvsp-prog-meta');
-        if (lbl) lbl.textContent = _prog.label || (_prog.busy ? 'Running headless backtest…' : '');
-        if (fill) fill.style.width = `${_prog.error ? 100 : pct}%`;
+        setTxt(lbl, _prog.label || (_prog.busy ? 'Running headless backtest…' : ''));
+        const w = `${_prog.error ? 100 : pct}%`;
+        if (fill && fill.style.width !== w) fill.style.width = w;
         const ms = _prog.busy && _prog.startedAt ? (Date.now() - _prog.startedAt) : _prog.elapsedMs;
-        if (meta) meta.textContent = _prog.error ? fmtElapsed(ms) : `${pct}% · ${fmtElapsed(ms)}`;
+        setTxt(meta, _prog.error ? fmtElapsed(ms) : `${pct}% · ${fmtElapsed(ms)}`);
         const stEl = document.getElementById('tvss-status');
-        if (stEl && (_prog.busy || _prog.done || _prog.error)) stEl.textContent = _prog.busy ? `${_prog.label} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label} (${fmtElapsed(ms)})`;
+        if (stEl && (_prog.busy || _prog.done || _prog.error)) setTxt(stEl, _prog.busy ? `${_prog.label} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label} (${fmtElapsed(ms)})`);
         if (applyBtn) {
-            applyBtn.disabled = _prog.busy;
-            applyBtn.textContent = _prog.busy ? `Running ${pct}%…` : 'Apply & Re-run';
+            if (applyBtn.disabled !== _prog.busy) applyBtn.disabled = _prog.busy;
+            setTxt(applyBtn, _prog.busy ? `Running ${pct}%…` : 'Apply & Re-run');
         }
     }
     function syncProgress(pct, label, meta = null) {

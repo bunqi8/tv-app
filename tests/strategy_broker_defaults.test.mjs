@@ -165,7 +165,7 @@ test('strategy_panel_ui syncProgress tracks busy/done/error cleanly and runner e
 
     const brSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
     assert.ok(brSrc.includes('root.TVStrategyPanelUI?.syncProgress?.(pct, label, meta)'));
-    assert.ok(brSrc.includes('if (!finishedOk) setProgress(0);'), 'must not wipe completion banner in finally');
+    assert.ok(brSrc.includes('if (!finishedOk && !isCancelled()) setProgress(0);'), 'must not wipe completion banner in finally');
 
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
     assert.ok(pstSrc.includes('root.TVStrategyPanelUI?.ensureProgressMount?.(slot)'));
