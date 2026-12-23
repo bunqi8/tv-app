@@ -330,13 +330,14 @@
         const spreadPips = Math.max(0, num(opts.spreadPips, 0));
         const slippagePips = Math.max(0, num(opts.slippagePips, 0));
         const swapPerLotPerDay = num(opts.swapPerLotPerDay, 0);
+        const swapTzOffsetMs = num(opts.swapTzOffsetSec, 0) * 1000;
         const pipUnit = Math.max(1e-8, num(opts.pipUnit, 0.01));
         const halfSpread = spreadPips > 0 ? (spreadPips * pipUnit) / 2 : 0;
         const slipPts = slippagePips > 0 ? slippagePips * pipUnit : 0;
         const sideAdverse = halfSpread + slipPts;
         const calcSwapFee = (openMs, closeMs, qty) => {
             if (!swapPerLotPerDay || !(qty > 0) || !(closeMs > openMs)) return 0;
-            const days = Math.max(0, Math.floor(closeMs / 86400000) - Math.floor(openMs / 86400000));
+            const days = Math.max(0, Math.floor((closeMs + swapTzOffsetMs) / 86400000) - Math.floor((openMs + swapTzOffsetMs) / 86400000));
             return days > 0 ? Number((swapPerLotPerDay * qty * days).toFixed(2)) : 0;
         };
         const allTimes = list.map((s) => s.time);

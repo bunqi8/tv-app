@@ -67,6 +67,18 @@ test('XAUUSD slippagePips (70p = 0.70/side) and swapPerLotPerDay ($100/lot/d = $
     });
     assert.equal(resCredit.closedChains[0].swapTotal, -1.5);
     assert.equal(resCredit.closedChains[0].netPnL, 11.5);
+
+    // Broker server midnight rollover (e.g. The5ers GMT+2 = 22:00 UTC reset): 21:30Z -> 22:30Z crosses 1 reset on GMT+2, 0 on UTC
+    const r0 = Date.UTC(2026, 0, 14, 21, 30, 0);
+    const r1 = Date.UTC(2026, 0, 14, 22, 30, 0);
+    const rSigs = [
+        { time: r0, action: 'BUY', chainId: 'R1', price: 100, symbol: 'XAUUSD' },
+        { time: r1, action: 'CLOSE', chainId: 'R1', price: 100, symbol: 'XAUUSD', tag: 'TP' },
+    ];
+    const rUtc = testerMath.simulateSignals('ResetUtc', rSigs, { symbol: 'XAUUSD', contractSize: 100, pipUnit: 0.01, fixedLots: 0.01, swapPerLotPerDay: 100, swapTzOffsetSec: 0 });
+    const rGmt2 = testerMath.simulateSignals('ResetGmt2', rSigs, { symbol: 'XAUUSD', contractSize: 100, pipUnit: 0.01, fixedLots: 0.01, swapPerLotPerDay: 100, swapTzOffsetSec: 7200 });
+    assert.equal(rUtc.closedChains[0].swapTotal, 0, '21:30Z->22:30Z does not cross UTC midnight');
+    assert.equal(rGmt2.closedChains[0].swapTotal, 1, '21:30Z->22:30Z crosses GMT+2 broker midnight once');
 });
 
 test('broker_defaults, temp_paper, strategy_panel_ui & strategy_settings wire slippagePips & swapPerLotPerDay cleanly', () => {

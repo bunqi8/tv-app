@@ -169,6 +169,7 @@
         const commissionPerLot = Math.max(0, num((acc && acc.commissionPerLot) ?? (paperSpec && paperSpec.commissionPerLot), 0));
         const slippagePips = Math.max(0, num((acc && acc.slippagePips) ?? (paperSpec && paperSpec.slippagePips), 0));
         const swapPerLotPerDay = num((acc && acc.swapPerLotPerDay) ?? (paperSpec && paperSpec.swapPerLotPerDay), 0);
+        const swapTzOffsetSec = num(acc && acc.tzOffsetSec, 0);
         const bid = num(quote && (quote.bid ?? quote.bp), 0);
         const ask = num(quote && (quote.ask ?? quote.ap), 0);
         const liveSpreadPts = (bid > 0 && ask > bid) ? (ask - bid) : 0;
@@ -206,6 +207,7 @@
             spreadPips,
             slippagePips,
             swapPerLotPerDay,
+            swapTzOffsetSec,
             spreadPts,
             liveSpreadPips: liveSpreadPts > 0 && pipUnit > 0 ? Number((liveSpreadPts / pipUnit).toFixed(1)) : 0,
             source,
@@ -218,13 +220,16 @@
         const mt5 = root.MT5API;
         const fss = root.FyersSymbolSpec;
         const pt = root.PaperTrading;
-        let mt5Spec = null, mt5Info = null, fyersSpec = null, paperSpec = null, quote = null;
+        let mt5Spec = null, mt5Info = null, fyersSpec = null, paperSpec = null, quote = null, effAcc = account;
         try { mt5Spec = (mt5 && typeof mt5.getSymbolSpec === 'function') ? mt5.getSymbolSpec(symbol) : null; } catch (_) {}
         try { mt5Info = (mt5 && typeof mt5.getSymbolInfo === 'function') ? mt5.getSymbolInfo(clean) : null; } catch (_) {}
         try { fyersSpec = (fss && typeof fss.getCachedOnly === 'function') ? fss.getCachedOnly(symbol) : null; } catch (_) {}
         try { paperSpec = (pt && typeof pt.getSymbolSpec === 'function') ? pt.getSymbolSpec(symbol, account && account.id) : null; } catch (_) {}
         try { quote = (root._liveQuotesBySymbol && (root._liveQuotesBySymbol[symbol] || root._liveQuotesBySymbol[clean])) || null; } catch (_) {}
-        return resolveBrokerDefaults(symbol, { mt5Spec, mt5Info, fyersSpec, paperSpec, account, liveQuote: quote });
+        if (!effAcc && mt5) {
+            try { effAcc = (typeof mt5.getActiveAccount === 'function' ? mt5.getActiveAccount() : null) || null; } catch (_) {}
+        }
+        return resolveBrokerDefaults(symbol, { mt5Spec, mt5Info, fyersSpec, paperSpec, account: effAcc, liveQuote: quote });
     }
 
     const api = {

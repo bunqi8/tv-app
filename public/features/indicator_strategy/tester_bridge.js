@@ -578,8 +578,9 @@
         const effSpread = opts._sizingCustom ? Math.max(0, Number(opts.spreadPips) || 0) : Math.max(0, Number((bd && bd.spreadPips) ?? opts.spreadPips ?? 0));
         const effSlip = opts._sizingCustom ? Math.max(0, Number(opts.slippagePips) || 0) : Math.max(0, Number((bd && bd.slippagePips) ?? opts.slippagePips ?? 0));
         const effSwap = opts._sizingCustom ? (Number(opts.swapPerLotPerDay) || 0) : (Number((bd && bd.swapPerLotPerDay) ?? opts.swapPerLotPerDay ?? 0) || 0);
+        const swapTzOffsetSec = Number((bd && bd.swapTzOffsetSec) || 0);
         const barWindow = (buf.cachedInfo && buf.cachedInfo.startMs > 0) ? { startMs: buf.cachedInfo.startMs, endMs: buf.cachedInfo.endMs, barsCount: buf.cachedInfo.barsCount } : null;
-        const res = M.simulateSignals(buf.name, buf.signals, { ...opts, symbol: simSym, contractSize: simCs, pipUnit: (bd && bd.pipUnit) || 0.01, initialCapital: Math.max(10, Number(opts.initialCapital) || 100000), fixedLots: effLots, commissionPerLot: effComm, spreadPips: effSpread, slippagePips: effSlip, swapPerLotPerDay: effSwap, markPrice: markPx, barWindow });
+        const res = M.simulateSignals(buf.name, buf.signals, { ...opts, symbol: simSym, contractSize: simCs, pipUnit: (bd && bd.pipUnit) || 0.01, initialCapital: Math.max(10, Number(opts.initialCapital) || 100000), fixedLots: effLots, commissionPerLot: effComm, spreadPips: effSpread, slippagePips: effSlip, swapPerLotPerDay: effSwap, swapTzOffsetSec, markPrice: markPx, barWindow });
         const tp = getTempPaper();
         const curRm = String(opts.runMode || 'backtest').toLowerCase();
         // NEVER overwrite Temp Paper's live/replay ledger with historical chart-backtest trades!
