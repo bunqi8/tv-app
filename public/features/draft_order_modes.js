@@ -3455,20 +3455,19 @@
         // Also clamp any TradingView rendered tooltip popups (inside #overlap-manager-root only, never trigger buttons)
         if (typeof MutationObserver === 'function') {
             const clampTvTooltips = () => {
+                const ov = doc.getElementById('overlap-manager-root'); if (!ov) return;
                 const vw = doc.documentElement ? (doc.documentElement.clientWidth || 360) : 360;
-                const nodes = doc.querySelectorAll('#overlap-manager-root [class*="common-tooltip"], #overlap-manager-root [role="tooltip"]');
-                for (const n of nodes) {
+                for (const n of ov.querySelectorAll('[class*="common-tooltip"], [role="tooltip"]')) {
                     const rect = n.getBoundingClientRect ? n.getBoundingClientRect() : null;
-                    if (!rect || rect.width <= 0 || rect.height <= 0) continue;
-                    if (rect.right > vw - 8 || rect.left < 8) {
-                        const shift = rect.left < 8 ? (8 - rect.left) : ((vw - 8) - rect.right);
-                        const curLeft = parseFloat(getComputedStyle(n).left);
-                        if (Number.isFinite(curLeft)) n.style.left = `${Math.max(8, curLeft + shift)}px`;
-                    }
+                    if (!rect || rect.width <= 0 || rect.height <= 0 || (rect.right <= vw - 8 && rect.left >= 8)) continue;
+                    const shift = rect.left < 8 ? (8 - rect.left) : ((vw - 8) - rect.right);
+                    const curLeft = parseFloat(getComputedStyle(n).left);
+                    if (Number.isFinite(curLeft)) n.style.left = `${Math.max(8, curLeft + shift)}px`;
                 }
             };
             const root = doc.getElementById('overlap-manager-root') || doc.body;
-            const obs = new MutationObserver(() => clampTvTooltips());
+            let clampRaf = 0;
+            const obs = new MutationObserver(() => { if (!clampRaf && doc.getElementById('overlap-manager-root')) clampRaf = requestAnimationFrame(() => { clampRaf = 0; clampTvTooltips(); }); });
             obs.observe(root, { childList: true, subtree: true });
         }
         return true;

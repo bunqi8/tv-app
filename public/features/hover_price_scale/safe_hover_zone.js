@@ -316,7 +316,7 @@
         zoneEl._tvLastZoneKey = nextZoneKey;
         if (!zoneEl._tvZoneInit) {
             zoneEl._tvZoneInit = true;
-            zoneEl.style.cssText = `position:absolute;left:0;top:0;border-radius:8px;box-sizing:border-box;pointer-events:none;will-change:transform,opacity;border:1px dashed ${zoneCfg.brdCol};background:${zoneCfg.bgCol};width:${zoneCfg.bw}px;height:${zoneCfg.bh}px;transform:translate3d(${zoneCfg.bx}px,${zoneCfg.by}px,0);display:block;opacity:0;transition:opacity 0.06s ease-out;`;
+            zoneEl.style.cssText = `position:absolute;left:0;top:0;border-radius:8px;box-sizing:border-box;pointer-events:none;will-change:transform,opacity;border:1px dashed ${zoneCfg.brdCol};background:${zoneCfg.bgCol};width:${zoneCfg.bw}px;height:${zoneCfg.bh}px;transform:translate3d(${zoneCfg.bx}px,${zoneCfg.by}px,0);display:block;opacity:1;`;
             zoneEl._tvLastX = zoneCfg.bx; zoneEl._tvLastY = zoneCfg.by;
             zoneEl._tvLastW = zoneCfg.bw; zoneEl._tvLastH = zoneCfg.bh;
             zoneEl._tvLastBrd = zoneCfg.brdCol; zoneEl._tvLastBg = zoneCfg.bgCol;
@@ -333,24 +333,8 @@
         _ensureZoneCorners(iframeDoc, zoneEl, zoneCfg);
         _syncZoneLabel(iframeDoc, zoneEl, zoneCfg);
         zoneEl.setAttribute('data-ticket', zoneCfg.ticket);
-        if (isNewZone) {
-            zoneEl.style.transition = 'opacity 0.06s ease-out';
-            zoneEl.style.display = 'block';
-            zoneEl.style.opacity = '0';
-            const raf = (iframeDoc && iframeDoc.defaultView && iframeDoc.defaultView.requestAnimationFrame)
-                || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
-            if (raf) {
-                raf(() => {
-                    if (zoneEl && zoneEl.getAttribute('data-ticket') === zoneCfg.ticket) {
-                        zoneEl.style.opacity = '1';
-                    }
-                });
-            } else {
-                zoneEl.style.opacity = '1';
-            }
-        } else if (zoneEl.style.opacity !== '1') {
-            zoneEl.style.opacity = '1';
-        }
+        if (isNewZone || zoneEl.style.display !== 'block') zoneEl.style.display = 'block';
+        if (zoneEl.style.opacity !== '1') zoneEl.style.opacity = '1';
         return true;
     }
 

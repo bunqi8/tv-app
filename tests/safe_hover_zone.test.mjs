@@ -92,6 +92,12 @@ test('hover_price_scale delegates bracket/safe-zone rendering to TVSafeHoverZone
 
     const psz = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/price_scale_zoom.js'), 'utf8');
     assert.match(psz, /if \(state\._needsBracketSync\) ui\._renderOrderGroupBracket/);
+    assert.match(src, /const dwellMs = curTicketStr !== '' \? 0 : 20;/);
+    assert.match(src, /const exitGraceMs = \(ui\._hoverScaleState && ui\._hoverScaleState\.isExpanded\) \? 180 : 120;/);
+
+    const domSrc = fs.readFileSync(path.join(REPO, 'public/features/draft_order_modes.js'), 'utf8');
+    assert.match(domSrc, /const ov = doc\.getElementById\('overlap-manager-root'\); if \(!ov\) return;/);
+    assert.match(domSrc, /if \(!clampRaf && doc\.getElementById\('overlap-manager-root'\)\) clampRaf = requestAnimationFrame/);
 });
 
 test('TVSafeHoverZone caches railZ, skips unchanged dock writes, uses translate3d, and reuses rail nodes', () => {
@@ -135,6 +141,7 @@ test('TVSafeHoverZone caches railZ, skips unchanged dock writes, uses translate3
     };
     shz.updateZoneElement(idoc, zone, cfgBase);
     assert.match(zone.style.cssText, /translate3d\(50px,100px,0\)/);
+    assert.equal(zone.style.opacity, '1', 'appears instantaneously without fade/rAF delay');
     assert.match(zone.querySelector('[data-c="lbl"]').style.cssText, /bottom:-16px;/);
     shz.updateZoneElement(idoc, zone, { ...cfgBase, by: 420, chipPos: 'top:-16px;right:8px;' });
     assert.equal(zone.style.transform, 'translate3d(50px,420px,0)');

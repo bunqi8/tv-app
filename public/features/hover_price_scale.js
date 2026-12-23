@@ -9020,7 +9020,7 @@
                 if (curTicketStr !== '' || curStealthKey !== '') {
                     hideCrosshairQuickRail(ui);
                     if (!ui._orderHoverExitTimer) {
-                        const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 340 : 240;
+                        const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 180 : 120;
                         ui._orderHoverExitTimer = setTimeout(() => {
                             ui._orderHoverExitTimer = null;
                             if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
@@ -9042,7 +9042,7 @@
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverExit();
                 const effSource = hoverSource || 'pill';
-                const dwellMs = curTicketStr !== '' ? 0 : 75;
+                const dwellMs = curTicketStr !== '' ? 0 : 20;
                 const maxJitter = 12;
                 const p = ui._orderHoverPending;
                 const movedDist = p ? Math.hypot(localX - p.anchorX, localY - p.anchorY) : Infinity;
