@@ -212,6 +212,7 @@
                     <div class="tv-pst-mode-seg">
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button>
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare</button>
+                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'csv' ? 'active' : ''}" data-pst-cv="csv" title="Upload any two exported Chain CSV files to diff them side by side">CSV Diff</button>
                     </div>
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
                     ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
@@ -231,7 +232,9 @@
             <div id="tv-pst-chains-body"></div>
         `;
         const cBody = pane.querySelector('#tv-pst-chains-body');
-        if (_chainsView === 'compare' && root.TVChainCompare?.renderSideBySide) {
+        if (_chainsView === 'csv' && root.TVChainsCsvCompare?.renderCsvCompareTool) {
+            root.TVChainsCsvCompare.renderCsvCompareTool(cBody, { theme, curSym });
+        } else if (_chainsView === 'compare' && root.TVChainCompare?.renderSideBySide) {
             const accIdNow = getInspectedAccountId();
             const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
             const buf = br.getBuffer?.(stratName);

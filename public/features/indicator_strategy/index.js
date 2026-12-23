@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isBE';
+    const VER = '20261223isBF';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -126,6 +126,7 @@
                 root.TVLazyLoadFeature(`${BASE}live_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}cache_autosync.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chains_table_view.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}chains_csv_compare.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}paper_strategy_tabs.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}bridge_ui.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}plot_controller.js?v=${VER}`, { immediate: true }),
