@@ -269,6 +269,14 @@ test('expanded quick rail locks position/price on hover, waits 280ms grace on le
     timers[1].fn();
     assert.equal(rail.getAttribute('data-expanded'), '0');
     assert.equal(rail.style.display, 'none');
+
+    // Deliberate far vertical chart move (>40px) unlocks _isPointerInCrosshairRail and collapses cleanly
+    assert.equal(h.QR.syncCrosshairQuickRail(h.ui, { clientX: 500, clientY: 260 }, h.cv.ownerDocument, h.cv, {}, h.deps), true);
+    rail.onmouseenter();
+    assert.equal(rail.getAttribute('data-expanded'), '1');
+    assert.equal(h.QR.syncCrosshairQuickRail(h.ui, { clientX: 500, clientY: 80 }, h.cv.ownerDocument, h.cv, {}, h.deps), true);
+    assert.equal(h.ui._isPointerInCrosshairRail, false);
+    assert.equal(rail.getAttribute('data-expanded'), '0');
 });
 
 test('draft quick rail buttons support 300ms hold-to-execute with exactLimit/stop parity, move-cancel, and closed guard', async () => {

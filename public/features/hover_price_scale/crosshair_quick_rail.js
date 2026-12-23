@@ -398,8 +398,8 @@
             const isTouchUiMode = Boolean(isMobileEnv || isTouchTap || isTouchCrosshair || (opts && opts.touchCrosshair));
             const railExisting = document.getElementById('tv-crosshair-quick-rail');
             const fromParent = Boolean(opts && opts.fromParentDoc);
-            const isHoverLocked = Boolean(!isMobileEnv && railExisting && railExisting.style.display !== 'none' && (railExisting._tvHoverLock || ui._cqrHoldActive));
-            const inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || ui._cqrHoldActive || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
+            let isHoverLocked = Boolean(!isMobileEnv && railExisting && railExisting.style.display !== 'none' && (railExisting._tvHoverLock || ui._cqrHoldActive));
+            let inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || ui._cqrHoldActive || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
             if (!isMobileEnv && (ui._cqrHoldActive || (isHoverLocked && ui._cqrLeaveTimer && (!e || !Number.isFinite(e.clientY) || Math.abs(e.clientY - Number(ui._cqrLockedTopPx || e.clientY)) <= 40)))) {
                 return true;
             }
@@ -555,16 +555,19 @@
             const rightPx = Math.max(isTouchUiMode ? 8 : 10, Math.round(vw - (ifRect.left + cvRect.right) + railReserve + 6));
             const minTop = Math.round(ifRect.top + cvRect.top + 24);
             const maxTop = Math.max(minTop, Math.round(vh - (isTouchUiMode ? (m.bottomOffset + railH + 8) : (railH + 24))));
-            const topPx = (isHoverLocked && Number.isFinite(ui._cqrLockedTopPx))
-                ? ui._cqrLockedTopPx
-                : Math.max(minTop, Math.min(maxTop, Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2))));
+            const rawTopPx = Math.max(minTop, Math.min(maxTop, Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2))));
+            let topPx = (isHoverLocked && Number.isFinite(ui._cqrLockedTopPx)) ? ui._cqrLockedTopPx : rawTopPx;
             if (!isMobileEnv && isHoverLocked && !fromParent && Math.abs((ifRect.top + cvRect.top + localY) - topPx) > 40) {
                 // Pointer deliberately moved far away vertically on the chart -> unlock and follow new price.
                 _clearCqrLeaveTimer(ui);
                 railExisting._tvHoverLock = false;
                 railExisting._tvExpanded = false;
+                isHoverLocked = false;
+                inRail = false;
+                ui._isPointerInCrosshairRail = false;
                 ui._cqrLockedCtx = null;
                 ui._cqrLockedTopPx = null;
+                topPx = rawTopPx;
             }
             const tvTb = docRef && typeof docRef.querySelectorAll === 'function' ? docRef.querySelectorAll('.tv-floating-toolbar:not(.i-hidden):not(.i-closed)') : null;
             if (tvTb && tvTb.length > 0) {
