@@ -180,6 +180,38 @@ test('stream_loader & runner prefer full 1m cache over tiny partial 5m slice (1,
     assert.equal(readRes, '1');
 });
 
+test('TVHistJumpWindow re-enables price scale autoScale on activate & clear and broker_panel filters full temp history', async () => {
+    const autoCalls = [];
+    const events = [];
+    const G = loadMod('public/features/chart_plot_guard.js').TVChartPlotGuard;
+    const tJan30 = 1769711400;
+    const chart = makeFakeChart(1780308900, 1797998400, 38752);
+    const sb = loadMod('public/features/hist_jump_window.js', {
+        TVChartPlotGuard: G,
+        TVChartBridge: { getMainPriceScaleApi: () => ({ psApi: { isLocked: () => false, setAutoScale: (v) => autoCalls.push(v) } }) },
+        CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+        dispatchEvent: (ev) => events.push(ev),
+        MT5API: {
+            resolveAccountForExchange: () => ({ id: 'mt5_1', server: 'Deriv-Demo' }),
+            fetchBars: async () => {
+                setTimeout(() => chart._setBars(tJan30 - 86400, tJan30 + 86400, 3), 10);
+                return [{ time: tJan30 * 1000, open: 5330, high: 5355, low: 5325, close: 5350, volume: 100 }];
+            },
+        },
+    });
+    const res = await sb.TVHistJumpWindow.activate(chart, { targetSym: 'DERIV:XAUUSD', brokerKey: 'paper', resStr: '5', resSec: 300, focusSec: tJan30 });
+    assert.equal(res.ok, true);
+    assert.ok(autoCalls.includes(true));
+    assert.ok(events.some((e) => e.type === 'tv_strategy_chart_ctx_changed' && e.detail?.reason === 'hist_jump'));
+    sb.TVHistJumpWindow.clear(chart);
+    assert.ok(events.some((e) => e.type === 'tv_strategy_chart_ctx_changed' && e.detail?.reason === 'hist_jump_exit'));
+
+    const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
+    assert.ok(bpSrc.includes("const isTempHistFull = (this.subTabs.paper === 'pnl' || (this.subTabs.paper === 'history' && hasHistFilter))"));
+    assert.ok(bpSrc.includes('const pagerHtml = (maxPg > 0 && !isFilteredTemp)'));
+    assert.ok(bpSrc.includes("this.setPg('hist', { page: 1 });"));
+});
+
 test('mt5_wrap honors skipPersist and datafeed isolates hist jump window', () => {
     const wrapSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache/mt5_wrap.js'), 'utf8');
     assert.ok(wrapSrc.includes('opts && opts.skipPersist'));

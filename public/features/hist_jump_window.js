@@ -213,6 +213,28 @@
         return false;
     }
 
+    function enableAutoScale(chart) {
+        try {
+            const ps = root.TVChartBridge?.getMainPriceScaleApi?.()?.psApi
+                || chart?.getPanes?.()?.[0]?.getMainSourcePriceScale?.()
+                || chart?.getPanes?.()?.[0]?.getRightPriceScales?.()?.[0]
+                || null;
+            if (ps && typeof ps.setAutoScale === 'function' && !(typeof ps.isLocked === 'function' && ps.isLocked())) {
+                ps.setAutoScale(true);
+                return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function notifyCtxChange(reason) {
+        try {
+            if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                root.dispatchEvent(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { reason } }));
+            }
+        } catch (_) {}
+    }
+
     async function activate(chart, { targetSym, brokerKey, resStr, resSec, focusSec, snap, prevSymbol, prevVisibleRange }) {
         if (!chart || !(focusSec > 0)) return { ok: false, reason: 'no_chart' };
         const nowSec = Math.floor(Date.now() / 1000);
@@ -235,12 +257,14 @@
             prevSymbol: prev?.active ? prev.prevSymbol : (prevSymbol || ''),
             prevVisibleRange: prev?.active ? prev.prevVisibleRange : (prevVisibleRange || null),
         };
+        notifyCtxChange('hist_jump');
         const reloadChart = () => {
             try { root.tvWidget?.resetCache?.(); } catch (_) {}
-            setTimeout(() => { try { chart.resetData?.(); } catch (_) {} }, 20);
+            setTimeout(() => { try { chart.resetData?.(); enableAutoScale(chart); } catch (_) {} }, 20);
         };
         reloadChart();
         await waitForChartCover(chart, focusSec, resSec);
+        enableAutoScale(chart);
         return { ok: true, barsCount: bars.length, fromSec: bounds.fromSec, toSec: bounds.toSec };
     }
 
@@ -251,12 +275,13 @@
             return false;
         }
         root._tvHistJumpWindow = null;
+        notifyCtxChange('hist_jump_exit');
         if (chart) {
             try { root.tvWidget?.resetCache?.(); } catch (_) {}
             setTimeout(() => {
-                try { chart.resetData?.(); } catch (_) {}
+                try { chart.resetData?.(); enableAutoScale(chart); } catch (_) {}
                 if (opts.restoreRange && prev.prevVisibleRange && Number(prev.prevVisibleRange.to) > Number(prev.prevVisibleRange.from)) {
-                    setTimeout(() => { try { chart.setVisibleRange?.(prev.prevVisibleRange); } catch (_) {} }, 400);
+                    setTimeout(() => { try { chart.setVisibleRange?.(prev.prevVisibleRange); enableAutoScale(chart); } catch (_) {} }, 400);
                 }
             }, 20);
         }
@@ -281,6 +306,7 @@
         fetchWindowBars,
         activate,
         clear,
+        enableAutoScale,
         getSavedOrigin,
     };
 

@@ -259,11 +259,12 @@ test('temp_paper populates mark price, margin, commission/gross/duration, and cl
     }
 });
 
-test('broker_panel serves full memHistory to paper_temp_* P&L without 50k page fetch pollution', () => {
+test('broker_panel serves full memHistory to paper_temp_* P&L and filtered History without 50k page fetch pollution', () => {
     const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
-    assert.ok(bpSrc.includes("const isTempPnlFull = this.subTabs.paper === 'pnl' && isTempAcc && memHistory.length > 0;"));
-    assert.ok(bpSrc.includes("const isTempPnl = isPnl && String(targetId || '').startsWith('paper_temp_');"));
-    assert.ok(bpSrc.includes("if (!isTempPnl && (!cacheObj || cacheObj.key !== wantKey || needLargerPage))"));
+    assert.ok(bpSrc.includes("const isTempHistFull = (this.subTabs.paper === 'pnl' || (this.subTabs.paper === 'history' && hasHistFilter)) && isTempAcc && memHistory.length > 0;"));
+    assert.ok(bpSrc.includes("const isTempAcc = String(targetId || '').startsWith('paper_temp_');"));
+    assert.ok(bpSrc.includes("const isTempPnl = isPnl && isTempAcc;"));
+    assert.ok(bpSrc.includes("if (!isTempPnl && !isFilteredTemp && (!cacheObj || cacheObj.key !== wantKey || needLargerPage))"));
     assert.ok(bpSrc.includes('memHistory.slice(curHistPage * 100, (curHistPage + 1) * 100)'));
     assert.ok(bpSrc.includes("activeAccId.startsWith('paper_temp_') && !l.accountId"), 'paper_temp_* Activity tab must not leak untagged manual Paper Simulator logs');
 });

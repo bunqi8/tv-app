@@ -2789,8 +2789,9 @@
             const pagedStale = Boolean(pagedMatch && curHistPage === 0 && (pagedTotal < memHistory.length || (this.paperPagedHistory.items || []).length < expectedPageLen || Number(summary.closedTradesCount || 0) > pagedTotal));
             if (pagedStale) this.paperPagedHistory = null;
             const isTempAcc = String(targetId || '').startsWith('paper_temp_');
-            const isTempPnlFull = this.subTabs.paper === 'pnl' && isTempAcc && memHistory.length > 0;
-            const history = isTempPnlFull
+            const hasHistFilter = Boolean(this.historyFromDate || this.historyToDate || (this.selectedSymbols && this.selectedSymbols.size > 0) || (this.symbolFilter && this.symbolFilter.trim()));
+            const isTempHistFull = (this.subTabs.paper === 'pnl' || (this.subTabs.paper === 'history' && hasHistFilter)) && isTempAcc && memHistory.length > 0;
+            const history = isTempHistFull
                 ? memHistory
                 : ((pagedMatch && !pagedStale)
                     ? this.paperPagedHistory.items
@@ -5105,6 +5106,8 @@
                 this.historyFromDate = b.from;
                 this.historyToDate = b.to;
             }
+            this.paperHistoryPage = 0;
+            if (typeof this.setPg === 'function') this.setPg('hist', { page: 1 });
             this.closeDateRangePopover();
             this.renderOrPatch(brokerKey, true);
         }
@@ -5787,12 +5790,14 @@
                 const isLed = activeSub === 'ledger';
                 const isPnl = activeSub === 'pnl';
                 const pageIdx = isLed ? (this.paperLedgerPage || 0) : (isPnl ? 0 : (this.paperHistoryPage || 0));
-                const isTempPnl = isPnl && String(targetId || '').startsWith('paper_temp_');
+                const isTempAcc = String(targetId || '').startsWith('paper_temp_');
+                const isTempPnl = isPnl && isTempAcc;
+                const isFilteredTemp = !isLed && !isPnl && isTempAcc && Boolean(this.historyFromDate || this.historyToDate || (this.selectedSymbols && this.selectedSymbols.size > 0) || (this.symbolFilter && this.symbolFilter.trim()));
                 const pageSz = isPnl ? 400 : 100;
                 const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
                 const wantKey = `${targetId}::${pScope}::${pageIdx}`;
                 const needLargerPage = isPnl && !isTempPnl && cacheObj && Number(cacheObj.pageSize || 100) < pageSz && Number(cacheObj.totalCount || 0) > (cacheObj.items || []).length;
-                if (!isTempPnl && (!cacheObj || cacheObj.key !== wantKey || needLargerPage)) {
+                if (!isTempPnl && !isFilteredTemp && (!cacheObj || cacheObj.key !== wantKey || needLargerPage)) {
                     const loadKey = `${activeSub}::${wantKey}::${pageSz}`;
                     const isStaleBlocked = Boolean(this._paperPageBlocked && this._paperPageBlocked.key === loadKey && (Date.now() - this._paperPageBlocked.at) < 2000);
                     if (this._paperPageLoadingKey !== loadKey && !isStaleBlocked) {
@@ -5848,7 +5853,7 @@
                                ${paperIsFyers ? `<button type="button" class="tv-bp-btn tv-bp-fyers-hist-mode" data-mode="orders" style="${isOrdersMode ? actBtnStyle : defBtnStyle}">Orders (${(snap.historyOrders || []).length})</button>` : ''}
                            </span>`
                         : '';
-                    const pagerHtml = maxPg > 0
+                    const pagerHtml = (maxPg > 0 && !isFilteredTemp)
                         ? `<button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="${defBtnStyle}">${BP_SVG.chevLeft}<span>Prev</span></button>
                            <span style="font-size:11px;color:${theme.muted};font-variant-numeric:tabular-nums;">Page ${pageIdx + 1}/${maxPg + 1} (${tot})</span>
                            <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="${defBtnStyle}"><span>Next</span>${BP_SVG.chevRight}</button>`
@@ -11810,9 +11815,9 @@
 
                 try {
                     if (typeof activeChart.setVisibleRange === 'function') {
-                        const p = activeChart.setVisibleRange({ from: rangeFrom, to: rangeTo }, () => setTimeout(drawShapes, 120));
+                        const p = activeChart.setVisibleRange({ from: rangeFrom, to: rangeTo }, () => { if (inHistWin) hj?.enableAutoScale?.(activeChart); setTimeout(drawShapes, 120); });
                         if (p && typeof p.then === 'function') {
-                            p.then(() => setTimeout(drawShapes, 120)).catch(() => drawShapes());
+                            p.then(() => { if (inHistWin) hj?.enableAutoScale?.(activeChart); setTimeout(drawShapes, 120); }).catch(() => drawShapes());
                         }
                     }
                 } catch (_) {}
