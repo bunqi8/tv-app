@@ -74,6 +74,10 @@ test('FYERS health clearly distinguishes Live WS, REST Only, WebUI Only, and Off
     const rest = ch.evaluateFyersHealth({}, { connected: true, hasApiToken: true, orderWsConnected: false });
     assert.equal(rest.state, 'degraded');
     assert.equal(rest.label, 'REST Only');
+    const idle = ch.evaluateFyersHealth({}, { connected: true, hasApiToken: true, orderWsConnected: false, orderWsStandby: true });
+    assert.equal(idle.state, 'standby');
+    assert.equal(idle.shortBadge, 'IDLE');
+    assert.equal(idle.label, 'Standby');
     const webui = ch.evaluateFyersHealth({}, { connected: false, hasApiToken: false, hasWebuiToken: true });
     assert.equal(webui.state, 'degraded');
     assert.equal(webui.label, 'WebUI Only');

@@ -113,6 +113,9 @@
         if (orderIssue) {
             return { state: 'degraded', color: COLORS.degraded, label: 'Order Issue', shortBadge: 'ERR!', tooltip: `FYERS connected · Last order error: ${orderIssue.message}`, wsOpen, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
         }
+        if (!wsOpen && snap.orderWsStandby) {
+            return { state: 'standby', color: COLORS.paused, label: 'Standby', shortBadge: 'IDLE', tooltip: 'FYERS API v3 ready · WS parked on non-FYERS tab (resumes live when viewing FYERS)', wsOpen: false, standby: true, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
+        }
         if (!wsOpen) {
             return { state: 'degraded', color: COLORS.degraded, label: 'REST Only', shortBadge: 'REST', tooltip: 'FYERS API v3 active · Order WebSocket disconnected (REST fallback)', wsOpen: false, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
         }

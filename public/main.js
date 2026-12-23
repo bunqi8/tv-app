@@ -995,7 +995,7 @@ const _tvAppBootOnLoad = function() {
             window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261223sd8', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
             try { if (localStorage.getItem('tv_local_folder_linked') === '1') window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs6', { immediate: true }).catch(() => {}); } catch (_) {}
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261221bd8', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261223bd9', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
             window.__tvBarCacheLoad = window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261223tvc28', { immediate: true })
                 .then(() => Promise.all([
@@ -1103,7 +1103,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261221bd8', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261223bd9', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
@@ -1120,7 +1120,7 @@ const _tvAppBootOnLoad = function() {
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261219al5'),
             window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261221tg7', { immediate: true }),
-            window.TVLazyLoadFeature('features/connection_health.js?v=20261219ch4', { immediate: true }).then(() => window.TVLazyLoadFeature('features/connection_health/ui_overlay.js?v=20261219cho2')),
+            window.TVLazyLoadFeature('features/connection_health.js?v=20261223ch5', { immediate: true }).then(() => window.TVLazyLoadFeature('features/connection_health/ui_overlay.js?v=20261219cho2')),
             window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261223tvc28', { immediate: true }).then(() => Promise.all([window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261223mwcF', { immediate: true }), window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })])).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261222fih28', { immediate: true })),
             window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk2', { immediate: true }),
@@ -1141,9 +1141,9 @@ const _tvAppBootOnLoad = function() {
                 .then(() => window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261223fhr6', { immediate: true }))
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
-                    window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261223fyers29', { immediate: true })
+                    window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261223fyers30', { immediate: true })
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261223p30')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261223p31')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {

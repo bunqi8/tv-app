@@ -2755,6 +2755,7 @@
                     currencySym: '₹',
                     orderWsConnected: Boolean(rs && rs.orderWsConnected),
                     orderWsConnecting: Boolean(rs && rs.orderWsConnecting),
+                    orderWsStandby: Boolean(rs && rs.orderWsStandby),
                     dataSource: (rs && rs.dataSource) || 'none',
                     lastUpdatedMs: (rs && rs.lastUpdatedMs) || 0,
                     lastRestSyncMs: (rs && rs.lastRestSyncMs) || 0,
@@ -3462,7 +3463,7 @@
                     badge: fBadge,
                     subBadge: fySub,
                     otherActiveCount: 0,
-                    connected: fyHealth ? fyHealth.state === 'online' : true,
+                    connected: fyHealth ? (fyHealth.state === 'online' || fyHealth.state === 'standby') : true,
                     visible: fyersVisible,
                     quickJumps: fQuickJumps
                 });
@@ -3865,7 +3866,7 @@
             const chartBrokerSig = window.TradingEngine?.getActiveBrokerKey ? window.TradingEngine.getActiveBrokerKey() : (window.PaperTrading?.isTabPaperMode?.() ? 'paper' : brokerKey);
             const pmSig = (brokerKey === 'paper') ? (chartBrokerSig === 'paper' ? 'PM1' : 'PM0') : `CB:${chartBrokerSig}`;
             const fyersSig = (brokerKey === 'fyers' || brokerKey === 'paper')
-                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${pmSig}:${execSig}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.paperScope || 'main'}:${ovSig}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${pmSig}:${execSig}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.paperScope || 'main'}:${ovSig}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.orderWsStandby ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : `MT5:${pmSig}:${execSig}`;
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -4035,7 +4036,7 @@
                 : '';
             const cbToolbarSig = teRef?.getActiveBrokerKey ? teRef.getActiveBrokerKey() : (window.PaperTrading?.isTabPaperMode?.() ? 'paper' : '');
             const eligSig = (brokerKey === 'paper' && window.PaperTrading?.isAccountEligibleForChart && snap.targetAccount?.id) ? (window.PaperTrading.isAccountEligibleForChart(snap.targetAccount.id)?.ok ? 'E1' : 'E0') : '';
-            const toolbarOnlySig = `${brokerKey}:${cbToolbarSig}:${eligSig}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${execAvailSig}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
+            const toolbarOnlySig = `${brokerKey}:${cbToolbarSig}:${eligSig}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${execAvailSig}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.orderWsStandby ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
             const canPreserveChrome = Boolean(curWrap && curChromeInner && curToolbar && slot._tvToolbarSig === toolbarOnlySig && slot._tvChromeTheme === (theme.isDark ? '1' : '0'));
             const nextSubHtml = this.renderSubBarHtml(brokerKey, snap, activeSub, theme);
             const nextBodyHtml = this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme);
@@ -4677,11 +4678,12 @@
                 const rl = snap.rateLimitStats;
                 const wsLive = Boolean(snap.orderWsConnected);
                 const wsConn = Boolean(snap.orderWsConnecting);
+                const wsStandby = Boolean(!wsLive && !wsConn && snap.orderWsStandby);
                 const wsLbl = !snap.connected
                     ? 'Expired'
-                    : (!snap.hasApiToken ? 'WebUI Only' : (wsLive ? 'WS Live · Read-Only' : (wsConn ? 'WS Connecting…' : 'REST Fallback · Read-Only')));
-                const wsCol = wsLive ? '#089981' : (snap.connected && snap.hasApiToken ? '#d97706' : '#f23645');
-                const wsBg = wsLive ? 'rgba(8,153,129,0.10)' : (snap.connected && snap.hasApiToken ? 'rgba(245,158,11,0.10)' : 'rgba(242,54,69,0.10)');
+                    : (!snap.hasApiToken ? 'WebUI Only' : (wsLive ? 'WS Live · Read-Only' : (wsConn ? 'WS Connecting…' : (wsStandby ? 'Standby · Non-FYERS Tab' : 'REST Fallback · Read-Only'))));
+                const wsCol = wsLive ? '#089981' : (wsStandby ? '#787b86' : (snap.connected && snap.hasApiToken ? '#d97706' : '#f23645'));
+                const wsBg = wsLive ? 'rgba(8,153,129,0.10)' : (wsStandby ? 'rgba(120,123,134,0.12)' : (snap.connected && snap.hasApiToken ? 'rgba(245,158,11,0.10)' : 'rgba(242,54,69,0.10)'));
                 const rlTip = rl
                     ? `Plan: ${String(rl.plan || 'standard').toUpperCase()} | Tx API: ${rl.tx.used1m}/${rl.tx.official1m}/min (${rl.tx.used1d}/${rl.tx.official1d}/day) | Data API: ${rl.data.used1m}/${rl.data.official1m}/min (${rl.data.used1d}/${rl.data.official1d}/day)`
                     : 'FYERS API Rate Limiter Active';
@@ -6113,7 +6115,7 @@
                             <span>Tx+User: <strong>${rl.tx.used1m}/${rl.tx.official1m}</strong>/min · <strong>${rl.tx.used1d}/${rl.tx.official1d}</strong>/day</span>
                             <span>Data: <strong>${rl.data.used1m}/${rl.data.official1m}</strong>/min · <strong>${rl.data.used1d}/${rl.data.official1d}</strong>/day</span>
                             <span>WS Symbols: <strong>${(window.FyersAPI && window.FyersAPI.subscribedHsmSymbols ? window.FyersAPI.subscribedHsmSymbols.size : 0)}/${rl.wsMaxSymbols}</strong></span>
-                            <span>Order WS: <strong style="color:${snap.orderWsConnected ? '#089981' : '#d97706'};">${snap.orderWsConnected ? 'Connected' : 'Disconnected (REST Fallback)'}</strong></span>
+                            <span>Order WS: <strong style="color:${snap.orderWsConnected ? '#089981' : (snap.orderWsStandby ? '#787b86' : '#d97706')};">${snap.orderWsConnected ? 'Connected' : (snap.orderWsStandby ? 'Standby (non-FYERS tab)' : 'Disconnected (REST Fallback)')}</strong></span>
                         </div>
                         <label style="display:inline-flex;align-items:center;gap:6px;">
                             <span>Plan:</span>

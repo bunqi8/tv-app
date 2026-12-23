@@ -1586,6 +1586,7 @@
                 else if (subTxt.startsWith('⚠') || /STALL|DEGRAD|DNS|REST/i.test(subTxt)) p('rgba(245,158,11,0.18)', '#d97706', 'rgba(245,158,11,0.4)');
                 else if (/Inspecting/i.test(subTxt)) p('rgba(41,98,255,0.12)', '#2962ff', 'rgba(41,98,255,0.38)');
                 else if (/^WS$/i.test(subTxt)) p('rgba(8,153,129,0.12)', '#089981', 'rgba(8,153,129,0.35)');
+                else if (/^IDLE$/i.test(subTxt)) p('rgba(120,123,134,0.14)', '#787b86', 'rgba(120,123,134,0.35)');
                 else p('', '', '');
                 refs.subEl.style.display = 'inline-block';
             } else {
