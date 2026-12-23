@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RUI_SRC = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/crosshair_rail_ui.js'), 'utf8');
 const QR_SRC = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/crosshair_quick_rail.js'), 'utf8');
 
 function createHarness(opts = {}) {
@@ -36,13 +37,17 @@ function createHarness(opts = {}) {
             hasAttribute: (k) => k in attrs,
             removeAttribute: (k) => { delete attrs[k]; },
             getAttribute: (k) => attrs[k] ?? null,
-            querySelector: (sel) => (sel === '.tv-cqr-px' ? makeEl('span') : null),
-            querySelectorAll: () => [],
+            appendChild: () => {},
+            querySelector: (sel) => (sel === '.tv-cqr-px' || sel === '.tv-cqr-btns' || sel === '.tv-cqr-mob-btns' || sel === '.tv-cqr-plus' || sel === '.tv-cqr-mob-x' ? makeEl('span') : null),
+            querySelectorAll: () => [] ,
             matches: () => false
         };
         return el;
     };
+    const head = makeEl('head');
+    head.appendChild = (el) => { if (el.id) els.set(el.id, el); return el; };
     const doc = {
+        head,
         body: { appendChild: (el) => { if (el.id) els.set(el.id, el); return el; } },
         createElement: (tag) => makeEl(tag),
         getElementById: (id) => els.get(id) || null,
@@ -75,14 +80,19 @@ function createHarness(opts = {}) {
     const win = {
         innerWidth: opts.vw || 1280,
         innerHeight: opts.vh || 800,
+        getMarketStatus: opts.getMarketStatus || undefined,
         TVDraftOrderModes: opts.draftModes || { isCleanChartMode: () => false, isDrawingToolCleanMode: () => false }
     };
     win.window = win;
-    vm.runInNewContext(QR_SRC, { window: win, globalThis: win, document: doc, Math, Number, String, Boolean, Array, Set, Map, isFinite });
+    const sandbox = { window: win, globalThis: win, document: doc, Math, Number, String, Boolean, Array, Set, Map, isFinite };
+    vm.runInNewContext(RUI_SRC, sandbox);
+    vm.runInNewContext(QR_SRC, sandbox);
     const entries = opts.entries || [];
     const ui = {
         widget: { _iFrame: { getBoundingClientRect: () => ({ left: 0, top: 0 }), contentDocument: cv.ownerDocument }, activeChart: () => ch },
         currentSymbol: 'XAUUSD',
+        lots: opts.lots ?? 0.01,
+        _tvRightRailReserve: opts.railReserve ?? 35,
         currentAsk: 3750.2,
         currentBid: 3750.0,
         positions: opts.positions || [],
@@ -141,8 +151,9 @@ test('mobile keeps quick rail always available, tracks price scale on scroll/tap
     const firstAnchorPx = hMob.ui._mobQuickRailAnchorPrice;
     const firstTop = parseFloat(rail.style.top);
     assert.ok(firstAnchorPx > 0);
-    // No dismiss X button rendered on minimal always-available mobile rail
+    // No dismiss X button rendered on minimal always-available mobile anchor
     assert.equal(rail.innerHTML.includes('tv-cqr-x'), false);
+    assert.ok(hMob.doc.getElementById('tv-cqr-mob-bar'), 'tap opens 44px mobile action bar');
 
     // Price scale moves (zoom/pan simulated via priceToY shift) during scroll -> rail stays visible and moves Y cleanly
     let shiftPx = 0;
@@ -194,6 +205,20 @@ test('computeQuickAxisActionsAtPrice only emits usable buttons', () => {
     assert.equal(ids.includes('net_sl'), true);
     assert.equal(ids.includes('draft_buy'), true);
     assert.equal(ids.includes('draft_sell'), true);
+    assert.equal(ctx.actions.find(a => a.id === 'net_sl').label, '+SL');
+    assert.equal(ctx.actions.find(a => a.id === 'draft_buy').label, 'Buy Lmt · 0.01');
+    assert.equal(ctx.actions.find(a => a.id === 'draft_sell').label, 'Sell Stp · 0.01');
+
+    // Desktop rail defaults to collapsed '+' clear of _tvRightRailReserve (35px) with translate3d and closed-market dim
+    const hClosed = createHarness({ getMarketStatus: () => ({ isOpen: false }), railReserve: 35, lots: 0.05 });
+    assert.equal(hClosed.QR.syncCrosshairQuickRail(hClosed.ui, { clientX: 500, clientY: 260 }, hClosed.cv.ownerDocument, hClosed.cv, {}, hClosed.deps), true);
+    const dRail = hClosed.doc.getElementById('tv-crosshair-quick-rail');
+    assert.equal(dRail.getAttribute('data-expanded'), '0');
+    assert.equal(dRail.getAttribute('data-closed'), '1');
+    assert.match(dRail.style.transform, /^translate3d\(0,\d+px,0\)$/);
+    assert.ok(parseInt(dRail.style.right, 10) >= 40, 'clears right bracket rail reserve');
+    assert.match(hClosed.QR.computeQuickAxisActionsAtPrice(hClosed.ui, 3740, hClosed.deps).actions[0].title, /^Market closed · /);
+    assert.match(hClosed.QR.computeQuickAxisActionsAtPrice(hClosed.ui, 3740, hClosed.deps).actions[0].label, /0\.05$/);
 });
 
 test('paper_accounts and trade_ui normalize BUY/SELL types symmetrically for PnL direction', () => {

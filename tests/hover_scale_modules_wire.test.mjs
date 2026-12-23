@@ -40,6 +40,7 @@ test('hover_price_scale/boot.js loads tv_chart_bridge first, then submodules in 
         'features/hover_price_scale/rail_trunk.js',
         'features/hover_price_scale/price_scale_zoom.js',
         'features/hover_price_scale/universal_pill.js',
+        'features/hover_price_scale/crosshair_rail_ui.js',
         'features/hover_price_scale/crosshair_quick_rail.js'
     ]) {
         assert.ok(loaded.includes(req), `boot loads ${req}`);
