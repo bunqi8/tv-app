@@ -82,18 +82,14 @@
             ? ui._isLeftSideOrderData(data)
             : Boolean(data.isPendingOrderData && !(data.ord && data.ord.isDraft));
         const adapters = [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine];
-        let minTop = Infinity;
-        let maxBottom = -Infinity;
-        let minLeft = Infinity;
-        let maxRight = -Infinity;
-        let paneW = 0;
-        let paneH = 0;
-        let count = 0;
+        const cardBoxes = [];
+        let paneW = (opts && opts.cRect && opts.cRect.width > 0) ? Number(opts.cRect.width) : 0;
+        let paneH = (opts && opts.cRect && opts.cRect.height > 0) ? Number(opts.cRect.height) : 0;
+        let anchorEntry = null;
+        const pend = ui._pendingTargetConfirm;
 
-        const entryRects = [];
-        const cardRects = [];
         for (const a of adapters) {
-            if (!a) continue;
+            if (!a || a._tvClusterHiddenPeer || (Number.isFinite(a._tvGroupOpacity) && a._tvGroupOpacity <= 0.01)) continue;
             if (typeof a.getPrice === 'function') {
                 let rawPx = NaN;
                 try {
@@ -110,81 +106,49 @@
                     paneH = Math.max(paneH, Number(m.pane.height()));
                 }
             }
-            const yLim = Math.max(4000, (paneH || 1000) * 4);
-            if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) {
-                if (m.y - 10 < minTop) minTop = m.y - 10;
-                if (m.y + 10 > maxBottom) maxBottom = m.y + 10;
-            }
+            const curPaneH = paneH || 1000;
             const c = m && m.cache;
-            if (!c || !Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
-            if (Math.abs(c.top) > yLim || Math.abs(c.bottom) > yLim) continue;
-            const pend = ui._pendingTargetConfirm;
+            const isEntry = a === data.posLine || a === data.line;
+            const isActive = a === ui._hoveredLineAdapter;
+            if (!c || !Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) {
+                if (m && Number.isFinite(m.y) && m.y >= -16 && m.y <= curPaneH + 16 && paneW > 0) {
+                    const box = { left: isLeft ? 8 : Math.max(8, paneW - 180), right: isLeft ? Math.min(paneW - 8, 180) : paneW - 8, top: m.y - 10, bottom: m.y + 10, isEntry, isActive };
+                    cardBoxes.push(box);
+                    if (isEntry && !anchorEntry) anchorEntry = box;
+                }
+                continue;
+            }
+            if (c.bottom < -16 || c.top > curPaneH + 16) continue;
             const isPredCard = Boolean(
-                (ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket) && (a === ui._hoveredLineAdapter || a._tvCardRole === 'main'))
+                (ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket) && (isActive || a._tvCardRole === 'main'))
                 || (pend && String(pend.ticket) === String(ticket) && (a === pend.lineObj || a === pend._shiftLineObj || a._tvCardRole === 'main'))
             );
             if (isPredCard && (!Number.isFinite(c._tvTargetLeft) || !Number.isFinite(c._tvTargetRight))) {
                 _computePredictedHoverBounds(ui, a, paneW);
             }
-            const effTop = (isPredCard && Number.isFinite(c._tvTargetTop)) ? c._tvTargetTop : c.top;
-            const effBot = (isPredCard && Number.isFinite(c._tvTargetBottom)) ? c._tvTargetBottom : c.bottom;
-            const effLeft = (isPredCard && Number.isFinite(c._tvTargetLeft)) ? c._tvTargetLeft : c.left;
-            const effRight = (isPredCard && Number.isFinite(c._tvTargetRight)) ? c._tvTargetRight : c.right;
-            count++;
-            if (effTop < minTop) minTop = effTop;
-            if (effBot > maxBottom) maxBottom = effBot;
-            if (effLeft < minLeft) minLeft = effLeft;
-            if (effRight > maxRight) maxRight = effRight;
-            const box = { left: Math.max(2, effLeft - 14), right: Math.min(paneW || 4000, effRight + 14), top: effTop - 10, bottom: effBot + 10 };
-            cardRects.push(box);
-            if (a === data.posLine || a === data.line) {
-                entryRects.push({ left: effLeft, right: effRight, top: effTop, bottom: effBot });
-            }
+            const box = {
+                left: (isPredCard && Number.isFinite(c._tvTargetLeft)) ? c._tvTargetLeft : c.left,
+                right: (isPredCard && Number.isFinite(c._tvTargetRight)) ? c._tvTargetRight : c.right,
+                top: (isPredCard && Number.isFinite(c._tvTargetTop)) ? c._tvTargetTop : c.top,
+                bottom: (isPredCard && Number.isFinite(c._tvTargetBottom)) ? c._tvTargetBottom : c.bottom,
+                isEntry,
+                isActive,
+            };
+            cardBoxes.push(box);
+            if (isEntry && !anchorEntry) anchorEntry = box;
         }
 
-        // Union entry hover pill bounds so unstaggering a stacked order never leaves the cursor outside the safe zone
-        const origRect = ui._hoveredOrderOrigRect;
-        if (origRect && String(origRect.ticket) === String(ticket)) {
-            if (Number.isFinite(origRect.left) && origRect.left < minLeft) minLeft = origRect.left;
-            if (Number.isFinite(origRect.right) && origRect.right > maxRight) maxRight = origRect.right;
-            if (Number.isFinite(origRect.top) && origRect.top < minTop) minTop = origRect.top;
-            if (Number.isFinite(origRect.bottom) && origRect.bottom > maxBottom) maxBottom = origRect.bottom;
-            entryRects.push({ left: origRect.left, right: origRect.right, top: origRect.top, bottom: origRect.bottom });
-        }
+        const isActiveHoverForTicket = ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket)
+            && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated);
+        const rawOrig = (isActiveHoverForTicket && ui._hoveredOrderOrigRect && String(ui._hoveredOrderOrigRect.ticket) === String(ticket))
+            ? ui._hoveredOrderOrigRect
+            : null;
+        if (!cardBoxes.length && !rawOrig) return null;
 
-        // Only include visible on-pane target prices when zoomed so safe zone stays strictly within reachable canvas bounds
         const isExpanded = Boolean(ui._hoverScaleState && ui._hoverScaleState.isExpanded && !ui._hoverScaleState.restoring);
-
-        if (count === 0 && !Number.isFinite(minTop)) return null;
-        if (!(paneW > 0)) paneW = Math.max(820, (Number.isFinite(maxRight) ? maxRight + 24 : 820));
-        if (!(paneH > 0)) paneH = Math.max(400, (Number.isFinite(maxBottom) ? maxBottom + 24 : 400));
-        if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
-        if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
-
-        const padX = 14;
-        const padY = 10;
-        const floatPad = 8;
-        const baseLeft = Math.max(2, Math.round(minLeft - padX));
-        const baseRight = Math.min(paneW - 2, Math.round(maxRight + padX));
-        const cardTop = Math.max(2, Math.round(minTop - padY));
-        const cardBottom = Math.min(paneH - 2, Math.round(maxBottom + padY));
-
-        let floatCardLeft = Infinity;
-        let floatCardRight = -Infinity;
-        let floatCardTop = Infinity;
-        let floatCardBottom = -Infinity;
-        const safeRegions = [
-            { left: baseLeft, right: baseRight, top: cardTop, bottom: cardBottom },
-            ...cardRects,
-        ];
-        const anchorEntry = entryRects[0] || {
-            left: minLeft,
-            right: maxRight,
-            top: minTop,
-            bottom: minTop + 22,
-        };
+        const shz = _getSafeZoneMod();
+        let floats = [];
         try {
-            const shz = _getSafeZoneMod();
             const szCache = _getSafeZoneCache(ui);
             let cvRect = (opts && opts.cRect) || null;
             if (!cvRect) {
@@ -196,50 +160,32 @@
                 cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
             }
             if (cvRect && shz) {
-                const isEditing = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
-                const floats = shz.measureFloatingSafeRects(document, cvRect, String(ticket), isEditing, szCache, shz.nowMs());
-                for (let fi = 0; fi < floats.length; fi++) {
-                    const fr = floats[fi];
-                    safeRegions.push({ left: fr.lx - floatPad, right: fr.rx + floatPad, top: fr.ty - 12, bottom: fr.by + 12 });
-                    // Bridge only horizontally/vertically between this floating UI and the entry card (never across distant TP/SL)
-                    if (fr.id === 'tv-cluster-picker') {
-                        const brT = Math.min(fr.ty - 10, anchorEntry.top - 18);
-                        const brB = Math.max(fr.by + 10, anchorEntry.bottom + 18);
-                        const brL = Math.min(fr.lx - 12, anchorEntry.left - 18);
-                        const brR = Math.max(fr.rx + 12, anchorEntry.right + 18);
-                        safeRegions.push({ left: brL, right: brR, top: brT, bottom: brB });
-                    } else {
-                        if (fr.lx < floatCardLeft) floatCardLeft = fr.lx;
-                        if (fr.rx > floatCardRight) floatCardRight = fr.rx;
-                        if (fr.ty < floatCardTop) floatCardTop = fr.ty;
-                        if (fr.by > floatCardBottom) floatCardBottom = fr.by;
-                    }
-                }
+                const isEditing = Boolean(pend && String(pend.ticket) === String(ticket));
+                floats = shz.measureFloatingSafeRects(document, cvRect, String(ticket), isEditing, szCache, shz.nowMs());
             }
         } catch (_) {}
 
-        const corrLeft = Number.isFinite(floatCardLeft) ? Math.max(2, Math.min(baseLeft, floatCardLeft - floatPad)) : baseLeft;
-        const corrRight = Number.isFinite(floatCardRight)
-            ? Math.min(paneW - 2, Math.max(baseRight, floatCardRight + floatPad))
-            : baseRight;
-        const corrTopRaw = Number.isFinite(floatCardTop) ? Math.max(2, Math.min(cardTop, floatCardTop - floatPad)) : cardTop;
-        const corrBottomRaw = Number.isFinite(floatCardBottom) ? Math.min(paneH - 2, Math.max(cardBottom, floatCardBottom + floatPad)) : cardBottom;
-
-        const outLeft = corrLeft;
-        const outRight = corrRight;
-        const outTop = corrTopRaw;
-        const outBottom = corrBottomRaw;
+        if (!shz || typeof shz.buildTightCorridorBounds !== 'function') return null;
+        const out = shz.buildTightCorridorBounds({
+            cardBoxes,
+            anchorEntry: anchorEntry || rawOrig,
+            origRect: rawOrig,
+            floats,
+            paneW: paneW || 820,
+            paneH: paneH || 400,
+            isLeft,
+            isExpanded,
+            clusterPickerMatchesTicket: Boolean(ui._activeClusterSelection && String(ui._activeClusterSelection.selectedTicket) === String(ticket)),
+        });
+        if (!out) return null;
         ui._latchedHoverZone = {
             ticket: String(ticket),
-            corrLeft: outLeft,
-            corrRight: outRight,
-            corrTop: outTop,
-            corrBottom: outBottom,
+            corrLeft: out.corrLeft,
+            corrRight: out.corrRight,
+            corrTop: out.corrTop,
+            corrBottom: out.corrBottom,
         };
-        if (outLeft < baseLeft || outRight > baseRight || outTop < cardTop || outBottom > cardBottom) {
-            safeRegions.push({ left: outLeft, right: outRight, top: outTop, bottom: outBottom });
-        }
-        return { corrLeft: outLeft, corrRight: outRight, corrTop: outTop, corrBottom: outBottom, safeRegions, paneW, paneH, isLeft, isExpanded };
+        return out;
     }
 
     function isInOrderCorridor(ui, ticket, localX, localY) {
@@ -4534,9 +4480,15 @@
                 : allEntries;
             const primaryT = activeTicket ?? isolateTarget ?? ui._focusedOrderTicket ?? null;
             const specs = collectRailSpecs(ui, entries, primaryT);
-            const hoverTicketForZone = (ui._hoveredOrderTicket != null) ? ui._hoveredOrderTicket : isolateTarget;
-            const hoverPair = hoverTicketForZone != null
-                ? allEntries.find(([t, d]) => d && !d.destroyed && String(t) === String(hoverTicketForZone))
+            const isActiveAction = Boolean(
+                ui._pendingTargetConfirm
+                || ui._isDraggingTargetLine
+                || (ui._posDragSession && ui._posDragSession.activated)
+            );
+            const hoverTicketForZone = (!isActiveAction && ui._hoveredOrderTicket != null) ? ui._hoveredOrderTicket : null;
+            const lookupTicket = hoverTicketForZone ?? isolateTarget;
+            const hoverPair = lookupTicket != null
+                ? allEntries.find(([t, d]) => d && !d.destroyed && String(t) === String(lookupTicket))
                 : null;
             const hoverData = hoverPair && hoverPair[1];
             const hoverEntryAd = hoverData ? (hoverData.posLine || hoverData.line || hoverData.slLine || hoverData.tpLine || hoverData.dynSlLine) : null;
