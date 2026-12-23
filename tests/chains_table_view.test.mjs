@@ -66,4 +66,18 @@ test('TVChainsTableView filters chains by status/outcome/side/search/date and ex
     const cmpRows = ctv.buildCompareCsvRows([{ status: 'DRIFT', direction: 'SHORT', tv: { chainNumber: 1, chainId: 'A', startTime: t2, endTime: t2, entries: [{}], exits: [{}], netPnL: 5 }, hl: { chainNumber: 1, chainId: 'A', startTime: t2, endTime: t2, entries: [{}], exits: [{}], netPnL: 4 }, diffs: { pnl: true } }], (ms) => new Date(ms).toISOString().slice(0, 10));
     assert.equal(cmpRows[0][0], 'DRIFT');
     assert.equal(cmpRows[0][12], 'pnl');
+
+    // Multi-day trade (#2698: started Dec 18, closed Dec 21) -> excluded in 'start', included in 'close' & 'overlap'
+    const multiDay = { startTime: Date.parse('2026-12-18T16:15:00Z'), endTime: Date.parse('2026-12-21T02:45:00Z'), status: 'CLOSED' };
+    assert.equal(ctv.matchesDateBounds(multiDay, '2026-12-21', '2026-12-23', 'start'), false, 'Dec 18 start must be excluded when filtering Dec 21-23 by start');
+    assert.equal(ctv.matchesDateBounds(multiDay, '2026-12-21', '2026-12-23', 'close'), true, 'Dec 21 close must be included when filtering Dec 21-23 by close');
+    assert.equal(ctv.matchesDateBounds(multiDay, '2026-12-21', '2026-12-23', 'overlap'), true, 'multi-day trade must be included in active/overlap');
+    const st = ctv.computeFilteredStats(ctv.filterChains(chains));
+    assert.equal(st.counts.all, 4);
+    assert.equal(st.counts.tp, 1);
+    assert.equal(st.counts.sl, 1);
+    assert.equal(st.counts.be, 1);
+    assert.equal(st.closed, 3);
+    assert.equal(st.wins, 1);
+    assert.equal(st.net, 21.1);
 });

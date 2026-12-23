@@ -23,6 +23,7 @@
     let _chainsPageSize = 100;
     let _chainsSearch = '';
     let _chainsStatus = 'all';
+    let _chainsDateField = 'start'; // 'start' | 'close' | 'overlap'
     let _chainsView = 'single'; // 'single' | 'compare'
     let _cmpFilter = 'all';
     let _cmpPage = 1;
@@ -186,7 +187,10 @@
         pane.style.background = theme.bg; pane.style.color = theme.text;
         const dateActive = Boolean(bp && (bp.historyRangePreset !== 'all' || bp.historyFromDate || bp.historyToDate));
         const dateLabel = (bp && typeof bp.getHistoryDateButtonLabel === 'function') ? bp.getHistoryDateButtonLabel() : 'All Dates';
-        const dateMatchFn = dateActive ? (c) => bp.matchesHistoryDateFilter({ openTime: c.startTime, closeTime: c.endTime || c.startTime }) : null;
+        const ctv = root.TVChainsTableView;
+        const dateMatchFn = dateActive
+            ? (c) => (ctv?.matchesDateBounds ? ctv.matchesDateBounds(c, bp.historyFromDate || '', bp.historyToDate || '', _chainsDateField) : bp.matchesHistoryDateFilter({ openTime: c.startTime, closeTime: c.endTime || c.startTime }))
+            : null;
         const curSym = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
         const info = br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
@@ -205,16 +209,15 @@
         pane.innerHTML = `
             <div class="tv-pst-bar">
                 <div class="tv-pst-grp">
+                    <div class="tv-pst-mode-seg">
+                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button>
+                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare</button>
+                    </div>
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
-                    <span class="tv-pst-pill" style="color:#047857;background:rgba(8,153,129,0.08);border-color:rgba(8,153,129,0.28);">${closed.length}${open.length ? `+${open.length} open` : ''} chains</span>
                     ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
-                    <div class="tv-pst-mode-seg">
-                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button>
-                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare TV vs HL</button>
-                    </div>
                     ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
                     ${isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
                     ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
@@ -266,8 +269,9 @@
             root.TVChainsTableView.renderSingleChains(cBody, {
                 stratName, allChains: all, curSym, fmtTime, theme, emptyMsg,
                 search: _chainsSearch, statusFilter: _chainsStatus,
-                dateActive, dateLabel, dateMatchFn,
+                dateActive, dateLabel, dateField: _chainsDateField, dateMatchFn,
                 page: _chainsPage, pageSize: _chainsPageSize,
+                onDateFieldChange: (f) => { _chainsDateField = f || 'start'; _chainsPage = 1; renderPane(stratName); },
                 onSearch: (q) => {
                     const keepFocus = document.activeElement?.classList?.contains('tv-ctv-search');
                     _chainsSearch = String(q || ''); _chainsPage = 1; renderPane(stratName);
