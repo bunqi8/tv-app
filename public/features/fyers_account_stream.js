@@ -3050,6 +3050,10 @@
             if (opts.respectUserPause && this._historySyncUserPaused) {
                 return { success: false, paused: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
             }
+            if (!opts.force && !opts.onlyFailed) {
+                const hk = `${active.id || active.fyId || ''}`;
+                try { const lh = JSON.parse(localStorage.getItem('tv_fyers_hist_sync_at_v1') || 'null'); if (lh?.key === hk && (Date.now() - Number(lh.at || 0)) < HISTORY_INC_COOLDOWN_MS) return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders, syncHealth: curHealth }; localStorage.setItem('tv_fyers_hist_sync_at_v1', JSON.stringify({ key: hk, at: Date.now() })); } catch (_) {}
+            }
             if (opts.force || opts.onlyFailed) this._historySyncUserPaused = false;
 
             this._eagerHistoryPromise = (async () => {
@@ -3438,10 +3442,10 @@
                 return { success: false, error: this.state.lastError };
             }
 
-            const now = Date.now();
-            const minCooldown = opts.force ? 1200 : 12000;
-            if (!opts.force && this.state.lastRestSyncMs && (now - this.state.lastRestSyncMs) < minCooldown) {
-                return { success: true, cached: true };
+            const now = Date.now(), minCooldown = opts.force ? 1200 : 30000, snapKey = `${active.id || active.fyId || ''}`;
+            if (!opts.force && this.state.lastRestSyncMs && (now - this.state.lastRestSyncMs) < minCooldown) return { success: true, cached: true };
+            if (!opts.force && (this.state.funds || this.state.positions.length || this.state.allOrders.length)) {
+                try { const ls = JSON.parse(localStorage.getItem('tv_fyers_snap_at_v1') || 'null'); if (ls?.key === snapKey && (now - Number(ls.at || 0)) < minCooldown) return { success: true, cached: true }; } catch (_) {}
             }
             if (this._snapshotPromise) return await this._snapshotPromise;
 
@@ -3476,6 +3480,7 @@
                         this.state.lastUpdatedMs = Date.now();
                         if (!this.orderWsConnected) this.state.dataSource = 'rest';
                         this._saveSnapshotCache();
+                        try { localStorage.setItem('tv_fyers_snap_at_v1', JSON.stringify({ key: snapKey, at: Date.now() })); } catch (_) {}
                         this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
                     } else {
                         const firstErr = results.find((r) => r && r.message);
@@ -3906,26 +3911,16 @@
                 };
             }
 
+            const isFyersCtx = () => { try { if (global.TVBottomDock?.activeTabId === 'fyers') return true; const sym = String(global.tvWidget?.activeChart?.()?.symbol?.() || new URLSearchParams(global.location?.search || '').get('symbol') || '').trim().toUpperCase(); return !sym || /^(NSE|BSE|MCX):/.test(sym) || !sym.includes(':'); } catch (_) { return true; } };
             if (active && this.hasApiAccessToken(active)) {
                 const cacheKey = this._getCacheKey(active);
-                if (changed || this._restoredCacheKey !== cacheKey) {
-                    this._restorePromise = this._restoreFromCache(cacheKey);
-                    await this._restorePromise;
-                }
-                if (!this.orderWsConnected && !this.orderWsConnecting) {
-                    this.connectOrderWebSocket(true);
-                }
-                if (changed || !this.state.lastRestSyncMs || opts.force) {
-                    this.refreshAccountSnapshot({ force: Boolean(opts.force), reason: 'account_init' }).catch(() => {});
-                }
+                if (changed || this._restoredCacheKey !== cacheKey) { this._restorePromise = this._restoreFromCache(cacheKey); await this._restorePromise; }
+                const fyersActive = isFyersCtx() || Boolean(opts.force);
+                if (!fyersActive) { this.disconnectOrderWebSocket({ manual: true, silent: true }); this._stopRestFallback(); return; }
+                if (!this.orderWsConnected && !this.orderWsConnecting) this.connectOrderWebSocket(true);
+                if (changed || !this.state.lastRestSyncMs || opts.force) this.refreshAccountSnapshot({ force: Boolean(opts.force), reason: 'account_init' }).catch(() => {});
                 this._syncRestFallbackState();
-                // Eagerly fetch & cache all historical trades/orders into IndexedDB in background
-                if (!this._eagerHistoryTimer) {
-                    this._eagerHistoryTimer = setTimeout(() => {
-                        this._eagerHistoryTimer = null;
-                        this.syncAllHistoricalReports().catch(() => {});
-                    }, 1100);
-                }
+                if (!this._eagerHistoryTimer) { this._eagerHistoryTimer = setTimeout(() => { this._eagerHistoryTimer = null; if (isFyersCtx()) this.syncAllHistoricalReports().catch(() => {}); }, 1100); }
             } else {
                 this.disconnectOrderWebSocket({ manual: true });
                 this._stopRestFallback();
@@ -4093,7 +4088,7 @@
                 global.addEventListener(ev, () => this.onActiveAccountChanged({ force: ev === 'fyers_token_refreshed' }));
             });
 
-            global.addEventListener('tv_dock_tab_changed', () => this._syncRestFallbackState());
+            global.addEventListener('tv_dock_tab_changed', () => { this._syncRestFallbackState(); if (global.TVBottomDock?.activeTabId === 'fyers' && !this.orderWsConnected && this.hasApiAccessToken()) this.onActiveAccountChanged(); });
             global.addEventListener('tv_dock_toggled', () => this._syncRestFallbackState());
 
             // Expose Read-Only helpers on window.FyersAPI (NO execution methods!)
