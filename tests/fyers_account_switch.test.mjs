@@ -115,5 +115,5 @@ test('fyers_account_stream protects /orders from HTTP 429 clear429 races, bursts
     assert.ok(src.includes('if (had) this._saveBackoff();'), 'clear429 must clear persisted backoff only when one was active');
     assert.ok(src.includes('for (const fn of [() => this.fetchFunds(), () => this.fetchPositions(), () => this.fetchOrders()])'), 'wave1 must stagger calls instead of simultaneous burst');
     assert.ok(src.includes('tv_fyers_hist_sync_at_v1') && src.includes('tv_fyers_snap_at_v1'), 'cross-tab sync timestamps must prevent duplicate tab bursts');
-    assert.ok(src.includes('const fyersActive = isFyersCtx() || Boolean(opts.force);'), 'non-FYERS MT5 tabs must not open duplicate FYERS WS or run boot REST/history sync');
+    assert.ok(src.includes('TVWsLeaderBus.attachFyers') && src.includes('!this._wsFollowing'), 'multi-tab FYERS WS must use single-leader BroadcastChannel bus with zero follower REST polling');
 });

@@ -78,6 +78,10 @@ test('FYERS health clearly distinguishes Live WS, REST Only, WebUI Only, and Off
     assert.equal(idle.state, 'standby');
     assert.equal(idle.shortBadge, 'IDLE');
     assert.equal(idle.label, 'Standby');
+    const viaLeader = ch.evaluateFyersHealth({}, { connected: true, hasApiToken: true, orderWsConnected: true, orderWsViaLeader: true });
+    assert.equal(viaLeader.state, 'online');
+    assert.equal(viaLeader.shortBadge, 'WS');
+    assert.ok(viaLeader.tooltip.includes('BroadcastChannel'));
     const webui = ch.evaluateFyersHealth({}, { connected: false, hasApiToken: false, hasWebuiToken: true });
     assert.equal(webui.state, 'degraded');
     assert.equal(webui.label, 'WebUI Only');

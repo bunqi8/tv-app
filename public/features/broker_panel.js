@@ -2755,6 +2755,7 @@
                     currencySym: '₹',
                     orderWsConnected: Boolean(rs && rs.orderWsConnected),
                     orderWsConnecting: Boolean(rs && rs.orderWsConnecting),
+                    orderWsViaLeader: Boolean(rs && rs.orderWsViaLeader),
                     orderWsStandby: Boolean(rs && rs.orderWsStandby),
                     dataSource: (rs && rs.dataSource) || 'none',
                     lastUpdatedMs: (rs && rs.lastUpdatedMs) || 0,
@@ -4681,7 +4682,7 @@
                 const wsStandby = Boolean(!wsLive && !wsConn && snap.orderWsStandby);
                 const wsLbl = !snap.connected
                     ? 'Expired'
-                    : (!snap.hasApiToken ? 'WebUI Only' : (wsLive ? 'WS Live · Read-Only' : (wsConn ? 'WS Connecting…' : (wsStandby ? 'Standby · Non-FYERS Tab' : 'REST Fallback · Read-Only'))));
+                    : (!snap.hasApiToken ? 'WebUI Only' : (wsLive ? (snap.orderWsViaLeader ? 'WS Live (Shared Tab) · Read-Only' : 'WS Live · Read-Only') : (wsConn ? 'WS Connecting…' : (wsStandby ? 'Standby · Non-FYERS Tab' : 'REST Fallback · Read-Only'))));
                 const wsCol = wsLive ? '#089981' : (wsStandby ? '#787b86' : (snap.connected && snap.hasApiToken ? '#d97706' : '#f23645'));
                 const wsBg = wsLive ? 'rgba(8,153,129,0.10)' : (wsStandby ? 'rgba(120,123,134,0.12)' : (snap.connected && snap.hasApiToken ? 'rgba(245,158,11,0.10)' : 'rgba(242,54,69,0.10)'));
                 const rlTip = rl
@@ -6115,7 +6116,7 @@
                             <span>Tx+User: <strong>${rl.tx.used1m}/${rl.tx.official1m}</strong>/min · <strong>${rl.tx.used1d}/${rl.tx.official1d}</strong>/day</span>
                             <span>Data: <strong>${rl.data.used1m}/${rl.data.official1m}</strong>/min · <strong>${rl.data.used1d}/${rl.data.official1d}</strong>/day</span>
                             <span>WS Symbols: <strong>${(window.FyersAPI && window.FyersAPI.subscribedHsmSymbols ? window.FyersAPI.subscribedHsmSymbols.size : 0)}/${rl.wsMaxSymbols}</strong></span>
-                            <span>Order WS: <strong style="color:${snap.orderWsConnected ? '#089981' : (snap.orderWsStandby ? '#787b86' : '#d97706')};">${snap.orderWsConnected ? 'Connected' : (snap.orderWsStandby ? 'Standby (non-FYERS tab)' : 'Disconnected (REST Fallback)')}</strong></span>
+                            <span>Order WS: <strong style="color:${snap.orderWsConnected ? '#089981' : (snap.orderWsStandby ? '#787b86' : '#d97706')};">${snap.orderWsConnected ? (snap.orderWsViaLeader ? 'Connected (Shared Tab)' : 'Connected') : (snap.orderWsStandby ? 'Standby (non-FYERS tab)' : 'Disconnected (REST Fallback)')}</strong></span>
                         </div>
                         <label style="display:inline-flex;align-items:center;gap:6px;">
                             <span>Plan:</span>

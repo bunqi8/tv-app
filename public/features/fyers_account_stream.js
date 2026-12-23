@@ -3823,6 +3823,7 @@
             const panelVisible = Boolean(dock && dock.isOpen && dock.activeTabId === 'fyers');
             const shouldPoll = Boolean(
                 this.hasApiAccessToken() &&
+                !this._wsFollowing &&
                 !this.orderWsConnected &&
                 !this.orderWsConnecting &&
                 panelVisible
@@ -3911,18 +3912,17 @@
                 };
             }
 
-            const isFyersCtx = () => { try { if (global.TVBottomDock?.activeTabId === 'fyers') return true; const sym = String(global.tvWidget?.activeChart?.()?.symbol?.() || new URLSearchParams(global.location?.search || '').get('symbol') || '').trim().toUpperCase(); return !sym || /^(NSE|BSE|MCX):/.test(sym) || !sym.includes(':'); } catch (_) { return true; } };
             if (active && this.hasApiAccessToken(active)) {
                 const cacheKey = this._getCacheKey(active);
                 if (changed || this._restoredCacheKey !== cacheKey) { this._restorePromise = this._restoreFromCache(cacheKey); await this._restorePromise; }
-                const fyersActive = isFyersCtx() || Boolean(opts.force);
-                if (!fyersActive) { this._wsStandby = true; this.disconnectOrderWebSocket({ manual: true, silent: true }); this._stopRestFallback(); this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot()); return; }
+                if (global.TVWsLeaderBus && global.TVWsLeaderBus.attachFyers(this, active, changed, opts)) return;
                 this._wsStandby = false;
                 if (!this.orderWsConnected && !this.orderWsConnecting) this.connectOrderWebSocket(true);
                 if (changed || !this.state.lastRestSyncMs || opts.force) this.refreshAccountSnapshot({ force: Boolean(opts.force), reason: 'account_init' }).catch(() => {});
                 this._syncRestFallbackState();
-                if (!this._eagerHistoryTimer) { this._eagerHistoryTimer = setTimeout(() => { this._eagerHistoryTimer = null; if (isFyersCtx()) this.syncAllHistoricalReports().catch(() => {}); }, 1100); }
+                if (!this._eagerHistoryTimer) { this._eagerHistoryTimer = setTimeout(() => { this._eagerHistoryTimer = null; this.syncAllHistoricalReports().catch(() => {}); }, 1100); }
             } else {
+                if (global.TVWsLeaderBus) global.TVWsLeaderBus.releaseFyers(this);
                 this._wsStandby = false;
                 this.disconnectOrderWebSocket({ manual: true });
                 this._stopRestFallback();
@@ -3972,9 +3972,10 @@
                 marginPct: margin > 0 ? (equity / margin) * 100 : 100,
                 currency: 'INR',
                 currencySym: '₹',
-                orderWsConnected: this.orderWsConnected,
-                orderWsConnecting: this.orderWsConnecting,
-                orderWsStandby: Boolean(this._wsStandby && !this.orderWsConnected && !this.orderWsConnecting),
+                orderWsConnected: Boolean(this.orderWsConnected || (this._wsFollowing && this._leaderWsConnected)),
+                orderWsConnecting: Boolean(this.orderWsConnecting || (this._wsFollowing && this._leaderWsConnecting)),
+                orderWsViaLeader: Boolean(this._wsFollowing && this._leaderWsConnected),
+                orderWsStandby: Boolean(this._wsStandby && !this.orderWsConnected && !this.orderWsConnecting && !(this._wsFollowing && this._leaderWsConnected)),
                 dataSource: this.state.dataSource,
                 lastUpdatedMs: this.state.lastUpdatedMs,
                 lastRestSyncMs: this.state.lastRestSyncMs,
@@ -4091,7 +4092,7 @@
                 global.addEventListener(ev, () => this.onActiveAccountChanged({ force: ev === 'fyers_token_refreshed' }));
             });
 
-            global.addEventListener('tv_dock_tab_changed', () => { this._syncRestFallbackState(); if (global.TVBottomDock?.activeTabId === 'fyers' && !this.orderWsConnected && this.hasApiAccessToken()) this.onActiveAccountChanged(); });
+            global.addEventListener('tv_dock_tab_changed', () => { this._syncRestFallbackState(); if (global.TVBottomDock?.activeTabId === 'fyers' && !this.orderWsConnected && !this._wsFollowing && this.hasApiAccessToken()) this.onActiveAccountChanged(); });
             global.addEventListener('tv_dock_toggled', () => this._syncRestFallbackState());
 
             // Expose Read-Only helpers on window.FyersAPI (NO execution methods!)

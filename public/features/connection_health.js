@@ -119,7 +119,7 @@
         if (!wsOpen) {
             return { state: 'degraded', color: COLORS.degraded, label: 'REST Only', shortBadge: 'REST', tooltip: 'FYERS API v3 active · Order WebSocket disconnected (REST fallback)', wsOpen: false, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
         }
-        return { state: 'online', color: COLORS.online, label: 'Live · WS', shortBadge: 'WS', tooltip: 'FYERS API v3 + Order WebSocket Live (Read-Only)', wsOpen: true, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
+        return { state: 'online', color: COLORS.online, label: 'Live · WS', shortBadge: 'WS', tooltip: snap.orderWsViaLeader ? 'FYERS API v3 + Order WebSocket Live (shared via BroadcastChannel)' : 'FYERS API v3 + Order WebSocket Live (Read-Only)', wsOpen: true, viaLeader: Boolean(snap.orderWsViaLeader), hasApiToken, hasWebuiToken: hasWebui, orderIssue };
     }
 
     function detectOpenChartBroker(explicitKey = '') {
