@@ -206,6 +206,7 @@
                 outcome,
                 isOpen,
                 pivotMs: normTsMs(c.pivotTime || c.setupMs || 0),
+                events: Array.isArray(c.events) && c.events.length ? c.events : null,
                 legs,
                 lane: 0,
                 color: '#059669',
@@ -363,7 +364,97 @@
         return `${cTag}${idTag}${lTag}${fmtMoney(ch.pnl, curSym)}`;
     }
 
-    function buildChainCardModel(ch, curSym = '$') {
+    function buildChainPoints(ch, curSym = '$', maxLegs = 24) {
+        if (!ch) return [];
+        const pts = [];
+        const isShort = ch.dir === 'SHORT';
+        const sideWord = isShort ? 'SHORT' : 'LONG';
+        const drawLegs = sampleVisibleLegs(ch.legs, maxLegs);
+        const legTotal = Array.isArray(ch.legs) ? ch.legs.length : 0;
+        if (ch.pivotMs > 0) {
+            const firstPx = drawLegs[0] ? Number(drawLegs[0].ep || 0) : 0;
+            pts.push({
+                kind: 'SETUP', glyph: '+', color: '#3b82f6', timeMs: ch.pivotMs, price: firstPx,
+                title: 'SETUP', role: 'Confirmed setup · no trade entered yet',
+                detail: `+ Setup (${formatShortTs(ch.pivotMs)}) · no position opened`, pnlTxt: '', tag: 'SETUP',
+            });
+        }
+        const evList = Array.isArray(ch.events) ? ch.events : [];
+        for (let k = 0; k < drawLegs.length; k++) {
+            const lg = drawLegs[k];
+            if (!lg) continue;
+            const ep = Number(lg.ep || 0);
+            pts.push({
+                kind: isShort ? 'SHORT' : 'LONG', glyph: isShort ? '▼' : '▲',
+                color: isShort ? '#ef4444' : '#10b981', timeMs: lg.etMs, price: ep,
+                title: `${sideWord} ENTRY${legTotal > 1 ? ` E${lg.n}` : ''}`,
+                role: lg.n === 1 ? 'Opened chain position' : `Re-entered leg E${lg.n}`,
+                detail: `${isShort ? '▼' : '▲'} ${sideWord} @ ${ep.toFixed(2)} · ${lg.n === 1 ? 'Opened chain' : `Leg E${lg.n}`}`,
+                pnlTxt: '', tag: String(lg.tag || 'entry'),
+            });
+        }
+        for (let e = 0; e < evList.length; e++) {
+            const ev = evList[e];
+            if (!ev) continue;
+            const evMs = normTsMs(ev.time);
+            const evPx = Number(ev.price || ev.beTrigger || ev.tp || 0);
+            if (!(evMs > 0) || !(evPx > 0)) continue;
+            const isSplit = ev.kind === 'BE_SPLIT';
+            const role = isSplit
+                ? `Split line moved BE trigger → ${Number(ev.beTrigger || evPx).toFixed(2)}`
+                : (ev.kind === 'BE_SHIFT'
+                    ? `Hit ${Number(ev.beTrigger || evPx).toFixed(2)} → TP moved to entry ${Number(ev.tp || 0).toFixed(2)}`
+                    : `Updated TP → ${Number(ev.tp || evPx).toFixed(2)}`);
+            pts.push({
+                kind: ev.kind || 'BE_SHIFT', glyph: '●', color: '#f59e0b', timeMs: evMs, price: evPx,
+                title: isSplit ? 'BE TRIGGER SPLIT' : (ev.kind === 'BE_SHIFT' ? 'BE / TP SHIFT' : 'TP UPDATE'),
+                role, detail: `● ${isSplit ? 'BE SPLIT' : 'BE SHIFT'} · ${role}`, pnlTxt: '', tag: String(ev.tag || ev.kind || ''),
+            });
+        }
+        for (let k = 0; k < drawLegs.length; k++) {
+            const lg = drawLegs[k];
+            if (!lg || lg.open) continue;
+            const isFinal = lg.n === legTotal && !ch.isOpen;
+            const xp = Number(lg.xp || 0);
+            const pTxt = fmtMoney(lg.pnl, curSym);
+            if (!isFinal) {
+                pts.push({
+                    kind: 'LEG_EXIT', glyph: '●', color: '#f59e0b', timeMs: lg.xtMs, price: xp,
+                    title: `LEG EXIT E${lg.n}`, role: `Closed leg (${lg.tag || 'exit'}) · ${pTxt}`,
+                    detail: `● LEG EXIT E${lg.n} @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'exit'),
+                });
+            } else if (ch.outcome === 'SL') {
+                pts.push({
+                    kind: 'SL', glyph: '✕', color: '#dc2626', timeMs: lg.xtMs, price: xp,
+                    title: 'SL HIT', role: `Stopped out · closed chain (${pTxt})`,
+                    detail: `✕ SL HIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'SL'),
+                });
+            } else if (ch.outcome === 'BE') {
+                pts.push({
+                    kind: 'BE_EXIT', glyph: '●', color: '#d97706', timeMs: lg.xtMs, price: xp,
+                    title: 'BE / TP EXIT', role: `Exited at breakeven · closed chain (${pTxt})`,
+                    detail: `● BE EXIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'BE'),
+                });
+            } else if (ch.outcome === 'TP') {
+                pts.push({
+                    kind: 'TP', glyph: '●', color: '#059669', timeMs: lg.xtMs, price: xp,
+                    title: 'TP HIT', role: `Target hit · closed chain (${pTxt})`,
+                    detail: `● TP HIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'TP'),
+                });
+            } else {
+                pts.push({
+                    kind: 'EXIT', glyph: '●', color: '#64748b', timeMs: lg.xtMs, price: xp,
+                    title: 'EXIT', role: `Closed chain (${pTxt})`,
+                    detail: `● EXIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'exit'),
+                });
+            }
+        }
+        pts.sort((a, b) => a.timeMs - b.timeMs);
+        for (let i = 0; i < pts.length; i++) pts[i].idx = i;
+        return pts;
+    }
+
+    function buildChainCardModel(ch, curSym = '$', selectedPtIdx = -1) {
         if (!ch) return null;
         const isWait = ch.outcome === 'WAIT';
         const endLbl = ch.isOpen ? (isWait ? 'WAIT' : 'LIVE') : formatShortTs(ch.endMs);
@@ -416,6 +507,13 @@
             origTpTxt: ch.origTp > 0 && ch.beMoved ? ch.origTp.toFixed(2) : '',
             origTpDistTxt: rr.origTpDistTxt,
             legCount: ch.legs.length,
+            selectedPoint: (() => {
+                const idx = Number(selectedPtIdx);
+                if (!Number.isFinite(idx) || idx < 0) return null;
+                const pt = buildChainPoints(ch, curSym, 60).find((p) => p.idx === idx);
+                if (!pt) return null;
+                return { idx: pt.idx, kind: pt.kind, glyph: pt.glyph, color: pt.color, title: pt.title, role: pt.role, priceTxt: pt.price > 0 ? pt.price.toFixed(2) : '', timeTxt: formatShortTs(pt.timeMs) };
+            })(),
             legs: legs.slice(0, 8),
             moreLegs: Math.max(0, legs.length - 8),
         };
@@ -462,6 +560,7 @@
         computeChainPriceRange,
         computeRiskReward,
         sampleVisibleLegs,
+        buildChainPoints,
         fmtPts,
     };
     if (root) root.TVChainOverlayMath = api;

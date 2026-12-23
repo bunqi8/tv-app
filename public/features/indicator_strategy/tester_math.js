@@ -425,17 +425,25 @@
             const act = sig.action;
             if (act === 'UPDATE_LEVEL') {
                 const uCh = sig.chainId ? openChainsMap.get(sig.chainId) : null;
-                if (uCh && num(sig.beTrigger, 0) > 0) uCh.beTrigger = num(sig.beTrigger, 0);
+                if (uCh && num(sig.beTrigger, 0) > 0) {
+                    const bePx = num(sig.beTrigger, 0);
+                    uCh.beTrigger = bePx;
+                    if (!uCh.events) uCh.events = [];
+                    if (uCh.events.length < 12) uCh.events.push({ kind: 'BE_SPLIT', time: sig.time, price: num(sig.price, 0), beTrigger: bePx, tag: sig.tag || 'BE_TRIG_SPLIT' });
+                }
                 continue;
             }
             if (act === 'UPDATE_TP' || act === 'MODIFY_TP') {
                 const uCh = sig.chainId ? openChainsMap.get(sig.chainId) : null;
                 if (uCh) {
+                    const prevTp = uCh.tp;
                     if (!(uCh.origTp > 0) && uCh.tp > 0) uCh.origTp = uCh.tp;
                     if (num(sig.tp, 0) > 0) uCh.tp = num(sig.tp, 0);
                     if (num(sig.sl, 0) > 0) uCh.sl = num(sig.sl, 0);
                     if (num(sig.beTrigger, 0) > 0) uCh.beTrigger = num(sig.beTrigger, 0);
                     if (/be|breakeven|entry/i.test(String(sig.tag || ''))) uCh.beMoved = true;
+                    if (!uCh.events) uCh.events = [];
+                    if (uCh.events.length < 12) uCh.events.push({ kind: uCh.beMoved ? 'BE_SHIFT' : 'TP_MOD', time: sig.time, price: num(sig.price, 0), tp: uCh.tp, prevTp, beTrigger: uCh.beTrigger, tag: sig.tag || 'UPDATE_TP' });
                 }
                 continue;
             }
@@ -522,6 +530,7 @@
                     unrealizedReturnPct: 0,
                     waitingReentry: false,
                     outcomeTag: '',
+                    pivotTime: num(sig.pivotTime || sig.setupTime, 0),
                     status: 'OPEN',
                 });
             } else {

@@ -22,9 +22,11 @@
     let _enabled = true;
     let _wired = false;
     let _hoveredChainKey = '';
+    let _hoveredPointIdx = -1;
     let _hoverSource = ''; // 'rail' | 'marker' (prevents price-scale auto-fit flicker on candle hover!)
     let _dismissedHoverKey = ''; // suppresses re-fit after Escape / ✕ until cursor moves to another rail
     let _pinnedChainKey = '';
+    let _pinnedPointIdx = -1;
     let _lastCanvasClickAt = 0;
     let _xhairMatches = [];
     let _xhairMs = 0;
@@ -152,11 +154,14 @@
 
     function parseGroup(raw) {
         const s = String(raw || '');
-        if (!s.startsWith('ov:')) return { src: '', key: '' };
+        if (!s.startsWith('ov:')) return { src: '', key: '', ptIdx: -1 };
         const rest = s.slice(3);
-        if (rest.startsWith('r:')) return { src: 'rail', key: rest.slice(2) };
-        if (rest.startsWith('m:')) return { src: 'marker', key: rest.slice(2) };
-        return { src: 'rail', key: rest };
+        const bar = rest.lastIndexOf('|');
+        const body = bar >= 0 ? rest.slice(0, bar) : rest;
+        const ptIdx = bar >= 0 ? (Number.isFinite(Number(rest.slice(bar + 1))) ? Number(rest.slice(bar + 1)) : -1) : -1;
+        if (body.startsWith('r:')) return { src: 'rail', key: body.slice(2), ptIdx: -1 };
+        if (body.startsWith('p:') || body.startsWith('m:')) return { src: 'marker', key: body.slice(2), ptIdx };
+        return { src: 'rail', key: body, ptIdx: -1 };
     }
 
     function syncPriceScaleFocus(force = false) {
@@ -187,8 +192,10 @@
         } catch (_) {}
         if (!_enabled) {
             _hoveredChainKey = '';
+            _hoveredPointIdx = -1;
             _hoverSource = '';
             _pinnedChainKey = '';
+            _pinnedPointIdx = -1;
             _xhairMatches = [];
             restorePriceScale();
             root.TVChainInspectorCard?.hideAll?.();
@@ -459,7 +466,6 @@
             if (isHot) activeChainObj = ch;
             const dim = Boolean(activeKey && !isHot);
             const railGrp = `ov:r:${chKey}`;
-            const markGrp = `ov:m:${chKey}`;
             const sxRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
             const exRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.endMs);
             if (!Number.isFinite(sxRaw) || !Number.isFinite(exRaw)) continue;
@@ -514,53 +520,40 @@
             }
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
-            // Executed-position fill anchors & generous hitboxes over stacked TradingView AboveBar/BelowBar arrows (`▼`/`▲`/`+`/`×`/`●`)
+            // Draw crisp executed chain event points (`+`, `▲`, `▼`, `●`, `✕`) with per-point click/hover hitboxes
+            let chainPts = null;
             if (lod !== 'far' || isHot) {
-                const hasArc = typeof ctx.arc === 'function';
-                const fillCol = ch.dir === 'SHORT' ? '#ef4444' : '#10b981';
-                for (let k = 0; k < drawLegs.length; k++) {
-                    const lg = drawLegs[k];
-                    if (lg.xtMs < win.visFromMs || lg.etMs > win.visToMs) continue;
-                    const x1 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.etMs);
-                    const y1 = sdMath.clampCoord(ps.priceToCoordinate(lg.ep, fv), 16000);
-                    const x2 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.xtMs);
-                    const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
-                    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
-                    if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
-                    if (hasArc && x1 >= -4 && x1 <= plotW + 4) {
-                        ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.9);
-                        ctx.beginPath(); ctx.arc(x1, y1, isHot ? 4 : 3, 0, Math.PI * 2);
-                        ctx.fillStyle = fillCol; ctx.fill();
-                        ctx.strokeStyle = isDark ? '#0f172a' : '#ffffff'; ctx.lineWidth = 1.25; ctx.stroke();
-                    }
-                    const hl1 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.etMs);
-                    pushHit(scratch, x1 - 13, y1 - 14, x1 + 13, y1 + 14, tip, markGrp);
-                    if (hl1) {
-                        pushHit(scratch, x1 - 13, hl1.yHigh - 56, x1 + 13, hl1.yHigh + 4, tip, markGrp);
-                        pushHit(scratch, x1 - 13, hl1.yLow - 4, x1 + 13, hl1.yLow + 56, tip, markGrp);
-                    }
-                    if (!ch.isOpen || lg.xtMs < win.lastBarMs) {
-                        if (hasArc && x2 >= -4 && x2 <= plotW + 4) {
-                            ctx.globalAlpha = dim ? 0.1 : (isHot ? 0.98 : 0.78);
-                            ctx.beginPath(); ctx.arc(x2, y2, isHot ? 3.5 : 2.6, 0, Math.PI * 2);
-                            ctx.fillStyle = isDark ? '#0f172a' : '#ffffff'; ctx.fill();
-                            ctx.strokeStyle = ch.color; ctx.lineWidth = 1.5; ctx.stroke();
+                chainPts = typeof M.buildChainPoints === 'function' ? M.buildChainPoints(ch, info.curSym, isHot ? 60 : 20) : [];
+                const drawGlyph = root.TVChainSpotlightDraw?.drawPointGlyph;
+                ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.92);
+                for (let pi = 0; pi < chainPts.length; pi++) {
+                    const pt = chainPts[pi];
+                    if (pt.timeMs < win.visFromMs || pt.timeMs > win.visToMs) continue;
+                    const px = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, pt.timeMs);
+                    const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
+                    if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > paneW + 10) continue;
+                    const ptGrp = `ov:p:${chKey}|${pt.idx}`;
+                    const ptTip = hasCard ? '' : `${pt.detail}\n${tip}`;
+                    if (!isHot && drawGlyph) drawGlyph(ctx, pt, px, py, { hot: false, selected: false, isDark });
+                    pushHit(scratch, px - 12, py - 12, px + 12, py + 12, ptTip, ptGrp);
+                    const hl = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, pt.timeMs);
+                    if (hl) {
+                        if (pt.kind === 'SHORT' || pt.kind === 'BE_SPLIT' || pt.kind === 'BE_SHIFT' || pt.kind === 'TP' || pt.kind === 'BE_EXIT' || pt.kind === 'LEG_EXIT') {
+                            pushHit(scratch, px - 13, hl.yHigh - 56, px + 13, hl.yHigh + 4, ptTip, ptGrp);
                         }
-                        const hl2 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.xtMs);
-                        pushHit(scratch, x2 - 13, y2 - 14, x2 + 13, y2 + 14, tip, markGrp);
-                        if (hl2) {
-                            pushHit(scratch, x2 - 13, hl2.yHigh - 56, x2 + 13, hl2.yHigh + 4, tip, markGrp);
-                            pushHit(scratch, x2 - 13, hl2.yLow - 4, x2 + 13, hl2.yLow + 56, tip, markGrp);
+                        if (pt.kind === 'LONG' || pt.kind === 'SL' || pt.kind === 'SETUP') {
+                            pushHit(scratch, px - 13, hl.yLow - 4, px + 13, hl.yLow + 56, ptTip, ptGrp);
                         }
                     }
                 }
             }
 
             if (isHot && root.TVChainSpotlightDraw?.drawSpotlight) {
+                const activePtIdx = (_pinnedChainKey === chKey && _pinnedPointIdx >= 0) ? _pinnedPointIdx : (_hoveredChainKey === chKey ? _hoveredPointIdx : -1);
                 root.TVChainSpotlightDraw.drawSpotlight(ctx, {
                     ch, M, sdMath, ps, fv, ts, items, stepSec, lastIdx: win.lastIdx,
                     resolveXMs, sx, ex, startClipped, endClipped, plotW, railTop,
-                    isDark, curSym: info.curSym, fontBase,
+                    isDark, curSym: info.curSym, fontBase, selectedPointIdx: activePtIdx, chainPoints: chainPts,
                 });
             }
         }
@@ -570,7 +563,8 @@
             const cardObj = activeChainObj || (activeKey ? index.items.find((x) => (x.key || x.id) === activeKey) : null);
             const ci = cardObj && _xhairMatches.length ? _xhairMatches.findIndex((x) => (x.key || x.id) === (cardObj.key || cardObj.id)) : -1;
             const insets = getPaneInsets(ctx && ctx.canvas);
-            root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym) : null, {
+            const cardPtIdx = cardObj ? ((_pinnedChainKey === (cardObj.key || cardObj.id) && _pinnedPointIdx >= 0) ? _pinnedPointIdx : (_hoveredChainKey === (cardObj.key || cardObj.id) ? _hoveredPointIdx : -1)) : -1;
+            root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym, cardPtIdx) : null, {
                 pinned: Boolean(_pinnedChainKey && cardObj),
                 isDark,
                 railH,
@@ -585,8 +579,9 @@
     function onHoverGroup(groupId) {
         const parsed = parseGroup(groupId);
         if (parsed.key !== _dismissedHoverKey) _dismissedHoverKey = '';
-        if (parsed.key === _hoveredChainKey && parsed.src === _hoverSource) return;
+        if (parsed.key === _hoveredChainKey && parsed.src === _hoverSource && parsed.ptIdx === _hoveredPointIdx) return;
         _hoveredChainKey = parsed.key;
+        _hoveredPointIdx = parsed.ptIdx;
         _hoverSource = parsed.src;
         syncPriceScaleFocus();
         requestRepaint();
@@ -597,18 +592,21 @@
         _lastCanvasClickAt = Date.now();
         const parsed = parseGroup(groupId);
         if (parsed.key) {
-            if (_pinnedChainKey === parsed.key) {
+            if (_pinnedChainKey === parsed.key && parsed.ptIdx === _pinnedPointIdx) {
                 _pinnedChainKey = '';
+                _pinnedPointIdx = -1;
                 _dismissedHoverKey = _hoveredChainKey;
                 syncPriceScaleFocus();
             } else {
                 _dismissedHoverKey = '';
                 _pinnedChainKey = parsed.key;
+                _pinnedPointIdx = parsed.ptIdx;
                 syncPriceScaleFocus(true);
             }
             requestRepaint();
         } else if (_pinnedChainKey) {
             _pinnedChainKey = '';
+            _pinnedPointIdx = -1;
             _dismissedHoverKey = _hoveredChainKey;
             syncPriceScaleFocus();
             requestRepaint();
@@ -618,6 +616,7 @@
     function onEscape() {
         if (!_pinnedChainKey && !_hoveredChainKey) return;
         _pinnedChainKey = '';
+        _pinnedPointIdx = -1;
         _dismissedHoverKey = _hoveredChainKey;
         syncPriceScaleFocus();
         requestRepaint();
@@ -662,11 +661,12 @@
     function bindUiEvents() {
         if (typeof document === 'undefined') return;
         root.TVChainInspectorCard?.bindHandlers?.({
-            onUnpin: () => { _pinnedChainKey = ''; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus(); requestRepaint(); },
+            onUnpin: () => { _pinnedChainKey = ''; _pinnedPointIdx = -1; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus(); requestRepaint(); },
             onStep: stepPinned,
             onPickXhair: () => {
                 if (!_xhairMatches.length) return;
                 _pinnedChainKey = _xhairMatches[_xhairMatches.length - 1].key || _xhairMatches[_xhairMatches.length - 1].id;
+                _pinnedPointIdx = -1;
                 syncPriceScaleFocus();
                 requestRepaint();
             },
@@ -681,11 +681,13 @@
                 if (!_enabled || (Date.now() - _lastCanvasClickAt) < 300) return;
                 if (e.target?.closest?.(`#${PILL_ID}, #tv-chain-card, #tv-chain-xhair-chip`)) return;
                 if (_hoveredChainKey) {
-                    _pinnedChainKey = _pinnedChainKey === _hoveredChainKey ? '' : _hoveredChainKey;
+                    if (_pinnedChainKey === _hoveredChainKey && _pinnedPointIdx === _hoveredPointIdx) { _pinnedChainKey = ''; _pinnedPointIdx = -1; }
+                    else { _pinnedChainKey = _hoveredChainKey; _pinnedPointIdx = _hoveredPointIdx; }
                     syncPriceScaleFocus();
                     requestRepaint();
                 } else if (_pinnedChainKey) {
                     _pinnedChainKey = '';
+                    _pinnedPointIdx = -1;
                     syncPriceScaleFocus();
                     requestRepaint();
                 }
@@ -717,7 +719,7 @@
             root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
             root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
                 if (ev?.detail?.reason !== 'plot_toggle' || ev?.detail?.plotEnabled === false) {
-                    _hoveredChainKey = ''; _hoverSource = ''; _pinnedChainKey = ''; _xhairMatches = [];
+                    _hoveredChainKey = ''; _hoveredPointIdx = -1; _hoverSource = ''; _pinnedChainKey = ''; _pinnedPointIdx = -1; _xhairMatches = [];
                     restorePriceScale(); root.TVChainInspectorCard?.hideAll?.();
                 }
                 bindCrosshair(); syncPill(); requestRepaint();

@@ -48,11 +48,76 @@
         return items;
     }
 
+    function drawPointGlyph(ctx, pt, x, y, opts = {}) {
+        if (!pt || !Number.isFinite(x) || !Number.isFinite(y)) return;
+        const hot = Boolean(opts.hot);
+        const sel = Boolean(opts.selected);
+        const isDark = Boolean(opts.isDark);
+        const outline = isDark ? '#0f172a' : '#ffffff';
+        const r = sel ? 5.6 : (hot ? 4.8 : 3.8);
+        ctx.save();
+        if (sel) {
+            if (typeof ctx.arc === 'function') {
+                ctx.beginPath(); ctx.arc(x, y, r + 5.5, 0, Math.PI * 2);
+                ctx.fillStyle = pt.color; ctx.globalAlpha = 0.22; ctx.fill();
+                ctx.beginPath(); ctx.arc(x, y, r + 3.2, 0, Math.PI * 2);
+                ctx.strokeStyle = pt.color; ctx.globalAlpha = 0.96; ctx.lineWidth = 1.8; ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+        }
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        if (pt.kind === 'LONG') {
+            ctx.beginPath(); ctx.moveTo(x, y - r - 1.5); ctx.lineTo(x - r - 0.8, y + r); ctx.lineTo(x + r + 0.8, y + r); ctx.closePath();
+            ctx.fillStyle = pt.color; ctx.fill(); ctx.strokeStyle = outline; ctx.lineWidth = 1.2; ctx.stroke();
+        } else if (pt.kind === 'SHORT') {
+            ctx.beginPath(); ctx.moveTo(x, y + r + 1.5); ctx.lineTo(x - r - 0.8, y - r); ctx.lineTo(x + r + 0.8, y - r); ctx.closePath();
+            ctx.fillStyle = pt.color; ctx.fill(); ctx.strokeStyle = outline; ctx.lineWidth = 1.2; ctx.stroke();
+        } else if (pt.kind === 'SL') {
+            const d = r + 0.3;
+            ctx.beginPath(); ctx.moveTo(x - d, y - d); ctx.lineTo(x + d, y + d); ctx.moveTo(x + d, y - d); ctx.lineTo(x - d, y + d);
+            ctx.strokeStyle = outline; ctx.lineWidth = 3.6; ctx.stroke();
+            ctx.strokeStyle = pt.color; ctx.lineWidth = 2; ctx.stroke();
+        } else if (pt.kind === 'SETUP') {
+            const d = r + 0.6;
+            ctx.beginPath(); ctx.moveTo(x - d, y); ctx.lineTo(x + d, y); ctx.moveTo(x, y - d); ctx.lineTo(x, y + d);
+            ctx.strokeStyle = outline; ctx.lineWidth = 3.4; ctx.stroke();
+            ctx.strokeStyle = pt.color; ctx.lineWidth = 1.8; ctx.stroke();
+        } else if (typeof ctx.arc === 'function') {
+            ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = pt.kind === 'BE_SPLIT' || pt.kind === 'BE_SHIFT' ? outline : pt.color; ctx.fill();
+            ctx.strokeStyle = pt.kind === 'BE_SPLIT' || pt.kind === 'BE_SHIFT' ? pt.color : outline;
+            ctx.lineWidth = pt.kind === 'BE_SPLIT' || pt.kind === 'BE_SHIFT' ? 2 : 1.2; ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function drawPointCallout(ctx, pt, x, y, plotW, railTop, isDark, fontBase) {
+        if (!pt || !Number.isFinite(x) || !Number.isFinite(y)) return;
+        ctx.save();
+        ctx.globalAlpha = 0.98;
+        ctx.font = `700 9px ${fontBase}`;
+        const txt = `${pt.glyph} ${pt.title}${pt.price > 0 ? ` · ${pt.price.toFixed(2)}` : ''} — ${pt.role}`;
+        const tw = Math.ceil(ctx.measureText(txt).width) + 14;
+        const th = 18;
+        const preferAbove = y > 96;
+        const cy = Math.max(52, Math.min(railTop - th - 6, preferAbove ? (y - th - 14) : (y + 14)));
+        const cx = Math.max(4, Math.min(plotW - tw - 4, x - tw * 0.5));
+        ctx.strokeStyle = pt.color; ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(x, y + (preferAbove ? -9 : 9)); ctx.lineTo(Math.max(cx + 8, Math.min(cx + tw - 8, x)), preferAbove ? (cy + th) : cy); ctx.stroke();
+        ctx.fillStyle = isDark ? 'rgba(15,23,42,0.95)' : 'rgba(255,255,255,0.97)';
+        roundRect(ctx, cx, cy, tw, th, 4.5); ctx.fill();
+        ctx.strokeStyle = pt.color; ctx.lineWidth = 1.4; roundRect(ctx, cx, cy, tw, th, 4.5); ctx.stroke();
+        ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(txt, cx + 7, cy + th * 0.5 + 0.3);
+        ctx.restore();
+    }
+
     function drawSpotlight(ctx, opts) {
         const {
             ch, M, sdMath, ps, fv, ts, items, stepSec, lastIdx,
             resolveXMs, sx, ex, startClipped, endClipped, plotW, railTop,
-            isDark, curSym, fontBase,
+            isDark, curSym, fontBase, selectedPointIdx, chainPoints,
         } = opts;
         if (!ch || !M || !sdMath) return;
         const isShort = ch.dir === 'SHORT';
@@ -225,11 +290,25 @@
                 ctx.fillStyle = '#fff'; ctx.fillText(`E${lg.n}`, x1, y1 + (isShort ? -12.5 : 13.5));
             }
         }
+        // 5. Render all chain event points (`+`, `▲`, `▼`, `●`, `✕`) + selected point halo & callout
+        const pts = Array.isArray(chainPoints) ? chainPoints : (typeof M.buildChainPoints === 'function' ? M.buildChainPoints(ch, curSym, 60) : []);
+        const selIdx = Number.isFinite(Number(selectedPointIdx)) ? Number(selectedPointIdx) : -1;
+        let selInfo = null;
+        for (let pi = 0; pi < pts.length; pi++) {
+            const pt = pts[pi];
+            const px = resolveXMs(ts, items, sdMath, stepSec, lastIdx, pt.timeMs);
+            const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
+            if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > plotW + 10) continue;
+            const isSel = pt.idx === selIdx;
+            drawPointGlyph(ctx, pt, px, py, { hot: true, selected: isSel, isDark });
+            if (isSel) selInfo = { pt, px, py };
+        }
+        if (selInfo) drawPointCallout(ctx, selInfo.pt, selInfo.px, selInfo.py, plotW, railTop, isDark, fontBase);
         ctx.restore();
         return lastLeg;
     }
 
-    const api = { drawSpotlight, resolvePillYs };
+    const api = { drawSpotlight, drawPointGlyph, drawPointCallout, resolvePillYs };
     if (root) root.TVChainSpotlightDraw = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

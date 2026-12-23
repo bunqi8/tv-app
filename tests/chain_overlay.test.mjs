@@ -635,8 +635,10 @@ test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents d
         ps: { priceToCoordinate: (p) => 3700 - p }, // 3650 -> y=50, 3590 -> y=110, 3580 -> y=120, 3570 -> y=130
         firstVal: 3600,
     };
+    const spDraw = loadModule('public/features/indicator_strategy/chain_spotlight_draw.js').TVChainSpotlightDraw;
     const sb = loadModule('public/features/indicator_strategy/chain_overlay.js', {
         TVChainOverlayMath: ovMath,
+        TVChainSpotlightDraw: spDraw,
         TVStudyDrawMath: mathMod,
         TVStrategyTesterBridge: { getActiveStrategyName: () => 'S', getBuffer: () => ({ targetSym: 'XAUUSD', targetRes: '5' }), resolveDisplayCurrency: () => 'USD' },
         StrategyEngine: { resultsByStrategy: new Map([['S', sim]]) },
@@ -647,15 +649,15 @@ test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents d
     const scratch = { hitCount: 0, hits: [], stepSec: 300 };
     const pushHit = (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; };
     capturedOv.draw(ctx, axes, 600, 400, scratch, 0, pushHit, false, 'XAUUSD', '5');
-    // Hovering red ▼ AboveBar arrow above tall candle wick (x=100, y=50-50=0) MUST hit `ov:m:SHORT_TALL#...`
-    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 0 >= h.y1 && 0 <= h.y2);
+    // Hovering red ▼ AboveBar arrow above tall candle wick (x=100, y=50-50=0) MUST hit `ov:p:SHORT_TALL#...|0`
+    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:p:') && 100 >= h.x1 && 100 <= h.x2 && 0 >= h.y1 && 0 <= h.y2);
     assert.ok(hitsArrow.length >= 1, 'SHORT ▼ AboveBar arrow stacked high above tall candle wick must be hoverable/clickable');
-    // Hovering stacked BelowBar marker below candle low (x=100, y=120+50=170) MUST hit `ov:m:`
-    const hitsPlus = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 170 >= h.y1 && 170 <= h.y2);
-    assert.ok(hitsPlus.length >= 1, 'BelowBar stacked marker below candle low must be hoverable/clickable');
+    // Exit TP point on bar 1 (x=140, y=120) MUST hit its own distinct `ov:p:...|<idx>` token
+    const hitsExit = scratch.hits.filter((h) => h.grp.startsWith('ov:p:') && 140 >= h.x1 && 140 <= h.x2 && 120 >= h.y1 && 120 <= h.y2);
+    assert.ok(hitsExit.length >= 1, 'Exit point marker must have its own distinct clickable ov:p group');
+    assert.notEqual(hitsArrow[0].grp, hitsExit[0].grp, 'entry and exit markers must carry distinct point indices');
     // Executed-position fill dot (entry y=110) and exit ring (exit y=120) must be drawn at exact fill coords
-    assert.ok(arcs.some((a) => a.x === 100 && a.y === 110), 'entry anchor dot must draw at exact fill price');
-    assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'exit anchor ring must draw at exact exit price');
+    assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'exit TP glyph must draw at exact exit price');
 
     // Honest legend distinguishes setup confirmation (+) from actual positions (▲/▼)
     const cpMod = loadModule('public/features/indicator_strategy/chain_protocol.js').TVChainProtocol;
@@ -666,4 +668,61 @@ test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents d
     const crSrc = fs.readFileSync(path.join(ROOT, 'public/features/study_draw/canvas_renderer.js'), 'utf8');
     assert.ok(ovSrc.includes('(Date.now() - _lastCanvasClickAt) < 300'));
     assert.ok(crSrc.includes('pw._topCanvasBinding && pw._topCanvasBinding.canvasElement') && crSrc.includes('cv._tvSdBound = true'));
+});
+
+test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spotlight + card highlight exact clicked point', () => {
+    const T = loadModule('public/features/indicator_strategy/tester_math.js').TVStrategyTesterMath;
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const spDraw = loadModule('public/features/indicator_strategy/chain_spotlight_draw.js').TVChainSpotlightDraw;
+    const t0 = Date.UTC(2026, 11, 23, 7, 0);
+    const res = T.simulateSignals('S', [
+        { time: t0, action: 'SELL', chainId: 'TLTS_1', price: 3598.31, sl: 3641.55, tp: 3568.88, beTrigger: 3612.12, pivotTime: t0 - 600_000, tag: 'TL_TOUCH_SELL' },
+        { time: t0 + 300_000, action: 'UPDATE_LEVEL', chainId: 'TLTS_1', beTrigger: 3593.83, tag: 'BE_TRIG_SPLIT' },
+        { time: t0 + 600_000, action: 'UPDATE_TP', chainId: 'TLTS_1', sl: 3641.55, tp: 3598.31, beTrigger: 3602.68, tag: 'BE_TP_AT_START' },
+        { time: t0 + 900_000, action: 'CLOSE', chainId: 'TLTS_1', price: 3598.31, tag: 'TL_BE_TP' },
+    ], { symbol: 'DERIV:XAUUSD' });
+    assert.equal(res.closedChains.length, 1);
+    assert.equal(res.closedChains[0].events.length, 2);
+
+    const idx = M.buildChainIndex(res, { maxLanes: 5 });
+    const ch = idx.items[0];
+    const pts = M.buildChainPoints(ch, '$');
+    assert.deepEqual(Array.from(pts, (p) => p.kind), ['SETUP', 'SHORT', 'BE_SPLIT', 'BE_SHIFT', 'BE_EXIT']);
+    assert.deepEqual(Array.from(pts, (p) => p.glyph), ['+', '▼', '●', '●', '●']);
+    const beCard = M.buildChainCardModel(ch, '$', 3);
+    assert.equal(beCard.selectedPoint.kind, 'BE_SHIFT');
+    assert.ok(beCard.selectedPoint.role.includes('3602.68') && beCard.selectedPoint.role.includes('3598.31'));
+
+    // Switching click from point 1 -> point 3 on same pinned chain updates spotlight callout instead of unpinning
+    const drawnTexts = [];
+    const ctx = {
+        save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, arc() {}, fill() {}, stroke() {}, fillText(t) { drawnTexts.push(String(t)); },
+        setLineDash() {}, measureText: (t) => ({ width: String(t).length * 6 }),
+        globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+    };
+    const fakeItems = [0, 1, 2, 3].map((i) => ({ index: i, value: [Math.floor((t0 + i * 300_000) / 1000), 3600, 3610, 3590, 3600] }));
+    spDraw.drawSpotlight(ctx, {
+        ch, M, sdMath: loadModule('public/features/study_draw/anchor_math.js').TVStudyDrawMath,
+        ps: { priceToCoordinate: (p) => 3700 - p }, fv: 3600,
+        ts: { indexToCoordinate: (i) => 100 + i * 40 }, items: fakeItems, stepSec: 300, lastIdx: 3,
+        resolveXMs: (_ts, _items, _m, _s, _l, ms) => 100 + ((ms - t0) / 300_000) * 40,
+        sx: 100, ex: 220, startClipped: false, endClipped: false, plotW: 600, railTop: 350,
+        isDark: false, curSym: '$', fontBase: 'sans-serif', selectedPointIdx: 3, chainPoints: pts,
+    });
+    assert.ok(drawnTexts.some((t) => t.includes('BE / TP SHIFT') && t.includes('3602.68')), 'spotlight must draw callout pill for clicked point');
+
+    const cardNodes = new Map();
+    const mk = (id) => ({ id, style: {}, className: '', innerHTML: '', textContent: '', setAttribute() {}, addEventListener() {}, appendChild(c) { cardNodes.set(c.id, c); }, classList: { toggle() {} } });
+    const cardSb = loadModule('public/features/indicator_strategy/chain_inspector_card.js', {
+        document: {
+            head: mk('head'), body: mk('body'),
+            getElementById: (id) => cardNodes.get(id) || null,
+            createElement: () => mk('el'),
+        },
+        getComputedStyle: () => ({ position: 'relative' }),
+    });
+    cardSb.TVChainInspectorCard.renderCard(beCard, { pinned: true, isDark: false, railH: 60, paneBottom: 60, paneLeft: 40 });
+    const cardEl = cardNodes.get(cardSb.TVChainInspectorCard.CARD_ID);
+    assert.ok(cardEl && cardEl.innerHTML.includes('cc-pt') && cardEl.innerHTML.includes('BE / TP SHIFT'), 'inspector card must highlight selected point role');
 });

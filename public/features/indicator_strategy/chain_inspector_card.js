@@ -40,6 +40,7 @@
             #${CARD_ID} .cc-btn:hover{background:rgba(148,163,184,0.18);}
             #${CARD_ID} .cc-acts{margin-left:auto;display:inline-flex;align-items:center;gap:3px;}
             #${CARD_ID} .cc-legs{display:flex;flex-direction:column;gap:2px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.22);max-height:110px;overflow-y:auto;}
+            #${CARD_ID} .cc-pt{display:flex;align-items:center;gap:6px;margin-bottom:3px;padding:2.5px 6px;border-radius:5px;font-size:10px;background:rgba(59,130,246,0.10);border-left:2.5px solid #3b82f6;font-variant-numeric:tabular-nums;}
             #${CARD_ID} .cc-leg{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-variant-numeric:tabular-nums;}
             #${XHAIR_ID}{display:none;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;border:0;font:700 9.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;background:#2563eb;color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums;}
             #${XHAIR_ID}.is-dark{background:#3b82f6;color:#fff;}
@@ -120,7 +121,8 @@
         const paneBottom = Number.isFinite(Number(opts.paneBottom)) ? Math.max(28, Number(opts.paneBottom)) : 68;
         const paneLeft = Number.isFinite(Number(opts.paneLeft)) ? Math.max(6, Number(opts.paneLeft)) : 60;
         const bottomPx = paneBottom + railH + 8; // sits cleanly above BOTH time axis/range bar AND C1..C5 rails
-        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}|${model.rrTxt || ''}|${model.slDistTxt || ''}|${model.tpDistTxt || ''}`;
+        const sp = model.selectedPoint;
+        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${sp ? sp.idx : -1}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}|${model.rrTxt || ''}|${model.slDistTxt || ''}|${model.tpDistTxt || ''}`;
         if (!el) {
             el = document.createElement('div');
             el.id = CARD_ID;
@@ -145,6 +147,7 @@
         const pCol = model.pnlNum >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c');
         const showLegs = pinned && _legsOpen && model.legs.length;
         el.innerHTML = `
+            ${sp ? `<div class="cc-pt" style="border-left-color:${esc(sp.color)};background:${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)'};"><b style="color:${esc(sp.color)};">${esc(sp.glyph)} ${esc(sp.title)}</b>${sp.priceTxt ? `<span>@ <b>${esc(sp.priceTxt)}</b></span>` : ''}<span style="opacity:.68;">${esc(sp.timeTxt)}</span><span class="cc-sep">—</span><span>${esc(sp.role)}</span></div>` : ''}
             <div class="cc-row">
                 <span class="cc-grp">
                     <span class="cc-dot" style="background:${esc(model.color)};"></span>
