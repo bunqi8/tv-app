@@ -190,3 +190,52 @@ test('TrendlineTouchStrategy: SHORT mirror reverse + gap open fill + tick rewind
     assert.equal(rwInst.signals().length, 0);
     assert.equal(rwInst._state.active[0].inTrade, false);
 });
+
+test('TrendlineTouchStrategy: new same-side trendline expires untouched older line (keeps running trades alive)', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    // len=2, mult=0 (flat lines):
+    // Pivot high #1 at bar 2 (high=200, confirmed bar 4). Never touched!
+    // Pivot high #2 at bar 6 (high=175, confirmed bar 8). MUST cancel untouched #1!
+    // Bar 9 rises to high=177 -> enters ONLY on #2 (175), NEVER on stale #1 (200)!
+    // Pivot high #3 at bar 12 (high=140, confirmed bar 14) while #2 is ALREADY in trade -> MUST NOT cancel #2!
+    const raw = [
+        [170, 175, 165, 170], // 0
+        [170, 180, 168, 178], // 1
+        [178, 200, 175, 182], // 2 <- PH #1 = 200
+        [182, 185, 160, 165], // 3
+        [165, 170, 150, 155], // 4 <- confirm PH #1
+        [155, 158, 140, 145], // 5
+        [145, 175, 142, 148], // 6 <- PH #2 = 175 (> bar 4 high 170 & bar 5 158 & bar 7 150 & bar 8 138)
+        [148, 150, 130, 135], // 7
+        [135, 138, 125, 130], // 8 <- confirm PH #2 (cancels untouched PH #1!)
+        [130, 177, 128, 155], // 9 <- touches #2 (175) -> SELL #2 @ 175 (diff=175-125=50, TP=125)
+        [155, 156, 132, 135], // 10
+        [135, 138, 128, 132], // 11
+        [132, 140, 130, 134], // 12 <- PH #3 = 140 (while #2 is running!)
+        [134, 135, 128, 130], // 13
+        [130, 132, 126, 129], // 14 <- confirm PH #3 (#2 MUST stay alive)
+        [129, 130, 120, 122], // 15 <- hits #2 TP=125 -> CLOSE TL_TP!
+    ];
+    const bars = raw.map((r, i) => makeBar(i, ...r));
+    const res = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', bars, {
+        code, inputs: { in_length: 2, in_mult: 0, in_execMode: 'Overlapping', in_maxOverlap: 5 },
+    });
+    assert.equal(res.ok, true);
+    const sells = res.signals.filter((s) => s.action === 'SELL');
+    const closes = res.signals.filter((s) => s.action === 'CLOSE');
+    assert.equal(sells.length, 1);
+    assert.equal(sells[0].chainId, `TLTS_${Math.floor(bars[6].time / 1000).toString(36)}`);
+    assert.equal(sells[0].price, 175);
+    assert.equal(closes.length, 1);
+    assert.equal(closes[0].tag, 'TL_TP');
+    assert.equal(closes[0].chainId, sells[0].chainId);
+
+    // Confirm PH #1 was NOT entered even if price later shoots through 200 after PH #2 replaced it
+    const rawOldTouch = raw.slice(0, 9).concat([[130, 205, 128, 195]]);
+    const resOld = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', rawOldTouch.map((r, i) => makeBar(i, ...r)), {
+        code, inputs: { in_length: 2, in_mult: 0, in_execMode: 'Overlapping', in_maxOverlap: 5 },
+    });
+    const entrySigs = resOld.signals.filter((s) => s.action === 'SELL');
+    assert.equal(entrySigs.length, 1, 'stale PH #1 must NOT enter once PH #2 confirms');
+    assert.equal(entrySigs[0].chainId, `TLTS_${Math.floor(bars[6].time / 1000).toString(36)}`);
+});
