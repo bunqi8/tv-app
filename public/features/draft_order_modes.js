@@ -4012,7 +4012,7 @@
             for (const [k, ts] of map.entries()) if ((nowMs - ts) > TICKET_DEDUP_TTL_MS) map.delete(k);
             while (map.size > MAX_DEDUP_KEYS) { const old = map.keys().next().value; if (old === undefined) break; map.delete(old); }
         };
-        const _rawPlayExec = window.TradeUI?.prototype?.playExecutionSound || null;
+        let _rawPlayExec = (window.TradeUIInstance && Object.getPrototypeOf(window.TradeUIInstance)?.playExecutionSound) || window.TradeUI?.prototype?.playExecutionSound || null;
         const canBeep = (execKind, ticketKey, nowMs) => {
             if (typeof document !== 'undefined' && document.hidden) return false;
             if (ticketKey && (nowMs - (lastBeepByTicket.get(ticketKey) || 0)) < TICKET_DEDUP_TTL_MS) return false;
@@ -4025,8 +4025,8 @@
             try {
                 const ui = window.TradeUIInstance;
                 if ((ui?.settings?.soundEnabled === false) || !canBeep(execKind, ticketKey, Date.now())) return false;
-                if (execKind === 'executed' && (_rawPlayExec || (ui && typeof ui.playExecutionSound === 'function'))) {
-                    (_rawPlayExec || ui.playExecutionSound).call(ui || window.TradeUIInstance);
+                if (execKind === 'executed' && _rawPlayExec) {
+                    _rawPlayExec.call(ui || window.TradeUIInstance);
                     return true;
                 }
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -4135,6 +4135,7 @@
         if (proto && typeof proto.playExecutionSound === 'function' && !proto._tvExecBeepWrapped) {
             proto._tvExecBeepWrapped = true;
             const origPlay = proto.playExecutionSound;
+            if (!_rawPlayExec) _rawPlayExec = origPlay;
             proto.playExecutionSound = function (ticketKey = '') {
                 if (!canBeep('executed', ticketKey, Date.now())) return;
                 return origPlay.call(this);

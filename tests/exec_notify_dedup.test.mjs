@@ -90,3 +90,35 @@ test('hidden background tab plays 0 beeps; distinct tickets and close lifecycle 
     assert.equal(h.getBeeps(), 1, 'open sound ran once');
     assert.equal(h.getSynthTones(), 2, 'close event must play 2-note descending close beep');
 });
+
+test('real-browser wrapper where TradeUI.prototype is undefined still plays exactly 1 beep (no self-suppression)', () => {
+    let now = 1798046514000, beeps = 0;
+    const toasts = [];
+    class RealTradeUI { playExecutionSound() { beeps += 1; } logActivity() {} }
+    const uiInst = new RealTradeUI();
+    uiInst.settings = { soundEnabled: true };
+    const sb = {
+        window: null, console,
+        Date: class MockDate extends Date { static now() { return now; } },
+        setTimeout: () => 0, clearTimeout: () => {},
+        document: { hidden: false, querySelector: () => null, createElement: () => ({ setAttribute() {}, querySelector: () => null, appendChild() {}, insertBefore() {} }) },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        TVNotify: { show: (opts) => { toasts.push(opts); return `n_${toasts.length}`; } },
+        FyersAPI: { showToast: (msg, type, dur, extra = {}) => sb.TVNotify.show({ message: msg, type, durationMs: dur, ...extra }) },
+        TradeUI: { name: 'wrapper-without-prototype' },
+        TradeUIInstance: uiInst,
+        TVDraftOrderModes: {},
+    };
+    sb.window = sb;
+    const src = fs.readFileSync(path.join(ROOT, 'public/features/draft_order_modes.js'), 'utf8');
+    const m = src.match(/function installOrderNotificationUpgrade\(attempt = 0\) \{[\s\S]*?\n    \}\n/);
+    vm.runInNewContext(`${m[0]}; installOrderNotificationUpgrade(0);`, sb);
+
+    sb.TVNotify.show({ type: 'success', groupKey: 'trade:555666', message: 'Position Opened: BUY 0.01 XAUUSD @ 3600 (#555666)' });
+    assert.equal(beeps, 1, 'first notification must actually play 1 beep');
+    now += 6500;
+    uiInst.playExecutionSound('555666:executed');
+    sb.TVNotify.show({ type: 'success', groupKey: 'trade:555666', message: '1-Click Fill: BUY 0.01 XAUUSD verified open (#555666)' });
+    assert.equal(beeps, 1, 'reconciled follow-up must NOT beep again');
+    assert.equal(toasts.length, 1, 'reconciled follow-up must NOT duplicate toast');
+});
