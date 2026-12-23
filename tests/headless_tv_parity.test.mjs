@@ -169,3 +169,17 @@ test('parity_audit.compareBars flags truncated bar #0, exact match, and uncached
     assert.equal(rExact.maxOhlcDiff, 0);
     assert.equal(rExact.firstBarDiff, false);
 });
+
+test('temp_paper uses Hedge (mt5) executionMode instead of Hybrid 1-Way for strategy accounts', () => {
+    const TP = require('../public/features/indicator_strategy/temp_paper.js');
+    const prevPT = globalThis.PaperTrading;
+    try {
+        globalThis.PaperTrading = { _meta: { accounts: [{ id: 'paper_temp_old', ephemeral: true, executionMode: 'hybrid' }] } };
+        const created = TP.ensureTempAccount('TL Test', { currency: 'USD' });
+        assert.equal(created.executionMode, 'mt5');
+        const upgraded = TP.ensureTempAccount('Old', { accountId: 'paper_temp_old', currency: 'USD' });
+        assert.equal(upgraded.executionMode, 'mt5');
+    } finally {
+        globalThis.PaperTrading = prevPT;
+    }
+});

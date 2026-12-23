@@ -467,12 +467,16 @@
         const readRes = String(pick.res);
         const earliestSec = pick.earliestMs > 0 ? Math.floor(pick.earliestMs / 1000) : (pick.spanStartSec || 0);
         const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
-        const startSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
+        const rawStartSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
         const wantMin = /^\d+$/.test(wantResNorm) ? Number(wantResNorm) : 0;
         const wantSec = isSec ? Number(wantResNorm.slice(0, -1)) : 0;
         const baseSec = isSec ? Number(normRes(readRes).slice(0, -1) || 0) : 0;
         const aggArg = (normRes(readRes) === '1' && wantMin > 1) ? wantMin : ((normRes(readRes) === 'D' && isWm) ? wantResNorm : ((isSec && baseSec > 0 && wantSec > baseSec) ? (wantSec / 60) : 0));
         const willAggregate = Boolean(aggArg);
+        // Snap lookback startSec down to full candle boundary so aggregated bar #0 is never truncated
+        const snapStep = wantMin > 1 ? wantMin * 60 : (wantSec > 1 ? wantSec : 0);
+        const aggOff = (snapStep >= 1800 && isFyers && !/^MCX:/i.test(sym) && (13500 % snapStep)) ? (13500 % snapStep) : 0;
+        const startSec = (!isAllCached && willAggregate && snapStep > 1) ? (aggOff ? Math.floor((rawStartSec - aggOff) / snapStep) * snapStep + aggOff : Math.floor(rawStartSec / snapStep) * snapStep) : rawStartSec;
         const YEAR_SEC = 365 * 86400;
         const aggFn = (chunkBars, arg) => aggregateBars(chunkBars, arg, { symbol: sym });
         try {

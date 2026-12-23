@@ -68,7 +68,7 @@
                 leverage: 100,
                 commissionPerLot: 0,
                 feeMode: 'custom_lot',
-                executionMode: 'hybrid',
+                executionMode: 'mt5', // Hedge mode: matches independent LONG/SHORT strategy chains (Hybrid 1-Way would block mixed sides)
                 spreadPips: 0,
                 replayPermission: 'forward_only',
                 tickerMode: 'all',
@@ -82,6 +82,7 @@
             pt._meta.accounts.push(acc);
         } else {
             acc.ephemeral = true;
+            acc.executionMode = 'mt5';
             acc.currency = currency;
             acc.initialBalance = initialBalance;
         }
