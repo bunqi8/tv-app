@@ -335,9 +335,13 @@
         const halfSpread = spreadPips > 0 ? (spreadPips * pipUnit) / 2 : 0;
         const slipPts = slippagePips > 0 ? slippagePips * pipUnit : 0;
         const sideAdverse = halfSpread + slipPts;
+        const calcSwapNights = (openMs, closeMs) => {
+            if (!(closeMs > openMs)) return 0;
+            return Math.max(0, Math.floor((closeMs + swapTzOffsetMs) / 86400000) - Math.floor((openMs + swapTzOffsetMs) / 86400000));
+        };
         const calcSwapFee = (openMs, closeMs, qty) => {
-            if (!swapPerLotPerDay || !(qty > 0) || !(closeMs > openMs)) return 0;
-            const days = Math.max(0, Math.floor((closeMs + swapTzOffsetMs) / 86400000) - Math.floor((openMs + swapTzOffsetMs) / 86400000));
+            if (!swapPerLotPerDay || !(qty > 0)) return 0;
+            const days = calcSwapNights(openMs, closeMs);
             return days > 0 ? Number((swapPerLotPerDay * qty * days).toFixed(2)) : 0;
         };
         const allTimes = list.map((s) => s.time);
@@ -362,29 +366,35 @@
             const dir = ch.direction === 'LONG' ? 1 : -1;
             const sym = ch.symbol || sig.symbol || defaultSymbol;
             const fillExit = Number(sig.price) - dir * sideAdverse;
+            const rawEntry = num(ch.rawAvgEntryPrice, ch.avgEntryPrice);
+            const rawGross = Number(computePositionGross(sym, rawEntry, Number(sig.price), dir, ch.openQty, explicitCs).toFixed(2));
+            const spreadCost = spreadPips > 0 ? Number(computePositionGross(sym, 0, spreadPips * pipUnit, 1, ch.openQty, explicitCs).toFixed(2)) : 0;
+            const slipCost = slippagePips > 0 ? Number(computePositionGross(sym, 0, slippagePips * pipUnit * 2, 1, ch.openQty, explicitCs).toFixed(2)) : 0;
             const gross = computePositionGross(sym, ch.avgEntryPrice, fillExit, dir, ch.openQty, explicitCs);
             const fee = Number((commPerLot * ch.openQty * 2).toFixed(2));
-            const swapFee = calcSwapFee(num(ch.lastEntryTime, num(ch.startTime, sig.time)), num(sig.time, 0), ch.openQty);
+            const openMs = num(ch.lastEntryTime, num(ch.startTime, sig.time));
+            const nights = swapPerLotPerDay ? calcSwapNights(openMs, num(sig.time, 0)) : 0;
+            const swapFee = swapPerLotPerDay && nights > 0 ? Number((swapPerLotPerDay * ch.openQty * nights).toFixed(2)) : 0;
             const pnl = Number((gross - fee - swapFee).toFixed(2));
+            const legFees = Number((spreadCost + slipCost + fee + swapFee).toFixed(2));
             equity = Number((equity + pnl).toFixed(2));
             const exitLeg = {
-                tradeNumber: tradeSeq++,
-                chainId: ch.chainId,
-                action: exitAction,
-                time: sig.time,
-                price: Number(fillExit.toFixed(6)),
-                qty: ch.openQty,
-                pnl,
-                swap: swapFee !== 0 ? Number((-swapFee).toFixed(2)) : 0,
-                cumulativeEquity: equity,
-                tag: reason || sig.tag || 'exit',
+                tradeNumber: tradeSeq++, chainId: ch.chainId, action: exitAction, time: sig.time,
+                price: Number(fillExit.toFixed(6)), qty: ch.openQty, pnl, rawGross, fees: legFees,
+                spreadCost, slippageCost: slipCost, commFee: fee, swap: swapFee !== 0 ? Number((-swapFee).toFixed(2)) : 0, swapNights: nights,
+                cumulativeEquity: equity, tag: reason || sig.tag || 'exit',
             };
             executedTrades.push(exitLeg);
             ch.exits.push(exitLeg);
             ch.legs.push(exitLeg);
             ch.endTime = sig.time;
+            ch.rawGrossPnL = Number((num(ch.rawGrossPnL, 0) + rawGross).toFixed(2));
+            ch.spreadCost = Number((num(ch.spreadCost, 0) + spreadCost).toFixed(2));
+            ch.slippageCost = Number((num(ch.slippageCost, 0) + slipCost).toFixed(2));
             ch.commissionTotal = Number((num(ch.commissionTotal, 0) + fee).toFixed(2));
             ch.swapTotal = Number((num(ch.swapTotal, 0) + swapFee).toFixed(2));
+            ch.swapNights = num(ch.swapNights, 0) + nights;
+            ch.feesTotal = Number((ch.spreadCost + ch.slippageCost + ch.commissionTotal + ch.swapTotal).toFixed(2));
             ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
             ch.bars = Math.max(1, ch.bars + 1);
             ch.openQty = 0;
@@ -517,8 +527,14 @@
                     totalEntryQty: qty,
                     entryNotionalSum: fillEntry * qty,
                     avgEntryPrice: fillEntry,
+                    rawAvgEntryPrice: Number(sig.price),
+                    rawGrossPnL: 0,
+                    spreadCost: 0,
+                    slippageCost: 0,
                     commissionTotal: 0,
                     swapTotal: 0,
+                    swapNights: 0,
+                    feesTotal: 0,
                     sl: num(sig.sl, 0),
                     tp: num(sig.tp, 0),
                     origTp: num(sig.tp, 0),
@@ -538,6 +554,7 @@
                 const prevOpen = ch.openQty;
                 const newOpen = Number((prevOpen + qty).toFixed(6));
                 ch.avgEntryPrice = prevOpen > 0 ? (((ch.avgEntryPrice * prevOpen) + (fillEntry * qty)) / newOpen) : fillEntry;
+                ch.rawAvgEntryPrice = prevOpen > 0 ? (((num(ch.rawAvgEntryPrice, ch.avgEntryPrice) * prevOpen) + (Number(sig.price) * qty)) / newOpen) : Number(sig.price);
                 ch.totalEntryQty = Number((ch.totalEntryQty + qty).toFixed(6));
                 ch.entryNotionalSum = num(ch.entryNotionalSum, 0) + (fillEntry * qty);
                 ch.openQty = newOpen;
@@ -559,10 +576,15 @@
             if (ch.openQty > 0 && markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;
                 const sym = ch.symbol || defaultSymbol;
-                const openSwap = calcSwapFee(num(ch.lastEntryTime, num(ch.startTime, 0)), markTimeMs, ch.openQty);
+                const openMs = num(ch.lastEntryTime, num(ch.startTime, 0));
+                const openNights = swapPerLotPerDay ? calcSwapNights(openMs, markTimeMs) : 0;
+                const openSwap = swapPerLotPerDay && openNights > 0 ? Number((swapPerLotPerDay * ch.openQty * openNights).toFixed(2)) : 0;
+                const openRaw = Number(computePositionGross(sym, num(ch.rawAvgEntryPrice, ch.avgEntryPrice), markPx, dir, ch.openQty, explicitCs).toFixed(2));
+                const openSpread = halfSpread > 0 ? Number(computePositionGross(sym, 0, halfSpread, 1, ch.openQty, explicitCs).toFixed(2)) : 0;
+                const openSlip = slipPts > 0 ? Number(computePositionGross(sym, 0, slipPts, 1, ch.openQty, explicitCs).toFixed(2)) : 0;
                 const u = Number((computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs) - openSwap).toFixed(2));
                 const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.openQty, explicitCs));
-                return { ...ch, markPrice: markPx, swap: openSwap !== 0 ? Number((-openSwap).toFixed(2)) : 0, waitingReentry: false, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
+                return { ...ch, markPrice: markPx, rawGrossPnL: Number((num(ch.rawGrossPnL, 0) + openRaw).toFixed(2)), spreadCost: Number((num(ch.spreadCost, 0) + openSpread).toFixed(2)), slippageCost: Number((num(ch.slippageCost, 0) + openSlip).toFixed(2)), swap: openSwap !== 0 ? Number((-openSwap).toFixed(2)) : 0, swapTotal: Number((num(ch.swapTotal, 0) + openSwap).toFixed(2)), swapNights: num(ch.swapNights, 0) + openNights, feesTotal: Number((num(ch.feesTotal, 0) + openSpread + openSlip + openSwap).toFixed(2)), waitingReentry: false, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
             }
             return { ...ch, markPrice: markPx, swap: 0, waitingReentry: !(ch.openQty > 0), unrealizedPnL: 0, unrealizedReturnPct: 0 };
         });
@@ -586,8 +608,14 @@
             accountId: '__sandbox__',
             accountName: 'Temp Sandbox',
         };
+        let sumRaw = 0, sumSp = 0, sumSl = 0, sumCm = 0, sumSw = 0;
+        for (const c of closedChains) { sumRaw += num(c.rawGrossPnL, 0); sumSp += num(c.spreadCost, 0); sumSl += num(c.slippageCost, 0); sumCm += num(c.commissionTotal, 0); sumSw += num(c.swapTotal, 0); }
+        for (const c of openChains) { sumRaw += num(c.rawGrossPnL, 0); sumSp += num(c.spreadCost, 0); sumSl += num(c.slippageCost, 0); sumCm += num(c.commissionTotal, 0); sumSw += num(c.swapTotal, 0); }
         const summary = {
             ...buildSummaryMetrics(initialCapital, equity, closedChains, openChains, executedTrades, equitySeries),
+            rawGrossPnL: Number(sumRaw.toFixed(2)), spreadCost: Number(sumSp.toFixed(2)), slippageCost: Number(sumSl.toFixed(2)),
+            commissionTotal: Number(sumCm.toFixed(2)), swapTotal: Number(sumSw.toFixed(2)),
+            feesTotal: Number((sumSp + sumSl + sumCm + sumSw).toFixed(2)),
             allowConcurrentChains,
             maxConcurrentChains,
         };

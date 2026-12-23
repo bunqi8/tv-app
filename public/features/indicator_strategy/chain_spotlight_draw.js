@@ -235,12 +235,12 @@
             addLevel(yOrigTp, '#64748b', `ORIG TP ${ch.origTp.toFixed(2)}${rr?.origTpDistTxt ? ` (${rr.origTpDistTxt})` : ''}`, [2, 3]);
         }
         if (Number.isFinite(yBe)) {
-            addLevel(yBe, '#d97706', ch.beMoved ? `BE HIT ${ch.beTrigger.toFixed(2)}` : `BE TRIG ${ch.beTrigger.toFixed(2)} → Entry`, [2, 3]);
+            addLevel(yBe, '#d97706', ch.beMoved ? `BE ARMED ${ch.beTrigger.toFixed(2)}` : `BE TRIG ${ch.beTrigger.toFixed(2)} → Entry`, [2, 3]);
         }
         if (pills.length) {
             ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
-            const minPillY = Math.min(topY + 22, Math.max(topY + 14, railTop - pills.length * 16 - 44));
-            const maxPillY = Math.max(minPillY + 16, railTop - (plotW < 420 ? 42 : 52));
+            const minPillY = Math.min(topY + 22, Math.max(topY + 14, railTop - pills.length * 16 - 68));
+            const maxPillY = Math.max(minPillY + 16, railTop - (plotW < 420 ? 64 : 78));
             resolvePillYs(pills, minPillY, maxPillY, 16);
             for (let i = 0; i < pills.length; i++) {
                 const pl = pills[i];
@@ -299,6 +299,30 @@
             const px = resolveXMs(ts, items, sdMath, stepSec, lastIdx, pt.timeMs);
             const py = pt.price > 0 ? sdMath.clampCoord(ps.priceToCoordinate(pt.price, fv), 16000) : NaN;
             if (!Number.isFinite(px) || !Number.isFinite(py) || px < -10 || px > plotW + 10) continue;
+            if (pt.kind === 'BE_SHIFT' || pt.kind === 'BE_SPLIT') {
+                const isHit = pt.kind === 'BE_SHIFT';
+                const hhmm = typeof M.formatShortTs === 'function' ? M.formatShortTs(pt.timeMs).split(' ').pop() : '';
+                const bTxt = isHit ? `BE HIT ${hhmm}` : `BE→${Number(pt.price || 0).toFixed(0)} ${hhmm}`;
+                ctx.save();
+                ctx.globalAlpha = isHit ? 0.85 : 0.45;
+                ctx.strokeStyle = isHit ? '#d97706' : '#f59e0b';
+                ctx.lineWidth = isHit ? 1.25 : 1;
+                ctx.setLineDash(isHit ? [3, 2] : [2, 4]);
+                ctx.beginPath(); ctx.moveTo(Math.round(px) + 0.5, topY + 20); ctx.lineTo(Math.round(px) + 0.5, railTop); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = `700 8px ui-monospace,SFMono-Regular,Menlo,monospace`;
+                const bw = Math.ceil(ctx.measureText(bTxt).width) + 8;
+                const bbx = Math.max(2, Math.min(plotW - bw - 2, px - bw * 0.5));
+                const bby = isHit ? (topY + 20) : (topY + 37);
+                ctx.globalAlpha = isHit ? 0.96 : 0.84;
+                ctx.fillStyle = isHit ? '#d97706' : (isDark ? 'rgba(30,41,59,0.92)' : 'rgba(255,251,235,0.95)');
+                roundRect(ctx, bbx, bby, bw, 13, 3); ctx.fill();
+                if (!isHit) { ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 0.9; roundRect(ctx, bbx, bby, bw, 13, 3); ctx.stroke(); }
+                ctx.fillStyle = isHit ? '#ffffff' : (isDark ? '#fbbf24' : '#92400e');
+                ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                ctx.fillText(bTxt, bbx + 4, bby + 6.8);
+                ctx.restore();
+            }
             const isSel = pt.idx === selIdx;
             drawPointGlyph(ctx, pt, px, py, { hot: true, selected: isSel, isDark });
             if (isSel) selInfo = { pt, px, py };

@@ -202,6 +202,13 @@
                 pnl: Number.isFinite(pnl) ? pnl : 0,
                 realizedPnl: Number.isFinite(realizedPnl) ? realizedPnl : 0,
                 openPnl: Number.isFinite(openPnl) ? openPnl : 0,
+                rawGrossPnL: Number.isFinite(Number(c.rawGrossPnL)) ? Number(c.rawGrossPnL) : (Number.isFinite(pnl) ? pnl : 0),
+                spreadCost: Number(c.spreadCost || 0),
+                slippageCost: Number(c.slippageCost || 0),
+                commissionTotal: Number(c.commissionTotal || 0),
+                swapTotal: Number(c.swapTotal || 0),
+                swapNights: Number(c.swapNights || 0),
+                feesTotal: Number(c.feesTotal || (Number(c.spreadCost || 0) + Number(c.slippageCost || 0) + Number(c.commissionTotal || 0) + Number(c.swapTotal || 0))),
                 retPct: Number(isOpen ? (Number(c.returnPct || 0) + Number(c.unrealizedReturnPct || 0)) : (c.returnPct || 0)),
                 outcome,
                 isOpen,
@@ -401,13 +408,13 @@
             if (!(evMs > 0) || !(evPx > 0)) continue;
             const isSplit = ev.kind === 'BE_SPLIT';
             const role = isSplit
-                ? `Split line moved BE trigger → ${Number(ev.beTrigger || evPx).toFixed(2)}`
+                ? `Split line moved BE trigger → ${Number(ev.beTrigger || evPx).toFixed(2)} (trade stays open)`
                 : (ev.kind === 'BE_SHIFT'
-                    ? `Hit ${Number(ev.beTrigger || evPx).toFixed(2)} → TP moved to entry ${Number(ev.tp || 0).toFixed(2)}`
+                    ? `Hit ${Number(ev.beTrigger || evPx).toFixed(2)} → TP moved to entry ${Number(ev.tp || 0).toFixed(2)} (waits for exit)`
                     : `Updated TP → ${Number(ev.tp || evPx).toFixed(2)}`);
             pts.push({
                 kind: ev.kind || 'BE_SHIFT', glyph: '●', color: '#f59e0b', timeMs: evMs, price: evPx, idle: false,
-                title: isSplit ? 'BE TRIGGER SPLIT' : (ev.kind === 'BE_SHIFT' ? 'BE / TP SHIFT' : 'TP UPDATE'),
+                title: isSplit ? 'BE TRIG SPLIT' : (ev.kind === 'BE_SHIFT' ? 'BE ARMED (TP→ENTRY)' : 'TP UPDATE'),
                 role, detail: `● ${isSplit ? 'BE SPLIT' : 'BE SHIFT'} · ${role}`, pnlTxt: '', tag: String(ev.tag || ev.kind || ''),
             });
         }
@@ -471,6 +478,17 @@
         }));
         const stInfo = getChainStatusInfo(ch, curSym);
         const rr = computeRiskReward(ch);
+        const evs = Array.isArray(ch.events) ? ch.events : [];
+        const beShiftEv = evs.find((e) => e && e.kind === 'BE_SHIFT') || null;
+        let beSplitEv = null;
+        for (let i = evs.length - 1; i >= 0; i--) if (evs[i]?.kind === 'BE_SPLIT') { beSplitEv = evs[i]; break; }
+        const tradeNum = Number.isFinite(Number(ch.rawGrossPnL)) ? Number(ch.rawGrossPnL) : Number(ch.pnl || 0);
+        const feesNum = Math.max(0, Number(ch.feesTotal || 0));
+        const spNum = Math.max(0, Number(ch.spreadCost || 0));
+        const slNum = Math.max(0, Number(ch.slippageCost || 0));
+        const cmNum = Math.max(0, Number(ch.commissionTotal || 0));
+        const swNum = Number(ch.swapTotal || 0);
+        const fmtFee = (v) => (v > 0.0001 ? `−${curSym}${v.toFixed(2)}` : `${curSym}0.00`);
         return {
             key: ch.key || ch.id,
             id: ch.id,
@@ -484,6 +502,18 @@
             color: ch.color,
             pnlNum: ch.pnl,
             pnlTxt: fmtMoney(ch.pnl, curSym),
+            tradePnlNum: tradeNum,
+            tradePnlTxt: fmtMoney(tradeNum, curSym),
+            feesNum,
+            feesTxt: fmtFee(feesNum),
+            hasFees: feesNum > 0.0001,
+            spreadTxt: fmtFee(spNum),
+            slippageTxt: fmtFee(slNum),
+            commTxt: fmtFee(cmNum),
+            swapTxt: swNum === 0 ? `${curSym}0.00` : fmtMoney(-swNum, curSym),
+            swapNights: Number(ch.swapNights || 0),
+            beHitTxt: beShiftEv ? formatShortTs(beShiftEv.time) : '',
+            beSplitTxt: beSplitEv ? formatShortTs(beSplitEv.time) : '',
             retTxt: `${ch.retPct >= 0 ? '+' : ''}${Number(ch.retPct || 0).toFixed(2)}%`,
             realizedTxt: fmtMoney(ch.realizedPnl || 0, curSym),
             liveTxt: isWait ? 'Waiting' : fmtMoney(ch.openPnl || 0, curSym),
@@ -523,7 +553,7 @@
         if (!ch) return '';
         const lines = [
             `${ch.id} [C${ch.lane + 1} · ${ch.dir} · ${ch.outcome}]`,
-            `Legs: ${ch.legs.length} · Net: ${fmtMoney(ch.pnl, curSym)} (${ch.retPct >= 0 ? '+' : ''}${ch.retPct.toFixed(2)}%)`,
+            `Legs: ${ch.legs.length} · Trade: ${fmtMoney(ch.rawGrossPnL ?? ch.pnl, curSym)} · Fees: ${ch.feesTotal > 0 ? `−${curSym}${ch.feesTotal.toFixed(2)}` : `${curSym}0.00`} · Net: ${fmtMoney(ch.pnl, curSym)}`,
         ];
         if (ch.isOpen && (ch.legs.some((l) => !l.open) || ch.outcome === 'WAIT')) {
             lines.push(`Closed: ${fmtMoney(ch.realizedPnl, curSym)} · Live: ${ch.outcome === 'WAIT' ? 'Waiting' : fmtMoney(ch.openPnl, curSym)}`);

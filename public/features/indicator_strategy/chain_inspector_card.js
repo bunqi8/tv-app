@@ -127,7 +127,7 @@
         const clusterItems = Array.isArray(opts.clusterItems) ? opts.clusterItems : [];
         const clusterIdx = Number(opts.clusterIdx || 0);
         const clusterSig = clusterItems.length > 1 ? `${clusterIdx}/${clusterItems.length}:${clusterItems.map((c) => `${c.chKey}@${c.ptIdx}`).join(',')}` : '';
-        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${sp ? sp.idx : -1}|${clusterSig}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}|${model.rrTxt || ''}|${model.slDistTxt || ''}|${model.tpDistTxt || ''}`;
+        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${sp ? sp.idx : -1}|${clusterSig}|${model.pnlTxt}|${model.tradePnlTxt || ''}|${model.feesTxt || ''}|${model.beHitTxt || ''}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}|${model.rrTxt || ''}|${model.slDistTxt || ''}|${model.tpDistTxt || ''}`;
         if (!el) {
             el = document.createElement('div');
             el.id = CARD_ID;
@@ -160,25 +160,38 @@
                     <span class="cc-dot" style="background:${esc(model.color)};"></span>
                     <span class="cc-tag" style="${badgeStyle(sideWord, isDark)}">${sideWord}</span>
                     <span class="cc-tag" style="${badgeStyle(model.outcome, isDark)}">${esc(model.statusShort || model.outcome)}</span>
-                    <b style="color:${pCol};">${esc(model.pnlTxt)}</b>
+                    <b style="color:${pCol};" title="Net P&L after fees">${esc(model.pnlTxt)}</b>
                     <span style="opacity:.72;">(${esc(model.retTxt)})</span>
                 </span>
+                <span class="cc-sep">|</span>
+                <span class="cc-grp" style="font-size:9.5px;">Trade <b style="color:${(model.tradePnlNum ?? model.pnlNum) >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c')};">${esc(model.tradePnlTxt || model.pnlTxt)}</b> · Fees <b style="color:${model.hasFees ? (isDark ? '#fbbf24' : '#b45309') : 'inherit'};">${esc(model.feesTxt || '$0.00')}</b></span>
                 <span class="cc-sep">|</span>
                 <span class="cc-grp"><b>${esc(model.id)}</b></span>
                 <span class="cc-sep">|</span>
                 <span class="cc-grp">SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b>${model.slDistTxt ? ` <span style="opacity:.72;">(${esc(model.slDistTxt)} · ${esc(model.slPctTxt)})</span>` : ''}</span>
                 <span class="cc-grp">${model.beMoved ? 'TP→BE' : 'TP'} <b style="color:${model.beMoved ? '#d97706' : (isDark ? '#34d399' : '#059669')};">${esc(model.tpTxt)}</b>${model.tpDistTxt && !model.beMoved ? ` <span style="opacity:.72;">(${esc(model.tpDistTxt)} · ${esc(model.tpPctTxt)})</span>` : ''}${model.beMoved && model.origTpTxt ? ` <span style="opacity:.6;">(was ${esc(model.origTpTxt)}${model.origTpDistTxt ? ` ${esc(model.origTpDistTxt)}` : ''})</span>` : ''}</span>
                 ${model.rrTxt ? `<span class="cc-tag" style="${badgeStyle(model.beMoved ? 'BE' : 'OPEN', isDark)}">R:R ${esc(model.rrTxt)}${model.origRrTxt ? ` (was ${esc(model.origRrTxt)})` : ''}</span>` : ''}
-                ${model.beTrigTxt ? `<span class="cc-grp" style="color:${model.beMoved ? (isDark ? '#34d399' : '#047857') : (isDark ? '#fbbf24' : '#b45309')};">${model.beMoved ? '✓ BE' : 'BE@'} <b>${esc(model.beTrigTxt)}</b></span>` : ''}
+                ${model.beTrigTxt ? `<span class="cc-grp" style="color:${model.beMoved ? (isDark ? '#fbbf24' : '#b45309') : (isDark ? '#fbbf24' : '#b45309')};">${model.beMoved ? '✓ BE hit' : 'BE@'} <b>${esc(model.beTrigTxt)}</b>${model.beHitTxt ? ` <span style="opacity:.8;">@ ${esc(model.beHitTxt)}</span>` : ''}</span>` : ''}
                 <span class="cc-sep">|</span>
                 <span class="cc-grp" style="opacity:.82;">${model.legCount}L · ${esc(model.durTxt)} · ${esc(model.startTxt)} → ${esc(model.endTxt)}</span>
                 <span class="cc-acts">
-                    ${pinned && model.legs.length ? `<button type="button" class="cc-btn" data-cc-act="legs" title="Toggle leg breakdown">Legs ${_legsOpen ? '▴' : '▾'}</button>` : ''}
+                    ${pinned ? `<button type="button" class="cc-btn" data-cc-act="legs" title="Toggle fee & leg breakdown">Fees &amp; Legs ${_legsOpen ? '▴' : '▾'}</button>` : ''}
                     ${pinned && cycleCount > 1 ? `<button type="button" class="cc-btn" data-cc-act="prev">◀</button><span style="font-size:9px;opacity:.7;">${idxPos + 1}/${cycleCount}</span><button type="button" class="cc-btn" data-cc-act="next">▶</button>` : ''}
                     ${pinned ? `<button type="button" class="cc-btn" data-cc-act="close" title="Unpin (Esc)">✕</button>` : `<span style="font-size:9px;opacity:.55;">Click to lock</span>`}
                 </span>
             </div>
-            ${showLegs ? `<div class="cc-legs">${model.legs.map((lg) => {
+            ${showLegs ? `<div class="cc-legs">
+                <div class="cc-leg" style="padding-bottom:3px;border-bottom:1px dashed rgba(148,163,184,0.28);flex-wrap:wrap;gap:6px 12px;">
+                    <span>Trade (Gross): <b>${esc(model.tradePnlTxt || model.pnlTxt)}</b></span>
+                    <span>Spread: <b>${esc(model.spreadTxt || '$0.00')}</b></span>
+                    <span>Slippage: <b>${esc(model.slippageTxt || '$0.00')}</b></span>
+                    <span>Comm: <b>${esc(model.commTxt || '$0.00')}</b></span>
+                    <span>Swap${model.swapNights ? ` (${model.swapNights}n)` : ''}: <b>${esc(model.swapTxt || '$0.00')}</b></span>
+                    <span>Total Fees: <b style="color:${model.hasFees ? '#d97706' : 'inherit'};">${esc(model.feesTxt || '$0.00')}</b></span>
+                    <span>Net: <b style="color:${pCol};">${esc(model.pnlTxt)}</b></span>
+                </div>
+                ${model.beSplitTxt || model.beHitTxt ? `<div class="cc-leg" style="opacity:.82;"><span>${model.beSplitTxt ? `BE trigger split @ <b>${esc(model.beSplitTxt)}</b>` : ''}${model.beSplitTxt && model.beHitTxt ? ' · ' : ''}${model.beHitTxt ? `BE armed @ <b>${esc(model.beHitTxt)}</b> → exited @ <b>${esc(model.endTxt)}</b>` : ''}</span></div>` : ''}
+                ${model.legs.map((lg) => {
                 const lc = lg.pnlNum >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c');
                 return `<div class="cc-leg"><span><b>E${lg.n}</b> ${esc(lg.ep)} → ${esc(lg.xp)} · <span style="opacity:.72;">${esc(lg.tag)}</span></span><b style="color:${lc};">${esc(lg.pnlTxt)}</b></div>`;
             }).join('')}${model.moreLegs > 0 ? `<div class="cc-leg" style="opacity:.6;">… +${model.moreLegs} more leg(s)</div>` : ''}</div>` : ''}

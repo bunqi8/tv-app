@@ -314,7 +314,7 @@ test('TVChainSpotlightDraw separates overlapping pills and clears HUD/bottom str
     });
     assert.equal(saves, restores, 'ctx.save() and ctx.restore() must stay balanced');
     const joined = texts.map((x) => x.t).join(' | ');
-    for (const tok of ['SELL ·', 'BE HIT', 'SL 3616.45', 'SELL 3605.16', 'TP→BE 3605.16', 'ORIG TP 3592.00', 'BE HIT 3610.00']) {
+    for (const tok of ['SELL ·', 'BE HIT', 'SL 3616.45', 'SELL 3605.16', 'TP→BE 3605.16', 'ORIG TP 3592.00', 'BE ARMED 3610.00']) {
         assert.ok(joined.includes(tok), `missing expected spotlight label "${tok}" in: ${joined}`);
     }
     const headerPill = texts.find((x) => x.t.startsWith('SELL ·'));
@@ -666,9 +666,19 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
         { time: t0 + 300_000, action: 'UPDATE_LEVEL', chainId: 'TLTS_1', beTrigger: 3593.83, tag: 'BE_TRIG_SPLIT' },
         { time: t0 + 600_000, action: 'UPDATE_TP', chainId: 'TLTS_1', sl: 3641.55, tp: 3598.31, beTrigger: 3602.68, tag: 'BE_TP_AT_START' },
         { time: t0 + 900_000, action: 'CLOSE', chainId: 'TLTS_1', price: 3598.31, tag: 'TL_BE_TP' },
-    ], { symbol: 'DERIV:XAUUSD' });
+    ], { symbol: 'DERIV:XAUUSD', contractSize: 100, pipUnit: 0.01, fixedLots: 0.01, spreadPips: 59, slippagePips: 70, commissionPerLot: 5, swapPerLotPerDay: 100, swapTzOffsetSec: 0 });
     assert.equal(res.closedChains.length, 1);
     assert.equal(res.closedChains[0].events.length, 2);
+    // Exact trade vs fee breakdown: Gross = $0.00, Spread = $0.59, Slip = $1.40, Comm = $0.10, Swap = $0.00 (same day)
+    const c0 = res.closedChains[0];
+    assert.equal(c0.rawGrossPnL, 0);
+    assert.equal(c0.spreadCost, 0.59);
+    assert.equal(c0.slippageCost, 1.4);
+    assert.equal(c0.commissionTotal, 0.1);
+    assert.equal(c0.swapTotal, 0);
+    assert.equal(c0.feesTotal, 2.09);
+    assert.equal(c0.netPnL, -2.09);
+    assert.equal(Number((res.summary.rawGrossPnL - res.summary.feesTotal).toFixed(2)), res.summary.netProfit);
 
     const idx = M.buildChainIndex(res, { maxLanes: 5 });
     const ch = idx.items[0];
@@ -697,7 +707,9 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
         sx: 100, ex: 220, startClipped: false, endClipped: false, plotW: 600, railTop: 350,
         isDark: false, curSym: '$', fontBase: 'sans-serif', selectedPointIdx: 3, chainPoints: pts,
     });
-    assert.ok(drawnTexts.some((t) => t.includes('BE / TP SHIFT') && t.includes('3602.68')), 'spotlight must draw callout pill for clicked point');
+    assert.ok(drawnTexts.some((t) => t.includes('BE ARMED (TP→ENTRY)') && t.includes('3602.68')), 'spotlight must draw callout pill for clicked point');
+    assert.ok(drawnTexts.some((t) => t === 'BE HIT 07:10'), 'spotlight must mark exact BE HIT candle timestamp');
+    assert.ok(drawnTexts.some((t) => t.startsWith('BE ARMED ')), 'BE level pill must say BE ARMED instead of ambiguous BE HIT');
 
     const cardNodes = new Map();
     const mk = (id) => ({ id, style: {}, className: '', innerHTML: '', textContent: '', setAttribute() {}, addEventListener() {}, appendChild(c) { cardNodes.set(c.id, c); }, classList: { toggle() {} } });
@@ -715,6 +727,7 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
         clusterIdx: 0,
     });
     const cardEl = cardNodes.get(cardSb.TVChainInspectorCard.CARD_ID);
-    assert.ok(cardEl && cardEl.innerHTML.includes('cc-pt') && cardEl.innerHTML.includes('BE / TP SHIFT'), 'inspector card must highlight selected point role');
+    assert.ok(cardEl && cardEl.innerHTML.includes('cc-pt') && cardEl.innerHTML.includes('BE ARMED (TP→ENTRY)'), 'inspector card must highlight selected point role');
+    assert.ok(cardEl.innerHTML.includes('Trade ') && cardEl.innerHTML.includes('Fees ') && cardEl.innerHTML.includes('−$2.09') && cardEl.innerHTML.includes('@ 23 Dec 07:10'), 'inspector card must show separate trade vs fees and exact BE hit time');
     assert.ok(cardEl.innerHTML.includes('2 overlapping') && cardEl.innerHTML.includes('data-cc-act="pick"') && cardEl.innerHTML.includes('TLTS_2'), 'inspector card must show clickable chips for overlapping executions');
 });
