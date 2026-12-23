@@ -192,16 +192,18 @@
             }
         }
 
-        // 4. Connected leg vectors (`E1`, `E2`, ...) + entry/exit markers
+        // 4. Connected leg vectors (`E1`, `E2`, ...) + entry/exit markers (bounded & viewport-culled)
+        const drawLegs = typeof M.sampleVisibleLegs === 'function' ? M.sampleVisibleLegs(ch.legs, 60) : (Array.isArray(ch.legs) ? ch.legs.slice(0, 60) : []);
         let lastLeg = null;
-        for (let k = 0; k < ch.legs.length; k++) {
-            const lg = ch.legs[k];
+        for (let k = 0; k < drawLegs.length; k++) {
+            const lg = drawLegs[k];
             const x1 = resolveXMs(ts, items, sdMath, stepSec, lastIdx, lg.etMs);
             const y1 = sdMath.clampCoord(ps.priceToCoordinate(lg.ep, fv), 16000);
             const x2 = resolveXMs(ts, items, sdMath, stepSec, lastIdx, lg.xtMs);
             const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
             if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
             lastLeg = { x1, y1, x2, y2, lg };
+            if (Math.max(x1, x2) < -30 || Math.min(x1, x2) > plotW + 30) continue;
             ctx.globalAlpha = 1;
             ctx.strokeStyle = lg.open ? (isShort ? '#ef4444' : '#10b981') : (lg.pnl >= 0 ? '#059669' : '#d97706');
             ctx.lineWidth = 2.2;

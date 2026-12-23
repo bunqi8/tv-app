@@ -518,8 +518,12 @@
             }
 
             const t0 = performance.now();
+            const pg = window.TVChartPlotGuard;
+            const maxChunks = resolved.isDwm ? (pg?.MAX_PARQUET_DWM_CHUNKS || 8) : (pg?.MAX_PARQUET_INTRADAY_CHUNKS || 12);
+            const selectedUrls = pg?.selectNewestParquetUrls ? pg.selectNewestParquetUrls(resolved.urls, resolved.isDwm, maxChunks) : resolved.urls.slice(-maxChunks);
+            if (selectedUrls.length < resolved.urls.length) console.warn(`[MT5Parquet] Clamped ${symbol} ${resolution}: ${resolved.urls.length}->${selectedUrls.length} chunks`);
             const vfsNames = [];
-            for (const url of resolved.urls) {
+            for (const url of selectedUrls) {
                 try {
                     const vfs = await window.ensureParquetLoaded(url);
                     if (vfs) vfsNames.push(vfs);
@@ -534,13 +538,9 @@
             try {
                 conn = await window.db.connect();
                 const unionStmts = vfsNames.map(v => `SELECT * FROM read_parquet('${v}')`).join(' UNION ALL ');
-
-                // Query bars strictly prior to toSec (scale limit when 1m chunks feed coarser resolutions)
                 const resMinutesForLimit = getResolutionMinutes(resolution);
                 const denseScale = Math.min(Math.max(1, resMinutesForLimit), 60);
-                const fetchLimit = firstDataRequest
-                    ? Math.max(countBack * denseScale, 12000)
-                    : Math.max(countBack * denseScale, 6000);
+                const fetchLimit = Math.min(pg?.MAX_CACHE_BARS || 25000, Math.max(countBack * denseScale, firstDataRequest ? 12000 : 6000));
                 const sql = `
                     SELECT time, open, high, low, close, volume
                     FROM (${unionStmts})

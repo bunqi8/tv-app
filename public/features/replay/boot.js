@@ -7,7 +7,7 @@
     const load = (path) => window.TVLazyLoadFeature(path, { immediate: true });
     window.__tvBarReplayLoad = load('features/replay/math.js?v=20261219rpm2')
         .then(() => Promise.all([
-            load('features/replay/trade_overlay.js?v=20261217rpo1'),
+            load('features/replay/trade_overlay.js?v=20261223rpo2'),
             load('features/replay/modals_ui.js?v=20261217rpd1'),
             load('features/replay/speed_menu_ui.js?v=20261217rps1'),
             load('features/replay/menus_ui.js?v=20261217rpu1')

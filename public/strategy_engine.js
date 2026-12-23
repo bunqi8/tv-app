@@ -821,6 +821,7 @@
         _activeShapeIds: [],
 
         clearTradeShapesOnChart() {
+            this._renderShapesGen = (this._renderShapesGen || 0) + 1;
             if (!window.tvWidget) return;
             try {
                 const chart = window.tvWidget.activeChart();
@@ -866,10 +867,12 @@
 
         renderTradeShapesOnChart(executedTrades) {
             this.clearTradeShapesOnChart();
+            this._renderShapesGen = (this._renderShapesGen || 0) + 1;
+            const renderGen = this._renderShapesGen;
             if (!executedTrades || executedTrades.length === 0) return;
 
             const drawShapes = () => {
-                if (!window.tvWidget) return;
+                if (!window.tvWidget || this._renderShapesGen !== renderGen) return;
                 try {
                     const chart = window.tvWidget.activeChart();
                     if (!chart || typeof chart.createShape !== 'function') return;
@@ -895,14 +898,24 @@
                         console.warn("[StrategyEngine] Failed to acquire mainSeries / priceScale:", e);
                     }
 
-                    // Group trades by bar timestamp
-                    const tradesByTime = new Map();
+                    // Group trades by bar timestamp and cap to the newest N bars to prevent createShape floods
+                    const allByTime = new Map();
                     executedTrades.forEach(trade => {
                         const timeSec = trade.time > 1e11 ? Math.floor(trade.time / 1000) : Number(trade.time);
                         if (!timeSec || isNaN(timeSec)) return;
-                        if (!tradesByTime.has(timeSec)) tradesByTime.set(timeSec, []);
-                        tradesByTime.get(timeSec).push(trade);
+                        if (!allByTime.has(timeSec)) allByTime.set(timeSec, []);
+                        allByTime.get(timeSec).push(trade);
                     });
+                    const maxBars = window.TVChartPlotGuard?.MAX_STRATEGY_SHAPE_BARS || 120;
+                    const tradesByTime = new Map();
+                    const sTimes = Array.from(allByTime.keys()).sort((a, b) => a - b);
+                    for (let i = Math.max(0, sTimes.length - maxBars); i < sTimes.length; i++) tradesByTime.set(sTimes[i], allByTime.get(sTimes[i]));
+                    const trackShapeId = (pr) => Promise.resolve(pr).then(id => {
+                        if (!id) return;
+                        if (this._renderShapesGen !== renderGen) { try { chart.removeEntity(id, { disableUndo: true }); } catch (_) {} return; }
+                        this._activeShapeIds.push(id);
+                        try { chart.getShapeById(id)?.bringToFront?.(); } catch (_) {}
+                    }).catch(() => {});
 
                     tradesByTime.forEach((tradesOnBar, timeSec) => {
                         // Resolve exact bar high and low from TradingView's mainSeries data cache if available
@@ -923,49 +936,15 @@
                             } catch (_) {}
                         }
 
-                        // Color Scheme: Blue for Buy, Fuchsia for Sell, Black for Text Labels
-                        const BUY_COLOR = '#2962FF';
-                        const SELL_COLOR = '#FF00FF';
-                        const LABEL_COLOR = '#000000';
-
-                        // 1. Draw execution fill arrows (arrow_left) directly at the exact @price on the candle.
-                        // Points left into the candle (◀), matching native TradingView order fill arrows.
-                        // If multiple trades on this bar share the same price, only 1 arrow is drawn.
-                        // If they differ, separate arrows point to each distinct price.
-                        const distinctPrices = Array.from(new Set(tradesOnBar.map(t => Number(t.price)).filter(p => isFinite(p) && p > 0)));
+                        const BUY_COLOR = '#2962FF', SELL_COLOR = '#FF00FF', LABEL_COLOR = '#000000';
+                        const distinctPrices = Array.from(new Set(tradesOnBar.map(t => Number(t.price)).filter(p => isFinite(p) && p > 0))).slice(0, 6);
                         distinctPrices.forEach(execPrice => {
                             const matchingTrade = [...tradesOnBar].reverse().find(t => Number(t.price) === execPrice) || tradesOnBar[0];
-                            const isBuy = matchingTrade.action === 'BUY';
-                            const arrowColor = isBuy ? BUY_COLOR : SELL_COLOR;
-
-                            chart.createShape({ time: timeSec, price: execPrice }, {
-                                shape: 'arrow_left',
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                zOrder: 'top',
-                                overrides: {
-                                    color: arrowColor,
-                                    arrowColor: arrowColor
-                                }
-                            }).then(id => {
-                                if (id) {
-                                    this._activeShapeIds.push(id);
-                                    try {
-                                        const shapeApi = chart.getShapeById(id);
-                                        if (shapeApi && typeof shapeApi.bringToFront === 'function') {
-                                            shapeApi.bringToFront();
-                                        }
-                                    } catch (_) {}
-                                }
-                            }).catch(() => {});
+                            const arrowColor = matchingTrade.action === 'BUY' ? BUY_COLOR : SELL_COLOR;
+                            trackShapeId(chart.createShape({ time: timeSec, price: execPrice }, { shape: 'arrow_left', lock: true, disableSelection: true, disableSave: true, disableUndo: true, zOrder: 'top', overrides: { color: arrowColor, arrowColor } }));
                         });
 
                         // 2. Draw directional trade label arrows outside the candle:
-                        // Blue arrow_up below candle low pointing UP at wick
-                        // Fuchsia arrow_down above candle high pointing DOWN at wick
-                        // If multiple trades exist on the same candle, show all labels on ONE arrow.
                         const sellTrades = tradesOnBar.filter(t => t.action === 'SELL' || t.action === 'CLOSE');
                         const buyTrades = tradesOnBar.filter(t => t.action === 'BUY');
 
@@ -982,7 +961,7 @@
                             const highs = sellTrades.map(t => Number(t.candleHigh !== undefined ? t.candleHigh : t.price)).filter(isFinite);
                             const high = isFinite(barHigh) ? barHigh : (highs.length > 0 ? Math.max(...highs) : 0);
 
-                            chart.createShape({ time: timeSec, price: high }, {
+                            trackShapeId(chart.createShape({ time: timeSec, price: high }, {
                                 shape: 'arrow_down',
                                 text: labelText,
                                 lock: true,
@@ -996,17 +975,7 @@
                                     fontsize: 11,
                                     bold: true
                                 }
-                            }).then(id => {
-                                if (id) {
-                                    this._activeShapeIds.push(id);
-                                    try {
-                                        const shapeApi = chart.getShapeById(id);
-                                        if (shapeApi && typeof shapeApi.bringToFront === 'function') {
-                                            shapeApi.bringToFront();
-                                        }
-                                    } catch (_) {}
-                                }
-                            }).catch(() => {});
+                            }));
                         }
 
                         // Buy Direction Arrow (arrow_up, Blue #2962FF, Black text, Positive Qty)
@@ -1022,7 +991,7 @@
                             const lows = buyTrades.map(t => Number(t.candleLow !== undefined ? t.candleLow : t.price)).filter(isFinite);
                             const low = isFinite(barLow) ? barLow : (lows.length > 0 ? Math.min(...lows) : 0);
 
-                            chart.createShape({ time: timeSec, price: low }, {
+                            trackShapeId(chart.createShape({ time: timeSec, price: low }, {
                                 shape: 'arrow_up',
                                 text: labelText,
                                 lock: true,
@@ -1036,17 +1005,7 @@
                                     fontsize: 11,
                                     bold: true
                                 }
-                            }).then(id => {
-                                if (id) {
-                                    this._activeShapeIds.push(id);
-                                    try {
-                                        const shapeApi = chart.getShapeById(id);
-                                        if (shapeApi && typeof shapeApi.bringToFront === 'function') {
-                                            shapeApi.bringToFront();
-                                        }
-                                    } catch (_) {}
-                                }
-                            }).catch(() => {});
+                            }));
                         }
                     });
                 } catch (e) {

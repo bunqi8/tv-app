@@ -110,12 +110,13 @@
         if (ch.tp > 0) chainPrices.push(ch.tp);
         if (ch.origTp > 0) chainPrices.push(ch.origTp);
         if (ch.beTrigger > 0) chainPrices.push(ch.beTrigger);
-        if (Array.isArray(ch.legs)) for (let i = 0; i < ch.legs.length; i++) {
-            if (ch.legs[i].ep > 0) chainPrices.push(ch.legs[i].ep);
-            if (ch.legs[i].xp > 0) chainPrices.push(ch.legs[i].xp);
+        const M = root.TVChainOverlayMath;
+        const sampleLegs = (M && typeof M.sampleVisibleLegs === 'function') ? M.sampleVisibleLegs(ch.legs, 60) : (Array.isArray(ch.legs) ? ch.legs.slice(0, 60) : []);
+        for (let i = 0; i < sampleLegs.length; i++) {
+            if (sampleLegs[i].ep > 0) chainPrices.push(sampleLegs[i].ep);
+            if (sampleLegs[i].xp > 0) chainPrices.push(sampleLegs[i].xp);
         }
         if (!chainPrices.length) return;
-        const M = root.TVChainOverlayMath;
         const fit = M && typeof M.computeChainPriceRange === 'function'
             ? M.computeChainPriceRange(force ? { from: cur.from, to: cur.to } : base, chainPrices, _lastLayout)
             : { changed: false };
@@ -474,11 +475,14 @@
             }
 
             // Sticky visible label pinned inside visible portion of long-running chains
+            const drawLegs = typeof M.sampleVisibleLegs === 'function' ? M.sampleVisibleLegs(ch.legs, 60) : ch.legs;
             if (lod !== 'far') {
                 ctx.globalAlpha = dim ? 0.12 : 0.98;
                 ctx.fillStyle = 'rgba(255,255,255,0.82)';
-                for (let li = 0; li < ch.legs.length; li++) {
-                    const lx = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.legs[li].etMs);
+                for (let li = 0; li < drawLegs.length; li++) {
+                    const et = drawLegs[li].etMs;
+                    if (et < win.visFromMs || et > win.visToMs) continue;
+                    const lx = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, et);
                     if (Number.isFinite(lx) && lx > sx + 2 && lx < ex - 2) ctx.fillRect(lx - 0.75, ly + 1.5, 1.5, laneH - 3);
                 }
                 const rw = ex - sx;
@@ -494,8 +498,9 @@
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
             // Invisible hitboxes over native candle entry/exit/`+` markers (uses `ov:m:` so hovering never shifts price scale!)
-            for (let k = 0; k < ch.legs.length; k++) {
-                const lg = ch.legs[k];
+            for (let k = 0; k < drawLegs.length; k++) {
+                const lg = drawLegs[k];
+                if (lg.xtMs < win.visFromMs || lg.etMs > win.visToMs) continue;
                 const x1 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.etMs);
                 const y1 = sdMath.clampCoord(ps.priceToCoordinate(lg.ep, fv), 16000);
                 const x2 = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, lg.xtMs);

@@ -60,8 +60,12 @@
                 const resSec = Math.max(1, resolutionToSec(resStr));
                 const endTarget = Number(ctx.endSec > ctx.openSec ? ctx.endSec : ctx.openSec);
                 const halfPad = endTarget === ctx.openSec ? Math.max(30, Math.floor(resSec * 0.6)) : 0;
-                const boxFrom = Math.max(1, Number(ctx.openSec || cutSec) - halfPad);
-                const boxTo = Math.max(boxFrom, endTarget + halfPad);
+                const pg = window.TVChartPlotGuard;
+                const plotWin = (pg && typeof pg.clampPlotWindow === 'function')
+                    ? pg.clampPlotWindow(Number(ctx.openSec || cutSec), endTarget, resSec, cutSec || Number(ctx.openSec || 0), { halfPad })
+                    : { from: Math.max(1, Number(ctx.openSec || cutSec) - halfPad), to: Math.max(1, endTarget + halfPad) };
+                const boxFrom = plotWin.from;
+                const boxTo = plotWin.to;
                 const tlCol = ctx.isOpenInventory ? '#2962ff' : (ctx.isWin ? '#089981' : '#f23645');
                 const bgColorIdx = ctx.isOpenInventory ? 2 : (ctx.isWin ? 0 : 1);
 
@@ -187,8 +191,12 @@
                     }
                 }
 
-                // 5. Progressive real-time leg arrows: appear when leg.sec <= cutSec; remove if rewound
-                const legs = Array.isArray(ctx.legs) ? ctx.legs : [];
+                // 5. Progressive real-time leg arrows: appear when leg.sec <= cutSec; remove if rewound (capped for long campaigns)
+                const rawLegs = Array.isArray(ctx.legs) ? ctx.legs : [];
+                const maxLegs = pg?.MAX_CAMPAIGN_LEGS || 60;
+                const legs = rawLegs.length > maxLegs
+                    ? ((pg && typeof pg.sampleItems === 'function') ? pg.sampleItems(rawLegs, maxLegs).items : rawLegs.slice(0, maxLegs))
+                    : rawLegs;
                 for (let i = 0; i < legs.length; i++) {
                     const lg = legs[i];
                     if (!lg || !(lg.sec > 0) || !(lg.px > 0)) continue;

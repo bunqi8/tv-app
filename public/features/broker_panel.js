@@ -11088,7 +11088,12 @@
                 this._histFlowState = flowMeta;
             }
             const theme = this.getTheme();
-            const legs = (flowMeta && Array.isArray(flowMeta.legs)) ? flowMeta.legs : [];
+            const pg = window.TVChartPlotGuard;
+            const rawLegs = (flowMeta && Array.isArray(flowMeta.legs)) ? flowMeta.legs : [];
+            const maxChips = pg?.MAX_CAMPAIGN_LEGS || 60;
+            const actRaw = flowMeta && Number.isFinite(Number(flowMeta.activeLegIdx)) ? [Number(flowMeta.activeLegIdx)] : [];
+            const legs = rawLegs.length > maxChips ? (pg?.sampleItems ? pg.sampleItems(rawLegs, maxChips, actRaw).items : rawLegs.slice(0, maxChips)) : rawLegs;
+            const totalLegs = Math.max(rawLegs.length, Number(flowMeta && flowMeta.totalLegsCount || 0));
             const activeIdx = flowMeta && Number.isFinite(Number(flowMeta.activeLegIdx)) ? Number(flowMeta.activeLegIdx) : -1;
             const el = document.createElement('div');
             el.id = 'tv-hist-clear-overlay';
@@ -11102,7 +11107,7 @@
                         const sideCol = lg.side === 'BUY' ? '#089981' : '#f23645';
                         return `<button type="button" class="tv-hist-ov-leg-chip" data-leg-idx="${i}" style="border:1px solid ${isAct ? 'transparent' : theme.border};background:${isAct ? (theme.isDark ? theme.accent : '#131722') : (theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)')};color:${isAct ? '#fff' : theme.text};" title="Hover or tap to jump chart to ${escHtml(lg.label || '')}"><span style="color:${isAct ? '#fff' : sideCol};font-weight:800;">${i + 1}</span><span>${escHtml(lg.shortLabel || lg.label || `Pt ${i + 1}`)}</span></button>`;
                     }).join('')}
-                    ${legs.length > 1 ? `<button type="button" class="tv-bp-btn tv-hist-ov-next" title="Next plotted point" style="height:22px;min-block-size:22px;padding:0 6px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">▶</button><span class="tv-hist-ov-counter" style="font-size:10px;color:${theme.muted};flex-shrink:0;padding:0 2px;">${activeIdx >= 0 ? `${activeIdx + 1}/${legs.length}` : `0/${legs.length}`}</span>` : ''}
+                    ${legs.length > 1 ? `<button type="button" class="tv-bp-btn tv-hist-ov-next" title="Next plotted point" style="height:22px;min-block-size:22px;padding:0 6px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">▶</button><span class="tv-hist-ov-counter" style="font-size:10px;color:${theme.muted};flex-shrink:0;padding:0 2px;">${activeIdx >= 0 ? `${activeIdx + 1}/${legs.length}` : `0/${legs.length}`}${totalLegs > legs.length ? ` (${totalLegs} total)` : ''}</span>` : ''}
                 </div>
             ` : '';
 
@@ -11297,7 +11302,9 @@
                 const mergedMap = new Map();
                 for (const b of cur) { if (b && Number(b.time) > 0) mergedMap.set(Number(b.time), b); }
                 for (const b of sorted) mergedMap.set(Number(b.time), b);
-                window._barsCache[genKey] = Array.from(mergedMap.values()).sort((a, b) => Number(a.time) - Number(b.time));
+                const mergedSorted = Array.from(mergedMap.values()).sort((a, b) => Number(a.time) - Number(b.time));
+                const pg = window.TVChartPlotGuard;
+                window._barsCache[genKey] = pg?.trimBarsCache ? pg.trimBarsCache(mergedSorted, pg.MAX_CACHE_BARS, tMinSec > 0 ? tMinSec * 1000 : 0) : mergedSorted.slice(-25000);
                 window._tvPreloadedBarsMeta[genKey] = { verifiedAt: Date.now(), symbol: targetSym, source };
             };
 
@@ -11341,8 +11348,11 @@
             const exchGuess = isFyersSym
                 ? (targetSym.includes(':') ? targetSym.split(':')[0].toUpperCase() : 'NSE')
                 : 'MT5';
-            const baseFromSec = tMinSec > 0 ? Math.max(0, tMinSec - 5 * 86400) : (nowSec - 30 * 86400);
-            const baseToSec = Math.min(nowSec, Math.max((tMaxSec > 0 ? tMaxSec : nowSec) + 5 * 86400, baseFromSec + 10 * 86400));
+            const rawFromSec = tMinSec > 0 ? Math.max(0, tMinSec - 5 * 86400) : (nowSec - 30 * 86400);
+            const rawToSec = Math.min(nowSec, Math.max((tMaxSec > 0 ? tMaxSec : nowSec) + 5 * 86400, rawFromSec + 10 * 86400));
+            const pgPre = window.TVChartPlotGuard;
+            const preloadWin = pgPre?.clampPreloadWindow ? pgPre.clampPreloadWindow(rawFromSec, rawToSec, resStr, nowSec) : { from: rawFromSec, to: rawToSec };
+            const baseFromSec = preloadWin.from, baseToSec = preloadWin.to;
             if (window.Datafeed && typeof window.Datafeed.resolveParquetFiles === 'function') {
                 try {
                     const symInfoMock = { name: targetSym, ticker: targetSym, exchange: exchGuess };
@@ -11521,8 +11531,9 @@
                 if (!activeChart) return;
                 const resSec = this._getChartResolutionSec(activeChart);
                 const curZoom = this._captureChartZoomSnapshot(activeChart);
-                // Strictly preserve normal / current viewport zoom width; never stretch or compress to fit trade length
-                const anchorSpanSec = (curZoom.spanSec > 0 ? curZoom.spanSec : (preZoom.spanSec > 0 ? preZoom.spanSec : resSec * 120));
+                const pg = window.TVChartPlotGuard;
+                const rawAnchorSpanSec = (curZoom.spanSec > 0 ? curZoom.spanSec : (preZoom.spanSec > 0 ? preZoom.spanSec : resSec * 120));
+                const anchorSpanSec = pg?.clampVisibleSpanSec ? pg.clampVisibleSpanSec(rawAnchorSpanSec, resSec) : rawAnchorSpanSec;
                 const targetBarSpacing = preZoom.barSpacing > 0 ? preZoom.barSpacing : curZoom.barSpacing;
                 const targetVisBars = preZoom.visBars > 0 ? preZoom.visBars : curZoom.visBars;
 
@@ -11637,85 +11648,33 @@
                     const tlCol = item.isOpenInventory ? '#2962ff' : (isWin ? '#089981' : '#f23645');
                     const pOpen = Number(item.open_price || item.close_price || 0);
                     const pClose = Number(item.close_price || item.open_price || 0);
+                    const baseOpts = { lock: true, disableSelection: true, disableSave: true, disableUndo: true };
                     const halfPad = tMax === tMin ? Math.max(30, Math.floor(resSec * 0.6)) : 0;
-                    const boxFrom = tMin - halfPad;
-                    const boxTo = tMax + halfPad;
-
+                    const plotWin = pg?.clampPlotWindow ? pg.clampPlotWindow(tMin, tMax, resSec, anchorFocusSec, { halfPad }) : { from: tMin - halfPad, to: tMax + halfPad, clamped: false };
+                    const boxFrom = plotWin.from, boxTo = plotWin.to;
                     if (typeof activeChart.createStudy === 'function') {
                         try {
-                            const bgColorIdx = item.isOpenInventory ? 2 : (isWin ? 0 : 1);
-                            trackShape(activeChart.createStudy('Trade Flow Highlight', true, false, {
-                                from_sec: boxFrom,
-                                to_sec: boxTo,
-                                color_idx: bgColorIdx,
-                                res_sec: resSec
-                            }, null, { disableUndo: true }));
+                            trackShape(activeChart.createStudy('Trade Flow Highlight', true, false, { from_sec: boxFrom, to_sec: boxTo, color_idx: item.isOpenInventory ? 2 : (isWin ? 0 : 1), res_sec: resSec }, null, { disableUndo: true }));
                         } catch (_) {}
                     }
-
                     if (typeof activeChart.createMultipointShape === 'function') {
                         if (!item.isOpenInventory && pOpen > 0 && pClose > 0) {
-                            trackShape(activeChart.createMultipointShape([
-                                { time: openSec, price: pOpen },
-                                { time: effCloseSec, price: pClose }
-                            ], {
-                                shape: 'trend_line',
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { linecolor: tlCol, linewidth: 2, linestyle: 2 }
-                            }));
+                            const dT = Math.max(1, effCloseSec - openSec);
+                            const lineFrom = Math.max(openSec, boxFrom), lineTo = Math.min(effCloseSec, boxTo);
+                            if (lineTo > lineFrom) {
+                                const pxFrom = pOpen + (pClose - pOpen) * ((lineFrom - openSec) / dT);
+                                const pxTo = pOpen + (pClose - pOpen) * ((lineTo - openSec) / dT);
+                                trackShape(activeChart.createMultipointShape([{ time: lineFrom, price: pxFrom }, { time: lineTo, price: pxTo }], { shape: 'trend_line', ...baseOpts, overrides: { linecolor: tlCol, linewidth: 2, linestyle: 2 } }));
+                            }
                         }
-
-                        if (Number(item.sl) > 0) {
-                            trackShape(activeChart.createMultipointShape([
-                                { time: boxFrom, price: Number(item.sl) },
-                                { time: boxTo, price: Number(item.sl) }
-                            ], {
-                                shape: 'trend_line',
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { linecolor: '#f23645', linewidth: 1, linestyle: 2 }
-                            }));
-                        }
-                        if (Number(item.tp) > 0) {
-                            trackShape(activeChart.createMultipointShape([
-                                { time: boxFrom, price: Number(item.tp) },
-                                { time: boxTo, price: Number(item.tp) }
-                            ], {
-                                shape: 'trend_line',
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { linecolor: '#089981', linewidth: 1, linestyle: 2 }
-                            }));
-                        }
+                        if (Number(item.sl) > 0) trackShape(activeChart.createMultipointShape([{ time: boxFrom, price: Number(item.sl) }, { time: boxTo, price: Number(item.sl) }], { shape: 'trend_line', ...baseOpts, overrides: { linecolor: '#f23645', linewidth: 1, linestyle: 2 } }));
+                        if (Number(item.tp) > 0) trackShape(activeChart.createMultipointShape([{ time: boxFrom, price: Number(item.tp) }, { time: boxTo, price: Number(item.tp) }], { shape: 'trend_line', ...baseOpts, overrides: { linecolor: '#089981', linewidth: 1, linestyle: 2 } }));
                     }
-
                     const plottedPoints = [];
+                    let totalLegsCount = 0;
                     if (typeof activeChart.createShape === 'function') {
-                        trackShape(activeChart.createShape({ time: tMin }, {
-                            shape: 'vertical_line',
-                            lock: true,
-                            disableSelection: true,
-                            disableSave: true,
-                            disableUndo: true,
-                            overrides: { linecolor: '#2962ff', linewidth: 1, linestyle: 2 }
-                        }));
-                        if (tMax > tMin) {
-                            trackShape(activeChart.createShape({ time: tMax }, {
-                                shape: 'vertical_line',
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { linecolor: tlCol, linewidth: 1, linestyle: 2 }
-                            }));
-                        }
+                        if (tMin >= boxFrom && tMin <= boxTo) trackShape(activeChart.createShape({ time: tMin }, { shape: 'vertical_line', ...baseOpts, overrides: { linecolor: '#2962ff', linewidth: 1, linestyle: 2 } }));
+                        if (tMax > tMin && tMax >= boxFrom && tMax <= boxTo) trackShape(activeChart.createShape({ time: tMax }, { shape: 'vertical_line', ...baseOpts, overrides: { linecolor: tlCol, linewidth: 1, linestyle: 2 } }));
 
                         const dur = (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function') ? window.TVPropAudit.fmtDuration(item.durationMs) : '';
                         const campOrderLegs = item.isCampaign ? this.getCampaignOrderLegs(item) : [];
@@ -11731,62 +11690,39 @@
                                 if (!(lPx > 0) || !(lSec > 0)) continue;
                                 const ck = `${lSec}_${lSide}_${lPx}`;
                                 let grp = clusterMap.get(ck);
-                                if (!grp) {
-                                    grp = { sec: lSec, side: lSide, px: lPx, qty: 0 };
-                                    clusterMap.set(ck, grp);
-                                    clustered.push(grp);
-                                }
+                                if (!grp) { grp = { sec: lSec, side: lSide, px: lPx, qty: 0 }; clusterMap.set(ck, grp); clustered.push(grp); }
                                 grp.qty += lQty;
                             }
+                            totalLegsCount = clustered.length;
                             const lastExitIdx = clustered.map((g, i) => g.side !== initSide ? i : -1).filter((i) => i >= 0).pop();
-                            clustered.forEach((g, cIdx) => {
-                                const isEntryLeg = g.side === initSide;
-                                const isFinalExit = !item.isOpenInventory && cIdx === lastExitIdx;
+                            const mustKeep = lastExitIdx >= 0 ? [lastExitIdx] : [];
+                            if (legFocusSec > 0) { const fIdx = clustered.findIndex((g) => Math.abs(g.sec - legFocusSec) <= 60); if (fIdx >= 0) mustKeep.push(fIdx); }
+                            const maxCamp = pg?.MAX_CAMPAIGN_LEGS || 60;
+                            const sampled = pg?.sampleItems ? pg.sampleItems(clustered, maxCamp, mustKeep) : { items: clustered.slice(0, maxCamp), indices: clustered.slice(0, maxCamp).map((_, i) => i) };
+                            sampled.items.forEach((g, sIdx) => {
+                                const cIdx = sampled.indices[sIdx];
+                                const isEntryLeg = g.side === initSide, isFinalExit = !item.isOpenInventory && cIdx === lastExitIdx;
                                 const prefix = isEntryLeg ? (cIdx === 0 ? 'IN' : 'ADD') : (isFinalExit ? 'OUT' : 'PARTIAL');
                                 const suffix = isFinalExit ? ` (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})` : '';
                                 const lbl = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}${suffix}`;
                                 const shortLabel = `${prefix} ${g.side} ${brokerKey === 'fyers' && window.TVFyersHistoryReconcile ? window.TVFyersHistoryReconcile.formatQtyInline({ ...item, tradedQty: g.qty, lots: g.qty }, snap && snap.positions, qtyDec, true) : fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
                                 plottedPoints.push({ sec: g.sec, side: g.side, px: g.px, qty: g.qty, label: lbl, shortLabel });
+                                if (g.sec < boxFrom || g.sec > boxTo) return;
                                 const col = g.side === 'BUY' ? '#089981' : '#f23645';
-                                trackShape(activeChart.createShape({ time: g.sec, price: g.px }, {
-                                    shape: g.side === 'BUY' ? 'arrow_up' : 'arrow_down',
-                                    text: lbl,
-                                    lock: true,
-                                    disableSelection: true,
-                                    disableSave: true,
-                                    disableUndo: true,
-                                    overrides: { color: col, arrowColor: col, fontsize: 11, bold: true }
-                                }));
+                                trackShape(activeChart.createShape({ time: g.sec, price: g.px }, { shape: g.side === 'BUY' ? 'arrow_up' : 'arrow_down', text: lbl, ...baseOpts, overrides: { color: col, arrowColor: col, fontsize: 11, bold: true } }));
                             });
                         } else {
-                            const isBuy = String(item.type || '').toUpperCase() === 'BUY';
-                            const exitSide = isBuy ? 'SELL' : 'BUY';
+                            const isBuy = String(item.type || '').toUpperCase() === 'BUY', exitSide = isBuy ? 'SELL' : 'BUY';
                             if (pOpen > 0) {
                                 const inLbl = `IN ${item.type} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`;
                                 plottedPoints.push({ sec: openSec, side: isBuy ? 'BUY' : 'SELL', px: pOpen, qty: Number(item.lots || 0), label: inLbl, shortLabel: inLbl });
-                                trackShape(activeChart.createShape({ time: openSec, price: pOpen }, {
-                                    shape: isBuy ? 'arrow_up' : 'arrow_down',
-                                    text: inLbl,
-                                    lock: true,
-                                    disableSelection: true,
-                                    disableSave: true,
-                                    disableUndo: true,
-                                    overrides: { color: isBuy ? '#089981' : '#f23645', arrowColor: isBuy ? '#089981' : '#f23645', fontsize: 11, bold: true }
-                                }));
+                                if (openSec >= boxFrom && openSec <= boxTo) trackShape(activeChart.createShape({ time: openSec, price: pOpen }, { shape: isBuy ? 'arrow_up' : 'arrow_down', text: inLbl, ...baseOpts, overrides: { color: isBuy ? '#089981' : '#f23645', arrowColor: isBuy ? '#089981' : '#f23645', fontsize: 11, bold: true } }));
                             }
                             if (pClose > 0 && !item.isOpenInventory) {
                                 const outShort = `OUT ${exitSide} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pClose, pxDec)}`;
                                 const outLbl = `${outShort} (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})`;
                                 plottedPoints.push({ sec: effCloseSec, side: exitSide, px: pClose, qty: Number(item.lots || 0), label: outLbl, shortLabel: outShort });
-                                trackShape(activeChart.createShape({ time: effCloseSec, price: pClose }, {
-                                    shape: exitSide === 'BUY' ? 'arrow_up' : 'arrow_down',
-                                    text: outLbl,
-                                    lock: true,
-                                    disableSelection: true,
-                                    disableSave: true,
-                                    disableUndo: true,
-                                    overrides: { color: '#f23645', arrowColor: '#f23645', fontsize: 11, bold: true }
-                                }));
+                                if (effCloseSec >= boxFrom && effCloseSec <= boxTo) trackShape(activeChart.createShape({ time: effCloseSec, price: pClose }, { shape: exitSide === 'BUY' ? 'arrow_up' : 'arrow_down', text: outLbl, ...baseOpts, overrides: { color: '#f23645', arrowColor: '#f23645', fontsize: 11, bold: true } }));
                             }
                         }
                     }
@@ -11796,10 +11732,11 @@
                         activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 2 && (!(legFocusPx > 0) || Math.abs(p.px - legFocusPx) < 0.05));
                         if (activeLegIdx < 0) activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 60);
                     }
-                    const legsCount = plottedPoints.length || (Array.isArray(item.legs) ? item.legs.length : 1);
-                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${item.isOpenInventory ? ` · OPEN · ${fmtSignedMoney(net, sym)}` : ` · ${fmtSignedMoney(net, sym)}`}`;
+                    const legsCount = totalLegsCount || plottedPoints.length || (Array.isArray(item.legs) ? item.legs.length : 1);
+                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${item.isOpenInventory ? ` · OPEN · ${fmtSignedMoney(net, sym)}` : ` · ${fmtSignedMoney(net, sym)}`}${plotWin.clamped ? ' · range clamped' : ''}`;
                     this._showHistoryHighlightOverlay(item.symbol, flowSummary, brokerKey, {
                         legs: plottedPoints,
+                        totalLegsCount: totalLegsCount || plottedPoints.length,
                         activeLegIdx,
                         chart: activeChart,
                         anchorSpanSec,

@@ -14,7 +14,7 @@
   const WAVE1_SCRIPTS = [
     { src: 'flight_recorder.js?v=20261209cdn2' },
     { src: 'bar_limit_ui.js?v=20261209tip1' },
-    { src: 'mt5_parquet.js?v=20261209tk1' },
+    { src: 'mt5_parquet.js?v=20261223tk2' },
     { src: 'datafeed.js?v=20261222exp1' },
     { src: 'cache.js?v=20261219sync4' },
     { src: 'script_repo_manager.js?v=20261223sqv1' },
@@ -27,7 +27,7 @@
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
     { src: 'dataset_timing.js?v=20261209tip1' },
     { src: 'custom_indicators_ui.js?v=20261223ha1' },
-    { src: 'strategy_engine.js?v=20261125exec1' },
+    { src: 'strategy_engine.js?v=20261223exec2' },
     { src: 'strategy_tester_ui.js?v=20261221smart2' },
     { src: 'fyers_ui.js?v=20261209tip2' },
     { src: 'mt5_ui.js?v=20261209tip1' },

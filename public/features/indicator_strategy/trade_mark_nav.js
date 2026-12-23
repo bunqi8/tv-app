@@ -129,12 +129,19 @@
         const prevBarsCnt = (() => { try { return Number(ch?._chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.size?.() || 0); } catch (_) { return 0; } })();
         try {
             const vr = ch.getVisibleRange() || {};
+            const resSec = (() => {
+                try {
+                    const r = String(ch.resolution?.() || '5');
+                    return root.StrategyEngine?.getResolutionInSeconds?.(r) || root.TVChartPlotGuard?.resolutionToSecSafe?.(r) || 300;
+                } catch (_) { return 300; }
+            })();
+            const maxStepSec = Math.max(86400 * 3, resSec * 5000);
             const spanSec = Math.max(3600, Math.round(Number(vr.to || 0) - Number(vr.from || 0)) || 86400);
             const oldestChain = navState?.list?.[navState.list.length - 1];
             const oldestSec = Math.floor(Number(oldestChain?.startTime || 0) / 1000) || Number(vr.from || 0);
             const leftEdge = firstBarSec > 0 ? Math.min(Number(vr.from || firstBarSec), firstBarSec) : Math.min(Number(vr.from || oldestSec), oldestSec);
             const targetTo = Math.max(60, leftEdge);
-            const targetFrom = Math.max(0, targetTo - Math.max(spanSec * 2, 86400 * 3));
+            const targetFrom = Math.max(0, targetTo - Math.min(Math.max(spanSec * 2, 86400 * 3), maxStepSec));
             // Shift viewport past left edge to trigger TradingView's native scroll lazy-load
             ch.setVisibleRange({ from: targetFrom, to: targetTo });
             const t0 = Date.now();

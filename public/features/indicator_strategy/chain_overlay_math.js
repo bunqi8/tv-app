@@ -109,9 +109,28 @@
      *   - Zooms IN when the chart is zoomed far out so the trade isn't squished into a pancake.
      *   - Leaves the range untouched when the chain is already nicely framed.
      */
+    function sampleVisibleLegs(legs, maxCount = 60) {
+        if (!Array.isArray(legs)) return [];
+        const cap = Math.max(2, Math.floor(Number(maxCount) || 60));
+        if (legs.length <= cap) return legs;
+        const out = [];
+        const step = (legs.length - 1) / (cap - 1);
+        let prevIdx = -1;
+        for (let i = 0; i < cap; i++) {
+            const idx = i === cap - 1 ? legs.length - 1 : Math.round(i * step);
+            if (idx > prevIdx) { out.push(legs[idx]); prevIdx = idx; }
+        }
+        return out;
+    }
+
     function computeChainPriceRange(base, chainPrices, layout = {}) {
         if (!base || !Number.isFinite(base.from) || !Number.isFinite(base.to) || base.to <= base.from) return { changed: false, reason: 'invalid' };
-        const valid = (Array.isArray(chainPrices) ? chainPrices : []).filter((v) => Number.isFinite(v) && v > 0);
+        let valid = (Array.isArray(chainPrices) ? chainPrices : []).filter((v) => Number.isFinite(v) && v > 0);
+        if (valid.length > 2) {
+            const sorted = valid.slice().sort((a, b) => a - b);
+            const med = sorted[sorted.length >> 1];
+            if (med > 0) valid = valid.filter((p) => p >= med / 25 && p <= med * 25);
+        }
         if (!valid.length) return { changed: false, reason: 'empty' };
         const chLo = Math.min(...valid);
         const chHi = Math.max(...valid);
@@ -140,6 +159,9 @@
         const extraHalf = (targetSpan * availFrac - uSpan) * 0.5;
         const wantLo = uLo - extraHalf - targetSpan * botFrac;
         const wantHi = wantLo + targetSpan;
+        if (!Number.isFinite(wantLo) || !Number.isFinite(wantHi) || wantHi <= wantLo) {
+            return { changed: false, reason: 'invalid_target' };
+        }
         return { changed: true, from: wantLo, to: wantHi, reason: tooZoomedOut ? 'zoom_in' : 'zoom_out' };
     }
 
@@ -439,6 +461,7 @@
         getChainStatusInfo,
         computeChainPriceRange,
         computeRiskReward,
+        sampleVisibleLegs,
         fmtPts,
     };
     if (root) root.TVChainOverlayMath = api;
