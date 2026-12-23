@@ -12150,6 +12150,7 @@
             const data = _computeExecCandleRenderData(ui, axes, paneW, paneH);
             ui._tvExecCandleMarkers = data.markers;
             ui._tvLastPaintedExecSig = data.sig;
+            window.TVAvgEntryLine?.drawInPane?.(ctx, meta, axes, ui, paneW, paneH);
             if (!data.candleGroups.length && !data.sideArrows.length) return;
 
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);

@@ -134,6 +134,10 @@
             const m = getMob ? getMob(ui) : { isMobileLayout: false, isTouchMode: false };
             const cleanToolActive = Boolean(globalScope.TVDraftOrderModes && typeof globalScope.TVDraftOrderModes.isCleanChartMode === 'function' && globalScope.TVDraftOrderModes.isCleanChartMode());
             if (!bundle || bundle.count < 2 || ui._pendingTargetConfirm || (cleanToolActive && (m.isMobileLayout || m.isTouchMode))) {
+                if (ui._tvHighlightAvgEntry) {
+                    ui._tvHighlightAvgEntry = false;
+                    try { globalScope.TVChartBridge?.getModel?.(ui)?.lightUpdate?.(); } catch (_) {}
+                }
                 if (pill) pill.style.display = 'none';
                 return;
             }
@@ -304,6 +308,10 @@
                 }
             }
             pill._tvBundle = bundle;
+            const avgTip = globalScope.TVAvgEntryLine
+                ? globalScope.TVAvgEntryLine.formatTooltipText(globalScope.TVAvgEntryLine.computeSummaryForUi(ui))
+                : '';
+            if (pill.title !== avgTip) pill.title = avgTip;
 
             const openPickerFromPill = () => {
                 const liveB = buildBundleFn ? buildBundleFn(ui) : null;
@@ -333,9 +341,17 @@
             };
             pill.onmouseenter = () => {
                 if ((getMob ? getMob(ui) : m).isMobileLayout) return;
+                if (!ui._tvHighlightAvgEntry) {
+                    ui._tvHighlightAvgEntry = true;
+                    try { globalScope.TVChartBridge?.getModel?.(ui)?.lightUpdate?.(); } catch (_) {}
+                }
                 openPickerFromPill();
             };
             pill.onmouseleave = (ev) => {
+                if (ui._tvHighlightAvgEntry) {
+                    ui._tvHighlightAvgEntry = false;
+                    try { globalScope.TVChartBridge?.getModel?.(ui)?.lightUpdate?.(); } catch (_) {}
+                }
                 const rel = ev && ev.relatedTarget;
                 if (rel && rel.closest && rel.closest('#tv-cluster-picker')) return;
                 ui._isPointerInClusterPicker = false;
