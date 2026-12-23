@@ -30,8 +30,8 @@ test('computeNextOpenMs handles overnight-wrapped XAUUSD daily break (Wed 21:55 
     const content = mod.buildBadgeContent(mkt, nowMs, 'Asia/Kolkata');
     assert.ok(content);
     assert.equal(content.openMs, Date.UTC(2026, 11, 23, 23, 5, 0));
-    assert.equal(content.label, 'CLOSED · 1h 10m');
-    assert.equal(content.shortLabel, 'Closed 1h 10m');
+    assert.equal(content.label, 'Closed · 1h 10m');
+    assert.equal(content.shortLabel, 'Closed · 1h 10m');
     assert.match(content.tooltip, /Market Closed \(THE 5%ERS Session\) · Opens Thu,? 04:35 AM/i);
 });
 
@@ -41,7 +41,7 @@ test('computeNextOpenMs handles weekend closure for XAUUSD and NSE/BSE', () => {
     const xauFri = Date.UTC(2026, 11, 25, 22, 0, 0);
     const xauRes = mod.buildBadgeContent({ isOpen: false, session: '2305-2150:23456', timezone: 'Etc/UTC' }, xauFri, 'Asia/Kolkata');
     assert.equal(xauRes.openMs, Date.UTC(2026, 11, 27, 23, 5, 0));
-    assert.match(xauRes.label, /^CLOSED · 2d 1h$/);
+    assert.match(xauRes.label, /^Closed · 2d 1h$/);
 
     // Sat 10:00 IST (04:30 UTC) -> NSE opens Mon 09:15 IST (03:45 UTC)
     const nseSat = Date.UTC(2026, 11, 26, 4, 30, 0);

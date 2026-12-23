@@ -4,11 +4,11 @@
  * Shows subtle, instant market-closed awareness ONLY when `window.getMarketStatus(sym)`
  * reports `isOpen === false` — zero candle obstruction, zero extra chart height, zero
  * boot-path impact, zero localStorage writes:
- *   1. Compact amber micro-pill (`CLOSED · 1h 09m`) in the trade dock card, visually
- *      replacing the faded spread chip (`#tv-native-spread-disp`) without mutating it.
- *   2. Compact status-bar chip right next to TradingView's bottom-right clock
- *      (`[data-name="time-zone-menu"]`) so status stays visible when the dock is hidden
- *      or on mobile.
+ *   1. Native flat footer item (`● Closed · 54m`) perfectly vertically centered inline
+ *      left of TradingView's bottom-right clock (`[data-name="time-zone-menu"]`), visible
+ *      whether the trade dock is open, collapsed, or on mobile.
+ *   2. Enriches the faded trade dock card's hover `title` with the exact local reopen
+ *      time without overlapping BUY/SELL buttons or ASK/BID prices.
  */
 (function (globalScope) {
     'use strict';
@@ -125,8 +125,8 @@
         if (!mkt || mkt.isOpen !== false) return null;
         const openMs = computeNextOpenMs(mkt, nowMs);
         const cd = openMs ? formatCountdown(openMs - nowMs) : '';
-        const label = cd ? `CLOSED · ${cd}` : 'CLOSED';
-        const shortLabel = cd ? `Closed ${cd}` : 'Closed';
+        const label = cd ? `Closed · ${cd}` : 'Closed';
+        const shortLabel = label;
         const opensAt = openMs ? formatLocalOpen(openMs, localTz) : '';
         const reason = String(mkt.reason || 'Market Closed').trim();
         const tooltip = opensAt ? `${reason} · Opens ${opensAt}` : reason;
@@ -146,53 +146,30 @@
         const st = idoc.createElement('style');
         st.id = 'tv-mkt-closed-css';
         st.textContent = `
-            #tv-native-onchart-trade-widget .tv-dock-card.tv-mkt-closed-active .tv-dom-spread-badge {
-                opacity: 0 !important;
-                pointer-events: none !important;
-            }
-            #tv-mkt-closed-dock-pill {
-                position: absolute;
-                left: 50%;
-                top: 50%;
-                transform: translate(-50%, -50%);
-                z-index: 6;
-                display: none;
-                align-items: center;
-                gap: 4px;
-                height: 16px;
-                padding: 0 6px;
-                border-radius: 999px;
-                font: 700 9px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-                letter-spacing: 0.02em;
-                white-space: nowrap;
-                pointer-events: auto;
-                cursor: default;
-                user-select: none;
-                font-variant-numeric: tabular-nums;
-            }
             #tv-mkt-closed-status-pill {
                 display: none;
                 align-items: center;
-                gap: 5px;
-                height: 20px;
-                margin-right: 6px;
-                padding: 0 7px;
-                border-radius: 4px;
-                font: 700 10.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-                letter-spacing: 0.01em;
+                gap: 6px;
+                height: 38px;
+                padding: 0 10px;
+                font: 500 13px/38px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
                 white-space: nowrap;
                 pointer-events: auto;
                 cursor: default;
                 user-select: none;
                 font-variant-numeric: tabular-nums;
-                vertical-align: middle;
-                position: relative;
-                top: -1px;
+                vertical-align: top;
+                background: transparent;
+                border: none;
+                border-radius: 4px;
+                transition: background 0.12s ease;
             }
-            #tv-mkt-closed-dock-pill .tv-mc-dot,
+            #tv-mkt-closed-status-pill:hover {
+                background: rgba(217, 119, 6, 0.10);
+            }
             #tv-mkt-closed-status-pill .tv-mc-dot {
-                width: 5px;
-                height: 5px;
+                width: 6px;
+                height: 6px;
                 border-radius: 50%;
                 background: #d97706;
                 flex-shrink: 0;
@@ -202,13 +179,9 @@
     }
 
     function _applyThemeColors(el, isDark) {
-        const bg = isDark ? 'rgba(217,119,6,0.18)' : 'rgba(245,158,11,0.14)';
-        const brd = isDark ? '1px solid rgba(251,191,36,0.42)' : '1px solid rgba(217,119,6,0.38)';
         const col = isDark ? '#fbbf24' : '#b45309';
         if (el._tvMcTheme !== (isDark ? 'd' : 'l')) {
             el._tvMcTheme = isDark ? 'd' : 'l';
-            el.style.background = bg;
-            el.style.border = brd;
             el.style.color = col;
         }
     }
@@ -249,23 +222,16 @@
             _ensureStyles(idoc);
             const isDark = Boolean(globalScope.TradeUIInstance?.getTheme?.()?.isDark);
 
-            // 1. Dock micro-pill inside .tv-dom-matrix (replaces spread chip visually, 0px extra height)
+            // 1. Clean up any legacy dock overlap & enrich dock hover title (zero overlap on BUY/SELL buttons)
+            const oldDockPill = idoc.getElementById('tv-mkt-closed-dock-pill');
+            if (oldDockPill && oldDockPill.parentNode) oldDockPill.parentNode.removeChild(oldDockPill);
             const card = idoc.querySelector('#tv-native-onchart-trade-widget .tv-dock-card');
             if (card) {
-                const matrix = card.querySelector('.tv-dom-matrix');
-                if (matrix) {
-                    if (info) card.classList.add('tv-mkt-closed-active');
-                    else card.classList.remove('tv-mkt-closed-active');
-                    let dockPill = idoc.getElementById('tv-mkt-closed-dock-pill');
-                    if (!dockPill && info) {
-                        dockPill = _createPill(idoc, 'tv-mkt-closed-dock-pill');
-                        matrix.appendChild(dockPill);
-                    }
-                    _syncPillDom(dockPill, info ? info.shortLabel : '', info ? info.tooltip : '', isDark, Boolean(info));
-                }
+                card.classList.remove('tv-mkt-closed-active');
+                if (info && card.getAttribute('title') !== info.tooltip) card.setAttribute('title', info.tooltip);
             }
 
-            // 2. Always-visible bottom status bar chip inline to the left of TradingView's clock
+            // 2. Native flat footer item inline left of TradingView's clock (matches exact 38px height & baseline)
             const tzBtn = idoc.querySelector('[data-name="time-zone-menu"]');
             if (tzBtn && tzBtn.parentNode) {
                 const anchor = (tzBtn.parentElement && tzBtn.parentElement.parentElement && tzBtn.parentElement.parentElement.parentElement && /seriesControlWrapper/.test(tzBtn.parentElement.parentElement.parentElement.className || ''))
