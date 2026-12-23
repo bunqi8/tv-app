@@ -101,22 +101,27 @@
         if (!cv && pw._topCanvasBinding) cv = pw._topCanvasBinding.canvasElement;
         if (!cv || typeof cv.addEventListener !== 'function') return;
         pw._tvSdTipBound = true;
-        var onMove = function (e) {
+        var downX = 0, downY = 0, downHit = false;
+        var hitAt = function (e) {
             var sc = pw._tvSdScratch;
-            if (!sc || !sc.hitCount) {
-                if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
-                if (_tooltipEl) _tooltipEl.style.display = 'none';
-                return;
-            }
+            if (!sc || !sc.hitCount) return null;
             var rect = cv.getBoundingClientRect();
             var mx = e.clientX - rect.left, my = e.clientY - rect.top;
-            var hit = null;
             for (var i = sc.hitCount - 1; i >= 0; i--) {
                 var hb = sc.hits[i];
-                if (mx >= hb.x1 && mx <= hb.x2 && my >= hb.y1 && my <= hb.y2) { hit = hb; break; }
+                if (mx >= hb.x1 && mx <= hb.x2 && my >= hb.y1 && my <= hb.y2) return hb;
             }
+            return null;
+        };
+        var onMove = function (e) {
+            var sc = pw._tvSdScratch;
+            var hit = hitAt(e);
             var nextGrp = hit && hit.groupId ? hit.groupId : '';
-            if (nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
+            if (sc && nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
+            if (cv.style) {
+                var wantCur = nextGrp ? 'pointer' : '';
+                if (cv.style.cursor !== wantCur) cv.style.cursor = wantCur;
+            }
             if (!hit || !hit.tip) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
             var el = ensureTooltipEl();
             if (!el) return;
@@ -128,13 +133,33 @@
             el.style.top = Math.min((root.innerHeight || 800) - 80, Math.round(e.clientY + 12)) + 'px';
             el.style.display = 'block';
         };
+        var onDown = function (e) {
+            downX = e.clientX || 0; downY = e.clientY || 0;
+            downHit = Boolean(pw._tvSdScratch && pw._tvSdScratch.hitCount);
+        };
+        var onUp = function (e) {
+            if (!downHit) return;
+            if (Math.hypot((e.clientX || 0) - downX, (e.clientY || 0) - downY) > 6) return;
+            var hit = hitAt(e);
+            notifyClickGroup(hit && hit.groupId ? hit.groupId : '');
+        };
         var onLeave = function () {
             var sc = pw._tvSdScratch;
             if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
+            if (cv.style && cv.style.cursor) cv.style.cursor = '';
             if (_tooltipEl) _tooltipEl.style.display = 'none';
         };
         cv.addEventListener('mousemove', onMove, { passive: true });
+        cv.addEventListener('pointerdown', onDown, { passive: true });
+        cv.addEventListener('pointerup', onUp, { passive: true });
         cv.addEventListener('mouseleave', onLeave, { passive: true });
+        var od = cv.ownerDocument;
+        if (od && !od._tvSdEscBound && typeof od.addEventListener === 'function') {
+            od._tvSdEscBound = true;
+            od.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') notifyClickGroup('__ESC__');
+            });
+        }
     }
 
     function notifyHoverGroup(groupId) {
@@ -144,8 +169,16 @@
         }
     }
 
+    function notifyClickGroup(groupId) {
+        if (!_overlays.size) return;
+        for (var ov of _overlays.values()) {
+            if (groupId === '__ESC__' && ov && typeof ov.onEscape === 'function') { try { ov.onEscape(); } catch (_) {} }
+            else if (ov && typeof ov.onClickGroup === 'function') { try { ov.onClickGroup(groupId); } catch (_) {} }
+        }
+    }
+
     function pushHit(scratch, x1, y1, x2, y2, tip, groupId) {
-        if (!tip) return;
+        if (!tip && !groupId) return;
         var idx = scratch.hitCount;
         var rec = scratch.hits[idx];
         if (!rec) { rec = { x1: 0, y1: 0, x2: 0, y2: 0, tip: '', groupId: '' }; scratch.hits[idx] = rec; }

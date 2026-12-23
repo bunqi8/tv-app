@@ -335,10 +335,47 @@
         paintProgressEl(el);
         return el;
     }
+    const DOCK_PROG_ID = 'tvsp-dock-prog';
+    function paintClosedDockProgress(show, pct, ms) {
+        if (typeof document === 'undefined' || !document.body) return;
+        const dockOpen = Boolean(root.TVBottomDock?.isOpen);
+        let el = document.getElementById(DOCK_PROG_ID);
+        if (!show || dockOpen) {
+            if (el && el.style.display !== 'none') el.style.display = 'none';
+            return;
+        }
+        if (!el) {
+            el = document.createElement('button');
+            el.type = 'button';
+            el.id = DOCK_PROG_ID;
+            el.style.cssText = 'position:fixed;right:14px;bottom:38px;z-index:2147482000;display:none;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;border:1px solid rgba(37,99,235,0.42);background:rgba(255,255,255,0.96);color:#0f172a;font:600 11px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 4px 16px rgba(15,23,42,.18);backdrop-filter:blur(8px);cursor:pointer;overflow:hidden;max-width:calc(100vw - 28px);';
+            el.title = 'Click to open Strategy progress in Paper dock';
+            el.innerHTML = '<span class="tvsp-dp-bar" style="position:absolute;left:0;bottom:0;height:2px;background:#2563eb;width:0%;transition:width .18s;"></span><span class="tvsp-dp-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>';
+            el.onclick = () => { try { root.TVBottomDock?.openTab?.('paper'); root.TVPaperStrategyTabs?.openSubTab?.('strategy'); } catch (_) {} };
+            document.body.appendChild(el);
+        }
+        const dark = isDark();
+        const bg = dark ? 'rgba(22,27,38,0.95)' : 'rgba(255,255,255,0.96)';
+        const fg = dark ? '#e2e8f0' : '#0f172a';
+        const bd = _prog.error ? 'rgba(220,38,38,0.5)' : (_prog.done ? 'rgba(5,150,105,0.5)' : 'rgba(37,99,235,0.42)');
+        if (el.style.background !== bg) el.style.background = bg;
+        if (el.style.color !== fg) el.style.color = fg;
+        if (el.style.borderColor !== bd) el.style.borderColor = bd;
+        if (el.style.display !== 'inline-flex') el.style.display = 'inline-flex';
+        const txt = _prog.busy ? `${_prog.label || 'Running…'} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label || (_prog.done ? 'Done' : 'Error')} (${fmtElapsed(ms)})`;
+        setTxt(el.querySelector('.tvsp-dp-txt'), txt);
+        const bar = el.querySelector('.tvsp-dp-bar');
+        const bw = `${_prog.error ? 100 : pct}%`;
+        const bc = _prog.error ? '#dc2626' : (_prog.done ? '#059669' : '#2563eb');
+        if (bar) { if (bar.style.width !== bw) bar.style.width = bw; if (bar.style.background !== bc) bar.style.background = bc; }
+    }
     function setTxt(node, val) { if (node && node.textContent !== val) node.textContent = val; }
     function paintProgressEl(el) {
-        if (!el) return;
         const show = _prog.busy || _prog.done || _prog.error;
+        const pct = Math.max(0, Math.min(100, Math.round(_prog.pct || 0)));
+        const ms = _prog.busy && _prog.startedAt ? (Date.now() - _prog.startedAt) : _prog.elapsedMs;
+        paintClosedDockProgress(show, pct, ms);
+        if (!el) return;
         const wantDisp = show ? 'flex' : 'none';
         if (el.style.display !== wantDisp) el.style.display = wantDisp;
         const d = isDark(); if (el.classList.contains('is-dark') !== d) el.classList.toggle('is-dark', d);
@@ -349,14 +386,12 @@
             if (applyBtn) { if (applyBtn.disabled) applyBtn.disabled = false; setTxt(applyBtn, 'Apply & Re-run'); }
             return;
         }
-        const pct = Math.max(0, Math.min(100, Math.round(_prog.pct || 0)));
         const lbl = el.querySelector('.tvsp-prog-lbl');
         const fill = el.querySelector('.tvsp-prog-fill');
         const meta = el.querySelector('.tvsp-prog-meta');
         setTxt(lbl, _prog.label || (_prog.busy ? 'Running headless backtest…' : ''));
         const w = `${_prog.error ? 100 : pct}%`;
         if (fill && fill.style.width !== w) fill.style.width = w;
-        const ms = _prog.busy && _prog.startedAt ? (Date.now() - _prog.startedAt) : _prog.elapsedMs;
         setTxt(meta, _prog.error ? fmtElapsed(ms) : `${pct}% · ${fmtElapsed(ms)}`);
         const stEl = document.getElementById('tvss-status');
         if (stEl && (_prog.busy || _prog.done || _prog.error)) setTxt(stEl, _prog.busy ? `${_prog.label} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label} (${fmtElapsed(ms)})`);

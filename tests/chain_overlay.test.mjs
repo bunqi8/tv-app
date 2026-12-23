@@ -182,3 +182,83 @@ test('TVChainOverlayMath assigns unique keys, combines realized+live P&L, and ho
     assert.equal(card.liveTxt, '+$14.93');
     assert.equal(card.legCount, 2);
 });
+
+test('TVStudyDrawRenderer keeps group-only hitboxes (tip="") and routes iframe click/Esc callbacks', () => {
+    const mathMod = loadModule('public/features/study_draw/anchor_math.js');
+    const rMod = loadModule('public/features/study_draw/canvas_renderer.js', { TVStudyDrawMath: mathMod.TVStudyDrawMath });
+    const R = rMod.TVStudyDrawRenderer;
+    const events = [];
+    R.registerOverlay('click_ov', {
+        draw: (_ctx, _axes, _w, _h, scratch, _vf, pushHit) => {
+            // Empty tip string MUST still be registered when groupId is set!
+            pushHit(scratch, 20, 20, 60, 40, '', 'ov:C99');
+        },
+        onHoverGroup: (g) => events.push(`hover:${g}`),
+        onClickGroup: (g) => events.push(`click:${g}`),
+        onEscape: () => events.push('esc'),
+    });
+    const listeners = {};
+    const docListeners = {};
+    const fakeCv = {
+        clientWidth: 600, clientHeight: 300, style: { cursor: '' },
+        getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        addEventListener: (t, fn) => { listeners[t] = fn; },
+        ownerDocument: { addEventListener: (t, fn) => { docListeners[t] = fn; } },
+    };
+    const fakeAxes = {
+        ts: { indexToCoordinate: (i) => i * 10, visibleBarsStrictRange: () => ({ firstBar: () => 0 }) },
+        ps: { priceToCoordinate: (p) => 200 - p },
+        firstVal: 100,
+        items: [{ index: 0, value: [1700000000, 100, 102, 99, 101] }, { index: 1, value: [1700000300, 101, 103, 100, 102] }],
+        mdl: { mainSeries: () => ({ symbolInfo: () => ({ name: 'XAUUSD' }), interval: () => '5' }), allStudies: () => [] },
+    };
+    const pw = {
+        canvas: () => fakeCv,
+        _drawSources: () => {},
+        _tvSdScratch: { hitCount: 0, hits: [], placedCount: 0, placed: [], stepSec: 300 },
+        state: () => ({ model: () => ({ mainSeries: () => ({ priceScale: () => fakeAxes.ps, firstValue: () => 100, bars: () => ({ items: () => fakeAxes.items }), symbolInfo: () => ({ name: 'XAUUSD' }), interval: () => '5' }), timeScale: () => fakeAxes.ts, allStudies: () => [] }) }),
+    };
+    const ctx = { canvas: fakeCv, save() {}, restore() {}, scale() {}, getTransform: () => ({ a: 1 }) };
+    R.attach({ _chartWidget: { paneWidgets: () => [pw] } });
+    R.paintPaneLayer(pw, ctx, { pixelRatio: 1 }, {}, { getSceneMap: () => null }, 'fg', 0);
+    assert.equal(pw._tvSdScratch.hitCount, 1);
+    assert.equal(pw._tvSdScratch.hits[0].groupId, 'ov:C99');
+    listeners.mousemove({ clientX: 30, clientY: 30 });
+    assert.equal(fakeCv.style.cursor, 'pointer');
+    listeners.pointerdown({ clientX: 30, clientY: 30 });
+    listeners.pointerup({ clientX: 31, clientY: 30 });
+    // Drag > 6px must NOT trigger click
+    listeners.pointerdown({ clientX: 30, clientY: 30 });
+    listeners.pointerup({ clientX: 50, clientY: 30 });
+    // Click empty space clears pin
+    listeners.pointerdown({ clientX: 200, clientY: 200 });
+    listeners.pointerup({ clientX: 200, clientY: 200 });
+    docListeners.keydown({ key: 'Escape' });
+    assert.deepEqual(events, ['hover:ov:C99', 'click:ov:C99', 'click:', 'esc']);
+});
+
+test('tab_session restoreTabStrategy does NOT force-open a closed bottom dock', async () => {
+    const opened = [];
+    const subCalls = [];
+    const ls = new Map([
+        ['tv_bottom_dock_state_v2', JSON.stringify({ isOpen: false })],
+    ]);
+    const ss = new Map([
+        ['tv_active_tab_strategy_v1', JSON.stringify({ strategyName: 'S1', accountId: 'paper_temp_s1', symbol: 'XAUUSD', res: '5', runMode: 'backtest', activeSub: 'chains', dockOpen: true })],
+    ]);
+    const TS = loadModule('public/features/indicator_strategy/tab_session.js', {
+        localStorage: { getItem: (k) => ls.get(k) || null, setItem: (k, v) => ls.set(k, v) },
+        sessionStorage: { getItem: (k) => ss.get(k) || null, setItem: (k, v) => ss.set(k, v), removeItem: (k) => ss.delete(k) },
+        TVBottomDock: { isOpen: false, openTab: (t) => opened.push(t) },
+        TVPaperStrategyTabs: { openSubTab: (sub, opts) => subCalls.push({ sub, silent: Boolean(opts?.silent) }) },
+        TVStrategyTesterBridge: {
+            setSignalSource: () => {},
+            setRunMode: async () => {},
+            openStandaloneTest: (_n, _s, _r, o) => subCalls.push({ standaloneSilent: Boolean(o?.silentDock) }),
+        },
+        TVTempPaper: { ensureTempAccount: () => ({ id: 'paper_temp_s1' }) },
+    }).TVStratTabSession;
+    await TS.restoreTabStrategy();
+    assert.equal(opened.length, 0, 'Must never call openTab when dock was closed');
+    assert.deepEqual(subCalls, [{ sub: 'chains', silent: true }, { standaloneSilent: true }]);
+});

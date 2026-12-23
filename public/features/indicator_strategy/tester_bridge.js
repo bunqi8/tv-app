@@ -530,7 +530,7 @@
             const tid = getSelectedAccountId(buf.name) === SANDBOX_ID ? (buf.tempAccountId || tp?.getTempAccountId?.(buf.name)) : getSelectedAccountId(buf.name);
             if (tid && pt?.selectTabAccount) pt.selectTabAccount(tid, false);
             if (root.TVBrokerPanel && tid) root.TVBrokerPanel.inspectedPaperAccountId = tid;
-            const cur = root.TVPaperStrategyTabs; if (cur && cur.isUnifiedMode?.()) cur.openSubTab(opts.activeSub || 'chains');
+            const cur = root.TVPaperStrategyTabs; if (cur && cur.isUnifiedMode?.()) cur.openSubTab(opts.activeSub || 'chains', { silent: Boolean(opts.silentDock) });
         } else {
             root.StrategyTesterUI?.show?.();
             root.TVBottomDock?.syncStrategyTab?.({ visible: true, name: buf.name, activate: true });

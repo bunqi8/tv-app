@@ -207,6 +207,14 @@
         return { removedAccounts, removedStudies, layoutSaved, removedIds: Array.from(removedIds) };
     }
 
+    function readSavedDockOpen() {
+        try {
+            if (root.TVBottomDock && typeof root.TVBottomDock.isOpen === 'boolean') return root.TVBottomDock.isOpen;
+            const raw = root.localStorage?.getItem?.('tv_bottom_dock_state_v2');
+            if (raw) { const p = JSON.parse(raw); if (typeof p?.isOpen === 'boolean') return p.isOpen; }
+        } catch (_) {}
+        return false;
+    }
     async function restoreTabStrategy() {
         const rec = getTabStrategy();
         if (!rec || !rec.strategyName || isDismissed(rec.strategyName)) return { restored: false };
@@ -241,7 +249,8 @@
         if (effAccId && pt?.selectTabAccount) pt.selectTabAccount(effAccId, false);
         if (effAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = effAccId;
         const wantSub = rec.activeSub || (rec.runMode === 'backtest' ? 'chains' : 'positions');
-        if (rec.dockOpen !== false) {
+        const wantOpenDock = Boolean(rec.dockOpen === true && readSavedDockOpen() === true);
+        if (wantOpenDock) {
             root.TVBottomDock?.openTab?.('paper');
             if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub);
             else {
@@ -249,12 +258,14 @@
                 root.TVBrokerPanel?.renderOrPatch?.('paper', true);
                 root.TVPaperStrategyTabs?.injectSubTabs?.();
             }
+        } else {
+            if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub, { silent: true });
         }
         if (rec.runMode === 'backtest' && br?.openStandaloneTest) {
-            // Fire async backtest without overwriting the restored sub-tab or blocking boot UI
+            // Fire async backtest without force-opening a closed bottom dock
             Promise.resolve(br.openStandaloneTest(rec.strategyName, rec.symbol, rec.res, {
                 plotted: Boolean(rec.plotEnabled), broker: rec.server ? `MT5@${rec.server}` : rec.broker,
-                accountId: effAccId, activeSub: wantSub,
+                accountId: effAccId, activeSub: wantSub, silentDock: !wantOpenDock,
             })).catch(() => {});
         }
         return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: wantSub };

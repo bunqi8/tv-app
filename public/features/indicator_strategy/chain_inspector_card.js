@@ -10,6 +10,7 @@
 (function (root) {
     'use strict';
 
+    const HUD_ID = 'tv-chain-hud';
     const CARD_ID = 'tv-chain-card';
     const XHAIR_ID = 'tv-chain-xhair-chip';
     const CSS_ID = 'tv-chain-card-css';
@@ -24,7 +25,9 @@
         const st = document.createElement('style');
         st.id = CSS_ID;
         st.textContent = `
-            #${CARD_ID}{position:absolute;left:12px;top:44px;z-index:34;width:276px;max-width:calc(100% - 110px);border-radius:10px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.95);color:#0f172a;box-shadow:0 8px 26px rgba(15,23,42,0.16);backdrop-filter:blur(10px);font:11px/1.35 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:9px 10px;pointer-events:none;transition:opacity .12s;}
+            #${HUD_ID}{position:absolute;right:78px;top:46px;z-index:30;display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;max-width:calc(100% - 94px);pointer-events:none;}
+            #${HUD_ID} > *{pointer-events:auto;}
+            #${CARD_ID}{position:absolute;right:78px;top:74px;z-index:34;width:276px;max-width:calc(100% - 94px);border-radius:10px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.95);color:#0f172a;box-shadow:0 8px 26px rgba(15,23,42,0.16);backdrop-filter:blur(10px);font:11px/1.35 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:9px 10px;pointer-events:none;transition:opacity .12s;}
             #${CARD_ID}.is-pin{pointer-events:auto;border-color:rgba(37,99,235,0.45);}
             #${CARD_ID}.is-dark{background:rgba(22,27,38,0.94);color:#e2e8f0;border-color:rgba(255,255,255,0.14);box-shadow:0 10px 28px rgba(0,0,0,0.45);}
             #${CARD_ID} .cc-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;}
@@ -45,10 +48,27 @@
             #${CARD_ID} .cc-leg{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-variant-numeric:tabular-nums;}
             #${CARD_ID} .cc-leg .lt{opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
             #${CARD_ID} .cc-hint{margin-top:5px;font-size:9.5px;opacity:.58;text-align:right;}
-            #${XHAIR_ID}{position:absolute;right:156px;top:12px;z-index:30;display:none;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 1px 4px rgba(15,23,42,.12);border:1px solid rgba(37,99,235,0.42);background:rgba(255,255,255,0.92);color:#1d4ed8;white-space:nowrap;}
+            #${XHAIR_ID}{display:none;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 1px 4px rgba(15,23,42,.12);border:1px solid rgba(37,99,235,0.42);background:rgba(255,255,255,0.92);color:#1d4ed8;white-space:nowrap;}
             #${XHAIR_ID}.is-dark{background:rgba(19,23,34,0.88);color:#60a5fa;border-color:rgba(96,165,250,0.45);}
+            @media (max-width:640px){
+                #${HUD_ID}{right:58px;top:44px;max-width:calc(100% - 70px);}
+                #${CARD_ID}{left:8px;right:8px;top:72px;width:auto;max-width:none;}
+            }
         `;
         document.head.appendChild(st);
+    }
+
+    function ensureHud() {
+        const host = getHost();
+        if (!host || typeof document === 'undefined') return null;
+        ensureStyles();
+        let hud = document.getElementById(HUD_ID);
+        if (!hud) {
+            hud = document.createElement('div');
+            hud.id = HUD_ID;
+            host.appendChild(hud);
+        }
+        return hud;
     }
 
     function getHost() {
@@ -155,8 +175,8 @@
             return;
         }
         ensureStyles();
-        const host = getHost();
-        if (!host) return;
+        const hud = ensureHud();
+        if (!hud) return;
         if (!el) {
             el = document.createElement('button');
             el.type = 'button';
@@ -166,7 +186,7 @@
                 e.stopPropagation();
                 if (_handlers.onPickXhair) _handlers.onPickXhair();
             });
-            host.appendChild(el);
+            hud.insertBefore(el, hud.firstChild);
         }
         const sig = `${isDark ? 1 : 0}|${count}|${timeLabel}`;
         if (sig === _lastXhSig && el.style.display === 'inline-flex') return;
@@ -182,7 +202,7 @@
         renderXhairChip(0, '', false);
     }
 
-    const api = { CARD_ID, XHAIR_ID, bindHandlers, renderCard, renderXhairChip, hideAll };
+    const api = { HUD_ID, CARD_ID, XHAIR_ID, ensureHud, bindHandlers, renderCard, renderXhairChip, hideAll };
     if (root) root.TVChainInspectorCard = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

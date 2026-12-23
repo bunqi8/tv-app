@@ -73,14 +73,15 @@
         }
         let el = document.getElementById(PILL_ID);
         if (!show) { if (el) el.style.display = 'none'; root.TVChainInspectorCard?.hideAll?.(); return; }
-        const host = document.getElementById('tv_chart_container') || document.body;
+        const host = root.TVChainInspectorCard?.ensureHud?.() || document.getElementById('tv_chart_container') || document.body;
         if (!el) {
             el = document.createElement('button');
             el.type = 'button';
             el.id = PILL_ID;
-            el.style.cssText = 'position:absolute;right:82px;top:12px;z-index:30;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);';
+            el.style.cssText = 'display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);white-space:nowrap;';
             el.onclick = (e) => { e.stopPropagation(); setEnabled(!_enabled); };
-            if (typeof getComputedStyle === 'function' && host !== document.body && getComputedStyle(host).position === 'static') host.style.position = 'relative';
+            host.appendChild(el);
+        } else if (host.id === 'tv-chain-hud' && el.parentNode !== host) {
             host.appendChild(el);
         }
         const dark = Boolean(root.TVStudyDrawRenderer ? root.TVStrategyPanelUI?.isDark?.() : false);
@@ -483,6 +484,24 @@
         requestRepaint();
     }
 
+    function onClickGroup(groupId) {
+        if (!_enabled) return;
+        const next = (groupId && String(groupId).startsWith('ov:')) ? String(groupId).slice(3) : '';
+        if (next) {
+            _pinnedChainKey = _pinnedChainKey === next ? '' : next;
+            requestRepaint();
+        } else if (_pinnedChainKey) {
+            _pinnedChainKey = '';
+            requestRepaint();
+        }
+    }
+
+    function onEscape() {
+        if (!_pinnedChainKey) return;
+        _pinnedChainKey = '';
+        requestRepaint();
+    }
+
     function stepPinned(delta) {
         if (!_xhairMatches.length) return;
         const curIdx = _xhairMatches.findIndex((x) => (x.key || x.id) === _pinnedChainKey);
@@ -552,7 +571,7 @@
     function register() {
         const r = root.TVStudyDrawRenderer;
         if (!r || typeof r.registerOverlay !== 'function') return false;
-        r.registerOverlay(OVERLAY_KEY, { draw: drawOverlay, onHoverGroup });
+        r.registerOverlay(OVERLAY_KEY, { draw: drawOverlay, onHoverGroup, onClickGroup, onEscape });
         const ch = getActiveChart();
         if (ch && typeof r.ensureAttached === 'function') r.ensureAttached(ch);
         return true;
