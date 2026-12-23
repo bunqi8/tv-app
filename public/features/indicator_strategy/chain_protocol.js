@@ -242,7 +242,7 @@
     }
 
     function formatMarkerLegendText() {
-        return '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
+        return '+ Setup (no trade) · ▲ Long · ▼ Short · ● BE/Exit · ● TP · ✕ SL';
     }
 
     const EXT_PLOT_ID_RE = /^(in_)?(show_?(orig(inal)?|lines?|box(es)?|labels?|table|card|status|visuals?|overlays?|indicator|ha_?data|leg_?labels|drawings?))$/i;

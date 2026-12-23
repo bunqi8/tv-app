@@ -545,7 +545,7 @@
         const rawMark = num(opts.markPrice, 0);
         const lastSig = filtered.length ? filtered[filtered.length - 1] : null;
         const markPx = rawMark > 0 ? rawMark : (lastSig ? num(lastSig.close, num(lastSig.price, 0)) : 0);
-        const markTimeMs = num(opts.markTimeMs, 0) || (opts.barWindow && num(opts.barWindow.endMs, 0)) || (lastSig ? num(lastSig.time, 0) : 0);
+        const markTimeMs = num(opts.markTimeMs, 0) || Math.max(opts.barWindow ? num(opts.barWindow.endMs, 0) : 0, lastSig ? num(lastSig.time, 0) : 0);
         const openChains = Array.from(openChainsMap.values()).map((ch) => {
             if (ch.openQty > 0 && markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;

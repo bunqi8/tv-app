@@ -167,6 +167,7 @@
             let sorted = arr; for (let i = 1; i < arr.length; i++) if (arr[i].time < arr[i - 1].time) { sorted = arr.slice().sort((a, b) => a.time - b.time); break; }
             buf.headlessActive = next !== 'tv_chart' && buf.headlessSignals.length > 0;
             buf.signals = sorted === arr ? arr.slice() : sorted; buf.seen = new Set(buf.signals.map((s) => M.signalDedupKey(s)));
+            if (buf.headlessActive && Number(buf.cachedInfo?.endMs || 0) > 0) root.TVStrategyRunCache?.mergeLiveTail?.(buf.signals, buf.seen, buf.chartSignals, buf.cachedInfo.endMs, (s) => M.signalDedupKey(s));
             recalculate(buf.name);
         }
         return next;
@@ -319,8 +320,8 @@
                     const hit = rc.get(cacheKey);
                     if (hit) {
                         buf.headlessSignals = hit.signals;
-                        if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = hit.signals; buf.seen = new Set(hit.keys); }
                         buf.cachedRunKey = runKey; buf.cachedInfo = { ...hit.info, fromCache: true };
+                        if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = hit.signals.slice(); buf.seen = new Set(hit.keys); rc.mergeLiveTail?.(buf.signals, buf.seen, buf.chartSignals, buf.cachedInfo.endMs, (s) => M.signalDedupKey(s)); }
                         if (sym) _lastSymbol = sym;
                         ensureStrategyTabVisible(buf.name); recalculate(buf.name); finishedOk = true;
                         setProgress(100, `⚡ Cached · ${hit.info.barsCount.toLocaleString()} bars · ${hit.signals.length.toLocaleString()} signals`, { done: true, sym, res });
@@ -351,9 +352,9 @@
             }
             const headSorted = Array.from(fresh.values()).sort((a, b) => a.time - b.time), freshKeys = Array.from(fresh.keys());
             buf.headlessSignals = headSorted;
-            if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = headSorted; buf.seen = new Set(freshKeys); }
             buf.cachedRunKey = runKey;
             buf.cachedInfo = { barsCount: barsCnt, startMs: loaded.rangeStartMs || evalRes.rangeStartMs || 0, endMs: loaded.rangeEndMs || evalRes.rangeEndMs || 0, sourceNote: loaded.aggTo ? `${loaded.aggTo}m from 1m` : String(loaded.sourceRes || res), resolution: normRes(res), broker: loaded.broker || '', isAllCached: true, error: '' };
+            if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = headSorted.slice(); buf.seen = new Set(freshKeys); rc?.mergeLiveTail?.(buf.signals, buf.seen, buf.chartSignals, buf.cachedInfo.endMs, (s) => M.signalDedupKey(s)); }
             if (rc && cacheKey) rc.set(cacheKey, { signals: headSorted, keys: freshKeys, info: buf.cachedInfo });
             if (sym) _lastSymbol = sym;
             ensureStrategyTabVisible(buf.name); recalculate(buf.name); finishedOk = true;
@@ -400,14 +401,13 @@
         if (tvOnly || !buf.headlessActive) {
             if (!ingestSignalIntoBuffer(buf, sig)) return false;
         } else {
-            // Re-run Parity Audit only (never contaminate headless signal stream)
+            const endMs = Number(buf.cachedInfo?.endMs || 0);
+            if (endMs > 0 && sig.time > endMs && ingestSignalIntoBuffer(buf, sig)) buf._tailDirty = true;
             if (buf.timerId) clearTimeout(buf.timerId);
             buf.timerId = setTimeout(() => {
                 buf.timerId = null;
-                const pa = root.TVParityAudit;
-                if (pa) {
-                    buf.lastParity = pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: target.resolution });
-                }
+                if (buf._tailDirty) { buf._tailDirty = false; recalculate(buf.name); return; }
+                const pa = root.TVParityAudit; if (pa) buf.lastParity = pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: target.resolution });
                 syncControlsUI(buf.name);
             }, 400);
             return true;

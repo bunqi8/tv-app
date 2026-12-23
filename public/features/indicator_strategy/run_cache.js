@@ -163,6 +163,33 @@
         return { get, set, clear, stats };
     }
 
+    function mergeLiveTail(signals, seen, chartSignals, endMs, dedupKeyFn, maxLen = 250000) {
+        const cutoff = Number(endMs || 0);
+        if (!(cutoff > 0) || !Array.isArray(signals) || !seen || !Array.isArray(chartSignals) || !chartSignals.length) return 0;
+        let added = 0;
+        let needSort = false;
+        let prevMax = signals.length ? Number(signals[signals.length - 1].time || 0) : 0;
+        for (let i = 0; i < chartSignals.length; i++) {
+            const sig = chartSignals[i];
+            const t = Number(sig && sig.time || 0);
+            if (!(t > cutoff)) continue;
+            const dk = dedupKeyFn(sig);
+            if (seen.has(dk)) continue;
+            seen.add(dk);
+            if (prevMax > 0 && t < prevMax) needSort = true;
+            else prevMax = t;
+            signals.push(sig);
+            added++;
+        }
+        if (needSort) signals.sort((a, b) => Number(a.time || 0) - Number(b.time || 0));
+        const cap = Math.max(10000, Number(maxLen || 250000));
+        while (signals.length > cap) {
+            const drop = signals.shift();
+            if (drop) seen.delete(dedupKeyFn(drop));
+        }
+        return added;
+    }
+
     const defaultCache = createRunCache();
     const api = {
         fnv1a,
@@ -172,6 +199,7 @@
         buildKey,
         getQuickCacheSig,
         createRunCache,
+        mergeLiveTail,
         get: defaultCache.get,
         set: defaultCache.set,
         clear: defaultCache.clear,

@@ -72,5 +72,30 @@ test('strategy_settings & tester_bridge: TF switch cancels busy run, syncs chart
     assert.ok(ssSrc.includes('bypassCache: true'), 'explicit Run All Cached button must bypass LRU cache');
     assert.ok(tbSrc.includes('buf.aborted = true; buf.cachedBusy = false;'), 'force/TF switch must cancel in-flight run instead of dropping silently');
     assert.ok(tbSrc.includes('rc.getQuickCacheSig(') && tbSrc.includes('rc.get(cacheKey)'), 'tester_bridge must check O(1) run cache before DuckDB');
+    assert.ok(tbSrc.includes('hit.signals.slice()') && tbSrc.includes('headSorted.slice()'), 'tester_bridge must clone cached arrays before merging live tail');
+    assert.ok(tbSrc.includes('buf._tailDirty'), 'tester_bridge must preserve live-tail recalc across debounced chart ticks');
     assert.ok(tbSrc.split('\n').length <= 800, 'tester_bridge.js must stay within 800-line ceiling');
+});
+
+test('TVStrategyRunCache.mergeLiveTail appends only signals strictly after snapshot endMs and preserves dedup/order', () => {
+    const { TVStrategyRunCache: RC } = loadMod('public/features/indicator_strategy/run_cache.js');
+    const dk = (s) => `${s.time}|${s.action}|${s.chainId || ''}`;
+    const headless = [
+        { time: 1000, action: 'BUY', chainId: 'A' },
+        { time: 2000, action: 'CLOSE', chainId: 'A' },
+    ];
+    const signals = headless.slice();
+    const seen = new Set(signals.map(dk));
+    const chartSignals = [
+        { time: 1500, action: 'SELL', chainId: 'OLD_DRIFT' }, // <= endMs -> must NOT contaminate
+        { time: 2000, action: 'CLOSE', chainId: 'A' },        // == endMs -> must NOT duplicate
+        { time: 3000, action: 'SELL', chainId: 'LIVE_2' },
+        { time: 2500, action: 'SELL', chainId: 'LIVE_1' },    // out of order -> must sort
+        { time: 3000, action: 'SELL', chainId: 'LIVE_2' },    // dup -> skip
+    ];
+    const added = RC.mergeLiveTail(signals, seen, chartSignals, 2000, dk);
+    assert.equal(added, 2);
+    assert.equal(headless.length, 2, 'pure headless array must remain unmutated');
+    assert.deepEqual(signals.map((s) => `${s.time}:${s.chainId}`), ['1000:A', '2000:A', '2500:LIVE_1', '3000:LIVE_2']);
+    assert.equal(RC.mergeLiveTail(signals, seen, chartSignals, 0, dk), 0, 'invalid endMs must append nothing');
 });

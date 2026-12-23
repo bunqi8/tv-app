@@ -619,9 +619,10 @@ test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents d
     };
     let capturedOv = null;
     const fakeCanvas = { clientWidth: 600, clientHeight: 400 };
+    const arcs = [];
     const ctx = {
         canvas: fakeCanvas, save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-        quadraticCurveTo() {}, fill() {}, stroke() {}, fillText() {}, setLineDash() {}, measureText: () => ({ width: 20 }),
+        quadraticCurveTo() {}, arc(x, y, r) { arcs.push({ x, y, r }); }, fill() {}, stroke() {}, fillText() {}, setLineDash() {}, measureText: () => ({ width: 20 }),
         globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
     };
     const fakeItems = [
@@ -646,12 +647,19 @@ test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents d
     const scratch = { hitCount: 0, hits: [], stepSec: 300 };
     const pushHit = (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; };
     capturedOv.draw(ctx, axes, 600, 400, scratch, 0, pushHit, false, 'XAUUSD', '5');
-    // Hovering red ▼ AboveBar arrow above candle high (x=100, y=50-24=26) MUST hit `ov:m:SHORT_TALL#...`
-    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 26 >= h.y1 && 26 <= h.y2);
-    assert.ok(hitsArrow.length >= 1, 'SHORT ▼ AboveBar arrow above tall candle wick must be hoverable/clickable');
-    // Hovering blue + BelowBar start marker below candle low (x=100, y=120+24=144) MUST hit `ov:m:`
-    const hitsPlus = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 144 >= h.y1 && 144 <= h.y2);
-    assert.ok(hitsPlus.length >= 1, 'BelowBar + start marker below candle low must be hoverable/clickable');
+    // Hovering red ▼ AboveBar arrow above tall candle wick (x=100, y=50-50=0) MUST hit `ov:m:SHORT_TALL#...`
+    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 0 >= h.y1 && 0 <= h.y2);
+    assert.ok(hitsArrow.length >= 1, 'SHORT ▼ AboveBar arrow stacked high above tall candle wick must be hoverable/clickable');
+    // Hovering stacked BelowBar marker below candle low (x=100, y=120+50=170) MUST hit `ov:m:`
+    const hitsPlus = scratch.hits.filter((h) => h.grp.startsWith('ov:m:') && 100 >= h.x1 && 100 <= h.x2 && 170 >= h.y1 && 170 <= h.y2);
+    assert.ok(hitsPlus.length >= 1, 'BelowBar stacked marker below candle low must be hoverable/clickable');
+    // Executed-position fill dot (entry y=110) and exit ring (exit y=120) must be drawn at exact fill coords
+    assert.ok(arcs.some((a) => a.x === 100 && a.y === 110), 'entry anchor dot must draw at exact fill price');
+    assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'exit anchor ring must draw at exact exit price');
+
+    // Honest legend distinguishes setup confirmation (+) from actual positions (▲/▼)
+    const cpMod = loadModule('public/features/indicator_strategy/chain_protocol.js').TVChainProtocol;
+    assert.ok(cpMod.formatMarkerLegendText().includes('+ Setup (no trade)'));
 
     // Double-toggle guard & dual-canvas binding present in source
     const ovSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/chain_overlay.js'), 'utf8');

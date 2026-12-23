@@ -514,13 +514,10 @@
             }
             pushHit(scratch, sx, ly - 2, ex, ly + laneH + 2, tip, railGrp);
 
-            // Hitboxes over native TradingView AboveBar/BelowBar arrows (`▼`/`▲`/`+`/`×`/`●`) + fill prices
+            // Executed-position fill anchors & generous hitboxes over stacked TradingView AboveBar/BelowBar arrows (`▼`/`▲`/`+`/`×`/`●`)
             if (lod !== 'far' || isHot) {
-                if (ch.startMs >= win.visFromMs && ch.startMs <= win.visToMs) {
-                    const xStart = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
-                    const hlStart = Number.isFinite(xStart) ? barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, ch.startMs) : null;
-                    if (hlStart) pushHit(scratch, xStart - 12, hlStart.yLow - 4, xStart + 12, hlStart.yLow + 42, tip, markGrp);
-                }
+                const hasArc = typeof ctx.arc === 'function';
+                const fillCol = ch.dir === 'SHORT' ? '#ef4444' : '#10b981';
                 for (let k = 0; k < drawLegs.length; k++) {
                     const lg = drawLegs[k];
                     if (lg.xtMs < win.visFromMs || lg.etMs > win.visToMs) continue;
@@ -530,18 +527,30 @@
                     const y2 = sdMath.clampCoord(ps.priceToCoordinate(lg.xp, fv), 16000);
                     if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
                     if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > paneW + 10) continue;
+                    if (hasArc && x1 >= -4 && x1 <= plotW + 4) {
+                        ctx.globalAlpha = dim ? 0.1 : (isHot ? 1 : 0.9);
+                        ctx.beginPath(); ctx.arc(x1, y1, isHot ? 4 : 3, 0, Math.PI * 2);
+                        ctx.fillStyle = fillCol; ctx.fill();
+                        ctx.strokeStyle = isDark ? '#0f172a' : '#ffffff'; ctx.lineWidth = 1.25; ctx.stroke();
+                    }
                     const hl1 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.etMs);
-                    pushHit(scratch, x1 - 12, y1 - 14, x1 + 12, y1 + 14, tip, markGrp);
+                    pushHit(scratch, x1 - 13, y1 - 14, x1 + 13, y1 + 14, tip, markGrp);
                     if (hl1) {
-                        if (ch.dir === 'SHORT') pushHit(scratch, x1 - 12, hl1.yHigh - 42, x1 + 12, hl1.yHigh + 4, tip, markGrp);
-                        else pushHit(scratch, x1 - 12, hl1.yLow - 4, x1 + 12, hl1.yLow + 42, tip, markGrp);
+                        pushHit(scratch, x1 - 13, hl1.yHigh - 56, x1 + 13, hl1.yHigh + 4, tip, markGrp);
+                        pushHit(scratch, x1 - 13, hl1.yLow - 4, x1 + 13, hl1.yLow + 56, tip, markGrp);
                     }
                     if (!ch.isOpen || lg.xtMs < win.lastBarMs) {
+                        if (hasArc && x2 >= -4 && x2 <= plotW + 4) {
+                            ctx.globalAlpha = dim ? 0.1 : (isHot ? 0.98 : 0.78);
+                            ctx.beginPath(); ctx.arc(x2, y2, isHot ? 3.5 : 2.6, 0, Math.PI * 2);
+                            ctx.fillStyle = isDark ? '#0f172a' : '#ffffff'; ctx.fill();
+                            ctx.strokeStyle = ch.color; ctx.lineWidth = 1.5; ctx.stroke();
+                        }
                         const hl2 = barHighLowY(items, sdMath, ps, fv, stepSec, firstItemIdx, lg.xtMs);
-                        pushHit(scratch, x2 - 12, y2 - 14, x2 + 12, y2 + 14, tip, markGrp);
+                        pushHit(scratch, x2 - 13, y2 - 14, x2 + 13, y2 + 14, tip, markGrp);
                         if (hl2) {
-                            pushHit(scratch, x2 - 12, hl2.yHigh - 42, x2 + 12, hl2.yHigh + 4, tip, markGrp);
-                            pushHit(scratch, x2 - 12, hl2.yLow - 4, x2 + 12, hl2.yLow + 42, tip, markGrp);
+                            pushHit(scratch, x2 - 13, hl2.yHigh - 56, x2 + 13, hl2.yHigh + 4, tip, markGrp);
+                            pushHit(scratch, x2 - 13, hl2.yLow - 4, x2 + 13, hl2.yLow + 56, tip, markGrp);
                         }
                     }
                 }
