@@ -4348,16 +4348,26 @@
             const yLim = Math.max(4000, pH * 4);
             if (Math.abs(pm.y) > yLim) continue;
 
-            const safeMetrics = (ad) => {
-                if (!isVis(ad)) return null;
-                const m = ui._getLineCanvasHitMetrics(ad);
-                if (!m || !Number.isFinite(m.y) || Math.abs(m.y) > yLim) return null;
-                return m;
+            const safeMetrics = (ad, roleKey = null) => {
+                if (!ad) return null;
+                if (isVis(ad)) {
+                    const m = ui._getLineCanvasHitMetrics(ad);
+                    if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) return m;
+                } else if (roleKey && (ad._tvClusterHiddenPeer || (ui._tvClusterHiddenAdapters && ui._tvClusterHiddenAdapters.has(ad)))) {
+                    // Connect hidden cluster peer orders to their shared visible cluster leader badge (e.g. ×3 TP).
+                    const cb = ui._tvClusterByTicketRole && ui._tvClusterByTicketRole.get(`${ticket}:${roleKey}`);
+                    const leadAd = cb && cb.leaderAdapter;
+                    if (leadAd && leadAd !== ad && isVis(leadAd)) {
+                        const lm = ui._getLineCanvasHitMetrics(leadAd);
+                        if (lm && Number.isFinite(lm.y) && Math.abs(lm.y) <= yLim) return lm;
+                    }
+                }
+                return null;
             };
             const stealthFocus = Boolean(stealthTarget && String(stealthTarget.ticket) === String(ticket));
-            const tm = safeMetrics(data.tpLine);
-            const sm = safeMetrics(data.slLine);
-            const dm = safeMetrics(data.dynSlLine);
+            const tm = safeMetrics(data.tpLine, 'tp');
+            const sm = safeMetrics(data.slLine, 'sl');
+            const dm = safeMetrics(data.dynSlLine, 'dyn');
             const prm = safeMetrics(data.projTpLine);
             const tam = safeMetrics(data.tpArmLine);
             const sam = safeMetrics(data.slArmLine);
@@ -9949,13 +9959,16 @@
                 };
             }
         }
+        const normTargetRole = (r) => (r === 'dyn_sl' ? 'dyn' : r);
         const activeCl = (dragSess && dragSess.clusterBundle && String(dragSess.pos?.ticket) === tStr && dragSess.clusterBundle)
+            || (ui._targetDragCluster && ui._targetDragCluster.bundle && String(ui._targetDragCluster.ticket) === tStr && normTargetRole(ui._targetDragCluster.role) === normTargetRole(reqRole) && ui._targetDragCluster.bundle)
             || (pend && pend.clusterBundle && String(pend.ticket) === tStr && pend.clusterBundle)
             || null;
         if (!activeCl || String(activeCl.leaderTicket) !== tStr) return null;
         const matchesRole = Boolean(
             reqRole === 'pos'
             || (dragSess && dragSess.clusterBundle === activeCl && dragSess.activeTargetType === reqRole)
+            || (ui._targetDragCluster && ui._targetDragCluster.bundle === activeCl && normTargetRole(ui._targetDragCluster.role) === normTargetRole(reqRole))
             || (pend && pend.clusterBundle === activeCl && (pend.field === reqRole || (reqRole === 'tp' && pend.isTpEdit) || (reqRole === 'dyn' && pend.field === 'dyn_sl')))
         );
         if (!matchesRole) return null;
@@ -9975,7 +9988,10 @@
             const pnlStr = typeof ui._fmtPnl === 'function' ? ui._fmtPnl(tot, targetType === 'tp') : `${tot >= 0 ? '+' : '-'}${Math.abs(tot).toFixed(2)}`;
             return `POOL ${targetType.toUpperCase()} · ${lots} (${pnlStr})`;
         }
+        const normR = targetType === 'dyn_sl' ? 'dyn' : targetType;
+        const tdc = ui._targetDragCluster;
         const b = (sess && sess.clusterBundle && String(sess.pos?.ticket) === String(pos.ticket) && sess.clusterBundle)
+            || (tdc && tdc.bundle && String(tdc.ticket) === String(pos.ticket) && tdc.role === normR && tdc.bundle)
             || (pend && pend.clusterBundle && String(pend.ticket) === String(pos.ticket)
                 && (pend.field === targetType || (targetType === 'tp' && pend.isTpEdit))
                 && pend.clusterBundle)

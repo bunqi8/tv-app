@@ -114,3 +114,15 @@ test('narrowFailedBundle keeps only failed members for safe partial retry and to
     assert.match(html, /id="tv-cluster-scope-pick"/);
     assert.match(html, /#2002/);
 });
+
+test('collectRailSpecs links hidden cluster peer orders to shared leader TP and cluster drags keep ×N bundle active', () => {
+    const hps = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
+    assert.match(hps, /const cb = ui\._tvClusterByTicketRole && ui\._tvClusterByTicketRole\.get\(`\$\{ticket\}:\$\{roleKey\}`\);/);
+    assert.match(hps, /const tm = safeMetrics\(data\.tpLine, 'tp'\);/);
+    assert.match(hps, /ui\._targetDragCluster/);
+
+    const tui = fs.readFileSync(path.join(REPO, 'public/trade_ui.js'), 'utf8');
+    assert.match(tui, /isTargetCluster && b\.count >= 2 && !b\.hasMixedRoles/);
+    assert.match(tui, /this\._targetDragCluster = \{ ticket: String\(curPos\.ticket\), role: dragRole, lineObj, bundle: dBundle \};/);
+    assert.match(tui, /const tdcBundle = \(tdc && tdc\.bundle && String\(tdc\.ticket\) === String\(t\) && tdc\.role === normR\) \? tdc\.bundle : null;/);
+});

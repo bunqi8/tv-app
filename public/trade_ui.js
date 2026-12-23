@@ -1822,6 +1822,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }, true);
                 const clearDragGuard = () => {
                     this._mouseIsDownInChart = false;
+                    this._targetDragCluster = null;
                     if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
                         window.TVHoverPriceScale.stopDragPriceRange(this);
                     }
@@ -4515,7 +4516,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _getActiveClusterBundle(ticket, role = 'pos') {
-            const reqRole = role || 'pos';
+            const reqRole = role === 'dyn_sl' ? 'dyn' : (role || 'pos');
             const rk = `${ticket}:${reqRole}`;
             const rawB = ticket != null && ((this._tvClusterByTicketRole && this._tvClusterByTicketRole.get(rk)) || (reqRole === 'pos' && this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket))));
             const edMatch = window.TVHoverPriceScale?.resolveClusterBundleForEdit?.(this, ticket, reqRole, rawB);
@@ -4524,13 +4525,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!b || String(b.leaderTicket) !== String(ticket)) return null;
             const leadRole = String(b.leaderRole || b.role || 'pos');
             if (leadRole !== String(reqRole)) return null;
+            const explicitMemberPick = Boolean(this._activeClusterSelection && this._activeClusterSelection.selectedMemberKey);
+            const singleScopeConfirm = Boolean(this._pendingTargetConfirm && this._pendingTargetConfirm._clusterScope === 'single' && String(this._pendingTargetConfirm.ticket) === String(ticket));
+            if (explicitMemberPick || singleScopeConfirm) return null;
             if (this._isCardHoveredOrActive(ticket)) {
+                // Keep pure target clusters (×N TP/SL/DynSL) active during hover/drag so dragging edits all ×N instead of snapping to 1.
+                const isTargetCluster = reqRole === 'tp' || reqRole === 'sl' || reqRole === 'dyn';
                 const keepMergedPeers = Boolean(
-                    b.hasMixedRoles
-                    && !this._isDraggingTargetLine
-                    && !(this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(ticket) && this._pendingTargetConfirm.lineObj === b.leaderAdapter)
-                    && Array.isArray(b.members)
-                    && b.members.some(m => m && m.adapter && m.adapter !== b.leaderAdapter && m.adapter._tvClusterHiddenPeer)
+                    (isTargetCluster && b.count >= 2 && !b.hasMixedRoles)
+                    || (b.hasMixedRoles
+                        && !this._isDraggingTargetLine
+                        && !(this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(ticket) && this._pendingTargetConfirm.lineObj === b.leaderAdapter)
+                        && Array.isArray(b.members)
+                        && b.members.some(m => m && m.adapter && m.adapter !== b.leaderAdapter && m.adapter._tvClusterHiddenPeer))
                 );
                 if (!keepMergedPeers) return null;
             }
@@ -4539,9 +4546,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _sumClusterTargetPnl(b, r, px = null) { return window.TVHoverPriceScale?.sumClusterTargetPnl?.(this, b, r, px) || 0; }
         _fmtClusterLabel(pos, r, px = null) { return window.TVHoverPriceScale?.formatClusterLabel?.(this, pos, r, px) || null; }
         _handleClusterAction(t, r, px, l) {
+            const normR = r === 'dyn_sl' ? 'dyn' : r;
             const pend = this._pendingTargetConfirm;
-            const b = this._getActiveClusterBundle(t, r)
-                || (pend && pend.clusterBundle && String(pend.ticket) === String(t) && String(pend.field) === String(r) ? pend.clusterBundle : null);
+            const tdc = this._targetDragCluster;
+            const tdcBundle = (tdc && tdc.bundle && String(tdc.ticket) === String(t) && tdc.role === normR) ? tdc.bundle : null;
+            this._targetDragCluster = null;
+            const b = tdcBundle
+                || this._getActiveClusterBundle(t, normR)
+                || (pend && pend.clusterBundle && String(pend.ticket) === String(t) && (pend.field === r || pend.field === normR) ? pend.clusterBundle : null);
             if (!b) return false;
             window.TVHoverPriceScale?.queueClusterActionConfirm?.(this, b, px, l);
             return true;
@@ -7443,6 +7455,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!curPos) return;
 
             this._isDraggingTargetLine = true;
+            if (!this._targetDragCluster || String(this._targetDragCluster.ticket) !== String(curPos.ticket)) {
+                const dragRole = targetType === 'dyn_sl' ? 'dyn' : targetType;
+                const dBundle = this._getActiveClusterBundle(curPos.ticket, dragRole);
+                if (dBundle && dBundle.count >= 2 && String(dBundle.leaderTicket) === String(curPos.ticket)) {
+                    this._targetDragCluster = { ticket: String(curPos.ticket), role: dragRole, lineObj, bundle: dBundle };
+                }
+            }
             if (this.nativeLines && this.nativeLines.size > 1 && String(this._focusedOrderTicket) !== String(curPos.ticket)) {
                 this._focusedOrderTicket = curPos.ticket;
             }
@@ -7707,6 +7726,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!curOrd) return;
 
             this._isDraggingTargetLine = true;
+            if (!this._targetDragCluster || String(this._targetDragCluster.ticket) !== String(curOrd.ticket)) {
+                const dragRole = targetType === 'dyn_sl' ? 'dyn' : targetType;
+                const dBundle = this._getActiveClusterBundle(curOrd.ticket, dragRole);
+                if (dBundle && dBundle.count >= 2 && String(dBundle.leaderTicket) === String(curOrd.ticket)) {
+                    this._targetDragCluster = { ticket: String(curOrd.ticket), role: dragRole, lineObj, bundle: dBundle };
+                }
+            }
             this._draggingTargetTicket = curOrd.ticket;
             this._stopConfirmAnchorTracker();
 
