@@ -320,6 +320,8 @@
         const host = slot || document.getElementById('tv-dock-slot-paper');
         if (!host) return null;
         let el = host.querySelector(`#${PROG_ID}`);
+        const dups = typeof host.querySelectorAll === 'function' ? host.querySelectorAll(`#${PROG_ID}`) : null;
+        if (dups && dups.length > 1) { for (let i = 1; i < dups.length; i++) dups[i]?.remove?.(); }
         if (!el) {
             injectStyles();
             el = document.createElement('div');
@@ -398,7 +400,11 @@
         if (fill && fill.style.width !== w) fill.style.width = w;
         setTxt(meta, _prog.error ? fmtElapsed(ms) : `${pct}% · ${fmtElapsed(ms)}`);
         const stEl = document.getElementById('tvss-status');
-        if (stEl && (_prog.busy || _prog.done || _prog.error)) setTxt(stEl, _prog.busy ? `${_prog.label} (${pct}% · ${fmtElapsed(ms)})` : `${_prog.label} (${fmtElapsed(ms)})`);
+        if (stEl) {
+            if (_prog.busy) setTxt(stEl, 'Running backtest — progress shown above · Zero broker orders.');
+            else if (_prog.error) setTxt(stEl, `${_prog.label || 'Backtest error'} (${fmtElapsed(ms)})`);
+            else if (_prog.done) setTxt(stEl, `Completed in ${fmtElapsed(ms)} · Zero broker orders.`);
+        }
         if (applyBtn) {
             if (applyBtn.disabled !== _prog.busy) applyBtn.disabled = _prog.busy;
             setTxt(applyBtn, _prog.busy ? `Running ${pct}%…` : 'Apply & Re-run');

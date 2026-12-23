@@ -405,7 +405,8 @@
         const lockShort = [symShort, fmtTf(curTf)].filter(Boolean).join(' · ');
         const lockLabel = locked ? (lockShort ? `\u{1F512} ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
         const paperAcc = (accId && accId !== bridge.SANDBOX_ID) ? (root.PaperTrading?.getAccountById?.(accId) || null) : null;
-        const brokerDefaults = root.TVBrokerDefaults?.resolveFromWindow?.(lockSym, paperAcc) || {
+        const effAcc = paperAcc || (tInfo.stratServer ? { boundBrokerKey: tInfo.stratBroker || 'mt5', boundServer: tInfo.stratServer, currency: bridge.resolveDisplayCurrency?.(name) || 'USD' } : null);
+        const brokerDefaults = root.TVBrokerDefaults?.resolveFromWindow?.(lockSym, effAcc) || {
             curSym: bridge.resolveDisplayCurrency?.(name) === 'INR' ? '₹' : '$',
             minLot: 0.01, lotStep: 0.01, defaultLots: 0.01, commissionPerLot: 0, spreadPips: 0, liveSpreadPips: 0, lotUnitLabel: 'lots',
             summaryText: 'Inferred defaults',
@@ -621,6 +622,7 @@
                 e.stopPropagation();
                 opts.rangePreset = btn.getAttribute('data-rp') || 'default';
                 if (opts.rangePreset !== 'custom') opts.isLiveEnd = true;
+                root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, rangePreset: opts.rangePreset });
                 bridge.recalculate(name);
                 render(body, bridge, name);
             };

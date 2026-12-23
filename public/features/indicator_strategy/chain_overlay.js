@@ -658,7 +658,10 @@
             root.addEventListener('tv:chartReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
-            root.addEventListener('tv_strategy_chart_ctx_changed', () => { _pinnedChainKey = ''; _xhairMatches = []; restorePriceScale(); root.TVChainInspectorCard?.hideAll?.(); bindCrosshair(); syncPill(); requestRepaint(); });
+            root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
+                if (ev?.detail?.reason !== 'plot_toggle') { _pinnedChainKey = ''; _xhairMatches = []; restorePriceScale(); root.TVChainInspectorCard?.hideAll?.(); }
+                bindCrosshair(); syncPill(); requestRepaint();
+            });
         }
     }
 

@@ -451,7 +451,7 @@
         let purged = 0;
         let removedActive = false;
         for (const [k, buf] of Array.from(_signalBuffers.entries())) {
-            if (buf && buf.standalone) continue;
+            if (buf && buf.standalone) continue; if (buf && (buf.plotHidden || root.TVStrategyPlotController?.shouldKeepBuffer?.(buf.name, buf))) continue;
             if (alive.size === 0 || !alive.has(k)) {
                 if (normKey(_lastActiveStrat) === k) removedActive = true;
                 removeBufferInternal(k, buf, true);

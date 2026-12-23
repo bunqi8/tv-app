@@ -318,13 +318,8 @@
                 }
                 if (typeof chart.createStudy === 'function') {
                     try {
-                        let effInputs = e.inputs || undefined;
-                        if (root.TVChainProtocol?.applyDefaultExternalPlotOff) {
-                            const code = root.TVHeadlessPine?.findLocalScriptSource?.(e.strategyName) || '';
-                            const defs = code ? (root.TVHeadlessPine?.parseScriptInputsMeta?.(code) || []) : [];
-                            if (defs.length) effInputs = root.TVChainProtocol.applyDefaultExternalPlotOff(defs, e.inputs || {});
-                        }
-                        const id = await chart.createStudy(e.strategyName, false, false, effInputs);
+                        const effInputs = resolveStudyInputs(e.strategyName, e.inputs || null);
+                        const id = await chart.createStudy(e.strategyName, false, false, effInputs || undefined);
                         if (id) {
                             e.studyId = String(id);
                             keptStudyIds.add(e.studyId);
@@ -354,12 +349,102 @@
         }
     }
 
-    function scheduleSync(delayMs = 120) {
-        if (_syncTimer) clearTimeout(_syncTimer);
-        _syncTimer = setTimeout(() => { _syncTimer = null; syncActiveChart().catch(() => {}); root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed')); }, delayMs);
+    const _toggleInFlight = new Set();
+
+    function resolveStudyInputs(strategyName, entryInputs = null) {
+        const name = String(strategyName || '').trim();
+        const opts = root.TVStrategyTesterBridge?.getViewOpts?.(name) || null;
+        const base = { ...(entryInputs && typeof entryInputs === 'object' ? entryInputs : {}), ...(opts?.inputs && typeof opts.inputs === 'object' ? opts.inputs : {}) };
+        let eff = base;
+        const cp = root.TVChainProtocol;
+        if (cp) {
+            const code = root.TVHeadlessPine?.findLocalScriptSource?.(name) || '';
+            const defs = code ? (root.TVHeadlessPine?.parseScriptInputsMeta?.(code) || []) : [];
+            if (defs.length) {
+                if (cp.applyDefaultExternalPlotOff) eff = cp.applyDefaultExternalPlotOff(defs, eff);
+                if (cp.mergePolicyIntoHeadlessInputs) eff = cp.mergePolicyIntoHeadlessInputs(defs, eff, opts || cp.loadGlobalPolicy?.() || null);
+            }
+        }
+        return (eff && Object.keys(eff).length) ? eff : null;
     }
 
-    async function jumpToTarget(accountId) {
+    function shouldKeepBuffer(strategyName, buf = null) {
+        const want = String(strategyName || '').trim().toLowerCase();
+        if (!want) return false;
+        if (buf && (buf.standalone || buf.plotHidden)) return true;
+        const tabRec = root.TVStratTabSession?.getTabStrategy?.();
+        if (tabRec && String(tabRec.strategyName || '').trim().toLowerCase() === want) return true;
+        for (const e of _entries.values()) {
+            if (e && String(e.strategyName || '').trim().toLowerCase() === want) return true;
+        }
+        return false;
+    }
+
+    async function toggleStudyPlot(opts = {}) {
+        const stratName = String(opts.strategyName || '').trim();
+        const aid = String(opts.accountId || '').trim();
+        const ch = opts.chart || getActiveChart();
+        if (!stratName || !ch) return { ok: false, skipped: true, plotted: false };
+        const lockKey = stratName.toLowerCase();
+        if (_toggleInFlight.has(lockKey)) return { ok: false, skipped: true, plotted: false };
+        _toggleInFlight.add(lockKey);
+        if (_syncTimer) { clearTimeout(_syncTimer); _syncTimer = null; }
+        try {
+            const br = root.TVStrategyTesterBridge;
+            const buf = opts.buf || br?.getBuffer?.(stratName) || null;
+            const studies = typeof ch.getAllStudies === 'function' ? (ch.getAllStudies() || []) : [];
+            const matching = studies.filter((s) => s && s.id && String(s.name || '').trim().toLowerCase() === lockKey);
+            const entry = aid ? (_entries.get(aid) || null) : null;
+
+            if (matching.length > 0) {
+                if (buf) buf.plotHidden = true;
+                if (entry) { entry.plotEnabled = false; entry.studyId = ''; persist(); }
+                if (typeof ch.removeEntity === 'function') {
+                    for (const s of matching) {
+                        try { ch.removeEntity(s.id); } catch (_) {}
+                    }
+                }
+                root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: false });
+                root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName, plotEnabled: false, reason: 'plot_toggle' } }));
+                return { ok: true, plotted: false, removedCount: matching.length };
+            }
+
+            if (buf) buf.plotHidden = false;
+            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: true });
+            if (entry) {
+                entry.plotEnabled = true;
+                persist();
+                const ctx = readChartCtx(ch);
+                if (!matchesCombo(entry, ctx)) await jumpToTarget(aid, { skipSchedule: true });
+                await syncActiveChart();
+                const live = (typeof ch.getAllStudies === 'function' ? (ch.getAllStudies() || []) : []).some((s) => s && String(s.name || '').trim().toLowerCase() === lockKey);
+                root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName, plotEnabled: live, reason: 'plot_toggle' } }));
+                return { ok: true, plotted: live };
+            }
+
+            if (typeof ch.createStudy === 'function') {
+                const effInputs = resolveStudyInputs(stratName, buf?.inputs || null);
+                const id = await ch.createStudy(stratName, false, false, effInputs || undefined);
+                if (id && buf?.targetRes) applyIntervalVisibility(ch, String(id), buf.targetRes);
+                root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName, plotEnabled: Boolean(id), reason: 'plot_toggle' } }));
+                return { ok: true, plotted: Boolean(id), studyId: id ? String(id) : '' };
+            }
+            return { ok: false, plotted: false };
+        } finally {
+            _toggleInFlight.delete(lockKey);
+        }
+    }
+
+    function scheduleSync(delayMs = 120) {
+        if (_syncTimer) clearTimeout(_syncTimer);
+        _syncTimer = setTimeout(async () => {
+            _syncTimer = null;
+            try { await syncActiveChart(); } catch (_) {}
+            root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed'));
+        }, delayMs);
+    }
+
+    async function jumpToTarget(accountId, opts = {}) {
         const e = getEntry(accountId);
         const ch = getActiveChart();
         if (!e || !ch) return false;
@@ -370,7 +455,7 @@
         if (e.res && normRes(ch.resolution?.() || '') !== normRes(e.res) && typeof ch.setResolution === 'function') {
             await new Promise((res) => { try { ch.setResolution(e.res, () => res()); } catch (_) { res(); } setTimeout(res, 1200); });
         }
-        scheduleSync(150);
+        if (!opts.skipSchedule) scheduleSync(150);
         return true;
     }
 
@@ -405,6 +490,7 @@
 
     const api = {
         normRes, normBaseSym, parseBrokerHint, buildIntervalsVisibilities, matchesCombo,
+        resolveStudyInputs, shouldKeepBuffer, toggleStudyPlot,
         register, setPlotEnabled, unregister, getEntry, listEntries,
         syncActiveChart, scheduleSync, jumpToTarget, hydrate, init
     };

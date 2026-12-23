@@ -51,6 +51,7 @@
             runMode: String(patch.runMode || prev.runMode || 'backtest').toLowerCase(),
             signalSource: String(patch.signalSource || prev.signalSource || 'headless').toLowerCase() === 'tv_chart' ? 'tv_chart' : 'headless',
             plotEnabled: patch.plotEnabled !== undefined ? Boolean(patch.plotEnabled) : Boolean(prev.plotEnabled),
+            rangePreset: String(patch.rangePreset !== undefined ? patch.rangePreset : (prev.rangePreset || 'default')).toLowerCase(),
             activeSub: String(patch.activeSub !== undefined ? patch.activeSub : (prev.activeSub || 'chains')),
             dockOpen: patch.dockOpen !== undefined ? Boolean(patch.dockOpen) : (prev.dockOpen !== false),
             updatedAt: Date.now(),
@@ -229,6 +230,7 @@
             if (!exists) { clearTabStrategy(); return { restored: false, reason: 'account_deleted' }; }
         }
         if (br?.setSignalSource) br.setSignalSource(rec.strategyName, rec.signalSource);
+        if (rec.rangePreset && br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) vo.rangePreset = String(rec.rangePreset).toLowerCase(); }
         if (br?.setRunMode) await br.setRunMode(rec.strategyName, rec.runMode, isTemp ? (accId.startsWith('paper_temp_') ? accId : undefined) : accId);
         const effAccId = isTemp && tp?.ensureTempAccount
             ? (tp.ensureTempAccount(rec.strategyName, {
@@ -241,7 +243,7 @@
         if (effAccId && pc?.register && rec.symbol && rec.res) {
             pc.register({
                 accountId: effAccId, strategyName: rec.strategyName, symbol: rec.symbol,
-                res: rec.res, broker: rec.server ? `MT5@${rec.server}` : rec.broker,
+                res: rec.res, broker: (rec.broker !== 'fyers' && rec.server) ? `MT5@${rec.server}` : rec.broker,
                 server: rec.server || '', plotEnabled: Boolean(rec.plotEnabled),
             });
         }
@@ -264,7 +266,7 @@
         if (rec.runMode === 'backtest' && br?.openStandaloneTest) {
             // Fire async backtest without force-opening a closed bottom dock
             Promise.resolve(br.openStandaloneTest(rec.strategyName, rec.symbol, rec.res, {
-                plotted: Boolean(rec.plotEnabled), broker: rec.server ? `MT5@${rec.server}` : rec.broker,
+                plotted: Boolean(rec.plotEnabled), broker: (rec.broker !== 'fyers' && rec.server) ? `MT5@${rec.server}` : rec.broker,
                 accountId: effAccId, activeSub: wantSub, silentDock: !wantOpenDock,
             })).catch(() => {});
         }

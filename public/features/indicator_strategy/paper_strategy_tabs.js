@@ -440,30 +440,24 @@
             const aid = curAccId();
             if (aid && root.TVStrategyPlotController?.jumpToTarget) root.TVStrategyPlotController.jumpToTarget(aid);
         });
-        modeBar.querySelector('#tv-pst-plot-toggle')?.addEventListener('click', async () => {
+        modeBar.querySelector('#tv-pst-plot-toggle')?.addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            if (!btn || btn.disabled) return;
+            const wasPlotted = Boolean(findChartStudy(stratName));
+            btn.disabled = true;
+            btn.textContent = wasPlotted ? 'Hiding…' : 'Plotting…';
             try {
-                const ch = root.tvWidget?.activeChart?.();
-                if (!ch) return;
                 const pc = root.TVStrategyPlotController;
                 const aid = curAccId();
-                const cur = findChartStudy(stratName);
-                if (cur && cur.id && typeof ch.removeEntity === 'function') {
-                    if (aid && pc?.getEntry?.(aid)) pc.setPlotEnabled(aid, false);
-                    ch.removeEntity(cur.id);
-                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: false });
-                    root.FyersAPI?.showToast?.(`Removed "${stratName}" from chart (bound plot paused)`, 'info', 2200);
-                } else if (aid && pc?.getEntry?.(aid)) {
-                    pc.setPlotEnabled(aid, true);
-                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: true });
-                    await pc.jumpToTarget(aid);
-                    root.FyersAPI?.showToast?.(`Plotted "${stratName}" on its bound chart`, 'success', 2200);
-                } else if (typeof ch.createStudy === 'function') {
-                    await ch.createStudy(stratName, false, false);
-                    root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: true });
-                    root.FyersAPI?.showToast?.(`Plotted "${stratName}" on chart`, 'success', 2200);
+                const buf = br.getBuffer?.(stratName) || null;
+                if (pc?.toggleStudyPlot) {
+                    const out = await pc.toggleStudyPlot({ strategyName: stratName, accountId: aid, buf });
+                    if (out && !out.skipped) {
+                        root.FyersAPI?.showToast?.(out.plotted ? `Plotted "${stratName}" on chart` : `Removed "${stratName}" from chart (data & results kept)`, out.plotted ? 'success' : 'info', 2200);
+                    }
                 }
             } catch (_) {}
-            setTimeout(() => renderPane(stratName), 200);
+            renderPane(stratName);
         });
         modeBar.querySelector('#tv-pst-start-replay')?.addEventListener('click', () => {
             root.TVBarReplay?.openPanel?.();

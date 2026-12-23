@@ -344,3 +344,173 @@ test('plot_controller removes duplicate unowned copies of a managed strategy eve
     assert.deepEqual(removed, ['s2']);
     assert.deepEqual(studies.map((s) => s.id), ['s1', 'v1']);
 });
+
+test('toggleStudyPlot hides duplicates safely, re-plots with global policy + external-plot-off, locks double-clicks, and emits ctx event after createStudy', async () => {
+    const studies = [
+        { id: 's1', name: 'Trendline Touch Retest Strategy' },
+        { id: 's2', name: 'Trendline Touch Retest Strategy' },
+        { id: 'v1', name: 'Volume' },
+    ];
+    const events = [];
+    const patches = [];
+    const createdArgs = [];
+    let releaseCreate;
+    let createCalls = 0;
+    const chart = {
+        symbol: () => 'DERIV:XAUUSD',
+        resolution: () => '5',
+        getAllStudies: () => studies.slice(),
+        removeEntity: (id) => {
+            const i = studies.findIndex((s) => s.id === id);
+            if (i >= 0) studies.splice(i, 1);
+        },
+        getStudyById: () => null,
+        createStudy: async (name, _force, _lock, inputs) => {
+            createCalls++;
+            createdArgs.push({ name, inputs });
+            await new Promise((res) => { releaseCreate = res; });
+            const id = `new_${createCalls}`;
+            studies.push({ id, name });
+            return id;
+        },
+    };
+    const cp = loadScript('public/features/indicator_strategy/chain_protocol.js').TVChainProtocol;
+    const buf = { name: 'Trendline Touch Retest Strategy', standalone: false, plotHidden: false, cachedBusy: true, headlessSignals: [{ time: 1 }], targetSym: 'DERIV:XAUUSD', targetRes: '5' };
+    const sb = loadScript('public/features/indicator_strategy/plot_controller.js', {
+        localStorage: makeStorage(),
+        sessionStorage: makeStorage(),
+        CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+        dispatchEvent: (ev) => events.push({ type: ev.type, detail: ev.detail, studyCount: studies.filter((s) => s.name === 'Trendline Touch Retest Strategy').length }),
+        tvWidget: { activeChart: () => chart },
+        TVIndicatorStrategyRunner: { getCurrentFeedMeta: () => ({ broker: 'mt5', server: 'Deriv-Demo' }) },
+        TVChainProtocol: cp,
+        TVHeadlessPine: {
+            findLocalScriptSource: () => 'ok',
+            parseScriptInputsMeta: () => [
+                { id: 'in_execMode', name: 'Mode', type: 'text', options: ['Sequential', 'Overlapping'], defval: 'Sequential' },
+                { id: 'in_maxOverlap', name: 'Max', type: 'integer', defval: 5 },
+                { id: 'in_showLines', name: 'Show Original Indicator', type: 'bool', defval: true },
+                { id: 'in_len', name: 'Length', type: 'integer', defval: 14 },
+            ],
+        },
+        TVStrategyTesterBridge: {
+            getBuffer: () => buf,
+            getViewOpts: () => ({ allowConcurrentChains: true, maxConcurrentChains: 12, rangePreset: '1m', inputs: { in_len: 21 } }),
+        },
+        TVStratTabSession: {
+            getTabStrategy: () => ({ strategyName: 'Trendline Touch Retest Strategy' }),
+            patchTabStrategy: (p) => patches.push(p),
+        },
+    });
+    const PC = sb.TVStrategyPlotController;
+    PC.register({ accountId: 'paper_temp_tl', strategyName: 'Trendline Touch Retest Strategy', symbol: 'DERIV:XAUUSD', res: '5', broker: 'mt5', server: 'Deriv-Demo', plotEnabled: true });
+
+    // 1. Hide removes BOTH duplicate copies, preserves buf/cachedBusy/signals, emits plot_toggle
+    const h = await PC.toggleStudyPlot({ strategyName: 'Trendline Touch Retest Strategy', accountId: 'paper_temp_tl', buf });
+    assert.deepEqual({ ...h }, { ok: true, plotted: false, removedCount: 2 });
+    assert.equal(buf.plotHidden, true);
+    assert.equal(buf.cachedBusy, true);
+    assert.equal(buf.headlessSignals.length, 1);
+    assert.deepEqual(studies.map((s) => s.id), ['v1']);
+    assert.equal(patches[patches.length - 1].plotEnabled, false);
+    assert.equal(events[events.length - 1].detail.reason, 'plot_toggle');
+    assert.equal(events[events.length - 1].detail.plotEnabled, false);
+    assert.equal(PC.shouldKeepBuffer('Trendline Touch Retest Strategy', buf), true);
+
+    // 2. Plot back ON with concurrent double-click -> second call skipped; event fires AFTER createStudy resolves
+    const evBefore = events.length;
+    const p1 = PC.toggleStudyPlot({ strategyName: 'Trendline Touch Retest Strategy', accountId: 'paper_temp_tl', buf });
+    const p2 = await PC.toggleStudyPlot({ strategyName: 'Trendline Touch Retest Strategy', accountId: 'paper_temp_tl', buf });
+    assert.equal(p2.skipped, true, 'rapid second click must be skipped');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(events.length, evBefore, 'ctx_changed must not fire before createStudy finishes');
+    releaseCreate();
+    const r1 = await p1;
+    assert.deepEqual({ ...r1 }, { ok: true, plotted: true });
+    assert.equal(createCalls, 1);
+    assert.equal(createdArgs[0].inputs.in_execMode, 'Overlapping');
+    assert.equal(createdArgs[0].inputs.in_maxOverlap, 12);
+    assert.equal(createdArgs[0].inputs.in_showLines, false);
+    assert.equal(createdArgs[0].inputs.in_len, 21);
+    assert.equal(events[events.length - 1].detail.plotEnabled, true);
+    assert.equal(events[events.length - 1].studyCount, 1);
+});
+
+test('shouldKeepBuffer protects managed/tab/hidden strategies and strategy_panel_ui avoids duplicate progress text', () => {
+    const sb = loadScript('public/features/indicator_strategy/plot_controller.js', {
+        localStorage: makeStorage(),
+        sessionStorage: makeStorage(),
+        TVStratTabSession: { getTabStrategy: () => ({ strategyName: 'SavedTab Strat' }) },
+    });
+    const PC = sb.TVStrategyPlotController;
+    PC.register({ accountId: 'paper_temp_x', strategyName: 'Managed Strat', symbol: 'XAUUSD', res: '5', plotEnabled: false });
+    assert.equal(PC.shouldKeepBuffer('SavedTab Strat', { standalone: false }), true);
+    assert.equal(PC.shouldKeepBuffer('Managed Strat', { standalone: false }), true);
+    assert.equal(PC.shouldKeepBuffer('Hidden Strat', { standalone: false, plotHidden: true }), true);
+    assert.equal(PC.shouldKeepBuffer('Random Unmanaged', { standalone: false, plotHidden: false }), false);
+
+    // strategy_panel_ui: #tvss-status stays concise (no duplicated streaming string + double %) and duplicate progress bars pruned
+    const removedDups = [];
+    const stEl = { textContent: '' };
+    const progEl = {
+        style: { display: '', width: '' },
+        classList: { contains: () => false, toggle() {} },
+        querySelector: () => ({ style: {}, textContent: '' }),
+        remove() { removedDups.push('dup'); },
+    };
+    const slot = {
+        querySelector: (s) => (s === '#tvsp-prog-bar' ? progEl : null),
+        querySelectorAll: (s) => (s === '#tvsp-prog-bar' ? [progEl, progEl] : []),
+        appendChild() {},
+    };
+    const uiSb = loadScript('public/features/indicator_strategy/strategy_panel_ui.js', {
+        document: {
+            getElementById: (id) => (id === 'tv-dock-slot-paper' ? slot : (id === 'tvss-status' ? stEl : null)),
+            head: { appendChild() {} },
+            createElement: () => progEl,
+        },
+        setInterval: () => 1,
+        clearInterval: () => {},
+    });
+    uiSb.TVStrategyPanelUI.syncProgress(28, '2/3 Streaming 2015 · XAUUSD 5 (28%)...', { busy: true });
+    assert.equal(removedDups.length, 1);
+    assert.ok(!stEl.textContent.includes('28%'), 'footer status must not duplicate streaming percentage');
+    assert.ok(stEl.textContent.includes('progress shown above'));
+    uiSb.TVStrategyPanelUI.syncProgress(0, '');
+});
+
+test('tab_session persists rangePreset across reload and never prefixes fyers server as MT5@', async () => {
+    const ss = makeStorage();
+    const viewOpts = { rangePreset: 'default' };
+    let registered = null;
+    const sb = loadScript('public/features/indicator_strategy/tab_session.js', {
+        sessionStorage: ss,
+        localStorage: makeStorage(),
+        TVStrategyTesterBridge: {
+            getViewOpts: () => viewOpts,
+            setSignalSource: () => {},
+            setRunMode: async () => {},
+            resolveDisplayCurrency: () => 'INR',
+            openStandaloneTest: async () => {},
+        },
+        TVStrategyPlotController: { register: (e) => { registered = e; } },
+        TVTempPaper: { ensureTempAccount: (_n, o) => ({ id: o.accountId || 'paper_temp_fy' }) },
+        PaperTrading: { selectTabAccount: () => {} },
+        TVBrokerPanel: { inspectedPaperAccountId: '' },
+    });
+    sb.TVStratTabSession.saveTabStrategy({
+        strategyName: 'Trendline Touch Retest Strategy',
+        accountId: 'paper_temp_fy',
+        symbol: 'NSE:NIFTY50-INDEX',
+        res: '5',
+        broker: 'fyers',
+        server: 'FY_CLIENT',
+        plotEnabled: false,
+        rangePreset: '1M',
+    });
+    assert.equal(sb.TVStratTabSession.getTabStrategy().rangePreset, '1m');
+    const r = await sb.TVStratTabSession.restoreTabStrategy();
+    assert.equal(r.restored, true);
+    assert.equal(viewOpts.rangePreset, '1m');
+    assert.equal(registered.broker, 'fyers');
+});
