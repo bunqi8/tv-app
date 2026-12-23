@@ -314,9 +314,9 @@
         syncControlsUI(buf.name);
         setProgress(3, `1/3 Reading ${sym} ${res} cache…`, { busy: true, sym, res });
         try {
-            const chartInputs = root.TVParityAudit?.readChartStudyInputs?.(buf.name) || {}, baseInputs = { ...chartInputs, ...(opts.inputs || (getViewOpts(buf.name).inputs || {})) };
-            if (!opts.compareOnly) root.TVChainProtocol?.applyPolicyToChartStudy?.(buf.name, getViewOpts(buf.name));
-            const effInputs = (!opts.compareOnly && root.TVChainProtocol?.mergePolicyIntoHeadlessInputs) ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(hp.parseScriptInputsMeta?.(code) || [], baseInputs, getViewOpts(buf.name)) : baseInputs;
+            const scriptDefs = hp.parseScriptInputsMeta?.(code) || [], chartInputs = root.TVParityAudit?.readChartStudyInputs?.(buf.name) || {}, baseInputs = { ...chartInputs, ...(opts.inputs || (getViewOpts(buf.name).inputs || {})) };
+            if (!opts.compareOnly && !Number(root._tvGetBarsInFlight || 0)) { const mr = root.TVChainProtocol?.applyPolicyToChartStudy?.(buf.name, getViewOpts(buf.name), scriptDefs); if (mr?.changed) { buf.chartSignals = []; buf.chartSeen = new Set(); } }
+            const effInputs = (!opts.compareOnly && root.TVChainProtocol?.mergePolicyIntoHeadlessInputs) ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(scriptDefs, baseInputs, getViewOpts(buf.name)) : baseInputs;
             const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, chunkSize: 12000 }) : null;
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: opts.broker || buf.targetBroker || '', lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, shouldCancel: isCancelled, onProgress: (pct, ph, yr) => { if (isCancelled()) return; const isLoad = ph === 'load'; if (isLoad) didLoadPhase = true; const uiPct = isLoad ? 4 + Math.round(pct * 0.4) : 6 + Math.round(pct * 0.8); const msg = `${isLoad ? '1/3 Reading' : '2/3 Streaming'} ${yr ? `${yr} · ` : ''}${sym} ${res} (${pct}%)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } });
             if (isCancelled() || loaded?.streamed?.cancelled) return null;
@@ -708,7 +708,7 @@
             const modeBtn = target.closest('#st-mode-btn-seq, #st-mode-btn-con');
             if (modeBtn) {
                 const name = getActiveStrategyName();
-                const o = getViewOpts(name); o.allowConcurrentChains = modeBtn.getAttribute('data-mode') === 'concurrent'; root.TVChainProtocol?.saveGlobalPolicy?.(o); root.TVChainProtocol?.applyPolicyToChartStudy?.(name, o);
+                const o = getViewOpts(name); o.allowConcurrentChains = modeBtn.getAttribute('data-mode') === 'concurrent'; root.TVChainProtocol?.saveGlobalPolicy?.(o); const mr = root.TVChainProtocol?.applyPolicyToChartStudy?.(name, o); if (mr?.changed) { const b = _signalBuffers.get(normKey(name)); if (b) { b.chartSignals = []; b.chartSeen = new Set(); } }
                 if (root.StrategyTesterUI) { root.StrategyTesterUI._chainsPage = 0; root.StrategyTesterUI._tradesPage = 0; }
                 setTimeout(() => recalculate(name), 20);
                 return;

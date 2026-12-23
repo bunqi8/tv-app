@@ -135,7 +135,22 @@
         return merged;
     }
 
-    function applyPolicyToChartStudy(strategyName, policyRaw, inputDefs = null) {
+    const _lastModifyByStudy = new Map(); // studyId -> { sig, atMs }
+    const MODIFY_COOLDOWN_MS = 2500;
+
+    function samePolicyVal(id, a, b) {
+        if (String(a) === String(b)) return true;
+        if (POLICY_MAX_RE.test(id)) return Number(a) === Number(b);
+        if (POLICY_MODE_RE.test(id)) {
+            const isConc = (v) => /overlap|concurr|parallel/i.test(String(v || ''));
+            const isSeq = (v) => /seq|single/i.test(String(v || ''));
+            if (isConc(a) && isConc(b)) return true;
+            if (isSeq(a) && isSeq(b)) return true;
+        }
+        return false;
+    }
+
+    function applyPolicyToChartStudy(strategyName, policyRaw, inputDefs = null, opts = {}) {
         const policy = normalizePolicy(policyRaw);
         try {
             const ch = root.tvWidget?.activeChart?.();
@@ -148,19 +163,26 @@
                 return { applied: false, changed: false };
             }
             const curVals = api.getInputValues() || [];
-            const defs = Array.isArray(inputDefs) ? inputDefs : curVals;
+            const defs = Array.isArray(inputDefs) && inputDefs.length ? inputDefs : curVals;
             const overrides = buildLegacyPolicyOverrides(defs, policy);
             if (!Object.keys(overrides).length) return { applied: false, changed: false };
             let changed = false;
             const nextVals = curVals.map((item) => {
                 if (item && Object.prototype.hasOwnProperty.call(overrides, item.id)) {
                     const nv = overrides[item.id];
-                    if (String(item.value) !== String(nv)) changed = true;
+                    if (!samePolicyVal(item.id, item.value, nv)) changed = true;
                     return { ...item, value: nv };
                 }
                 return item;
             });
             if (!changed) return { applied: true, changed: false };
+            const sig = JSON.stringify(overrides);
+            const now = Date.now();
+            const prev = _lastModifyByStudy.get(match.id);
+            if (!opts.bypassCooldown && prev && prev.sig === sig && (now - prev.atMs) < MODIFY_COOLDOWN_MS) {
+                return { applied: true, changed: false, throttled: true };
+            }
+            _lastModifyByStudy.set(match.id, { sig, atMs: now });
             api.setInputValues(nextVals);
             return { applied: true, changed: true };
         } catch (_) {

@@ -63,6 +63,24 @@ test('TVChainProtocol global policy persists once, filters duplicate inputs, and
         assert.equal(res.changed, true);
         assert.equal(pushed.find((x) => x.id === 'in_execMode').value, 'Overlapping');
         assert.equal(pushed.find((x) => x.id === 'in_maxOverlap').value, 3);
+
+        // Cooldown prevents duplicate modifyStudy bursts ("Recurring script engine stop happened.")
+        const res2 = chainProtocol.applyPolicyToChartStudy('Trendline Breaks HA Strategy', loaded, defs);
+        assert.equal(res2.changed, false);
+        assert.equal(res2.throttled, true);
+        // Semantic equality skips modifyStudy even without options metadata
+        globalThis.tvWidget = {
+            activeChart: () => ({
+                getAllStudies: () => [{ id: 'st2', name: 'Trendline Breaks HA Strategy' }],
+                getStudyById: () => ({
+                    getInputValues: () => [{ id: 'in_execMode', value: 'Concurrent' }, { id: 'in_maxOverlap', value: '3' }],
+                    setInputValues: () => { throw new Error('must not call setInputValues on semantically equal values'); },
+                }),
+            }),
+        };
+        const res3 = chainProtocol.applyPolicyToChartStudy('Trendline Breaks HA Strategy', loaded, null);
+        assert.equal(res3.applied, true);
+        assert.equal(res3.changed, false);
     } finally {
         globalThis.localStorage = prevLs;
         globalThis.tvWidget = prevWidget;
