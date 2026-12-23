@@ -46,29 +46,15 @@
         if (!buf) return;
         const nextKey = targetKey(sym, res);
         if (buf.activeTargetKey && buf.activeTargetKey !== nextKey) {
-            buf.signals = [];
-            buf.seen = new Set();
-            buf.chartSignals = [];
-            buf.chartSeen = new Set();
-            buf.headlessSignals = [];
-            buf.headlessActive = false;
-            buf.cachedRunKey = '';
-            buf.cachedInfo = null;
-            buf.lastParity = null;
-            buf.lastInsights = null;
+            buf.signals = []; buf.seen = new Set(); buf.chartSignals = []; buf.chartSeen = new Set();
+            buf.headlessSignals = []; buf.headlessActive = false; buf.cachedRunKey = '';
+            buf.cachedInfo = null; buf.lastParity = null; buf.lastInsights = null; buf.lastChartBarMs = 0;
         }
         buf.activeTargetKey = nextKey;
     }
     function resolveChartTarget() {
-        let sym = _lastSymbol || '';
-        let res = '5';
-        try {
-            const ch = root.tvWidget?.activeChart?.();
-            if (ch) {
-                if (typeof ch.symbol === 'function' && ch.symbol()) sym = String(ch.symbol());
-                if (typeof ch.resolution === 'function' && ch.resolution()) res = String(ch.resolution());
-            }
-        } catch (_) {}
+        let sym = _lastSymbol || '', res = '5';
+        try { const ch = root.tvWidget?.activeChart?.(); if (ch) { if (typeof ch.symbol === 'function' && ch.symbol()) sym = String(ch.symbol()); if (typeof ch.resolution === 'function' && ch.resolution()) res = String(ch.resolution()); } } catch (_) {}
         return { symbol: sym, resolution: res };
     }
 
@@ -95,7 +81,7 @@
             _signalBuffers.set(key, {
                 name: String(strategyName).trim(), signals: [], chartSignals: [], chartSeen: new Set(),
                 headlessSignals: [], headlessActive: false, activeTargetKey: '', seen: new Set(),
-                targetSym: '', targetRes: '', locked: true, standalone: false,
+                targetSym: '', targetRes: '', locked: true, standalone: false, lastChartBarMs: 0, chartResetCount: 0,
                 timerId: null, cachedTimerId: null, cachedRunKey: '', cachedBusy: false,
                 cachedInfo: null, lastParity: null, lastInsights: null,
             });
@@ -137,11 +123,7 @@
         const n = buf.signals.length;
         buf.signals.push(sig);
         if (n > 0 && sig.time < buf.signals[n - 1].time) buf.signals.sort((a, b) => a.time - b.time);
-        const maxLen = Math.max(M.MAX_SIGNALS_PER_STRAT || 10000, 250000);
-        if (buf.signals.length > maxLen) {
-            const drop = buf.signals.shift();
-            if (drop) buf.seen.delete(M.signalDedupKey(drop));
-        }
+        if (buf.signals.length > Math.max(M.MAX_SIGNALS_PER_STRAT || 10000, 250000)) { const dr = buf.signals.shift(); if (dr) buf.seen.delete(M.signalDedupKey(dr)); }
         return true;
     }
 
@@ -212,22 +194,10 @@
     function getStrategyNameForAccount(accountId) {
         const id = String(accountId || '');
         if (!id) return '';
-        for (const [k, accId] of _accountModeByStrat.entries()) {
-            if (String(accId) === id) {
-                const buf = _signalBuffers.get(k);
-                if (buf && buf.name) return buf.name;
-            }
-        }
+        for (const [k, accId] of _accountModeByStrat.entries()) if (String(accId) === id && _signalBuffers.get(k)?.name) return _signalBuffers.get(k).name;
         const tp = getTempPaper();
-        if (tp && typeof tp.getTempAccountId === 'function') {
-            for (const buf of _signalBuffers.values()) {
-                if (buf && buf.name && (buf.tempAccountId === id || tp.getTempAccountId(buf.name) === id)) return buf.name;
-            }
-        }
-        const pcNm = root.TVStrategyPlotController?.getEntry?.(id)?.strategyName;
-        if (pcNm) return pcNm;
-        const acc = getPaper()?._meta?.accounts?.find?.((a) => a && a.id === id);
-        return (acc && acc.strategyName) ? String(acc.strategyName) : '';
+        if (tp?.getTempAccountId) for (const buf of _signalBuffers.values()) if (buf?.name && (buf.tempAccountId === id || tp.getTempAccountId(buf.name) === id)) return buf.name;
+        return root.TVStrategyPlotController?.getEntry?.(id)?.strategyName || String(getPaper()?._meta?.accounts?.find?.((a) => a && a.id === id)?.strategyName || '');
     }
 
     function getRunMode(strategyName) {
@@ -367,6 +337,24 @@
         } finally {
             buf.cachedBusy = false; if (!finishedOk && !isCancelled()) setProgress(0); if (!isCancelled()) syncControlsUI(buf.name);
         }
+    }
+
+    function notifyStudyBar(strategyName, barTime, meta = {}) {
+        const buf = _signalBuffers.get(normKey(strategyName)), M = getMath();
+        if (!buf || !M) return false;
+        const tMs = M.normalizeTsMs(barTime);
+        if (!(tMs > 0)) return false;
+        const target = resolveChartTarget(), sym = meta.symbol || target.symbol || '', res = meta.resolution || target.resolution || '';
+        if (sym && res && ((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes ? targetKey(sym, res) !== targetKey(buf.targetSym, buf.targetRes) : (buf.activeTargetKey && targetKey(sym, res) !== buf.activeTargetKey))) return false;
+        if (buf.lastChartBarMs > 0 && tMs < buf.lastChartBarMs) {
+            buf.chartSignals = []; buf.chartSeen = new Set(); buf.lastParity = null;
+            if (getSignalSource(buf.name) === 'tv_chart' || !buf.headlessActive) { buf.signals = []; buf.seen = new Set(); }
+            if (buf.timerId) { clearTimeout(buf.timerId); buf.timerId = null; }
+            buf.lastChartBarMs = tMs; buf.chartResetCount = (buf.chartResetCount || 0) + 1;
+            return true;
+        }
+        if (tMs > buf.lastChartBarMs) buf.lastChartBarMs = tMs;
+        return false;
     }
 
     function recordStudySignal(strategyName, bar, rawIntent, meta = {}) {
@@ -789,7 +777,7 @@
         getViewOpts, openInPaper, openParityAudit, openStandaloneTest, closeStrategy, switchStrategy, toggleTargetLock,
         getStrategyNameForAccount, getRunMode, setRunMode, getSignalSource, setSignalSource,
         resolveDisplayCurrency, patchStrategyTesterCurrency, patchStrategyTesterPagination,
-        scanAttachedChartStrategies, recordStudySignal, runAllCachedForStrategy, purgeRemovedStrategies,
+        scanAttachedChartStrategies, notifyStudyBar, recordStudySignal, runAllCachedForStrategy, purgeRemovedStrategies,
         getSelectedAccountId, setAccountMode, saveSandboxAsPaperAccount, computeResults, recalculate,
         injectHeaderControls, syncControlsUI, init,
     };

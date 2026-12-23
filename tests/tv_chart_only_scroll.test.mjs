@@ -198,3 +198,81 @@ test('TVTradeMarkNav.loadOlderOnChart shifts viewport left past firstBarSec with
         globalThis._tvGetBarsInFlight = prevInFlight;
     }
 });
+
+test('notifyStudyBar resets stale chartSignals on study rewind (history prepend / reload / fresh instance) preventing duplicate legs and ATR stitching', () => {
+    const code = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/tester_bridge.js'), 'utf8');
+    const lsMap = new Map();
+    const sb = {
+        window: null,
+        console,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        localStorage: { getItem: (k) => lsMap.get(k) || null, setItem: (k, v) => lsMap.set(k, String(v)), removeItem: (k) => lsMap.delete(k) },
+        TVStrategyTesterMath: testerMath,
+        tvWidget: { activeChart: () => ({ symbol: () => 'THE 5%ERS:XAUUSD', resolution: () => '5' }) },
+        CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+        dispatchEvent: () => {},
+        addEventListener: () => {},
+    };
+    sb.window = sb;
+    vm.runInNewContext(code, sb);
+    const br = sb.TVStrategyTesterBridge;
+    br.setSignalSource('TouchStrat', 'tv_chart');
+
+    const tEarly = Date.UTC(2026, 11, 18, 7, 30);
+    const tLate = Date.UTC(2026, 11, 18, 8, 0);
+    const tEnd = Date.UTC(2026, 11, 23, 15, 0);
+    const tNewStart = Date.UTC(2026, 11, 16, 16, 25);
+
+    // Pass 1 (short initial load): enters late at 08:00 with un-converged ATR price
+    assert.equal(br.notifyStudyBar('TouchStrat', tLate, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), false);
+    assert.equal(br.recordStudySignal('TouchStrat', { time: tLate, open: 3670, high: 3675, low: 3668, close: 3674 }, { action: 'SELL', chainId: 'TLTS_tq86tc', tag: 'TL_TOUCH_SELL', price: 3672.33, sl: 3693.88, tp: 3658.62, trigger: 'touch' }, { symbol: 'THE 5%ERS:XAUUSD', closed: true }), true);
+    assert.equal(br.notifyStudyBar('TouchStrat', tEnd, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), false);
+    assert.equal(br.getBuffer('TouchStrat').chartSignals.length, 1);
+
+    // Pass 2 (TV prepends older history / modifies study / fresh instance): bar time rewinds < tEnd
+    assert.equal(br.notifyStudyBar('TouchStrat', tNewStart, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), true);
+    assert.equal(br.getBuffer('TouchStrat').chartSignals.length, 0);
+    assert.equal(br.getBuffer('TouchStrat').signals.length, 0);
+    assert.equal(br.getBuffer('TouchStrat').chartResetCount, 1);
+
+    // Pass 2 emits converged entry at 07:30 (single leg, exact headless price/SL/TP)
+    assert.equal(br.notifyStudyBar('TouchStrat', tEarly, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), false);
+    assert.equal(br.recordStudySignal('TouchStrat', { time: tEarly, open: 3671.44, high: 3673.62, low: 3669.61, close: 3669.96 }, { action: 'SELL', chainId: 'TLTS_tq86tc', tag: 'TL_TOUCH_SELL', price: 3673.57, sl: 3692.63, tp: 3661.11, trigger: 'touch' }, { symbol: 'THE 5%ERS:XAUUSD', closed: true }), true);
+    assert.equal(br.notifyStudyBar('TouchStrat', tEnd, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), false);
+
+    const buf = br.getBuffer('TouchStrat');
+    assert.equal(buf.chartSignals.length, 1, 'stale Pass-1 08:00 entry must be cleared on rewind');
+    assert.equal(buf.signals.length, 1);
+    assert.equal(buf.chartSignals[0].time, tEarly);
+    assert.equal(buf.chartSignals[0].price, 3673.57);
+    assert.equal(buf.chartSignals[0].sl, 3692.63);
+    assert.equal(buf.chartSignals[0].tp, 3661.11);
+
+    // Same-bar live tick must NOT rewind/reset
+    assert.equal(br.notifyStudyBar('TouchStrat', tEnd, { symbol: 'THE 5%ERS:XAUUSD', resolution: '5' }), false);
+    assert.equal(buf.chartSignals.length, 1);
+    assert.equal(buf.chartResetCount, 1);
+
+    // Unrelated symbol/res pane must NOT reset active buffer
+    assert.equal(br.notifyStudyBar('TouchStrat', tNewStart, { symbol: 'NSE:NIFTY50-INDEX', resolution: '5' }), false);
+    assert.equal(buf.chartSignals.length, 1);
+});
+
+test('headless_pine forwards trigger/tpR/slMode metadata identical to chart runner', () => {
+    const src = `({
+        name: "Trig Test",
+        metainfo: { inputs: [] },
+        constructor: function () {
+            this.init = function () {};
+            this.main = function () { return [0]; };
+            this.signals = function () { return [{ action: "BUY", chainId: "C_1", tag: "T1", price: 100, trigger: "touch", tpR: 2, slMode: "fixed" }]; };
+        }
+    })`;
+    const r = headlessPine.runScriptOnBars('Trig Test', [{ time: 1700000000000, open: 99, high: 101, low: 98, close: 100 }], { code: src, symbol: 'XAUUSD' });
+    assert.equal(r.ok, true);
+    assert.equal(r.signals.length, 1);
+    assert.equal(r.signals[0].trigger, 'touch');
+    assert.equal(r.signals[0].tpR, 2);
+    assert.equal(r.signals[0].slMode, 'fixed');
+});

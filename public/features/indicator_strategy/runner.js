@@ -707,7 +707,9 @@
                 close: PineJS.Std.close(ctx),
                 volume: PineJS.Std.volume(ctx),
             };
-            const curRes = root.tvWidget?.activeChart?.()?.resolution?.() || '';
+            const chObj = root.tvWidget?.activeChart?.();
+            const curRes = chObj?.resolution?.() || '';
+            const curSym = chObj?.symbol?.() || root.TradeUIInstance?.currentSymbol || '';
             const resMs = resolutionToMs(curRes);
             const hasIsLast = Boolean(ctx?.symbol && typeof ctx.symbol.isLastBar === 'boolean');
             const isForming = hasIsLast ? ctx.symbol.isLastBar : (bar.time > 0 && (Date.now() - bar.time) < resMs);
@@ -732,6 +734,7 @@
                 st.pendingSigs = [];
             }
 
+            root.TVStrategyTesterBridge?.notifyStudyBar?.(indName, bar.time, { symbol: curSym, resolution: curRes });
             const barState = { closed: !isForming, isLastBar: isForming, isForming, isConfirmedClose: !isForming, barTime: bar.time };
             const sigs = instance.signals(bar, ctx, getInput, mainOut, barState);
             const arr = Array.isArray(sigs) ? sigs : (sigs ? [sigs] : []);
