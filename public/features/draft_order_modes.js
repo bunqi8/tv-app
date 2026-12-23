@@ -2724,7 +2724,7 @@
         commitEntryDragMove,
     });
 
-    const PASSIVE_LINE_TOOLS = new Set(['', 'cursor', 'cross', 'arrow', 'dot']);
+    const PASSIVE_LINE_TOOLS = new Set(['', 'cursor', 'cross', 'arrow', 'arrow_cursor', 'dot']);
 
     function isDrawingToolNameActive(tool) {
         if (!tool) return false;

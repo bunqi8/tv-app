@@ -8403,17 +8403,23 @@
         }
 
         // Pass 2: Touch anywhere along horizontal line body (immediate if user already tapped to pin; else 240ms hold so chart pan stays free)
+        if (window.TVOrderLineHit && typeof window.TVOrderLineHit.pickTouchBareLineCandidate === 'function') {
+            return window.TVOrderLineHit.pickTouchBareLineCandidate(itemList, localY, isTicketPinned);
+        }
         let bestLine = null;
-        let bestDist = 16;
+        let bestDist = Infinity;
+        let bestPinned = false;
         for (const it of itemList) {
+            const pinned = isTicketPinned(it.ticket);
+            const tol = pinned ? 18 : 12;
             const d = Math.abs(localY - it.m.y);
-            const tol = isTicketPinned(it.ticket) ? 22 : bestDist;
-            if (d <= tol && (!bestLine || d < bestDist)) {
+            if (d <= tol && (!bestLine || d + 2 < bestDist || (pinned && !bestPinned && d <= bestDist + 2) || (pinned === bestPinned && d < bestDist))) {
                 bestDist = d;
                 bestLine = it;
+                bestPinned = pinned;
             }
         }
-        return bestLine ? { ...bestLine, immediate: isTicketPinned(bestLine.ticket) } : null;
+        return bestLine ? { ...bestLine, immediate: bestPinned } : null;
     }
 
     function _activateTouchDragSession(ui, sess, iframeDoc) {
@@ -8749,6 +8755,9 @@
             ui._lastParentMouse = null;
             if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
                 || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
+                if (e.target && e.target.style && (e.target.style.cursor === 'ns-resize' || e.target.style.cursor === 'pointer')) {
+                    e.target.style.cursor = '';
+                }
                 ui._hoveredOrderTicket = null;
                 ui._hoveredClusterKey = null;
                 ui._clearOrderHoverDwell();
@@ -8766,6 +8775,7 @@
             }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
+                if (e.target && e.target.style && e.target.style.cursor === 'ns-resize') e.target.style.cursor = '';
                 if (!hasAnyOrders && e.type === 'mousemove' && ui._isMainChartCanvasTarget(e.target)) {
                     syncCrosshairQuickRail(ui, e, iframeDoc, e.target);
                     return;
@@ -9010,6 +9020,7 @@
             const hmBlock = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
             const hmPinOpen = Boolean(hmBlock && hmBlock.style.display !== 'none' && (hmBlock._tvExplicitOpen || ui._isPointerInHybridMergePopover));
             if (foundCluster && !hmPinOpen && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
+                if (e && e.target && e.target.style && e.target.style.cursor === 'ns-resize') e.target.style.cursor = '';
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
@@ -9111,8 +9122,15 @@
             } else {
                 ui._hoveredLineTarget = hoveredQtyTarget;
             }
-            if (foundTicket == null && e && e.target && e.target.style && e.target.style.cursor === 'pointer') {
-                e.target.style.cursor = '';
+            if (e && e.target && e.target.style) {
+                if (foundTicket == null && e.target.style.cursor === 'pointer') {
+                    e.target.style.cursor = '';
+                }
+                if (foundTicket == null && !foundCluster && !execHit && !ui._mouseIsDownInChart && !ui._pendingTargetConfirm && window.TVOrderLineHit?.findBarePosLineHitAtPoint?.(ui, e.target, localX, localY)) {
+                    if (e.target.style.cursor !== 'ns-resize') e.target.style.cursor = 'ns-resize';
+                } else if (e.target.style.cursor === 'ns-resize') {
+                    e.target.style.cursor = '';
+                }
             }
 
             const nextTicketStr = foundTicket != null ? String(foundTicket) : '';
@@ -10136,49 +10154,18 @@
         return formatClusterDragPreview(ui, { pos, data, clusterBundle: b }, targetType, targetPrice);
     }
 
-    function resolvePosLineDragHit(ui, visiblePosEntries, targetPaneState, localX, localY) {
-        if (!ui || !Array.isArray(visiblePosEntries) || !visiblePosEntries.length) return null;
-        for (const data of visiblePosEntries) {
-            const m = ui._getLineCanvasHitMetrics(data.posLine);
-            if (!m || !m.cache) continue;
-            if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
-            const c = m.cache;
-            if (localY >= c.top - 5 && localY <= c.bottom + 5
-                && Number.isFinite(c.left) && Number.isFinite(c.right)
-                && localX >= c.left - 6 && localX <= c.right + 6
-                && !ui._isPointInCardActionButtons(c, localX)) {
-                return data;
-            }
+    function resolvePosLineDragHitDetail(ui, visiblePosEntries, targetPaneState, localX, localY, opts = null) {
+        if (window.TVOrderLineHit && typeof window.TVOrderLineHit.resolvePosLineDragHitDetail === 'function') {
+            return window.TVOrderLineHit.resolvePosLineDragHitDetail(ui, visiblePosEntries, targetPaneState, localX, localY, opts);
         }
-        if (typeof ui._getAllChartGroupEntries === 'function') {
-            for (const [, gData] of ui._getAllChartGroupEntries()) {
-                if (!gData || gData.destroyed) continue;
-                for (const ad of [gData.tpLine, gData.slLine, gData.dynSlLine, gData.line]) {
-                    if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
-                    const am = ui._getLineCanvasHitMetrics(ad);
-                    if (!am || (targetPaneState && am.pane && targetPaneState !== am.pane)) continue;
-                    const ac = am.cache;
-                    if (ac && Number.isFinite(ac.top) && Number.isFinite(ac.bottom) && localY >= ac.top - 5 && localY <= ac.bottom + 5
-                        && Number.isFinite(ac.left) && Number.isFinite(ac.right) && localX >= ac.left - 6 && localX <= ac.right + 6) {
-                        return null;
-                    }
-                    if (Number.isFinite(am.y) && Math.abs(localY - am.y) <= 4.5) return null;
-                }
-            }
+        return null;
+    }
+
+    function resolvePosLineDragHit(ui, visiblePosEntries, targetPaneState, localX, localY, opts = null) {
+        if (window.TVOrderLineHit && typeof window.TVOrderLineHit.resolvePosLineDragHit === 'function') {
+            return window.TVOrderLineHit.resolvePosLineDragHit(ui, visiblePosEntries, targetPaneState, localX, localY, opts);
         }
-        let bestBare = null;
-        let bestDist = 4.5;
-        for (const data of visiblePosEntries) {
-            const m = ui._getLineCanvasHitMetrics(data.posLine);
-            if (!m || !Number.isFinite(m.y)) continue;
-            if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
-            const d = Math.abs(localY - m.y);
-            if (d <= bestDist) {
-                bestDist = d;
-                bestBare = data;
-            }
-        }
-        return bestBare;
+        return null;
     }
 
     function formatClusterDragPreview(ui, session, targetType, rounded) {
@@ -11416,6 +11403,7 @@
             if (!shouldBlockTouchScroll(ui)) notifyChartScroll(ui, true);
         }, { passive: true });
         iframeDoc.addEventListener('mousedown', (e) => {
+            if (ui._tvReplayingBareLinePan) return;
             if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
                 || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
                 downRevHit = null;
@@ -11463,6 +11451,7 @@
             else ui._pendingDraftEmptyClick = null;
         }, true);
         iframeDoc.addEventListener('mousemove', () => {
+            if (ui._tvReplayingBareLinePan) return;
             if (ui._mouseIsDownInChart && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
                 notifyChartScroll(ui, false);
             }
@@ -12566,6 +12555,7 @@
         triggerSeedClusterTarget,
         formatActiveClusterTargetText,
         resolvePosLineDragHit,
+        resolvePosLineDragHitDetail,
         resolveClusterBundleForEdit,
         installOrderActionTracer,
     };

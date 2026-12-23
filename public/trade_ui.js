@@ -1806,6 +1806,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this._applyChartHoverState(null, null, iframeDoc);
                 });
                 iframeDoc.addEventListener('mousemove', (e) => {
+                    if (this._tvReplayingBareLinePan) return;
                     if (e && Number.isFinite(e.clientY)) window._lastPointerClientY = e.clientY;
                     if (isRecentTouch(e)) return;
                     if (this._touchHoverPinned) {
@@ -1853,12 +1854,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }, { passive: true, capture: true });
                 iframeDoc.addEventListener('mousedown', (e) => {
+                    if (this._tvReplayingBareLinePan) return;
                     this._mouseIsDownInChart = true;
                     this._clearOrderHoverDwell();
                     this._pendingLineClick = null;
                     if (e && !this._isMainChartCanvasTarget(e.target) && window.TVHoverPriceScale) {
                         window.TVHoverPriceScale.markUserOverride(this);
                     }
+                    if (this._isOrderInteractionBlockedByTool(e)) return;
                     if (e && e.altKey && e.button === 0 && this._isMainChartCanvasTarget(e.target)) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1890,6 +1893,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }, true);
                 iframeDoc.addEventListener('mousemove', (e) => {
+                    if (this._tvReplayingBareLinePan) return;
                     this._onPosLineDragMove(e, iframeDoc);
                 }, true);
                 iframeDoc.addEventListener('mouseup', (e) => {
@@ -2823,10 +2827,15 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             return Number.isFinite(c.right) ? c.right - fbW : c.bodyRight;
         }
 
+        _isOrderInteractionBlockedByTool(ev = null) {
+            return Boolean(window.TVOrderLineHit?.isOrderInteractionBlockedByTool?.(ev) ?? (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(ev)))));
+        }
+
         _detectOrderLineClickStart(e, iframeDoc) {
             try {
                 if ((Date.now() - (this._lastTouchInteractAt || 0)) < 250) return;
                 if (!e || e.button !== 0 || !this._isMainChartCanvasTarget(e.target)) return;
+                if (this._isOrderInteractionBlockedByTool(e)) return;
                 this._pendingQtyClick = { startX: e.clientX, startY: e.clientY };
                 if (!this.nativeLines || this.nativeLines.size <= 1) return;
                 const rect = e.target.getBoundingClientRect();
@@ -2909,90 +2918,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _onPosLineDragStart(e, iframeDoc) {
-            try {
-                if (!e || e.button !== 0 || !e.target || String(e.target.tagName).toUpperCase() !== 'CANVAS') return;
-                if (!this.nativeLines || this.nativeLines.size === 0) return;
-
-                const cb = window.TVChartBridge;
-                const chart = cb ? cb.getChart(this) : (window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null);
-                const paneWidgets = cb ? cb.getPaneWidgets(chart) : (chart && chart._chartWidget && chart._chartWidget._paneWidgets);
-                let targetPaneState = null;
-                if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
-                    const matchedPane = cb ? cb.findPaneWidgetForCanvas(chart, e.target) : paneWidgets.find(pw => pw && (
-                        typeof pw.hasCanvas === 'function'
-                            ? pw.hasCanvas(e.target)
-                            : ((pw._canvas === e.target)
-                                || (typeof pw.canvas === 'function' && pw.canvas() === e.target)
-                                || (pw._topCanvasBinding && pw._topCanvasBinding.canvasElement === e.target)
-                                || (pw._canvasBinding && pw._canvasBinding.canvasElement === e.target))
-                    ));
-                    if (!matchedPane) return;
-                    targetPaneState = (typeof matchedPane.state === 'function' ? matchedPane.state() : matchedPane._state) || null;
-                }
-
-                const rect = e.target.getBoundingClientRect();
-                const localX = e.clientX - rect.left;
-                const localY = e.clientY - rect.top;
-
-                const visiblePosEntries = [];
-                for (const data of this.nativeLines.values()) {
-                    if (!data || data.destroyed || !data.posLine || !data.pos) continue;
-                    if (Number.isFinite(data.posLine._tvGroupOpacity) && data.posLine._tvGroupOpacity <= 0.01) continue;
-                    visiblePosEntries.push(data);
-                }
-                if (visiblePosEntries.length === 0) return;
-
-                const priTicket = this._hoveredOrderTicket != null ? String(this._hoveredOrderTicket) : (this._focusedOrderTicket != null ? String(this._focusedOrderTicket) : '');
-                if (priTicket) {
-                    visiblePosEntries.sort((a, b) => (String(a.pos.ticket) === priTicket ? -1 : (String(b.pos.ticket) === priTicket ? 1 : 0)));
-                }
-
-                // Never intercept mousedown if cursor is on ANY visible position's Close Trash or Reverse button
-                for (const data of visiblePosEntries) {
-                    const m = this._getLineCanvasHitMetrics(data.posLine);
-                    if (!m || !m.cache) continue;
-                    if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
-                    const c = m.cache;
-                    if (localY < c.top - 5 || localY > c.bottom + 5) continue;
-                    if (Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left - 4 && localX <= c.right + 6 && this._isPointInCardActionButtons(c, localX)) {
-                        return;
-                    }
-                }
-
-                let hitData = window.TVHoverPriceScale?.resolvePosLineDragHit
-                    ? window.TVHoverPriceScale.resolvePosLineDragHit(this, visiblePosEntries, targetPaneState, localX, localY)
-                    : null;
-                if (!hitData && !window.TVHoverPriceScale?.resolvePosLineDragHit) {
-                    hitData = visiblePosEntries.find((data) => {
-                        const m = this._getLineCanvasHitMetrics(data.posLine);
-                        if (!m || !m.cache || (targetPaneState && m.pane && targetPaneState !== m.pane)) return false;
-                        const c = m.cache;
-                        return localY >= c.top - 5 && localY <= c.bottom + 5 && Number.isFinite(c.left) && Number.isFinite(c.right)
-                            && localX >= c.left - 6 && localX <= c.right + 6 && !this._isPointInCardActionButtons(c, localX);
-                    }) || null;
-                }
-                if (hitData) {
-                    // Prevent TradingView canvas from starting a chart-pan session on position badge / p-line mousedown
-                    try {
-                        e.stopPropagation();
-                        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-                    } catch (_) {}
-
-                    this._posDragSession = {
-                        data: hitData,
-                        pos: hitData.pos,
-                        canvas: e.target,
-                        startClientX: e.clientX,
-                        startClientY: e.clientY,
-                        startTargetTp: Number(hitData.pos.tp || 0),
-                        startTargetSl: Number(hitData.pos.sl || 0),
-                        activeTargetType: null,
-                        activated: false,
-                        latestPrice: 0
-                    };
-                    window.TVHoverPriceScale?.initClusterDragSession?.(this, this._posDragSession);
-                }
-            } catch (_) {}
+            if (window.TVOrderLineHit && typeof window.TVOrderLineHit.startPosLineDrag === 'function') {
+                window.TVOrderLineHit.startPosLineDrag(this, e, iframeDoc);
+            }
         }
 
         _revertBranchDuringPosDrag(session, targetType) {
@@ -3025,7 +2953,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!session || !session.data || session.data.destroyed) return;
 
             if (!session.activated) {
-                if (Math.abs(e.clientY - session.startClientY) < 6) return;
+                const intent = window.TVOrderLineHit?.checkBareLineMoveIntent
+                    ? window.TVOrderLineHit.checkBareLineMoveIntent(this, session, e)
+                    : (Math.abs(e.clientY - session.startClientY) >= 6 ? 'drag' : 'wait');
+                if (intent !== 'drag') return;
                 session.activated = true;
                 this._isDraggingTargetLine = true;
                 this._stopConfirmAnchorTracker();
@@ -6625,6 +6556,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _handleChartCanvasDblClick(e, iframeDoc) {
             try {
                 if (!e || !e.target || String(e.target.tagName).toUpperCase() !== 'CANVAS') return;
+                if (this._isOrderInteractionBlockedByTool(e)) return;
                 if (this.nativeLines.size === 0 && this.nativeOrderLines.size === 0 && !this._pendingTargetConfirm) return;
 
                 const chart = window.tvWidget

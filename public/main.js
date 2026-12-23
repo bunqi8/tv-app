@@ -1057,10 +1057,10 @@ const _tvAppBootOnLoad = function() {
         const orderUiKitPromise = window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true })
             .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
         window.__tvHoverScalePromise = orderUiKitPromise
-            .then(() => window.TVLazyLoadFeature('features/hover_price_scale/boot.js?v=20261218hps1', { immediate: true }))
+            .then(() => window.TVLazyLoadFeature('features/hover_price_scale/boot.js?v=20261224hps2', { immediate: true }))
             .then(() => window.__tvHoverScaleBootLoad)
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261223dom25', { immediate: true }))
+        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261224dom26', { immediate: true }))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         window.TVBootProgress?.markStage?.('ui_kit', 'loading');
         Promise.all([orderUiKitPromise, window.__tvHoverScalePromise, draftModesPromise])

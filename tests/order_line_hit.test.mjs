@@ -1,0 +1,252 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function loadOrderLineHit(extraGlobals = {}) {
+    const ctx = {
+        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date,
+        ...extraGlobals
+    };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    const src = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/order_line_hit.js'), 'utf8');
+    vm.runInContext(src, ctx, { filename: 'order_line_hit.js' });
+    return ctx.TVOrderLineHit;
+}
+
+function makeLine(id, y, cache = null, opts = {}) {
+    return {
+        _id: id,
+        _tvGroupOpacity: opts.opacity ?? 1,
+        _m: { y, cache, pane: opts.pane ?? 'main' }
+    };
+}
+
+function makeUi(posList, allGroups, opts = {}) {
+    const metricsMap = new Map();
+    for (const [ticket, g] of allGroups) {
+        for (const k of ['posLine', 'line', 'tpLine', 'slLine', 'dynSlLine']) {
+            if (g[k]) metricsMap.set(g[k], g[k]._m);
+        }
+    }
+    const nativeLines = new Map(posList.map((g) => [String(g.pos.ticket), g]));
+    return {
+        nativeLines,
+        _hoveredOrderTicket: opts.hoveredTicket ?? null,
+        _focusedOrderTicket: opts.focusedTicket ?? null,
+        _hoveredLineAdapter: opts.hoveredAdapter ?? null,
+        _getLineCanvasHitMetrics: (ad) => metricsMap.get(ad) || null,
+        _getAllChartGroupEntries: () => allGroups,
+        _isPointInCardActionButtons: (c, lx) => Boolean(c && Number.isFinite(c._actLeft) && lx >= c._actLeft)
+    };
+}
+
+test('isOrderInteractionBlockedByTool honors clean mode and pointer drawing-tool guard', () => {
+    let clean = false;
+    let drawBlock = false;
+    let seenEv = null;
+    const hit = loadOrderLineHit({
+        TVDraftOrderModes: {
+            isCleanChartMode: () => clean,
+            isPointerBlockedByDrawingTool: (ev) => { seenEv = ev; return drawBlock; }
+        }
+    });
+    const ev = { clientX: 10, clientY: 20 };
+    assert.equal(hit.isOrderInteractionBlockedByTool(ev), false);
+    assert.equal(seenEv, ev);
+
+    clean = true;
+    assert.equal(hit.isOrderInteractionBlockedByTool(ev), true);
+
+    clean = false;
+    drawBlock = true;
+    assert.equal(hit.isOrderInteractionBlockedByTool(ev), true);
+});
+
+test('PASSIVE_LINE_TOOLS in draft_order_modes.js includes arrow_cursor', () => {
+    const src = fs.readFileSync(path.join(REPO, 'public/features/draft_order_modes.js'), 'utf8');
+    const match = src.match(/const\s+PASSIVE_LINE_TOOLS\s*=\s*new\s+Set\(\[([^\]]+)\]\)/);
+    assert.ok(match, 'PASSIVE_LINE_TOOLS found');
+    assert.ok(match[1].includes("'arrow_cursor'"), 'arrow_cursor must be treated as passive cursor');
+});
+
+test('classifyBareLineDragIntent distinguishes wait, vertical TP/SL drag, and horizontal pan', () => {
+    const hit = loadOrderLineHit();
+    assert.equal(hit.classifyBareLineDragIntent(0, 0), 'wait');
+    assert.equal(hit.classifyBareLineDragIntent(4, 3), 'wait');
+    assert.equal(hit.classifyBareLineDragIntent(0, 6), 'drag');
+    assert.equal(hit.classifyBareLineDragIntent(4, -6), 'drag');
+    assert.equal(hit.classifyBareLineDragIntent(6, 0), 'pan');
+    assert.equal(hit.classifyBareLineDragIntent(-8, 3), 'pan');
+    assert.equal(hit.classifyBareLineDragIntent(6, 6), 'wait');
+    assert.equal(hit.classifyBareLineDragIntent(12, 12), 'drag');
+    assert.equal(hit.classifyBareLineDragIntent(13, 12), 'pan');
+});
+
+test('resolvePosLineDragHitDetail uses closest-line priority instead of blanket null', () => {
+    const hit = loadOrderLineHit();
+
+    const posA = { pos: { ticket: '101' }, posLine: makeLine('p101', 100, { left: 300, right: 420, top: 89, bottom: 111 }) };
+    posA.slLine = makeLine('s101', 104, { left: 300, right: 420, top: 93, bottom: 115 });
+    const ui = makeUi([posA], [['101', posA]]);
+
+    // Direct hit on posLine at y=100.5 (0.5px from posLine vs 3.5px from slLine) -> wins!
+    const nearPos = hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 120, 100.5);
+    assert.ok(nearPos);
+    assert.equal(nearPos.data, posA);
+    assert.equal(nearPos.isBareLine, true);
+
+    // Closer to slLine at y=103 (1px from slLine vs 3px from posLine) -> yields to TV slLine
+    assert.equal(hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 120, 103), null);
+
+    // Exact tie at y=102 (2px each) -> safe default yields to existing target slLine
+    assert.equal(hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 120, 102), null);
+
+    // Inside slLine pill -> yields to TV even if bare posLine y is closer
+    assert.equal(hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 340, 100), null);
+
+    // Explicitly hovered posLine pill on top -> wins even when slLine pill overlaps
+    const uiHovPos = makeUi([posA], [['101', posA]], { hoveredAdapter: posA.posLine });
+    const hovPosRes = hit.resolvePosLineDragHitDetail(uiHovPos, [posA], 'main', 340, 100);
+    assert.ok(hovPosRes);
+    assert.equal(hovPosRes.isBareLine, false);
+
+    // Inside posLine pill (not action button) -> immediate non-bare pill drag
+    posA.slLine._m.cache = { left: 300, right: 420, top: 150, bottom: 172 };
+    const pillHit = hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 340, 100);
+    assert.ok(pillHit);
+    assert.equal(pillHit.isBareLine, false);
+
+    // Action button inside posLine pill -> ignored
+    posA.posLine._m.cache._actLeft = 395;
+    assert.equal(hit.resolvePosLineDragHitDetail(ui, [posA], 'main', 405, 100), null);
+});
+
+test('resolvePosLineDragHitDetail respects hovered target pill on top and pane isolation', () => {
+    const hit = loadOrderLineHit();
+
+    const posA = { pos: { ticket: '1' }, posLine: makeLine('p1', 100, { left: 300, right: 420, top: 89, bottom: 111 }, { pane: 'main' }) };
+    posA.tpLine = makeLine('t1', 101, { left: 300, right: 420, top: 90, bottom: 112 }, { pane: 'main' });
+    const uiHov = makeUi([posA], [['1', posA]], { hoveredAdapter: posA.tpLine });
+    assert.equal(hit.resolvePosLineDragHitDetail(uiHov, [posA], 'main', 340, 100), null);
+
+    // Sub-pane click must never match main pane line
+    assert.equal(hit.resolvePosLineDragHitDetail(uiHov, [posA], 'subpane', 120, 100), null);
+
+    // Focused position wins near-tie (<= 1px) over unfocused position
+    const p1 = { pos: { ticket: 'A' }, posLine: makeLine('pA', 100) };
+    const p2 = { pos: { ticket: 'B' }, posLine: makeLine('pB', 101) };
+    const uiFocus = makeUi([p1, p2], [['A', p1], ['B', p2]], { focusedTicket: 'B' });
+    const res = hit.resolvePosLineDragHitDetail(uiFocus, [p1, p2], 'main', 120, 100.3);
+    assert.ok(res);
+    assert.equal(res.data, p2);
+});
+
+test('replayBareLinePanToCanvas dispatches mousedown then mousemove from canvas window', () => {
+    const hit = loadOrderLineHit();
+    const events = [];
+    class FakeMouseEvent {
+        constructor(type, init) {
+            this.type = type;
+            Object.assign(this, init);
+        }
+    }
+    const canvas = {
+        isConnected: true,
+        ownerDocument: { defaultView: { MouseEvent: FakeMouseEvent } },
+        dispatchEvent: (ev) => { events.push(ev); return true; }
+    };
+    const ok = hit.replayBareLinePanToCanvas(canvas, { clientX: 50, clientY: 100, screenX: 50, screenY: 100 }, { clientX: 58, clientY: 101, screenX: 58, screenY: 101 });
+    assert.equal(ok, true);
+    assert.equal(events.length, 2);
+    assert.equal(events[0].type, 'mousedown');
+    assert.equal(events[0].clientX, 50);
+    assert.equal(events[0].buttons, 1);
+    assert.equal(events[1].type, 'mousemove');
+    assert.equal(events[1].clientX, 58);
+});
+
+test('pickTouchBareLineCandidate enforces independent pinned/unpinned tolerances without bleed', () => {
+    const hit = loadOrderLineHit();
+    const items = [
+        { ticket: 'pinned', m: { y: 100 } },
+        { ticket: 'unpinned', m: { y: 101 } }
+    ];
+    // At y=116: pinned is 16px away (<= 18 ok), unpinned is 15px away (> 12 rejected — no bleed!)
+    const picked = hit.pickTouchBareLineCandidate(items, 116, (t) => t === 'pinned');
+    assert.ok(picked);
+    assert.equal(picked.ticket, 'pinned');
+    assert.equal(picked.immediate, true);
+
+    // At y=113: unpinned is 12px away (<= 12 ok), pinned is 13px away (<= 18 ok, within 2px bias -> pinned wins)
+    const tied = hit.pickTouchBareLineCandidate(items, 113, (t) => t === 'pinned');
+    assert.ok(tied);
+    assert.equal(tied.ticket, 'pinned');
+
+    // At y=119: unpinned is 18px away, pinned is 19px away -> both out of range
+    assert.equal(hit.pickTouchBareLineCandidate(items, 119, (t) => t === 'pinned'), null);
+});
+
+test('startPosLineDrag blocks during drawing tool and checkBareLineMoveIntent replays horizontal pan cleanly', () => {
+    let blocked = true;
+    const dispatched = [];
+    let stopped = 0;
+    let immStopped = 0;
+    class FakeMouseEvent {
+        constructor(type, init) {
+            this.type = type;
+            Object.assign(this, init);
+        }
+    }
+    const hit = loadOrderLineHit({
+        TVDraftOrderModes: {
+            isCleanChartMode: () => blocked,
+            isPointerBlockedByDrawingTool: () => false
+        }
+    });
+    const posA = { pos: { ticket: '7', tp: 0, sl: 0 }, posLine: makeLine('p7', 100, { left: 300, right: 420, top: 89, bottom: 111 }) };
+    const ui = makeUi([posA], [['7', posA]]);
+    const canvas = {
+        tagName: 'CANVAS',
+        isConnected: true,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }),
+        ownerDocument: { defaultView: { MouseEvent: FakeMouseEvent } },
+        dispatchEvent: (ev) => { dispatched.push(ev); return true; }
+    };
+    const mkDown = (x, y) => ({
+        button: 0, target: canvas, clientX: x, clientY: y, screenX: x, screenY: y,
+        stopPropagation: () => { stopped++; },
+        stopImmediatePropagation: () => { immStopped++; }
+    });
+
+    // Blocked while Measure / clean mode is active
+    assert.equal(hit.startPosLineDrag(ui, mkDown(120, 100), {}), false);
+    assert.equal(stopped, 0);
+    assert.equal(ui._posDragSession, undefined);
+
+    // Unblocked bare-line hit starts session with downSnap
+    blocked = false;
+    assert.equal(hit.startPosLineDrag(ui, mkDown(120, 100), {}), true);
+    assert.equal(stopped, 1);
+    assert.equal(immStopped, 1);
+    assert.equal(ui._posDragSession.isBareLine, true);
+
+    // Horizontal move hands off to chart pan and resets guard flag
+    const intent = hit.checkBareLineMoveIntent(ui, ui._posDragSession, { buttons: 1, clientX: 132, clientY: 101, screenX: 132, screenY: 101 });
+    assert.equal(intent, 'pan');
+    assert.equal(ui._posDragSession, null);
+    assert.equal(ui._tvReplayingBareLinePan, false);
+    assert.deepEqual(dispatched.map((e) => e.type), ['mousedown', 'mousemove']);
+
+    // Released button cancels without replaying
+    assert.equal(hit.startPosLineDrag(ui, mkDown(120, 100), {}), true);
+    assert.equal(hit.checkBareLineMoveIntent(ui, ui._posDragSession, { buttons: 0, clientX: 132, clientY: 100 }), 'cancel');
+    assert.equal(ui._posDragSession, null);
+    assert.equal(dispatched.length, 2);
+});
