@@ -105,7 +105,10 @@ test('TVHistJumpWindow activates isolated Jan 30 window from MT5 bridge and clea
     assert.equal(res.barsCount, 3);
     assert.equal(api.isSymbolActive({ name: 'DERIV:XAUUSD' }), true);
     assert.equal(api.isMatch({ name: 'DERIV:XAUUSD' }, '5'), true);
+    assert.equal(api.isMatch({ name: 'DERIV:XAUUSD' }, '1'), true); // intraday_multipliers: ['1']
     assert.equal(api.isMatch({ name: 'DERIV:XAUUSD' }, '15'), false);
+    assert.equal(api.isMatch({ name: 'DERIV:XAUUSD' }, 'D'), false);
+    await new Promise((r) => setTimeout(r, 40));
     assert.equal(chart._resets(), 1);
     assert.equal(api.getSavedOrigin().prevVisibleRange.to, tDec23);
 

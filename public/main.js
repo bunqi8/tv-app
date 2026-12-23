@@ -1137,7 +1137,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/pnl/tables_view.js?v=20261221ptv1'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261221pnl21'),
             window.TVLazyLoadFeature('features/chart_plot_guard.js?v=20261223cpg1', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/hist_jump_window.js?v=20261223hjw1', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/hist_jump_window.js?v=20261223hjw2', { immediate: true }))
                 .then(() => window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261223fhr6', { immediate: true }))
                 .then(() => Promise.all([
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),

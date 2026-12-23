@@ -59,12 +59,19 @@
         return Boolean(nm && hw.symClean && nm === hw.symClean);
     }
 
+    function isDwm(r) {
+        const u = normRes(r);
+        return u === 'D' || u === 'W' || u === 'M';
+    }
+
     function isMatch(symInfo, resStr) {
         const hw = root._tvHistJumpWindow;
         if (!hw || !hw.active || !symInfo) return false;
         if (!isSymbolActive(symInfo)) return false;
         const r = normRes(resStr);
-        return Boolean(!r || !hw.res || r === hw.res);
+        if (!r || !hw.res || r === hw.res) return true;
+        // Datafeed sets `intraday_multipliers: ['1']`, so TV always fetches '1' for intraday charts (e.g. 5m, 15m, 1h)
+        return !isDwm(hw.res) && r === '1';
     }
 
     function getChartBounds(chart) {
@@ -224,7 +231,11 @@
             prevSymbol: prev?.active ? prev.prevSymbol : (prevSymbol || ''),
             prevVisibleRange: prev?.active ? prev.prevVisibleRange : (prevVisibleRange || null),
         };
-        try { chart.resetData?.(); } catch (_) {}
+        const reloadChart = () => {
+            try { root.tvWidget?.resetCache?.(); } catch (_) {}
+            setTimeout(() => { try { chart.resetData?.(); } catch (_) {} }, 20);
+        };
+        reloadChart();
         await waitForChartCover(chart, focusSec, resSec);
         return { ok: true, barsCount: bars.length, fromSec: bounds.fromSec, toSec: bounds.toSec };
     }
@@ -237,12 +248,13 @@
         }
         root._tvHistJumpWindow = null;
         if (chart) {
-            try { chart.resetData?.(); } catch (_) {}
-            if (opts.restoreRange && prev.prevVisibleRange && Number(prev.prevVisibleRange.to) > Number(prev.prevVisibleRange.from)) {
-                setTimeout(() => {
-                    try { chart.setVisibleRange?.(prev.prevVisibleRange); } catch (_) {}
-                }, 400);
-            }
+            try { root.tvWidget?.resetCache?.(); } catch (_) {}
+            setTimeout(() => {
+                try { chart.resetData?.(); } catch (_) {}
+                if (opts.restoreRange && prev.prevVisibleRange && Number(prev.prevVisibleRange.to) > Number(prev.prevVisibleRange.from)) {
+                    setTimeout(() => { try { chart.setVisibleRange?.(prev.prevVisibleRange); } catch (_) {} }, 400);
+                }
+            }, 20);
         }
         return true;
     }
