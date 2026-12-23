@@ -68,7 +68,7 @@
             el = document.createElement('button');
             el.type = 'button';
             el.id = PILL_ID;
-            el.style.cssText = 'position:absolute;left:56px;bottom:40px;z-index:30;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);';
+            el.style.cssText = 'position:absolute;right:82px;top:12px;z-index:30;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);';
             el.onclick = (e) => { e.stopPropagation(); setEnabled(!_enabled); };
             if (typeof getComputedStyle === 'function' && host !== document.body && getComputedStyle(host).position === 'static') host.style.position = 'relative';
             host.appendChild(el);
