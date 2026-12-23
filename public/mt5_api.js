@@ -1627,8 +1627,7 @@
                     ]);
                 } catch (_) {}
 
-                // 4. Trigger non-destructive chart recovery (seamless tick backfill; no white-screen wipe)
-                this.refreshActiveChart(false);
+                this.refreshActiveChart(false, { afterWake: true, wasDisconnected: true });
             } finally {
                 setTimeout(() => {
                     this._isSelfHealing = false;
@@ -2048,7 +2047,7 @@
                 console.log(`[MT5API] ✓ Bridge Fleet Connected (${onlineBridges} bridge online, ${curConnectedCount} accounts active)! Auto-syncing live chart & quotes...`);
                 this._lastChartResetAt = 0;
                 this.ensureWebSocket();
-                this.refreshActiveChart(false, { bypassCooldown: true });
+                this.refreshActiveChart(false, { bypassCooldown: true, afterWake: !wasPreviouslyConnected || !!this.wasDisconnected });
             } else if (anyOnline && curConnectedCount > 0 && typeof window !== 'undefined' && window.TVMt5TunnelGuard && !window.TVMt5TunnelGuard.hasRenderedChartBars()) {
                 window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, {});
             }
@@ -2127,6 +2126,7 @@
             const lastBarObj = window._tvLastBar && (window._tvLastBar[unifiedKey] || window._tvLastBar[altUnifiedKey]);
             const hasBar = chartHasRenderedBars || !!lastBarObj;
             const pendingStitch = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[unifiedKey] || window._tvPendingTailStitch[altUnifiedKey] || Object.keys(window._tvPendingTailStitch).some(k => k.endsWith(`_${cleanTicker}_${curRes}`) && window._tvPendingTailStitch[k])));
+            if (chartHasRenderedBars && !pendingStitch && window.TVLiveGapHeal?.maybeHealOnRefresh?.(this, chart, cleanTicker, curRes, lastBarObj, opts)) return;
             const isSeverelyStaleBar = Boolean(hasBar && lastBarObj && lastBarObj.time && ((Date.now() - Number(lastBarObj.time)) > 3600 * 1000));
             if (!chartHasRenderedBars || !hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
                 const nowMs = Date.now(), bypass = Boolean(opts && opts.bypassCooldown);
@@ -4727,9 +4727,7 @@
             // 1. Try WebSocket RPC first
             if (ep && wsOpen) {
                 try {
-                    const wsTimeout = isFastBoot
-                        ? 4500
-                        : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 13000 : 9000);
+                    const wsTimeout = opts?.wsTimeoutMs || (isFastBoot ? 4500 : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 13000 : 9000));
                     const wsRes = await this.wsRequest(ep.id, {
                         action: 'get_bars',
                         symbol: cleanSym,
@@ -4757,9 +4755,7 @@
                     rangeParams = `&from=${Math.floor(from)}&to=${Math.ceil(to)}`;
                 }
                 const pathAndQuery = `/api/bars?symbol=${encodeURIComponent(cleanSym)}&resolution=${encodeURIComponent(resolution)}&count=${count}${rangeParams}${accParam}`;
-                const httpTimeout = isFastBoot
-                    ? 5500
-                    : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000);
+                const httpTimeout = opts?.httpTimeoutMs || (isFastBoot ? 5500 : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000));
                 const doFetchBars = (base) => fetch(`${String(base).replace(/\/+$/, '')}${pathAndQuery}`, {
                     headers: this.getReqHeaders(ep),
                     signal: AbortSignal.timeout(httpTimeout)
@@ -5420,6 +5416,7 @@
 
                         // 3. Chart-First: defer positions, pending orders, Dynamic SL rules, and Fleet Mirror snapshot until chart ready
                         this._afterChartReady(() => {
+                            if (this.wasDisconnected || window.TVLiveGapHeal?.hasPending?.()) this.refreshActiveChart(false, { bypassCooldown: true, fromWsOpen: true });
                             this.fetchPositions().catch(() => {});
                             this.fetchOrders().catch(() => {});
                             this.fetchDynamicSlRules().catch(() => {});

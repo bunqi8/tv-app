@@ -1808,7 +1808,8 @@ const Datafeed = {
 
         let staleCachedBars = null;
         // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
-        if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length >= 15) {
+        const _forceFresh = Boolean(window.TVLiveGapHeal?.consumeForceFresh?.(generalCacheKey, symbolInfo?.name, resolution));
+        if (!_isReplaying && firstDataRequest && !_forceFresh && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length >= 15) {
             let cachedBars = window._barsCache[generalCacheKey];
             const maxAllowedTime = Date.now() + 300000;
             cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
@@ -2268,8 +2269,10 @@ const Datafeed = {
                         if (firstDataRequest || !currLast || last.time >= currLast.time) {
                             const lastBarObj = { time: last.time, open: Number(last.open), high: Number(last.high), low: Number(last.low), close: Number(last.close), volume: Number(last.volume) };
                             window._tvLastBar[cacheKey] = lastBarObj;
+                            window._tvLastBar[`${cleanSym}_${resolution}`] = lastBarObj;
                             if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                             window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
+                            window._tvMaxChartTime[`${cleanSym}_${resolution}`] = Math.max(Number(window._tvMaxChartTime[`${cleanSym}_${resolution}`] || 0), last.time);
                         }
 
                         if (hitLimit && window.BarLimitManager) {
@@ -2849,60 +2852,33 @@ const Datafeed = {
                         }
                     }
 
-                    // Self-Healing Candle Gap Backfill:
-                    // If targetBarTime is more than 1 period ahead of lastBar.time, intermediate candles were missed
-                    // while client was sleeping, network disconnected, or bridge was restarting.
-                    // Fetch and replay missed candles sequentially to guarantee zero holes on chart.
+                    // Self-healing candle gap backfill (inclusive repair + never jump past an unhealed outage)
                     const hasGap = (targetBarTime - lastBar.time) > (tfMs * 1.5);
                     const gapSig = `${lastBar.time}:${targetBarTime}`;
-                    if (hasGap && (lastGapAttemptSig !== gapSig || (lastGapFailAt && Date.now() - lastGapFailAt > 6000))) {
+                    if (hasGap && (lastGapAttemptSig !== gapSig || (lastGapFailAt && Date.now() - lastGapFailAt > 2500))) {
                         if (isBackfillingGap) return;
                         isBackfillingGap = true; lastGapAttemptSig = gapSig; lastGapFailAt = 0;
                         let abortLiveJumpForReset = false;
                         try {
-                            const floorBeforeGap = getChartFloorTime();
-                            const minReplayTime = Math.max(lastBar.time, floorBeforeGap);
-                            const gapDelta = targetBarTime - lastBar.time;
-                            const pendingTailStitch = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[unifiedKey] || window._tvPendingTailStitch[cacheKey]));
-                            if (gapDelta > (5000 * tfMs)) {
-                                if (window._tvPendingTailStitch) { delete window._tvPendingTailStitch[unifiedKey]; delete window._tvPendingTailStitch[cacheKey]; }
-                                const nowMs = Date.now();
-                                if (!window._lastGapResetAt || (nowMs - window._lastGapResetAt) > 8000) { window._lastGapResetAt = nowMs; window.tvWidget?.activeChart?.()?.resetData?.(); }
-                                abortLiveJumpForReset = true;
-                            } else if (window.MT5API && typeof window.MT5API.fetchBars === 'function') {
-                                const missedCount = Math.min(5000, Math.ceil(gapDelta / tfMs) + 10);
-                                const gapFromSec = Math.floor(minReplayTime / 1000) + 1;
-                                const gapToSec = Math.ceil(targetBarTime / 1000) + 60;
-                                const gapOpts = { liveGap: true, bypassCacheRead: true, deferPersist: true, bypassBackoff: true };
+                            const minReplayTime = lastBar.time;
+                            const healMod = window.TVLiveGapHeal;
+                            if (healMod?.healLiveGap) {
+                                const ch = window.tvWidget?.activeChart?.();
+                                const hRes = await healMod.healLiveGap({ mt5Api: window.MT5API, symbol: cleanSym, resolution, accountId: accId, unifiedKey, cacheKey, minReplayTime, targetBarTime, tfMs, dispatchBar: (gb, imm) => mt5Dispatcher.dispatch(gb, imm), setLastBar: (lb) => { lastBar = lb; window._tvLastBar[unifiedKey] = lb; window._tvLastBar[cacheKey] = lb; }, getChart: () => ch, chartRes: ch?.resolution?.() || resolution });
+                                if (hRes?.failed) lastGapFailAt = Date.now();
+                                abortLiveJumpForReset = Boolean(hRes?.abortLiveJump);
+                            } else if (window.MT5API?.fetchBars) {
+                                const gapOpts = { liveGap: true, bypassCacheRead: true, deferPersist: true, bypassBackoff: true, wsTimeoutMs: 2500, httpTimeoutMs: 7500 };
                                 const rawFetch = window.MT5API._tvOrigFetchBars || window.MT5API.fetchBars;
-                                let gapBars = await Promise.race([
-                                    window.MT5API.fetchBars(cleanSym, resolution, gapFromSec, gapToSec, missedCount, accId, gapOpts),
-                                    new Promise((res) => setTimeout(() => res(null), 6000))
-                                ]);
-                                if (gapBars === null && rawFetch !== window.MT5API.fetchBars) {
-                                    gapBars = await Promise.race([
-                                        rawFetch.call(window.MT5API, cleanSym, resolution, gapFromSec, gapToSec, missedCount, accId, gapOpts),
-                                        new Promise((res) => setTimeout(() => res([]), 6000))
-                                    ]);
-                                }
-                                if (Array.isArray(gapBars) && gapBars.length > 0) {
-                                    const validGapBars = gapBars.filter(b => b.time > minReplayTime && b.time <= targetBarTime && !isNaN(b.close)).sort((a, b) => a.time - b.time);
-                                    for (const gb of validGapBars) { mt5Dispatcher.dispatch(gb, true); lastBar = { ...gb }; window._tvLastBar[unifiedKey] = lastBar; window._tvLastBar[cacheKey] = lastBar; }
-                                    if (window._tvPendingTailStitch) { delete window._tvPendingTailStitch[unifiedKey]; delete window._tvPendingTailStitch[cacheKey]; }
-                                    if (validGapBars.length > 0 && validGapBars[validGapBars.length - 1].time === targetBarTime) abortLiveJumpForReset = true;
-                                } else {
-                                    lastGapFailAt = Date.now();
-                                    if (pendingTailStitch || gapDelta > (30 * tfMs)) {
-                                        const nowMs = Date.now();
-                                        if (!window._lastGapResetAt || (nowMs - window._lastGapResetAt) > 8000) { window._lastGapResetAt = nowMs; window.tvWidget?.activeChart?.()?.resetData?.(); }
-                                        abortLiveJumpForReset = true;
-                                    }
-                                }
+                                let gapBars = await Promise.race([window.MT5API.fetchBars(cleanSym, resolution, Math.floor(minReplayTime / 1000), Math.ceil(targetBarTime / 1000) + 60, Math.min(5000, Math.ceil((targetBarTime - minReplayTime) / tfMs) + 12), accId, gapOpts), new Promise(r => setTimeout(() => r(null), 11000))]);
+                                if (gapBars === null && rawFetch !== window.MT5API.fetchBars) gapBars = await Promise.race([rawFetch.call(window.MT5API, cleanSym, resolution, Math.floor(minReplayTime / 1000), Math.ceil(targetBarTime / 1000) + 60, Math.min(5000, Math.ceil((targetBarTime - minReplayTime) / tfMs) + 12), accId, gapOpts), new Promise(r => setTimeout(() => r([]), 9000))]);
+                                const validGapBars = Array.isArray(gapBars) ? gapBars.filter(b => b.time >= minReplayTime && b.time <= targetBarTime && !isNaN(b.close)).sort((a, b) => a.time - b.time) : [];
+                                for (const gb of validGapBars) { mt5Dispatcher.dispatch(gb, true); lastBar = { ...gb }; window._tvLastBar[unifiedKey] = lastBar; window._tvLastBar[cacheKey] = lastBar; }
+                                if (validGapBars.length > 0 && window._tvPendingTailStitch) { delete window._tvPendingTailStitch[unifiedKey]; delete window._tvPendingTailStitch[cacheKey]; }
+                                if (!validGapBars.length) lastGapFailAt = Date.now();
+                                abortLiveJumpForReset = !validGapBars.length || validGapBars[validGapBars.length - 1].time >= targetBarTime;
                             }
-                        } catch (gapErr) {
-                            lastGapFailAt = Date.now();
-                            console.warn('[datafeed] Non-critical gap backfill error:', gapErr);
-                        } finally { isBackfillingGap = false; }
+                        } catch (gapErr) { lastGapFailAt = Date.now(); abortLiveJumpForReset = true; console.warn('[datafeed] gap backfill err:', gapErr); } finally { isBackfillingGap = false; }
                         if (abortLiveJumpForReset) return;
                     }
 

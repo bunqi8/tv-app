@@ -1120,6 +1120,7 @@ const _tvAppBootOnLoad = function() {
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261219al5'),
             window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261221tg7', { immediate: true }),
+            window.TVLazyLoadFeature('features/live_gap_heal.js?v=20261223lgh1', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_order_reconcile.js?v=20261223or1', { immediate: true }),
             window.TVLazyLoadFeature('features/connection_health.js?v=20261223ch7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/connection_health/ui_overlay.js?v=20261219cho2')),
             window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261223tvc28', { immediate: true }).then(() => Promise.all([window.TVLazyLoadFeature('features/tv_bar_cache/mt5_wrap.js?v=20261223mwcF', { immediate: true }), window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef5', { immediate: true })])).then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261222fih28', { immediate: true })),
