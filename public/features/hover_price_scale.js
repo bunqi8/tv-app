@@ -4311,7 +4311,7 @@
                 } else {
                     requestAnimationFrame(() => ui._refreshOrderGroupHighlight());
                 }
-                if (tierChanged && !ui._tvTierRelayoutQueued) {
+                if ((tierChanged || nextClusterSig !== prevClusterSig) && !ui._tvTierRelayoutQueued) {
                     ui._tvTierRelayoutQueued = true;
                     setTimeout(() => {
                         ui._tvTierRelayoutQueued = false;
@@ -4337,6 +4337,19 @@
         };
         const multi = entries.length > 1;
         const stealthTarget = ui._hoveredStealthTarget;
+        let peerLeaderMap = null;
+        if (ui._tvClusterByKey && ui._tvClusterByKey.size > 0) {
+            peerLeaderMap = new Map();
+            for (const cb of ui._tvClusterByKey.values()) {
+                if (!cb || !cb.leaderAdapter || !Array.isArray(cb.members)) continue;
+                for (const m of cb.members) {
+                    if (!m || !m.adapter || m.adapter === cb.leaderAdapter) continue;
+                    peerLeaderMap.set(m.adapter, cb.leaderAdapter);
+                    const mr = _getMemberRole(cb, m);
+                    peerLeaderMap.set(`${m.ticket}:${mr}`, cb.leaderAdapter);
+                }
+            }
+        }
 
         for (const [ticket, data] of entries) {
             if (!data || data.destroyed) continue;
@@ -4355,8 +4368,10 @@
                     if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) return m;
                 } else if (roleKey && (ad._tvClusterHiddenPeer || (ui._tvClusterHiddenAdapters && ui._tvClusterHiddenAdapters.has(ad)))) {
                     // Connect hidden cluster peer orders to their shared visible cluster leader badge (e.g. ×3 TP).
-                    const cb = ui._tvClusterByTicketRole && ui._tvClusterByTicketRole.get(`${ticket}:${roleKey}`);
-                    const leadAd = cb && cb.leaderAdapter;
+                    // ui._tvClusterByTicketRole stores only the leader ticket, so peers must resolve via ui._tvClusterByKey.
+                    const leadAd = (peerLeaderMap && (peerLeaderMap.get(ad) || peerLeaderMap.get(`${ticket}:${roleKey}`)))
+                        || (ui._tvClusterByTicketRole && ui._tvClusterByTicketRole.get(`${ticket}:${roleKey}`)?.leaderAdapter)
+                        || null;
                     if (leadAd && leadAd !== ad && isVis(leadAd)) {
                         const lm = ui._getLineCanvasHitMetrics(leadAd);
                         if (lm && Number.isFinite(lm.y) && Math.abs(lm.y) <= yLim) return lm;

@@ -115,12 +115,58 @@ test('narrowFailedBundle keeps only failed members for safe partial retry and to
     assert.match(html, /#2002/);
 });
 
-test('collectRailSpecs links hidden cluster peer orders to shared leader TP and cluster drags keep ×N bundle active', () => {
+test('collectRailSpecs connects all hidden cluster peers to shared leader badge even when byTicketRole stores only leader', () => {
     const hps = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
-    assert.match(hps, /const cb = ui\._tvClusterByTicketRole && ui\._tvClusterByTicketRole\.get\(`\$\{ticket\}:\$\{roleKey\}`\);/);
-    assert.match(hps, /const tm = safeMetrics\(data\.tpLine, 'tp'\);/);
-    assert.match(hps, /ui\._targetDragCluster/);
+    const fnStart = hps.indexOf('    function collectRailSpecs(ui, entries, primaryTicket) {');
+    const fnEnd = hps.indexOf('\n    function assignRailLanes(', fnStart);
+    assert.ok(fnStart > 0 && fnEnd > fnStart, 'collectRailSpecs block found');
+    const collectSrc = hps.slice(fnStart, fnEnd);
 
+    const ctx = {
+        Math, Number, String, Boolean, Array, Object, Set, Map,
+        _getMemberRole: (b, m) => String((m && m.role) || (b && b.role) || 'pos'),
+    };
+    vm.createContext(ctx);
+    vm.runInContext(`${collectSrc}\nglobalThis.collectRailSpecs = collectRailSpecs;`, ctx);
+
+    const ep1 = { getPrice: () => 3574.15, _tvGroupOpacity: 0.68 };
+    const ep2 = { getPrice: () => 3599.33, _tvGroupOpacity: 0.68 };
+    const ep3 = { getPrice: () => 3606.33, _tvGroupOpacity: 1 };
+    const tp1 = { getPrice: () => 3591.44, _tvGroupOpacity: 0, _tvClusterHiddenPeer: true };
+    const tp2 = { getPrice: () => 3591.44, _tvGroupOpacity: 0, _tvClusterHiddenPeer: true };
+    const tp3 = { getPrice: () => 3591.44, _tvGroupOpacity: 1, _tvClusterHiddenPeer: false };
+    const yMap = new Map([[ep1, 684], [ep2, 395], [ep3, 314], [tp1, 486], [tp2, 486], [tp3, 486]]);
+    const bundle = {
+        role: 'tp',
+        leaderTicket: '829',
+        leaderAdapter: tp3,
+        members: [
+            { ticket: '829', role: 'tp', adapter: tp3 },
+            { ticket: '264', role: 'tp', adapter: tp2 },
+            { ticket: '982', role: 'tp', adapter: tp1 },
+        ],
+    };
+    const ui = {
+        // Mirror real buildEntryClusters output: byTicketRole holds ONLY leader '829:tp'.
+        _tvClusterByTicketRole: new Map([['829:tp', bundle]]),
+        _tvClusterByKey: new Map([['R:tp:264:tp,829:tp,982:tp', bundle]]),
+        _tvClusterHiddenAdapters: new Set([tp1, tp2]),
+        _getLineCanvasHitMetrics: (ad) => ({ y: yMap.get(ad), pane: { height: () => 800 }, cache: { left: 1000, right: 1700 } }),
+    };
+    const entries = [
+        ['982', { pos: { type: 'SELL' }, posLine: ep1, tpLine: tp1 }],
+        ['264', { pos: { type: 'SELL' }, posLine: ep2, tpLine: tp2 }],
+        ['829', { pos: { type: 'SELL' }, posLine: ep3, tpLine: tp3 }],
+    ];
+    const specs = ctx.collectRailSpecs(ui, entries, null);
+    assert.equal(specs.length, 3, 'all 3 merged orders must produce bracket rails');
+    for (const sp of specs) {
+        assert.equal(sp.dots.length, 2);
+        assert.equal(sp.dots[0].isEntry, true);
+        assert.equal(sp.dots[1].y, 486, 'every rail must terminate at the shared leader TP y');
+    }
+
+    // Confirm cluster drag guard wiring stays intact.
     const tui = fs.readFileSync(path.join(REPO, 'public/trade_ui.js'), 'utf8');
     assert.match(tui, /isTargetCluster && b\.count >= 2 && !b\.hasMixedRoles/);
     assert.match(tui, /this\._targetDragCluster = \{ ticket: String\(curPos\.ticket\), role: dragRole, lineObj, bundle: dBundle \};/);
