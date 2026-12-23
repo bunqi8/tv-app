@@ -185,7 +185,9 @@
                 cursor: default;
                 user-select: none;
                 font-variant-numeric: tabular-nums;
-                align-self: center;
+                vertical-align: middle;
+                position: relative;
+                top: -1px;
             }
             #tv-mkt-closed-dock-pill .tv-mc-dot,
             #tv-mkt-closed-status-pill .tv-mc-dot {
@@ -263,13 +265,19 @@
                 }
             }
 
-            // 2. Always-visible bottom status bar chip next to the TradingView clock
+            // 2. Always-visible bottom status bar chip inline to the left of TradingView's clock
             const tzBtn = idoc.querySelector('[data-name="time-zone-menu"]');
             if (tzBtn && tzBtn.parentNode) {
+                const anchor = (tzBtn.parentElement && tzBtn.parentElement.parentElement && tzBtn.parentElement.parentElement.parentElement && /seriesControlWrapper/.test(tzBtn.parentElement.parentElement.parentElement.className || ''))
+                    ? tzBtn.parentElement.parentElement
+                    : tzBtn;
+                const host = anchor.parentNode;
                 let statusPill = idoc.getElementById('tv-mkt-closed-status-pill');
-                if (!statusPill && info) {
+                if (statusPill && statusPill.parentNode !== host) {
+                    host.insertBefore(statusPill, anchor);
+                } else if (!statusPill && info) {
                     statusPill = _createPill(idoc, 'tv-mkt-closed-status-pill');
-                    tzBtn.parentNode.insertBefore(statusPill, tzBtn);
+                    host.insertBefore(statusPill, anchor);
                 }
                 _syncPillDom(statusPill, info ? info.label : '', info ? info.tooltip : '', isDark, Boolean(info));
             }
