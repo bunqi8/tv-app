@@ -1,14 +1,12 @@
 /**
- * Market Closed Zero-Clutter Indicator (`window.TVMarketClosedBadge`)
+ * Market Closed Native TradingView Footer Button (`window.TVMarketClosedBadge`)
  *
- * Shows subtle, instant market-closed awareness ONLY when `window.getMarketStatus(sym)`
- * reports `isOpen === false` — zero candle obstruction, zero extra chart height, zero
- * boot-path impact, zero localStorage writes:
- *   1. Native flat footer item (`● Closed · 54m`) perfectly vertically centered inline
- *      left of TradingView's bottom-right clock (`[data-name="time-zone-menu"]`), visible
- *      whether the trade dock is open, collapsed, or on mobile.
- *   2. Enriches the faded trade dock card's hover `title` with the exact local reopen
- *      time without overlapping BUY/SELL buttons or ASK/BID prices.
+ * Matches TradingView's official Indicators / Replay / footer button styling
+ * (`38px` height, `400 14px/18px`, `--tv-color-toolbar-button-*` vars, `::before`
+ * `2px`-inset `6px`-radius hover/active pill, `0.06s` transitions, `default` cursor).
+ * Clicking toggles a native-styled market status popover anchored above the button.
+ * Shown ONLY when `window.getMarketStatus(sym)?.isOpen === false`.
+ * Zero `<head>`/boot impact, zero `localStorage` writes, pauses when tab is hidden.
  */
 (function (globalScope) {
     'use strict';
@@ -57,20 +55,17 @@
         if (!m) return null;
         const openH = Number(m[1]), openM = Number(m[2]);
         const closeH = Number(m[3]), closeM = Number(m[4]);
-        const daysStr = m[5] || '1234567';
         const openDays = new Set();
-        for (const ch of daysStr) {
+        for (const ch of (m[5] || '1234567')) {
             const d = Number(ch);
             if (d >= 1 && d <= 7) openDays.add(d);
         }
         return {
-            openH,
-            openM,
-            closeH,
-            closeM,
+            openH, openM, closeH, closeM,
             openMins: openH * 60 + openM,
             closeMins: closeH * 60 + closeM,
             wrapsMidnight: (openH * 60 + openM) > (closeH * 60 + closeM),
+            sessionRange: `${m[1]}:${m[2]}–${m[3]}:${m[4]}`,
             openDays,
         };
     }
@@ -89,7 +84,7 @@
             const cYear = candDate.getUTCFullYear();
             const cMonth = candDate.getUTCMonth() + 1;
             const cDay = candDate.getUTCDate();
-            const cTvDay = candDate.getUTCDay() + 1; // 1=Sun..7=Sat
+            const cTvDay = candDate.getUTCDay() + 1;
             const sessionTvDay = spec.wrapsMidnight ? ((cTvDay % 7) + 1) : cTvDay;
             if (!spec.openDays.has(sessionTvDay)) continue;
             const openUtc = _zonedWallToUtcMs(cYear, cMonth, cDay, spec.openH, spec.openM, tz);
@@ -116,21 +111,21 @@
             const opts = { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: true };
             if (localTz) opts.timeZone = localTz;
             return new Intl.DateTimeFormat('en-US', opts).format(new Date(openMs));
-        } catch (_) {
-            return '';
-        }
+        } catch (_) { return ''; }
     }
 
     function buildBadgeContent(mkt, nowMs, localTz) {
         if (!mkt || mkt.isOpen !== false) return null;
+        const spec = parseSessionSpec(mkt.session);
         const openMs = computeNextOpenMs(mkt, nowMs);
         const cd = openMs ? formatCountdown(openMs - nowMs) : '';
         const label = cd ? `Closed · ${cd}` : 'Closed';
-        const shortLabel = label;
         const opensAt = openMs ? formatLocalOpen(openMs, localTz) : '';
         const reason = String(mkt.reason || 'Market Closed').trim();
+        const tzLabel = String(mkt.timezone || 'UTC').replace(/^Etc\//, '');
+        const sessionLabel = spec ? `${spec.sessionRange} ${tzLabel}` : '';
         const tooltip = opensAt ? `${reason} · Opens ${opensAt}` : reason;
-        return { label, shortLabel, tooltip, openMs };
+        return { label, shortLabel: label, countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs };
     }
 
     function _getIframeDoc() {
@@ -147,69 +142,182 @@
         st.id = 'tv-mkt-closed-css';
         st.textContent = `
             #tv-mkt-closed-status-pill {
+                position: relative;
+                z-index: 0;
                 display: none;
                 align-items: center;
                 gap: 6px;
                 height: 38px;
-                padding: 0 10px;
-                font: 500 13px/38px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+                padding: 0 8px;
+                border: none;
+                outline: none;
+                background: transparent;
+                color: var(--tv-color-toolbar-button-text, var(--color-toolbar-button-text, #0f0f0f));
+                font: 400 14px/18px -apple-system, "system-ui", "Trebuchet MS", Roboto, Ubuntu, sans-serif;
                 white-space: nowrap;
-                pointer-events: auto;
                 cursor: default;
                 user-select: none;
-                font-variant-numeric: tabular-nums;
                 vertical-align: top;
-                background: transparent;
-                border: none;
-                border-radius: 4px;
-                transition: background 0.12s ease;
+                font-variant-numeric: tabular-nums;
+                transition: background-color 0.06s, opacity 0.06s, color 0.06s;
             }
-            #tv-mkt-closed-status-pill:hover {
-                background: rgba(217, 119, 6, 0.10);
+            #tv-mkt-closed-status-pill::before {
+                content: "";
+                position: absolute;
+                inset: 2px;
+                border-radius: 6px;
+                background-color: transparent;
+                z-index: -1;
+                transition: background-color 0.06s;
+            }
+            #tv-mkt-closed-status-pill:hover,
+            #tv-mkt-closed-status-pill:active,
+            #tv-mkt-closed-status-pill[aria-expanded="true"] {
+                color: var(--tv-color-toolbar-button-text-hover, var(--color-toolbar-button-text-hover, #0f0f0f));
+            }
+            #tv-mkt-closed-status-pill:hover::before,
+            #tv-mkt-closed-status-pill:active::before,
+            #tv-mkt-closed-status-pill[aria-expanded="true"]::before {
+                background-color: var(--tv-color-toolbar-button-background-hover, var(--color-toolbar-button-background-hover, #f2f2f2));
+            }
+            #tv-mkt-closed-status-pill:focus-visible::before {
+                outline: 2px solid #2962ff;
+                outline-offset: -2px;
             }
             #tv-mkt-closed-status-pill .tv-mc-dot {
                 width: 6px;
                 height: 6px;
                 border-radius: 50%;
-                background: #d97706;
+                background: #f59e0b;
                 flex-shrink: 0;
+            }
+            #tv-mkt-closed-popover {
+                position: fixed;
+                z-index: 9999;
+                display: none;
+                min-width: 244px;
+                padding: 12px 14px;
+                border-radius: 6px;
+                background: var(--tv-color-popup-background, var(--color-popup-background, #ffffff));
+                color: var(--tv-color-popup-element-text, var(--color-popup-element-text, #0f0f0f));
+                box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
+                border: 1px solid var(--tv-color-popup-element-divider-background, rgba(120, 123, 134, 0.22));
+                font: 400 13px/18px -apple-system, "system-ui", "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+            }
+            #tv-mkt-closed-popover .tv-mcp-head {
+                display: flex;
+                align-items: center;
+                gap: 7px;
+                font-size: 14px;
+                font-weight: 600;
+                margin-bottom: 4px;
+            }
+            #tv-mkt-closed-popover .tv-mcp-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: #f59e0b;
+                flex-shrink: 0;
+            }
+            #tv-mkt-closed-popover .tv-mcp-sub { opacity: 0.85; font-variant-numeric: tabular-nums; }
+            #tv-mkt-closed-popover .tv-mcp-div {
+                height: 1px;
+                margin: 9px 0 8px;
+                background: var(--tv-color-popup-element-divider-background, rgba(120, 123, 134, 0.20));
+            }
+            #tv-mkt-closed-popover .tv-mcp-meta {
+                display: flex;
+                justify-content: space-between;
+                gap: 12px;
+                font-size: 12px;
+                opacity: 0.72;
+                font-variant-numeric: tabular-nums;
             }
         `;
         (idoc.head || idoc.documentElement).appendChild(st);
     }
 
-    function _applyThemeColors(el, isDark) {
-        const col = isDark ? '#fbbf24' : '#b45309';
-        if (el._tvMcTheme !== (isDark ? 'd' : 'l')) {
-            el._tvMcTheme = isDark ? 'd' : 'l';
-            el.style.color = col;
+    const state = { timer: null, installed: false, symBound: false, lastInfo: null, popOpen: false, docBound: null };
+
+    function _closePopover(idoc) {
+        state.popOpen = false;
+        if (!idoc) return;
+        const pop = idoc.getElementById('tv-mkt-closed-popover');
+        const btn = idoc.getElementById('tv-mkt-closed-status-pill');
+        if (pop && pop.style.display !== 'none') pop.style.display = 'none';
+        if (btn && btn.getAttribute('aria-expanded') !== 'false') btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function _renderPopoverContent(pop, info) {
+        const msg = info.countdown
+            ? `Opens in <strong>${info.countdown}</strong>${info.opensAt ? ` · ${info.opensAt}` : ''}`
+            : (info.opensAt ? `Opens ${info.opensAt}` : info.reason);
+        const sessRow = info.sessionLabel
+            ? `<div class="tv-mcp-meta"><span>Session</span><span>${info.sessionLabel}</span></div>`
+            : '';
+        pop.innerHTML = `<div class="tv-mcp-head"><span class="tv-mcp-dot"></span><span>Market closed</span></div>`
+            + `<div class="tv-mcp-sub">${msg}</div>`
+            + `<div class="tv-mcp-div"></div>${sessRow}`
+            + `<div class="tv-mcp-meta"><span>Status</span><span>${info.reason}</span></div>`;
+    }
+
+    function _togglePopover(idoc, btn) {
+        const info = state.lastInfo;
+        if (!idoc || !btn || !info) { _closePopover(idoc); return; }
+        if (state.popOpen) { _closePopover(idoc); return; }
+        let pop = idoc.getElementById('tv-mkt-closed-popover');
+        if (!pop) {
+            pop = idoc.createElement('div');
+            pop.id = 'tv-mkt-closed-popover';
+            pop.setAttribute('role', 'dialog');
+            idoc.body.appendChild(pop);
         }
+        _renderPopoverContent(pop, info);
+        pop.style.display = 'block';
+        const br = btn.getBoundingClientRect();
+        const pr = pop.getBoundingClientRect();
+        const vw = idoc.documentElement.clientWidth || 1200;
+        const left = Math.max(8, Math.min(vw - pr.width - 8, br.right - pr.width));
+        const top = Math.max(8, br.top - pr.height - 6);
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        btn.setAttribute('aria-expanded', 'true');
+        state.popOpen = true;
     }
 
-    function _syncPillDom(el, text, tooltip, isDark, visible) {
-        if (!el) return;
-        const disp = visible ? 'inline-flex' : 'none';
-        if (el.style.display !== disp) el.style.display = disp;
-        if (!visible) return;
-        _applyThemeColors(el, isDark);
-        const lbl = el.querySelector('.tv-mc-lbl');
-        if (lbl && lbl.textContent !== text) lbl.textContent = text;
-        if (el.getAttribute('title') !== tooltip) el.setAttribute('title', tooltip);
+    function _bindPopoverDismiss(idoc) {
+        if (!idoc || state.docBound === idoc) return;
+        state.docBound = idoc;
+        idoc.addEventListener('mousedown', (e) => {
+            if (!state.popOpen) return;
+            const t = e.target;
+            if (t && t.closest && t.closest('#tv-mkt-closed-status-pill, #tv-mkt-closed-popover')) return;
+            _closePopover(idoc);
+        }, true);
+        idoc.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && state.popOpen) _closePopover(idoc);
+        });
     }
 
-    function _createPill(idoc, id) {
-        const el = idoc.createElement('span');
-        el.id = id;
+    function _createButton(idoc) {
+        const btn = idoc.createElement('button');
+        btn.id = 'tv-mkt-closed-status-pill';
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-label', 'Market status');
         const dot = idoc.createElement('span');
         dot.className = 'tv-mc-dot';
         const lbl = idoc.createElement('span');
         lbl.className = 'tv-mc-lbl';
-        el.appendChild(dot);
-        el.appendChild(lbl);
-        return el;
+        btn.appendChild(dot);
+        btn.appendChild(lbl);
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            _togglePopover(idoc, btn);
+        });
+        return btn;
     }
-
-    const state = { timer: null, installed: false, symBound: false, lastKey: '' };
 
     function refresh() {
         try {
@@ -217,12 +325,12 @@
             const sym = globalScope.tvWidget?.activeChart?.().symbol?.() || '';
             const mkt = (sym && typeof globalScope.getMarketStatus === 'function') ? globalScope.getMarketStatus(sym) : null;
             const info = buildBadgeContent(mkt, Date.now());
+            state.lastInfo = info;
             const idoc = _getIframeDoc();
             if (!idoc) return;
             _ensureStyles(idoc);
-            const isDark = Boolean(globalScope.TradeUIInstance?.getTheme?.()?.isDark);
+            _bindPopoverDismiss(idoc);
 
-            // 1. Clean up any legacy dock overlap & enrich dock hover title (zero overlap on BUY/SELL buttons)
             const oldDockPill = idoc.getElementById('tv-mkt-closed-dock-pill');
             if (oldDockPill && oldDockPill.parentNode) oldDockPill.parentNode.removeChild(oldDockPill);
             const card = idoc.querySelector('#tv-native-onchart-trade-widget .tv-dock-card');
@@ -231,23 +339,31 @@
                 if (info && card.getAttribute('title') !== info.tooltip) card.setAttribute('title', info.tooltip);
             }
 
-            // 2. Native flat footer item inline left of TradingView's clock (matches exact 38px height & baseline)
             const tzBtn = idoc.querySelector('[data-name="time-zone-menu"]');
             if (tzBtn && tzBtn.parentNode) {
-                const anchor = (tzBtn.parentElement && tzBtn.parentElement.parentElement && tzBtn.parentElement.parentElement.parentElement && /seriesControlWrapper/.test(tzBtn.parentElement.parentElement.parentElement.className || ''))
-                    ? tzBtn.parentElement.parentElement
-                    : tzBtn;
+                const wrap = tzBtn.parentElement && tzBtn.parentElement.parentElement && tzBtn.parentElement.parentElement.parentElement;
+                const anchor = (wrap && /seriesControlWrapper/.test(wrap.className || '')) ? tzBtn.parentElement.parentElement : tzBtn;
                 const host = anchor.parentNode;
-                let statusPill = idoc.getElementById('tv-mkt-closed-status-pill');
-                if (statusPill && statusPill.parentNode !== host) {
-                    host.insertBefore(statusPill, anchor);
-                } else if (!statusPill && info) {
-                    statusPill = _createPill(idoc, 'tv-mkt-closed-status-pill');
-                    host.insertBefore(statusPill, anchor);
+                let btn = idoc.getElementById('tv-mkt-closed-status-pill');
+                if (btn && btn.tagName !== 'BUTTON') { btn.remove(); btn = null; }
+                if (!btn && info) { btn = _createButton(idoc); host.insertBefore(btn, anchor); }
+                else if (btn && btn.parentNode !== host) { host.insertBefore(btn, anchor); }
+                if (btn) {
+                    const disp = info ? 'inline-flex' : 'none';
+                    if (btn.style.display !== disp) btn.style.display = disp;
+                    if (info) {
+                        const lbl = btn.querySelector('.tv-mc-lbl');
+                        if (lbl && lbl.textContent !== info.label) lbl.textContent = info.label;
+                        if (btn.getAttribute('title') !== info.tooltip) btn.setAttribute('title', info.tooltip);
+                        if (state.popOpen) {
+                            const pop = idoc.getElementById('tv-mkt-closed-popover');
+                            if (pop) _renderPopoverContent(pop, info);
+                        }
+                    } else if (state.popOpen) {
+                        _closePopover(idoc);
+                    }
                 }
-                _syncPillDom(statusPill, info ? info.label : '', info ? info.tooltip : '', isDark, Boolean(info));
             }
-            state.lastKey = `${sym}|${info ? info.label : 'OPEN'}|${isDark ? 'd' : 'l'}`;
         } catch (_) {}
     }
 
@@ -258,6 +374,7 @@
             if (chart && typeof chart.onSymbolChanged === 'function') {
                 state.symBound = true;
                 chart.onSymbolChanged().subscribe(null, () => {
+                    _closePopover(_getIframeDoc());
                     refresh();
                     setTimeout(refresh, 350);
                 });
@@ -273,10 +390,7 @@
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
         }
-        state.timer = setInterval(() => {
-            _bindSymbolChange();
-            refresh();
-        }, POLL_INTERVAL_MS);
+        state.timer = setInterval(() => { _bindSymbolChange(); refresh(); }, POLL_INTERVAL_MS);
     }
 
     function destroy() {
@@ -285,14 +399,8 @@
     }
 
     globalScope.TVMarketClosedBadge = {
-        parseSessionSpec,
-        computeNextOpenMs,
-        formatCountdown,
-        formatLocalOpen,
-        buildBadgeContent,
-        refresh,
-        install,
-        destroy,
+        parseSessionSpec, computeNextOpenMs, formatCountdown, formatLocalOpen,
+        buildBadgeContent, refresh, install, destroy,
     };
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {

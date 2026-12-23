@@ -32,6 +32,7 @@ test('computeNextOpenMs handles overnight-wrapped XAUUSD daily break (Wed 21:55 
     assert.equal(content.openMs, Date.UTC(2026, 11, 23, 23, 5, 0));
     assert.equal(content.label, 'Closed · 1h 10m');
     assert.equal(content.shortLabel, 'Closed · 1h 10m');
+    assert.equal(content.sessionLabel, '23:05–21:50 UTC');
     assert.match(content.tooltip, /Market Closed \(THE 5%ERS Session\) · Opens Thu,? 04:35 AM/i);
 });
 
