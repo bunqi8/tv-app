@@ -9186,12 +9186,19 @@
             }
             const isPend = Boolean(data.isPendingOrderData);
             const freezeNearFlicker = isHovered || isDragActive;
-            const tpNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.tpLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingTpPrice != null ? data.pendingTpPrice : posLike.tp, 'tp');
-            const slNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.slLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingSlPrice != null ? data.pendingSlPrice : posLike.sl, 'sl');
+            const effTpPx = data.pendingTpPrice != null ? data.pendingTpPrice : (posLike && typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(posLike, 'tp') : (posLike && posLike.tp));
+            const effSlPx = data.pendingSlPrice != null ? data.pendingSlPrice : (posLike && typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(posLike, 'sl') : (posLike && posLike.sl));
+            const tpNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.tpLine && posLike && ui._isTargetNearMarketPrice(posLike, effTpPx, 'tp');
+            const slNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.slLine && posLike && ui._isTargetNearMarketPrice(posLike, effSlPx, 'sl');
             const dynNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.dynSlLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingDynSlPrice != null ? data.pendingDynSlPrice : (ui._getDynamicSlRuleForPos(posLike)?.trigger_price || 0), 'dyn_sl');
             const tpNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:tp`));
             const slNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:sl`));
             const dynNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:dyn_sl`));
+            const tgtModeMod = window.TVTargetDisplayMode;
+            const tgtMode = tgtModeMod ? tgtModeMod.getMode() : 'nearest';
+            const hasLocalTargetEdit = Boolean(data.pendingTpPrice != null || data.pendingSlPrice != null || data.pendingDynSlPrice != null || data.pendingTpCancel || data.pendingSlCancel || data.pendingDynSlCancel);
+            const isFocusedOrder = focusedTicket != null && String(ticket) === String(focusedTicket);
+            const isOrdTargetPrimary = Boolean(isDraft || isHovered || isDragActive || isEditingThis || hasLocalTargetEdit || (!isPend && (!multi || isFocusedOrder)));
             if (!isDraft && (isHovered || isDragActive)) {
                 width = 1;
                 opacity = 1;
@@ -9232,7 +9239,7 @@
             const glowSig = `${tpGlowMode || ''}:${slGlowMode || ''}:${dynGlowMode || ''}`;
             const netExitSig = (data.ord && data.ord.reduceOnly && data.ord.netExitRole) ? String(data.ord.netExitRole) : '';
             const linePresSig = `${data.posLine ? 1 : 0}${data.line ? 1 : 0}${data.tpLine ? 1 : 0}${data.slLine ? 1 : 0}${data.dynSlLine ? 1 : 0}`;
-            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${netExitSig}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}:${linePresSig}`;
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${tgtMode}:${isOrdTargetPrimary ? 1 : 0}:${netExitSig}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}:${linePresSig}`;
 
             if (data._groupVisKey !== visKey) {
                 data._groupVisKey = visKey;
@@ -9297,13 +9304,24 @@
                     const tpOverlap = Boolean(editOverlapMask & 2);
                     const slOverlap = Boolean(editOverlapMask & 4);
                     const dynOverlap = Boolean(editOverlapMask & 8);
-                    const tpOp = (hiddenByHover || tpPeer) ? 0 : (tpOverlap ? 0.14 : (dimByExpCluster ? opacity : (tpClusterL ? 1 : (tpNear ? 1 : (tpNext ? 0.95 : opacity)))));
-                    const slOp = (hiddenByHover || slPeer) ? 0 : (slOverlap ? 0.14 : (dimByExpCluster ? opacity : (slClusterL ? 1 : (slNear ? 1 : (slNext ? 0.95 : opacity)))));
+                    const _tvRes = (opts) => tgtModeMod
+                        ? tgtModeMod.resolveTargetVisual(tgtMode, opts)
+                        : {
+                            opacity: (opts.hiddenByHover || opts.isPeer) ? 0 : (opts.isOverlap ? 0.14 : (opts.dimByExpCluster ? opts.baseOpacity : (opts.isClusterLeader ? 1 : (opts.isNear ? 1 : (opts.isNext ? 0.95 : opts.baseOpacity))))),
+                            hideAxis: Boolean(opts.hiddenByHover || opts.isPeer || opts.dimByExpCluster || opts.isOverlap),
+                            width: opts.isNear ? 2 : width,
+                            isDimmedSecondary: false,
+                        };
+                    const tpVis = _tvRes({ hiddenByHover, isPeer: tpPeer, isOverlap: tpOverlap, dimByExpCluster, isClusterLeader: Boolean(tpClusterL), isNear: tpNear, isNext: tpNext, isPrimary: isOrdTargetPrimary, isPendingOrd: isPend, baseOpacity: opacity });
+                    const slVis = _tvRes({ hiddenByHover, isPeer: slPeer, isOverlap: slOverlap, dimByExpCluster, isClusterLeader: Boolean(slClusterL), isNear: slNear, isNext: slNext, isPrimary: isOrdTargetPrimary, isPendingOrd: isPend, baseOpacity: opacity });
+                    const dynVis = _tvRes({ hiddenByHover, isPeer: dynPeer, isOverlap: dynOverlap, dimByExpCluster, isClusterLeader: Boolean(dynClusterL), isNear: dynNear, isNext: dynNext, isPrimary: isOrdTargetPrimary, isPendingOrd: isPend, baseOpacity: opacity });
+                    const tpOp = tpVis.opacity;
+                    const slOp = slVis.opacity;
                     if (data.tpLine) {
-                        const tpW = tpNear ? 2 : width;
-                        data.tpLine._tvGlowMode = tpGlowMode || null;
+                        const tpW = tpVis.width;
+                        data.tpLine._tvGlowMode = tpVis.isDimmedSecondary ? null : (tpGlowMode || null);
                         data.tpLine._tvMixedBuySell = (tpClusterL && tpClusterL.isMixed && !isolateExists) ? tpClusterL.mixedMeta : null;
-                        data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOverlap || tpOp <= 0.01);
+                        data.tpLine._tvHideAxisLabel = Boolean(tpVis.hideAxis || tpOp <= 0.01);
                         if (data.isMergedTargetEntry && typeof data._applyMergedTargetProps === 'function') {
                             data._applyMergedTargetProps();
                         } else if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
@@ -9317,10 +9335,10 @@
                         ui._forceLineRedraw(data.tpLine);
                     }
                     if (data.slLine) {
-                        const slW = slNear ? 2 : width;
-                        data.slLine._tvGlowMode = slGlowMode || null;
+                        const slW = slVis.width;
+                        data.slLine._tvGlowMode = slVis.isDimmedSecondary ? null : (slGlowMode || null);
                         data.slLine._tvMixedBuySell = (slClusterL && slClusterL.isMixed && !isolateExists) ? slClusterL.mixedMeta : null;
-                        data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOverlap || slOp <= 0.01);
+                        data.slLine._tvHideAxisLabel = Boolean(slVis.hideAxis || slOp <= 0.01);
                         if (data.isMergedTargetEntry && typeof data._applyMergedTargetProps === 'function') {
                             data._applyMergedTargetProps();
                         } else if (data.pos && typeof ui.applySlOrderProperties === 'function') {
@@ -9334,11 +9352,11 @@
                         ui._forceLineRedraw(data.slLine);
                     }
                     if (data.dynSlLine) {
-                        const dynW = dynNear ? 2 : width;
-                        const dynOp = (hiddenByHover || dynPeer) ? 0 : (dynOverlap ? 0.14 : (dimByExpCluster ? opacity : (dynClusterL ? 1 : (dynNear ? 1 : (dynNext ? 0.95 : opacity)))));
-                        data.dynSlLine._tvGlowMode = dynGlowMode || null;
+                        const dynW = dynVis.width;
+                        const dynOp = dynVis.opacity;
+                        data.dynSlLine._tvGlowMode = dynVis.isDimmedSecondary ? null : (dynGlowMode || null);
                         data.dynSlLine._tvMixedBuySell = (dynClusterL && dynClusterL.isMixed && !isolateExists) ? dynClusterL.mixedMeta : null;
-                        data.dynSlLine._tvHideAxisLabel = Boolean(hiddenByHover || dynPeer || dimByExpCluster || dynOverlap || dynOp <= 0.01);
+                        data.dynSlLine._tvHideAxisLabel = Boolean(dynVis.hideAxis || dynOp <= 0.01);
                         if (posLike && typeof ui.applyDynSlOrderProperties === 'function') {
                             ui.applyDynSlOrderProperties(data.dynSlLine, posLike, data);
                         }
@@ -9356,7 +9374,7 @@
                         ui._forceLineRedraw(data.projTpLine);
                     }
                     if (data.tpArmLine) {
-                        const tpArmOp = (hiddenByHover || tpOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, tpOp * 0.85));
+                        const tpArmOp = (hiddenByHover || tpOp <= 0.01 || tpVis.isDimmedSecondary) ? 0 : Math.min(0.88, Math.max(0.32, tpOp * 0.85));
                         const tpArmAccent = data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9';
                         data.tpArmLine._tvGlowMode = data.lastTpArmMode === 'armed' ? 'armed' : null;
                         data.tpArmLine._tvHideAxisLabel = Boolean(hiddenByHover || dimByExpCluster || tpArmOp <= 0.01);
@@ -9366,7 +9384,7 @@
                         ui._forceLineRedraw(data.tpArmLine);
                     }
                     if (data.slArmLine) {
-                        const slArmOp = (hiddenByHover || slOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, slOp * 0.85));
+                        const slArmOp = (hiddenByHover || slOp <= 0.01 || slVis.isDimmedSecondary) ? 0 : Math.min(0.88, Math.max(0.32, slOp * 0.85));
                         const slArmAccent = data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b';
                         data.slArmLine._tvGlowMode = slGlowMode === 'gapped' ? 'gapped' : (data.lastSlArmMode === 'armed' ? 'armed' : null);
                         data.slArmLine._tvHideAxisLabel = Boolean(hiddenByHover || dimByExpCluster || slArmOp <= 0.01);

@@ -4422,6 +4422,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 pos.isPendingOrder ||
                 (this.nativeOrderLines && this.nativeOrderLines.has(pos.ticket))
             );
+            const tdm = window.TVTargetDisplayMode;
+            const mode = tdm && typeof tdm.getMode === 'function' ? tdm.getMode() : 'nearest';
+            if (mode === 'dimmed' || mode === 'all') return true;
             if (isPendingOrd) {
                 if (this._hoveredOrderTicket != null && String(pos.ticket) === String(this._hoveredOrderTicket)) return true;
                 if (this._draggingTargetTicket != null && String(this._draggingTargetTicket) === String(pos.ticket)) return true;

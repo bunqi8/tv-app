@@ -257,11 +257,18 @@
             const pillRoleTag = bundle.hasMixedRoles && bundle.roleCounts && deps.formatClusterRoleTag
                 ? deps.formatClusterRoleTag(bundle, 'ORD')
                 : `&#215;${bundle.count}`;
-            const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${bundle.hasMixedRoles ? 1 : 0}:${bundle.roleCounts ? `${bundle.roleCounts.pos}:${bundle.roleCounts.tp}:${bundle.roleCounts.sl}:${bundle.roleCounts.dyn}` : ''}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
+            const tdmMod = globalScope.TVTargetDisplayMode;
+            const tgtMeta = tdmMod ? tdmMod.getMeta() : null;
+            const tgtModeStr = tgtMeta ? tgtMeta.mode : 'dimmed';
+            const divColBase = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+            const tgtBtnHtml = tgtMeta
+                ? `<button type="button" id="tv-uop-tgt-mode" title="${tgtMeta.title}" style="border:none;border-left:1px solid ${divColBase};background:transparent;color:${mutedNeutralCol};font-family:inherit;font-size:${m.isMobileLayout ? '9px' : '9.5px'};font-weight:700;padding:0 ${m.isMobileLayout ? '5px' : '6px'};cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;flex-shrink:0;">${tgtMeta.short}</button>`
+                : '';
+            const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${bundle.hasMixedRoles ? 1 : 0}:${bundle.roleCounts ? `${bundle.roleCounts.pos}:${bundle.roleCounts.tp}:${bundle.roleCounts.sl}:${bundle.roleCounts.dyn}` : ''}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}:${tgtModeStr}`;
             if (pill._tvBodySig !== bodySig) {
                 pill._tvBodySig = bodySig;
                 if (bundle.isMixed) {
-                    const divCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+                    const divCol = divColBase;
                     const lotW = m.isMobileLayout ? '38px' : '44px';
                     const padSide = m.isMobileLayout ? '5px' : '7px';
                     const rowFontSz = m.isMobileLayout ? '10.5px' : '11px';
@@ -285,10 +292,11 @@
                             ${valHtml}
                             <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;color:${mutedNeutralCol};"><span>${pillRoleTag}</span>${pendBadge}</span>
                         </span>
+                        ${tgtBtnHtml}
                     `;
                 } else {
                     const singleBadge = `<span style="padding:0 7px;background:${brdCol};color:#fff;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums;">${bundle.isBuy ? '+' : '-'}${bundle.totalLots}</span>`;
-                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span style="color:${mutedNeutralCol};">${pillRoleTag}</span>${valHtml}${pendBadge}</span>`;
+                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span style="color:${mutedNeutralCol};">${pillRoleTag}</span>${valHtml}${pendBadge}</span>${tgtBtnHtml}`;
                 }
             } else if (bundle.execCount > 0) {
                 const pnlEl = pill.querySelector('#tv-uop-pnl');
@@ -306,6 +314,18 @@
                     if (spEl.textContent !== sellPnlStr) spEl.textContent = sellPnlStr;
                     if (spEl.style.color !== sellPnlCol) spEl.style.color = sellPnlCol;
                 }
+            }
+            const tgtBtn = pill.querySelector('#tv-uop-tgt-mode');
+            if (tgtBtn && tdmMod) {
+                tgtBtn.onmouseenter = (ev) => { if (ev) ev.stopPropagation(); };
+                tgtBtn.onclick = (ev) => {
+                    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                    const nextMode = tdmMod.cycleMode(ui);
+                    const nextMeta = tdmMod.getMeta(nextMode);
+                    tgtBtn.textContent = nextMeta.short;
+                    tgtBtn.title = nextMeta.title;
+                    pill._tvBodySig = '';
+                };
             }
             pill._tvBundle = bundle;
             const avgTip = globalScope.TVAvgEntryLine
@@ -339,8 +359,9 @@
                     bottom: pRect.bottom,
                 });
             };
-            pill.onmouseenter = () => {
+            pill.onmouseenter = (ev) => {
                 if ((getMob ? getMob(ui) : m).isMobileLayout) return;
+                if (ev && ev.target && ev.target.closest && ev.target.closest('#tv-uop-tgt-mode')) return;
                 if (!ui._tvHighlightAvgEntry) {
                     ui._tvHighlightAvgEntry = true;
                     try { globalScope.TVChartBridge?.getModel?.(ui)?.lightUpdate?.(); } catch (_) {}
