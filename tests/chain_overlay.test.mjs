@@ -640,18 +640,20 @@ test('TVChainOverlay draws tight real execution markers (zero ghost 56px zones),
     sb.TVChainOverlay.init();
     const scratch = { hitCount: 0, hits: [], stepSec: 300 };
     capturedOv.draw(ctx, axes, 600, 400, scratch, 0, (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; }, false, 'XAUUSD', '5');
-    // Overlapping entries C_A (3590) & C_B (3591) at t0 -> single cluster badge `2` (`ov:g:0`), NO ghost 56px zone at y=0
-    assert.ok(scratch.hits.some((h) => h.grp === 'ov:g:0') && texts.includes('2'), 'overlapping entries must cluster into clickable count badge');
+    // Overlapping entries C_A (3590) & C_B (3591) at t0 -> fanned side-by-side capsule with 2 individual clickable ov:p hitboxes (NO opaque `2` badge, NO ghost 56px zone at y=0)
+    const entryHits = scratch.hits.filter((h) => h.grp.startsWith('ov:p:') && h.x1 < 120);
+    assert.equal(entryHits.length, 2, '2 overlapping entries must fan out into 2 individual clickable ov:p hitboxes');
+    assert.ok(Math.abs(((entryHits[1].x1 + entryHits[1].x2) - (entryHits[0].x1 + entryHits[0].x2)) * 0.5) >= 13, 'fanned hitboxes must be separated side-by-side');
     assert.equal(scratch.hits.some((h) => h.grp.startsWith('ov:') && h.y1 <= 0 && h.x1 <= 100 && h.x2 >= 100), false, 'ghost AboveBar 56px hitboxes must be gone');
-    assert.ok(scratch.hits.filter((h) => h.grp.startsWith('ov:p:')).length === 2, 'distinct exits must each keep their own tight ov:p hitbox');
+    assert.equal(scratch.hits.filter((h) => h.grp.startsWith('ov:p:')).length, 4, '2 fanned entries + 2 distinct exits must each keep their own tight ov:p hitbox');
     assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'distinct TP exit must draw at exact fill price');
     // Native plotshapes muted to DataWindow-only (8), line plot untouched, legend updated
     assert.equal(stylesMap.tv_chain_start.childs().display.value(), 8);
     assert.equal(stylesMap.tv_entry_short.childs().display.value(), 8);
     assert.equal(stylesMap.custom_line.childs().display.value(), 4294967295);
     assert.ok(cpMod.formatMarkerLegendText().includes('# Overlap'));
-    // Clicking cluster badge locks first item, clicking again cycles to second item; disabling restores native plots
-    capturedOv.onClickGroup('ov:g:0');
+    // Clicking first fanned entry locks it cleanly; disabling restores native plots
+    capturedOv.onClickGroup(entryHits[0].grp);
     assert.equal(sb.TVChainOverlay.setEnabled(false), false);
     assert.equal(stylesMap.tv_chain_start.childs().display.value(), 4294967295);
 });
@@ -730,4 +732,21 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
     assert.ok(cardEl && cardEl.innerHTML.includes('cc-pt') && cardEl.innerHTML.includes('BE ARMED (TP→ENTRY)'), 'inspector card must highlight selected point role');
     assert.ok(cardEl.innerHTML.includes('Trade ') && cardEl.innerHTML.includes('Fees ') && cardEl.innerHTML.includes('−$2.09') && cardEl.innerHTML.includes('@ 23 Dec 07:10'), 'inspector card must show separate trade vs fees and exact BE hit time');
     assert.ok(cardEl.innerHTML.includes('2 overlapping') && cardEl.innerHTML.includes('data-cc-act="pick"') && cardEl.innerHTML.includes('TLTS_2'), 'inspector card must show clickable chips for overlapping executions');
+
+    // Fan-out layout & rich cluster chip labels for 2-3 overlapping points
+    const items2 = [
+        { chKey: 'C1#1', ch: { id: 'TLT_1', dir: 'LONG', netPnL: 12.4, outcome: 'TP' }, pt: { idx: 0, kind: 'LONG', glyph: '▲', color: '#059669', timeMs: t0, price: 3586.06 }, px: 100, py: 200 },
+        { chKey: 'C2#2', ch: { id: 'TLTS_2', dir: 'SHORT', netPnL: -8.2, outcome: 'SL' }, pt: { idx: 1, kind: 'SL', glyph: '✕', color: '#dc2626', timeMs: t0 + 1000, price: 3585.5 }, px: 104, py: 202 },
+    ];
+    const cls = M.clusterIdleMarkers(items2, 11);
+    assert.equal(cls.length, 1);
+    assert.ok(cls[0].sig.includes('C1#1@0') && cls[0].sig.includes('C2#2@1'), 'cluster must carry stable sig');
+    const fan = M.layoutClusterFan(cls[0], 3, 14, 600);
+    assert.ok(fan && fan.slots.length === 2);
+    assert.ok(Math.abs((fan.slots[1].fx - fan.slots[0].fx) - 14) < 0.01, 'fanned slots must be evenly spaced side-by-side');
+    const chips = M.buildClusterChipItems(cls[0].items, '$');
+    assert.equal(chips[0].label, 'BUY Entry · +$12.40');
+    assert.equal(chips[1].label, 'SELL SL · −$8.20');
+    assert.ok(chips[0].title.includes('TLT_1') && chips[0].title.includes('3586.06'));
+    assert.equal(M.layoutClusterFan({ count: 4, items: [...items2, ...items2], px: 100, py: 200 }, 3, 14, 600), null, '4+ overlapping points stay collapsed as count badge');
 });

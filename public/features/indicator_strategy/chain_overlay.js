@@ -28,6 +28,8 @@
     let _pinnedChainKey = '';
     let _pinnedPointIdx = -1;
     let _lastClusters = [];
+    let _clusterByPt = new Map();
+    let _lastCurSym = '$';
     let _activeClusterItems = [];
     let _activeClusterIdx = 0;
     let _lastCanvasClickAt = 0;
@@ -549,11 +551,10 @@
                 });
             }
         }
-        // Cluster overlapping executed markers cleanly (1 item -> crisp glyph; 2+ -> count badge + switcher)
+        // 2-3 overlapping points fan out into a glass capsule so every glyph is visible & directly clickable; 4+ / far zoom use count badge + rich switcher
         const clusters = typeof M.clusterIdleMarkers === 'function' ? M.clusterIdleMarkers(idleMarkers, 11) : [];
-        _lastClusters = clusters;
-        const drawGlyph = root.TVChainSpotlightDraw?.drawPointGlyph;
-        const drawBadge = root.TVChainSpotlightDraw?.drawClusterBadge;
+        _lastClusters = clusters; _lastCurSym = info.curSym || '$'; _clusterByPt.clear();
+        const drawGlyph = root.TVChainSpotlightDraw?.drawPointGlyph, drawFan = root.TVChainSpotlightDraw?.drawClusterFan, drawBadge = root.TVChainSpotlightDraw?.drawClusterBadge;
         const dimIdle = Boolean(activeKey);
         ctx.globalAlpha = dimIdle ? 0.12 : 0.94;
         for (let ci = 0; ci < clusters.length; ci++) {
@@ -562,10 +563,20 @@
                 const m = cl.primary;
                 if (drawGlyph) drawGlyph(ctx, m.pt, cl.px, cl.py, { hot: false, selected: false, isDark });
                 pushHit(scratch, cl.px - 11, cl.py - 11, cl.px + 11, cl.py + 11, hasCard ? '' : `${m.pt.detail}\n${m.tip}`, `ov:p:${m.chKey}|${m.pt.idx}`);
+                continue;
+            }
+            const chips = typeof M.buildClusterChipItems === 'function' ? M.buildClusterChipItems(cl.items, info.curSym) : cl.items.map((m) => ({ chKey: m.chKey, ptIdx: m.pt.idx, glyph: m.pt.glyph, label: m.ch.id }));
+            const fan = (lod !== 'far' && cl.count <= 3 && drawFan && typeof M.layoutClusterFan === 'function') ? M.layoutClusterFan(cl, 3, 14, plotW) : null;
+            if (fan) {
+                drawFan(ctx, fan, isDark, { dim: dimIdle });
+                for (let s = 0; s < fan.slots.length; s++) {
+                    const sl = fan.slots[s], m = sl.m, half = fan.step * 0.5;
+                    _clusterByPt.set(`${m.chKey}|${m.pt.idx}`, chips);
+                    pushHit(scratch, sl.fx - half, sl.fy - 11, sl.fx + half, sl.fy + 11, hasCard ? '' : `${m.pt.detail}\n${m.tip}`, `ov:p:${m.chKey}|${m.pt.idx}`);
+                }
             } else {
                 if (drawBadge) drawBadge(ctx, cl, isDark, fontBase, { dim: dimIdle });
-                const cTip = hasCard ? '' : `${cl.count} overlapping executions\nClick to cycle full chain details`;
-                pushHit(scratch, cl.px - 13, cl.py - 12, cl.px + 13, cl.py + 12, cTip, `ov:g:${ci}`);
+                pushHit(scratch, cl.px - 14, cl.py - 12, cl.px + 14, cl.py + 12, hasCard ? '' : `${cl.count} overlapping — hover or click to pick`, `ov:g:${ci}`);
             }
         }
         ctx.restore();
@@ -578,22 +589,36 @@
             root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym, cardPtIdx) : null, {
                 pinned: Boolean(_pinnedChainKey && cardObj), isDark, railH, paneBottom: insets.bottom, paneLeft: insets.left,
                 cycleIndex: ci >= 0 ? ci : 0, cycleCount: ci >= 0 ? _xhairMatches.length : 0,
-                clusterItems: _pinnedChainKey ? _activeClusterItems : [], clusterIdx: _activeClusterIdx,
+                clusterItems: _activeClusterItems.length > 1 ? _activeClusterItems : [], clusterIdx: _activeClusterIdx,
             });
         }
+    }
+
+    function chipsForCluster(cl) {
+        const M = root.TVChainOverlayMath;
+        return typeof M?.buildClusterChipItems === 'function' ? M.buildClusterChipItems(cl.items, _lastCurSym) : cl.items.map((m) => ({ chKey: m.chKey, ptIdx: m.pt.idx, glyph: m.pt.glyph, label: m.ch.id }));
+    }
+
+    function syncClusterForPoint(chKey, ptIdx) {
+        const hit = _clusterByPt.get(`${chKey}|${ptIdx}`);
+        if (hit && hit.length > 1) { _activeClusterItems = hit; _activeClusterIdx = Math.max(0, hit.findIndex((it) => it.chKey === chKey && it.ptIdx === ptIdx)); return; }
+        const keep = _activeClusterItems.findIndex((it) => it.chKey === chKey && it.ptIdx === ptIdx);
+        if (keep >= 0) _activeClusterIdx = keep;
+        else { _activeClusterItems = []; _activeClusterIdx = 0; }
     }
 
     function onHoverGroup(groupId) {
         const parsed = parseGroup(groupId);
         if (parsed.src === 'cluster') {
-            const cl = _lastClusters[parsed.clusterIdx];
-            const first = cl?.primary;
+            const cl = _lastClusters[parsed.clusterIdx], first = cl?.primary;
             if (!first) return;
+            _activeClusterItems = chipsForCluster(cl); _activeClusterIdx = 0;
             if (_hoveredChainKey === first.chKey && _hoveredPointIdx === first.pt.idx && _hoverSource === 'cluster') return;
             _hoveredChainKey = first.chKey; _hoveredPointIdx = first.pt.idx; _hoverSource = 'cluster';
-            requestRepaint();
-            return;
+            requestRepaint(); return;
         }
+        if (parsed.src === 'marker' && parsed.key) syncClusterForPoint(parsed.key, parsed.ptIdx);
+        else if (!_pinnedChainKey && !parsed.key) { _activeClusterItems = []; _activeClusterIdx = 0; }
         if (parsed.key !== _dismissedHoverKey) _dismissedHoverKey = '';
         if (parsed.key === _hoveredChainKey && parsed.src === _hoverSource && parsed.ptIdx === _hoveredPointIdx) return;
         _hoveredChainKey = parsed.key; _hoveredPointIdx = parsed.ptIdx; _hoverSource = parsed.src;
@@ -607,7 +632,7 @@
         if (parsed.src === 'cluster') {
             const cl = _lastClusters[parsed.clusterIdx];
             if (!cl || !cl.items?.length) return;
-            const list = cl.items.map((m) => ({ chKey: m.chKey, ptIdx: m.pt.idx, glyph: m.pt.glyph, label: m.ch.id }));
+            const list = chipsForCluster(cl);
             const sameCluster = _activeClusterItems.length === list.length && list.every((it, i) => _activeClusterItems[i]?.chKey === it.chKey && _activeClusterItems[i]?.ptIdx === it.ptIdx);
             _activeClusterItems = list;
             _activeClusterIdx = sameCluster ? ((_activeClusterIdx + 1) % list.length) : 0;
@@ -617,7 +642,8 @@
             return;
         }
         if (parsed.key) {
-            _activeClusterItems = []; _activeClusterIdx = 0;
+            if (parsed.src === 'marker') syncClusterForPoint(parsed.key, parsed.ptIdx);
+            else { _activeClusterItems = []; _activeClusterIdx = 0; }
             if (_pinnedChainKey === parsed.key && parsed.ptIdx === _pinnedPointIdx) {
                 _pinnedChainKey = ''; _pinnedPointIdx = -1; _dismissedHoverKey = _hoveredChainKey; syncPriceScaleFocus();
             } else {
@@ -708,8 +734,7 @@
                     syncPriceScaleFocus();
                     requestRepaint();
                 } else if (_pinnedChainKey) {
-                    _pinnedChainKey = '';
-                    _pinnedPointIdx = -1;
+                    _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0;
                     syncPriceScaleFocus();
                     requestRepaint();
                 }

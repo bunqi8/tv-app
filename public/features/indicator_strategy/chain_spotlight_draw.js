@@ -332,6 +332,31 @@
         return lastLeg;
     }
 
+    function drawClusterFan(ctx, fanLayout, isDark, opts = {}) {
+        if (!fanLayout || !Array.isArray(fanLayout.slots) || !fanLayout.slots.length) return;
+        const dim = Boolean(opts.dim);
+        ctx.save();
+        ctx.globalAlpha = dim ? 0.16 : 0.96;
+        ctx.fillStyle = isDark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)';
+        roundRect(ctx, fanLayout.bx, fanLayout.by, fanLayout.bw, fanLayout.bh, fanLayout.bh * 0.5);
+        ctx.fill();
+        ctx.strokeStyle = isDark ? 'rgba(129,140,248,0.65)' : 'rgba(79,70,229,0.48)';
+        ctx.lineWidth = 1.1;
+        roundRect(ctx, fanLayout.bx, fanLayout.by, fanLayout.bw, fanLayout.bh, fanLayout.bh * 0.5);
+        ctx.stroke();
+        ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.12)';
+        ctx.lineWidth = 0.8;
+        for (let i = 1; i < fanLayout.slots.length; i++) {
+            const dx = (fanLayout.slots[i - 1].fx + fanLayout.slots[i].fx) * 0.5;
+            ctx.beginPath(); ctx.moveTo(dx, fanLayout.by + 4); ctx.lineTo(dx, fanLayout.by + fanLayout.bh - 4); ctx.stroke();
+        }
+        for (let i = 0; i < fanLayout.slots.length; i++) {
+            const sl = fanLayout.slots[i];
+            drawPointGlyph(ctx, sl.m.pt, sl.fx, sl.fy, { hot: false, selected: false, isDark });
+        }
+        ctx.restore();
+    }
+
     function drawClusterBadge(ctx, cluster, isDark, fontBase, opts = {}) {
         if (!cluster || !cluster.count) return;
         const x = cluster.px, y = cluster.py;
@@ -340,8 +365,8 @@
         const label = cluster.count > 99 ? '99+' : String(cluster.count);
         ctx.save();
         ctx.globalAlpha = dim ? 0.14 : (hot ? 1 : 0.94);
-        const w = Math.max(17, label.length * 6 + 9);
-        const h = 15;
+        const w = Math.max(21, label.length * 6 + 11);
+        const h = 16;
         ctx.fillStyle = hot ? '#4338ca' : (isDark ? '#4f46e5' : '#3730a3');
         roundRect(ctx, x - w * 0.5, y - h * 0.5, w, h, h * 0.5); ctx.fill();
         ctx.strokeStyle = isDark ? '#0f172a' : '#ffffff'; ctx.lineWidth = hot ? 2 : 1.4;
@@ -352,7 +377,7 @@
         ctx.restore();
     }
 
-    const api = { drawSpotlight, drawPointGlyph, drawPointCallout, drawClusterBadge, resolvePillYs };
+    const api = { drawSpotlight, drawPointGlyph, drawPointCallout, drawClusterFan, drawClusterBadge, resolvePillYs };
     if (root) root.TVChainSpotlightDraw = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

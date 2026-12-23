@@ -599,8 +599,51 @@
             cl.items.sort((a, b) => (a.pt.timeMs - b.pt.timeMs) || (a.chKey < b.chKey ? -1 : 1));
             cl.count = cl.items.length;
             cl.primary = cl.items[0];
+            cl.sig = cl.items.map((m) => `${m.chKey}@${m.pt.idx}`).join(',');
         }
         return clusters;
+    }
+
+    function layoutClusterFan(cluster, maxFan = 3, spacingPx = 14, maxW = 0) {
+        if (!cluster || !Array.isArray(cluster.items) || cluster.count < 2 || cluster.count > maxFan) return null;
+        const n = cluster.count;
+        const step = Math.max(11, Number(spacingPx || 14));
+        const bw = (n - 1) * step + 16;
+        const bh = 18;
+        let cx = Number(cluster.px || 0);
+        const cy = Number(cluster.py || 0);
+        if (maxW > bw + 4) cx = Math.max(bw * 0.5 + 2, Math.min(maxW - bw * 0.5 - 2, cx));
+        const startX = cx - ((n - 1) * step) * 0.5;
+        const slots = cluster.items.map((m, i) => ({ m, fx: startX + i * step, fy: cy }));
+        return { slots, bx: cx - bw * 0.5, by: cy - bh * 0.5, bw, bh, step };
+    }
+
+    function buildClusterChipItems(items, curSym = '$') {
+        if (!Array.isArray(items) || !items.length) return [];
+        const roleMap = {
+            LONG: 'Entry', SHORT: 'Entry', TP: 'TP', SL: 'SL',
+            BE_EXIT: 'BE Exit', LEG_EXIT: 'Leg Exit', EXIT: 'Exit',
+            SETUP: 'Setup', BE_SPLIT: 'BE Split', BE_SHIFT: 'BE Arm',
+        };
+        return items.map((m) => {
+            const ch = m.ch || {};
+            const pt = m.pt || {};
+            const dir = ch.dir === 'SHORT' ? 'SELL' : 'BUY';
+            const role = roleMap[pt.kind] || pt.title || pt.kind || 'Pt';
+            const rawPnl = ch.netPnL !== undefined ? ch.netPnL : ch.pnl;
+            const pTxt = Number.isFinite(Number(rawPnl)) ? fmtMoney(Number(rawPnl), curSym) : '';
+            const pxTxt = Number(pt.price || 0) > 0 ? Number(pt.price).toFixed(2) : '';
+            const tmTxt = pt.timeMs ? formatShortTs(pt.timeMs) : '';
+            const outTag = ch.outcome && ch.outcome !== 'OPEN' ? ch.outcome : 'LIVE';
+            return {
+                chKey: m.chKey,
+                ptIdx: pt.idx,
+                glyph: pt.glyph || '●',
+                color: pt.color || (dir === 'SHORT' ? '#dc2626' : '#059669'),
+                label: `${dir} ${role}${pTxt ? ` · ${pTxt}` : ` · ${outTag}`}`,
+                title: `${ch.id || m.chKey} · ${dir} ${role}${pxTxt ? ` @ ${pxTxt}` : ''}${tmTxt ? ` · ${tmTxt}` : ''}${pTxt ? ` · ${pTxt} (${outTag})` : ''}`,
+            };
+        });
     }
 
     const api = {
@@ -622,6 +665,8 @@
         sampleVisibleLegs,
         buildChainPoints,
         clusterIdleMarkers,
+        layoutClusterFan,
+        buildClusterChipItems,
         fmtPts,
     };
     if (root) root.TVChainOverlayMath = api;

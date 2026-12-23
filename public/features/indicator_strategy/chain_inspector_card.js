@@ -29,7 +29,8 @@
             #${HUD_ID}.is-dark{background:rgba(19,23,34,0.88);border-color:rgba(148,163,184,0.28);box-shadow:0 2px 8px rgba(0,0,0,.42);}
             #${HUD_ID} > *{pointer-events:auto;}
             #${CARD_ID}{position:absolute;left:60px;right:76px;bottom:142px;z-index:40;width:fit-content;max-width:calc(100% - 144px);box-sizing:border-box;border-radius:9px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.96);color:#0f172a;box-shadow:0 6px 20px rgba(15,23,42,0.14);backdrop-filter:blur(10px);font:10.5px/1.25 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:4px 9px;pointer-events:none;}
-            #${CARD_ID}.is-pin{pointer-events:auto;border-color:rgba(37,99,235,0.45);}
+            #${CARD_ID}.is-pin,#${CARD_ID}.is-ovl{pointer-events:auto;}
+            #${CARD_ID}.is-pin{border-color:rgba(37,99,235,0.45);}
             #${CARD_ID}.is-dark{background:rgba(22,27,38,0.94);color:#e2e8f0;border-color:rgba(255,255,255,0.14);box-shadow:0 8px 24px rgba(0,0,0,0.45);}
             #${CARD_ID} .cc-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;}
             #${CARD_ID} .cc-grp{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums;}
@@ -146,14 +147,14 @@
         }
         if (sig === _lastCardSig && el.style.display === 'block') return;
         _lastCardSig = sig;
-        el.className = `${isDark ? 'is-dark' : ''}${pinned ? ' is-pin' : ''}`.trim();
+        el.className = `${isDark ? 'is-dark' : ''}${pinned ? ' is-pin' : ''}${clusterItems.length > 1 ? ' is-ovl' : ''}`.trim();
         el.style.bottom = `${bottomPx}px`;
         el.style.left = `${paneLeft}px`;
         const sideWord = model.dir === 'SHORT' ? 'SELL' : 'BUY';
         const pCol = model.pnlNum >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c');
         const showLegs = pinned && _legsOpen && model.legs.length;
         el.innerHTML = `
-            ${clusterItems.length > 1 ? `<div class="cc-pt" style="border-left-color:#4f46e5;background:${isDark ? 'rgba(79,70,229,0.16)' : 'rgba(79,70,229,0.08)'};"><b style="color:${isDark ? '#a5b4fc' : '#4338ca'};">${clusterItems.length} overlapping</b>${clusterItems.slice(0, 8).map((it, i) => `<button type="button" class="cc-ovl${i === clusterIdx ? ' is-on' : ''}" data-cc-act="pick" data-cc-idx="${i}">${esc(it.glyph)} ${esc(it.label)}</button>`).join('')}${clusterItems.length > 8 ? `<span style="opacity:.65;">+${clusterItems.length - 8}</span>` : ''}</div>` : ''}
+            ${clusterItems.length > 1 ? `<div class="cc-pt" style="border-left-color:#4f46e5;background:${isDark ? 'rgba(79,70,229,0.16)' : 'rgba(79,70,229,0.08)'};"><b style="color:${isDark ? '#a5b4fc' : '#4338ca'};">${clusterItems.length} overlapping</b>${clusterItems.slice(0, 8).map((it, i) => `<button type="button" class="cc-ovl${i === clusterIdx ? ' is-on' : ''}" data-cc-act="pick" data-cc-idx="${i}" title="${esc(it.title || it.label)}"${i !== clusterIdx && it.color ? ` style="border-color:${esc(it.color)}66;"` : ''}><span${i !== clusterIdx && it.color ? ` style="color:${esc(it.color)};"` : ''}>${esc(it.glyph)}</span> ${esc(it.label)}</button>`).join('')}${clusterItems.length > 8 ? `<span style="opacity:.65;">+${clusterItems.length - 8}</span>` : ''}</div>` : ''}
             ${sp ? `<div class="cc-pt" style="border-left-color:${esc(sp.color)};background:${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)'};"><b style="color:${esc(sp.color)};">${esc(sp.glyph)} ${esc(sp.title)}</b>${sp.priceTxt ? `<span>@ <b>${esc(sp.priceTxt)}</b></span>` : ''}<span style="opacity:.68;">${esc(sp.timeTxt)}</span><span class="cc-sep">—</span><span>${esc(sp.role)}</span></div>` : ''}
             <div class="cc-row">
                 <span class="cc-grp">
