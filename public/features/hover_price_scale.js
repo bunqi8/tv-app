@@ -62,12 +62,21 @@
     const hasActiveInteractionLock = (ui) => Boolean(window.TVPriceScaleZoom?.hasActiveInteractionLock?.(ui));
     const getMainSeriesPriceToY = (ui) => (window.TVChartBridge ? window.TVChartBridge.getMainSeriesPriceToY(ui) : null);
 
-    function getOrderCorridorBounds(ui, ticket) {
+    const _getSafeZoneMod = () => (typeof window !== 'undefined' ? window.TVSafeHoverZone : null);
+    const _getSafeZoneCache = (ui) => {
+        if (!ui) return null;
+        if (!ui._tvSafeZoneCache) {
+            const mod = _getSafeZoneMod();
+            ui._tvSafeZoneCache = mod ? mod.createCache() : null;
+        }
+        return ui._tvSafeZoneCache;
+    };
+
+    function getOrderCorridorBounds(ui, ticket, opts = null) {
         if (!ui || ticket == null || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') {
             return null;
         }
-        const found = ui._getAllChartGroupEntries().find(([t]) => String(t) === String(ticket));
-        const data = found && found[1];
+        const data = (opts && opts.entryData) || (ui._getAllChartGroupEntries().find(([t]) => String(t) === String(ticket)) || [])[1];
         if (!data || data.destroyed) return null;
         const isLeft = (typeof ui._isLeftSideOrderData === 'function')
             ? ui._isLeftSideOrderData(data)
@@ -175,44 +184,35 @@
             bottom: minTop + 22,
         };
         try {
-            const iframe = document.querySelector('#tv_chart_container iframe')
-                || document.querySelector('iframe[id^="tradingview_"]')
-                || document.querySelector('iframe');
-            const iframeDoc = iframe ? (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document)) : null;
-            const cv0 = (iframeDoc && typeof ui._getMainChartPaneCanvas === 'function')
-                ? ui._getMainChartPaneCanvas(iframeDoc)
-                : (iframeDoc ? iframeDoc.querySelector('canvas') : null);
-            const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
-            const iframeRect = iframe && typeof iframe.getBoundingClientRect === 'function' ? iframe.getBoundingClientRect() : { left: 0, top: 0 };
-            if (cvRect) {
-                const originLeft = iframeRect.left + cvRect.left;
-                const originTop = iframeRect.top + cvRect.top;
-                const ids = ['tv-line-hover-projection', 'tv-cluster-picker'];
-                if (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket)) {
-                    ids.push('tv-target-confirm-bar', 'tv-target-confirm-actions');
-                }
-                for (const id of ids) {
-                    const el = document.getElementById(id);
-                    if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
-                    const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-                    if (!r || !(r.width > 0) || !(r.height > 0)) continue;
-                    const lx = Math.max(0, r.left - originLeft);
-                    const rx = r.right - originLeft;
-                    const ty = r.top - originTop;
-                    const by = r.bottom - originTop;
-                    safeRegions.push({ left: lx - floatPad, right: rx + floatPad, top: ty - 12, bottom: by + 12 });
+            const shz = _getSafeZoneMod();
+            const szCache = _getSafeZoneCache(ui);
+            let cvRect = (opts && opts.cRect) || null;
+            if (!cvRect) {
+                const iframe = shz ? shz.getCachedIframe(document, szCache) : document.querySelector('iframe[id^="tradingview_"]');
+                const iframeDoc = (opts && opts.iframeDoc) || (iframe ? (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document)) : null);
+                const cv0 = (iframeDoc && typeof ui._getMainChartPaneCanvas === 'function')
+                    ? ui._getMainChartPaneCanvas(iframeDoc)
+                    : (iframeDoc ? iframeDoc.querySelector('canvas') : null);
+                cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+            }
+            if (cvRect && shz) {
+                const isEditing = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
+                const floats = shz.measureFloatingSafeRects(document, cvRect, String(ticket), isEditing, szCache, shz.nowMs());
+                for (let fi = 0; fi < floats.length; fi++) {
+                    const fr = floats[fi];
+                    safeRegions.push({ left: fr.lx - floatPad, right: fr.rx + floatPad, top: fr.ty - 12, bottom: fr.by + 12 });
                     // Bridge only horizontally/vertically between this floating UI and the entry card (never across distant TP/SL)
-                    if (id === 'tv-cluster-picker') {
-                        const brT = Math.min(ty - 10, anchorEntry.top - 18);
-                        const brB = Math.max(by + 10, anchorEntry.bottom + 18);
-                        const brL = Math.min(lx - 12, anchorEntry.left - 18);
-                        const brR = Math.max(rx + 12, anchorEntry.right + 18);
+                    if (fr.id === 'tv-cluster-picker') {
+                        const brT = Math.min(fr.ty - 10, anchorEntry.top - 18);
+                        const brB = Math.max(fr.by + 10, anchorEntry.bottom + 18);
+                        const brL = Math.min(fr.lx - 12, anchorEntry.left - 18);
+                        const brR = Math.max(fr.rx + 12, anchorEntry.right + 18);
                         safeRegions.push({ left: brL, right: brR, top: brT, bottom: brB });
                     } else {
-                        if (lx < floatCardLeft) floatCardLeft = lx;
-                        if (rx > floatCardRight) floatCardRight = rx;
-                        if (ty < floatCardTop) floatCardTop = ty;
-                        if (by > floatCardBottom) floatCardBottom = by;
+                        if (fr.lx < floatCardLeft) floatCardLeft = fr.lx;
+                        if (fr.rx > floatCardRight) floatCardRight = fr.rx;
+                        if (fr.ty < floatCardTop) floatCardTop = fr.ty;
+                        if (fr.by > floatCardBottom) floatCardBottom = fr.by;
                     }
                 }
             }
@@ -389,6 +389,7 @@
         if (!ui._hoverScaleState || ui._hoverScaleState.animRaf == null || ui._bracketMicrotaskPending) return;
         const hoverT = typeof ui._getIsolateOrderTicket === 'function' ? ui._getIsolateOrderTicket() : ui._hoveredOrderTicket;
         if (hoverT != null && String(lineAdapter._tvGroupTicket) === String(hoverT)) {
+            ui._hoverScaleState._needsBracketSync = false;
             ui._bracketMicrotaskPending = true;
             queueMicrotask(() => {
                 ui._bracketMicrotaskPending = false;
@@ -4500,76 +4501,30 @@
     }
 
     function _syncSafeZoneDockOverlap(iframeDoc, zoneCfg, cRect) {
-        try {
-            if (!iframeDoc || !iframeDoc.getElementById) return;
-            const docks = ['tv-native-onchart-trade-widget', 'tv-mt5-onchart-widget']
-                .map(id => iframeDoc.getElementById(id))
-                .filter(Boolean);
-            if (!docks.length) return;
-            const picker = document.getElementById('tv-cluster-picker');
-            const pRect = (picker && picker.style.display !== 'none' && picker.getBoundingClientRect) ? picker.getBoundingClientRect() : null;
-            const ifr = document.querySelector('iframe[id^="tradingview_"]');
-            const ifRect = ifr && ifr.getBoundingClientRect ? ifr.getBoundingClientRect() : { left: 0, top: 0 };
-            let effZone = zoneCfg;
-            let effCRect = cRect;
-            if (!effZone) {
-                const zEl = iframeDoc.getElementById('tv-hover-safe-zone');
-                const brk = iframeDoc.getElementById('tv-order-group-bracket');
-                if (zEl && zEl.style.display !== 'none' && brk && brk.style.display !== 'none') {
-                    const zr = zEl.getBoundingClientRect();
-                    if (zr && zr.width > 0 && zr.height > 0) {
-                        effZone = { bx: zr.left, by: zr.top, bw: zr.width, bh: zr.height };
-                        effCRect = { left: 0, top: 0 };
-                    }
-                }
-            }
-            for (const dockW of docks) {
-                let hideDock = false;
-                const dr = typeof dockW.getBoundingClientRect === 'function' ? dockW.getBoundingClientRect() : null;
-                if (dr && dr.width > 0 && dr.height > 0) {
-                    if (effZone && effCRect) {
-                        const zL = effCRect.left + effZone.bx;
-                        const zR = zL + effZone.bw;
-                        const zT = effCRect.top + effZone.by;
-                        const zB = zT + effZone.bh;
-                        if (!(zR < dr.left - 6 || zL > dr.right + 6 || zB < dr.top - 6 || zT > dr.bottom + 6)) {
-                            hideDock = true;
-                        }
-                    }
-                    if (!hideDock && pRect && pRect.width > 0 && pRect.height > 0) {
-                        const pkL = pRect.left - ifRect.left;
-                        const pkR = pRect.right - ifRect.left;
-                        const pkT = pRect.top - ifRect.top;
-                        const pkB = pRect.bottom - ifRect.top;
-                        if (!(pkR < dr.left - 4 || pkL > dr.right + 4 || pkB < dr.top - 4 || pkT > dr.bottom + 4)) {
-                            hideDock = true;
-                        }
-                    }
-                }
-                dockW._tvHiddenBySafeZone = hideDock;
-                dockW.style.transition = 'opacity 0.14s ease';
-                dockW.style.opacity = hideDock ? '0' : '1';
-                dockW.style.visibility = hideDock ? 'hidden' : 'visible';
-                dockW.style.pointerEvents = hideDock ? 'none' : '';
-            }
-        } catch (_) {}
+        const shz = _getSafeZoneMod();
+        if (!shz) return;
+        shz.syncDockOverlap(iframeDoc, zoneCfg, cRect, _getSafeZoneCache(window.TradeUIInstance || null), shz.nowMs());
     }
 
     function renderOrderGroupBrackets(ui, iframeDocOverride = null, activeTicket = null) {
         try {
             if (!ui) return;
+            const shz = _getSafeZoneMod();
+            if (!shz) return;
+            const szCache = _getSafeZoneCache(ui);
+            const tsNow = shz.nowMs();
             ensurePaneDrawOrderPatched(ui);
             const iframeDoc = ui._resolveIframeDoc(iframeDocOverride);
             if (!iframeDoc) return;
             let rail = iframeDoc.getElementById('tv-order-group-bracket');
             const allEntries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
             if (!allEntries.length) {
+                shz.syncDockOverlap(iframeDoc, null, null, szCache, tsNow);
                 if (rail) {
                     const z = rail.querySelector('#tv-hover-safe-zone');
-                    if (z) z.style.display = 'none';
-                    rail.style.display = 'none'; rail._tvLastCss = '';
+                    if (z) shz.updateZoneElement(iframeDoc, z, null);
+                    shz.hideRail(rail);
                 }
-                _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
             }
             const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
@@ -4589,12 +4544,12 @@
                 ? ui._getLineCanvasHitMetrics(hoverEntryAd)
                 : null;
             if (!specs.length && !hoverSampleM && !(hoverData && ui._hoveredOrderOrigRect)) {
+                shz.syncDockOverlap(iframeDoc, null, null, szCache, tsNow);
                 if (rail) {
                     const z = rail.querySelector('#tv-hover-safe-zone');
-                    if (z) z.style.display = 'none';
-                    rail.style.display = 'none'; rail._tvLastCss = '';
+                    if (z) shz.updateZoneElement(iframeDoc, z, null);
+                    shz.hideRail(rail);
                 }
-                _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
             }
 
@@ -4612,64 +4567,13 @@
             const haloBg = isDark ? '#131722' : '#ffffff';
 
             const ovRoot = iframeDoc.getElementById('overlap-manager-root');
-            if (!rail) {
-                rail = iframeDoc.createElement('div');
-                rail.id = 'tv-order-group-bracket';
-                if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
-                    iframeDoc.body.insertBefore(rail, ovRoot);
-                } else {
-                    iframeDoc.body.appendChild(rail);
-                }
-            } else if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
-                // Keep bracket overlay strictly before #overlap-manager-root so TradingView menus/dialogs paint above it
-                const cmp = rail.compareDocumentPosition ? rail.compareDocumentPosition(ovRoot) : 0;
-                if (cmp && !(cmp & 4)) {
-                    iframeDoc.body.insertBefore(rail, ovRoot);
-                }
-            }
-            let railZ = 8;
-            if (ovRoot) {
-                try {
-                    const winRef = iframeDoc.defaultView || window;
-                    let minOvZ = Infinity;
-                    let hasUnindexedOv = false;
-                    const ovRootZ = parseInt(winRef.getComputedStyle(ovRoot).zIndex || '', 10);
-                    if (Number.isFinite(ovRootZ) && ovRootZ > 0) minOvZ = Math.min(minOvZ, ovRootZ);
-                    const ovPopups = ovRoot.querySelectorAll(':scope > *, [role="menu"], [role="listbox"], [role="dialog"], [data-dialog-name], [class*="menu"], [class*="popup"], [class*="dialog"]');
-                    for (let oi = 0; oi < ovPopups.length; oi++) {
-                        const oEl = ovPopups[oi];
-                        if (!oEl) continue;
-                        const oCs = winRef.getComputedStyle(oEl);
-                        if (!oCs || oCs.display === 'none' || oCs.visibility === 'hidden' || oCs.pointerEvents === 'none' || Number(oCs.opacity || 1) < 0.05) continue;
-                        const oZ = parseInt(oCs.zIndex || '', 10);
-                        if (Number.isFinite(oZ) && oZ > 0) {
-                            minOvZ = Math.min(minOvZ, oZ);
-                        } else {
-                            const oR = oEl.getBoundingClientRect();
-                            if (oR && oR.width > 40 && oR.height > 40) hasUnindexedOv = true;
-                        }
-                    }
-                    if (Number.isFinite(minOvZ)) {
-                        railZ = Math.max(1, Math.min(8, minOvZ - 1));
-                    } else if (hasUnindexedOv) {
-                        railZ = 'auto';
-                    }
-                } catch (_) {}
-            }
-            const nextRailCss = `position:fixed;pointer-events:none;z-index:${railZ};top:${Math.round(cRect.top)}px;left:${Math.round(cRect.left)}px;width:${Math.round(cRect.width)}px;height:${Math.round(cRect.height)}px;display:block;overflow:hidden;`;
-            if (rail._tvLastCss !== nextRailCss) {
-                rail._tvLastCss = nextRailCss;
-                rail.style.cssText = nextRailCss;
-            } else if (rail.style.display !== 'block') {
-                rail.style.display = 'block';
-            }
-
+            const railZ = shz.computeRailZ(iframeDoc, ovRoot, szCache, tsNow);
             const paneW = Math.max(0, Math.round(cRect.width));
             const paneH = Math.max(0, Math.round(cRect.height));
             const hSt = ui._hoverScaleState;
             let zoneCfg = null;
             if (hoverTicketForZone != null && !ui._hoverFromDock && !ui._touchHoverPinned && !(hSt && hSt.restoring)) {
-                const zb = getOrderCorridorBounds(ui, hoverTicketForZone);
+                const zb = getOrderCorridorBounds(ui, hoverTicketForZone, { iframeDoc, cRect, entryData: hoverData });
                 if (zb && paneW > 40 && paneH > 40) {
                     const bx = Math.max(2, Math.round(zb.corrLeft));
                     const bRight = Math.min(paneW - 2, Math.round(zb.corrRight));
@@ -4702,33 +4606,26 @@
                     }
                 }
             }
-            const renderSide = (list, laneTotal, isLeftSide) => list.map((s) => {
-                const rawTop = Math.round(s.minY);
-                const rawBot = Math.round(s.maxY);
-                if (rawBot < 0 || rawTop > paneH) return '';
-                const stepPx = 9;
-                const x = isLeftSide
-                    ? Math.max(4, Math.min(Math.round(cRect.width - 8), (laneTotal <= 1 ? (s.leftEdges.length ? Math.min(...s.leftEdges) - 8 : 8) : (4 + (laneTotal - 1 - s.lane) * stepPx))))
-                    : Math.min(Math.round(cRect.width - 4), Math.max(20, (laneTotal <= 1 ? (s.rightEdges.length ? Math.max(...s.rightEdges) + 6 : cRect.width - 10) : (cRect.width - 5 - s.lane * stepPx))));
-                const top = Math.max(0, rawTop);
-                const bot = Math.min(paneH, rawBot);
-                const h = Math.max(2, bot - top);
-                const multiRailOp = (isolateTarget == null && specs.length > 1 && !s.isPrimary && primaryT != null) ? 0.86 : 1;
-                const lineW = (s.isPrimary || specs.length === 1) ? 1.5 : 1;
-                const dotsHtml = s.dots
-                    .filter((d) => d.y >= -4 && d.y <= paneH + 4)
-                    .map((d) => {
-                        const dy = Math.round(d.y - top);
-                        if (d.isEntry) {
-                            return `<span data-marker="entry-dot" style="position:absolute;left:-2.5px;top:${dy - 3}px;width:6px;height:6px;border-radius:50%;background:${d.color};box-shadow:0 0 0 1px ${s.sideColor},0 0 0 2px ${haloBg};"></span>`;
-                        }
-                        return `<span data-marker="target-diamond" style="position:absolute;left:-3px;top:${dy - 3.5}px;width:7px;height:7px;transform:rotate(45deg);background:${haloBg};border:1.5px solid ${d.color};box-shadow:0 0 0 1px ${haloBg};box-sizing:border-box;"></span>`;
-                    }).join('');
-                return `<div style="position:absolute;left:${Math.round(x)}px;top:${top}px;width:2px;height:${h}px;opacity:${multiRailOp};">
-                    <div style="position:absolute;left:0;top:0;bottom:0;width:${lineW}px;background:${s.sideColor};"></div>
-                    ${dotsHtml}
-                </div>`;
-            }).join('');
+
+            // Read dock/picker overlap BEFORE mutating rail/zone DOM to avoid forced synchronous reflow.
+            shz.syncDockOverlap(iframeDoc, zoneCfg, cRect, szCache, tsNow);
+
+            if (!rail) {
+                rail = iframeDoc.createElement('div');
+                rail.id = 'tv-order-group-bracket';
+                if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
+                    iframeDoc.body.insertBefore(rail, ovRoot);
+                } else {
+                    iframeDoc.body.appendChild(rail);
+                }
+            } else if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
+                // Keep bracket overlay strictly before #overlap-manager-root so TradingView menus/dialogs paint above it
+                const cmp = rail.compareDocumentPosition ? rail.compareDocumentPosition(ovRoot) : 0;
+                if (cmp && !(cmp & 4)) {
+                    iframeDoc.body.insertBefore(rail, ovRoot);
+                }
+            }
+            shz.updateRailContainer(rail, cRect, railZ);
 
             let zoneEl = rail.querySelector('#tv-hover-safe-zone');
             let linesEl = rail.querySelector('#tv-order-rail-lines');
@@ -4743,70 +4640,15 @@
                 rail.appendChild(zoneEl);
                 rail.appendChild(linesEl);
             }
-            let zoneMoved = false;
-            if (zoneCfg && zoneEl) {
-                const isNewZone = zoneEl.style.display === 'none' || zoneEl.getAttribute('data-ticket') !== zoneCfg.ticket;
-                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}:${zoneCfg.chipPos}`;
-                if (isNewZone) {
-                    zoneMoved = true;
-                    zoneEl._tvLastZoneKey = nextZoneKey;
-                    const geomTrans = 'opacity 0.10s ease-out';
-                    const lblHtml = zoneCfg.chipPos
-                        ? `<span data-c="lbl" style="position:absolute;${zoneCfg.chipPos}padding:0 5px;border-radius:3px;background:${zoneCfg.chipBg};border:1px solid ${zoneCfg.brdCol};color:${zoneCfg.tickCol};font-size:9px;font-weight:600;line-height:13px;white-space:nowrap;">Safe hover zone</span>`
-                        : '';
-                    zoneEl.innerHTML = `
-                        <span data-c="tl" style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-top-left-radius:7px;"></span>
-                        <span data-c="tr" style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-top-right-radius:7px;"></span>
-                        <span data-c="bl" style="position:absolute;bottom:-1px;left:-1px;width:8px;height:8px;border-bottom:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-bottom-left-radius:7px;"></span>
-                        <span data-c="br" style="position:absolute;bottom:-1px;right:-1px;width:8px;height:8px;border-bottom:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-bottom-right-radius:7px;"></span>
-                        ${lblHtml}`;
-                    zoneEl.setAttribute('data-ticket', zoneCfg.ticket);
-                    zoneEl.style.cssText = `position:absolute;left:${zoneCfg.bx}px;top:${zoneCfg.by}px;width:${zoneCfg.bw}px;height:${zoneCfg.bh}px;border:1px dashed ${zoneCfg.brdCol};background:${zoneCfg.bgCol};border-radius:8px;box-sizing:border-box;pointer-events:none;display:block;opacity:0;transition:${geomTrans};`;
-                    const raf = (iframeDoc.defaultView && iframeDoc.defaultView.requestAnimationFrame) || requestAnimationFrame;
-                    raf(() => {
-                        if (zoneEl && zoneEl.getAttribute('data-ticket') === zoneCfg.ticket) {
-                            zoneEl.style.opacity = '1';
-                        }
-                    });
-                } else if (zoneEl._tvLastZoneKey !== nextZoneKey) {
-                    zoneMoved = true;
-                    zoneEl._tvLastZoneKey = nextZoneKey;
-                    zoneEl.style.transition = 'opacity 0.10s ease-out';
-                    zoneEl.style.display = 'block';
-                    zoneEl.style.left = `${zoneCfg.bx}px`;
-                    zoneEl.style.top = `${zoneCfg.by}px`;
-                    zoneEl.style.width = `${zoneCfg.bw}px`;
-                    zoneEl.style.height = `${zoneCfg.bh}px`;
-                    zoneEl.style.borderColor = zoneCfg.brdCol;
-                    zoneEl.style.background = zoneCfg.bgCol;
-                    zoneEl.style.opacity = '1';
-                    const lblEl = zoneEl.querySelector('[data-c="lbl"]');
-                    if (zoneCfg.chipPos) {
-                        const lCss = `position:absolute;${zoneCfg.chipPos}padding:0 5px;border-radius:3px;background:${zoneCfg.chipBg};border:1px solid ${zoneCfg.brdCol};color:${zoneCfg.tickCol};font-size:9px;font-weight:600;line-height:13px;white-space:nowrap;`;
-                        if (lblEl) lblEl.style.cssText = lCss;
-                        else { const s = iframeDoc.createElement('span'); s.setAttribute('data-c', 'lbl'); s.textContent = 'Safe hover zone'; s.style.cssText = lCss; zoneEl.appendChild(s); }
-                    } else if (lblEl) lblEl.remove();
-                }
-            } else if (zoneEl && zoneEl.style.display !== 'none') {
-                zoneMoved = true;
-                zoneEl._tvLastZoneKey = '';
-                zoneEl.removeAttribute('data-ticket');
-                zoneEl.style.display = 'none';
-                zoneEl.style.opacity = '0';
-            }
-            if (zoneMoved) {
-                _syncSafeZoneDockOverlap(iframeDoc, (zoneCfg && zoneEl && zoneEl.style.display !== 'none') ? zoneCfg : null, cRect);
-            }
+            shz.updateZoneElement(iframeDoc, zoneEl, zoneCfg);
             if (!specs.length && !zoneCfg) {
-                if (rail.style.display !== 'none') { rail.style.display = 'none'; rail._tvLastCss = ''; }
-                linesEl._tvLastHtml = '';
+                shz.hideRail(rail);
+                shz.clearRailLines(linesEl);
                 return;
             }
-            const nextLinesHtml = renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
-            if (linesEl._tvLastHtml !== nextLinesHtml) {
-                linesEl._tvLastHtml = nextLinesHtml;
-                linesEl.innerHTML = nextLinesHtml;
-            }
+            shz.updateRailLines(iframeDoc, linesEl, rightSpecs, rightLanes, leftSpecs, leftLanes, {
+                paneW, paneH, isolateTarget, totalSpecs: specs.length, primaryT, haloBg,
+            });
         } catch (_) {}
     }
 

@@ -433,11 +433,14 @@
             const t = rawT >= 1 ? targetRange.to : fromS(uStartT + (uEndT - uStartT) * ease);
             if (Number.isFinite(f) && Number.isFinite(t)) psApi.setVisiblePriceRange({ from: f, to: t });
             if (!state.restoring && ui._hoveredOrderTicket != null && typeof ui._renderOrderGroupBracket === 'function') {
-                ui._renderOrderGroupBracket(null, ui._hoveredOrderTicket);
+                // Coalesce with onDrawFrame so bracket/safe-zone renders once per frame with post-paint Y coords.
+                if (state._needsBracketSync) ui._renderOrderGroupBracket(null, ui._hoveredOrderTicket);
+                state._needsBracketSync = true;
             }
             if (rawT < 1) {
                 ui._hoverScaleState.animRaf = requestAnimationFrame(step);
             } else {
+                state._needsBracketSync = false;
                 ui._hoverScaleState.animRaf = null;
                 if (opts && opts.restoreAutoScale && typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
                 if (opts && typeof opts.onDone === 'function') opts.onDone();

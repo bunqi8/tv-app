@@ -1,32 +1,176 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('hover_price_scale clears stale _tvLastCss on rail hide, resets restoring on user override, and repositions safe-zone label', () => {
+function makeFakeDoc() {
+    const mkEl = (tag) => {
+        const attrs = new Map();
+        const styleObj = { display: '', opacity: '', visibility: '', pointerEvents: '', transition: '', transform: '', width: '', height: '' };
+        let rawCss = '';
+        Object.defineProperty(styleObj, 'cssText', {
+            get: () => rawCss,
+            set: (v) => {
+                rawCss = String(v || '');
+                const dm = rawCss.match(/(?:^|;)\s*display\s*:\s*([^;]+)/i);
+                if (dm) styleObj.display = dm[1].trim();
+                const om = rawCss.match(/(?:^|;)\s*opacity\s*:\s*([^;]+)/i);
+                if (om) styleObj.opacity = om[1].trim();
+            },
+        });
+        const el = {
+            tagName: tag.toUpperCase(),
+            id: '',
+            textContent: '',
+            isConnected: true,
+            style: styleObj,
+            children: [],
+            parentNode: null,
+            setAttribute(k, v) { attrs.set(k, String(v)); },
+            getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+            removeAttribute(k) { attrs.delete(k); },
+            appendChild(ch) { ch.parentNode = el; el.children.push(ch); return ch; },
+            removeChild(ch) { el.children = el.children.filter((c) => c !== ch); ch.parentNode = null; },
+            remove() { if (el.parentNode) el.parentNode.removeChild(el); },
+            querySelector(sel) {
+                const m = sel.match(/^\[data-c="([^"]+)"\]$/);
+                if (m) return el.children.find((c) => c.getAttribute('data-c') === m[1]) || null;
+                return null;
+            },
+            getBoundingClientRect() { return el._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
+        };
+        return el;
+    };
+    const byId = new Map();
+    const doc = {
+        _byId: byId,
+        defaultView: { getComputedStyle: () => ({ zIndex: '100', display: 'block', visibility: 'visible', pointerEvents: 'auto', opacity: '1' }) },
+        createElement: mkEl,
+        getElementById: (id) => byId.get(id) || null,
+        querySelector: () => null,
+        register(id, el) { el.id = id; byId.set(id, el); return el; },
+    };
+    return doc;
+}
+
+function loadSafeHoverZone(globalDoc) {
+    const ctx = {
+        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date, RegExp, Error, Promise, parseInt, isFinite,
+        performance: { now: () => 1000 },
+        document: globalDoc || makeFakeDoc(),
+    };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    const full = path.join(REPO, 'public/features/hover_price_scale/safe_hover_zone.js');
+    vm.runInContext(fs.readFileSync(full, 'utf8'), ctx, { filename: 'safe_hover_zone.js' });
+    return ctx.TVSafeHoverZone;
+}
+
+test('hover_price_scale delegates bracket/safe-zone rendering to TVSafeHoverZone and resets restoring on override', () => {
     const src = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
-
-    // 1. Every bracket rail.style.display = 'none' inside renderOrderGroupBrackets must invalidate rail._tvLastCss so identical next hover restores display:block
-    const rStart = src.indexOf('function renderOrderGroupBrackets(');
-    const rEnd = src.indexOf('function isCardHoveredForClose(');
-    assert.ok(rStart > 0 && rEnd > rStart, 'renderOrderGroupBrackets body found');
-    const rBody = src.slice(rStart, rEnd);
-    const hideLines = rBody.match(/rail\.style\.display = 'none';[^\n]*/g) || [];
-    assert.ok(hideLines.length >= 3, `expected >= 3 bracket rail hide sites, got ${hideLines.length}`);
-    for (const ln of hideLines) {
-        assert.ok(ln.includes("rail._tvLastCss = ''"), `missing _tvLastCss reset on: ${ln}`);
-    }
-    assert.match(rBody, /else if \(rail\.style\.display !== 'block'\) \{\s*rail\.style\.display = 'block';/);
-
-    // 2. markUserOverride must clear restoring so user scroll/click during 220ms restore never permanently hides safe zone
     const muBlock = src.match(/function markUserOverride\(ui\) \{[\s\S]*?\n    \}/);
     assert.ok(muBlock, 'markUserOverride found');
     assert.match(muBlock[0], /ui\._hoverScaleState\.restoring = false;/);
 
-    // 3. zoneEl update branch must include chipPos in nextZoneKey and reposition/create/remove [data-c="lbl"]
-    assert.match(src, /const nextZoneKey = `\$\{zoneCfg\.ticket\}:[^`]*\$\{zoneCfg\.chipPos\}`;/);
-    assert.match(src, /const lblEl = zoneEl\.querySelector\('\[data-c="lbl"\]'\);/);
+    const rStart = src.indexOf('function renderOrderGroupBrackets(');
+    const rEnd = src.indexOf('function isCardHoveredForClose(');
+    assert.ok(rStart > 0 && rEnd > rStart);
+    const rBody = src.slice(rStart, rEnd);
+    assert.match(rBody, /shz\.computeRailZ\(/);
+    assert.match(rBody, /shz\.syncDockOverlap\(/);
+    assert.match(rBody, /shz\.updateRailContainer\(/);
+    assert.match(rBody, /shz\.updateZoneElement\(/);
+    assert.match(rBody, /shz\.updateRailLines\(/);
+    assert.ok(rBody.indexOf('shz.syncDockOverlap(iframeDoc, zoneCfg') < rBody.indexOf('shz.updateRailContainer('), 'reads dock overlap before writing rail/zone');
+    assert.match(rBody, /_needsBracketSync|shz\.hideRail/);
+    assert.match(src, /_hoverScaleState\._needsBracketSync = false;/);
+
+    const psz = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/price_scale_zoom.js'), 'utf8');
+    assert.match(psz, /if \(state\._needsBracketSync\) ui\._renderOrderGroupBracket/);
+});
+
+test('TVSafeHoverZone caches railZ, skips unchanged dock writes, uses translate3d, and reuses rail nodes', () => {
+    const globalDoc = makeFakeDoc();
+    const idoc = makeFakeDoc();
+    const shz = loadSafeHoverZone(globalDoc);
+    const cache = shz.createCache();
+
+    // 1. Empty ovRoot fast-path skips querySelectorAll / getComputedStyle
+    let ovQueried = 0;
+    const emptyOv = { childElementCount: 0, querySelectorAll() { ovQueried++; return []; } };
+    assert.equal(shz.computeRailZ(idoc, emptyOv, cache, 100), 8);
+    assert.equal(ovQueried, 0);
+
+    // Non-empty ovRoot caches within TTL
+    const busyOv = { childElementCount: 1, querySelectorAll() { ovQueried++; return []; } };
+    assert.equal(shz.computeRailZ(idoc, busyOv, cache, 200), 8);
+    assert.equal(shz.computeRailZ(idoc, busyOv, cache, 250), 8);
+    assert.equal(ovQueried, 1);
+
+    // 2. hideRail clears _tvLastCss; updateRailContainer restores display:block even on same rect or external hide
+    const rail = idoc.createElement('div');
+    shz.updateRailContainer(rail, { top: 10, left: 20, width: 800, height: 500 }, 8);
+    assert.equal(rail.style.display, 'block');
+    shz.hideRail(rail);
+    assert.equal(rail.style.display, 'none');
+    assert.equal(rail._tvLastCss, '');
+    shz.updateRailContainer(rail, { top: 10, left: 20, width: 800, height: 500 }, 8);
+    assert.equal(rail.style.display, 'block');
+    rail.style.display = 'none';
+    shz.updateRailContainer(rail, { top: 10, left: 20, width: 800, height: 500 }, 8);
+    assert.equal(rail.style.display, 'block');
+
+    // 3. updateZoneElement uses translate3d and updates/removes [data-c="lbl"] on chipPos flip
+    const zone = idoc.createElement('div');
+    const cfgBase = {
+        ticket: '101', bx: 50, by: 100, bw: 120, bh: 40,
+        brdCol: 'rgba(41,98,255,0.36)', tickCol: 'rgba(41,98,255,0.68)',
+        bgCol: 'rgba(41,98,255,0.02)', chipBg: 'rgba(255,255,255,0.94)',
+        chipPos: 'bottom:-16px;right:8px;',
+    };
+    shz.updateZoneElement(idoc, zone, cfgBase);
+    assert.match(zone.style.cssText, /translate3d\(50px,100px,0\)/);
+    assert.match(zone.querySelector('[data-c="lbl"]').style.cssText, /bottom:-16px;/);
+    shz.updateZoneElement(idoc, zone, { ...cfgBase, by: 420, chipPos: 'top:-16px;right:8px;' });
+    assert.equal(zone.style.transform, 'translate3d(50px,420px,0)');
+    assert.match(zone.querySelector('[data-c="lbl"]').style.cssText, /top:-16px;/);
+    shz.updateZoneElement(idoc, zone, { ...cfgBase, by: 420, chipPos: '' });
+    assert.equal(zone.querySelector('[data-c="lbl"]'), null);
+
+    // 4. syncDockOverlap skips redundant style writes when hideDock state is unchanged
+    const dock = idoc.createElement('div');
+    dock._rect = { left: 40, top: 90, right: 180, bottom: 150, width: 140, height: 60 };
+    let opWrites = 0;
+    let opVal = '';
+    Object.defineProperty(dock.style, 'opacity', { get: () => opVal, set: (v) => { opWrites++; opVal = v; } });
+    idoc.register('tv-native-onchart-trade-widget', dock);
+    shz.syncDockOverlap(idoc, cfgBase, { left: 0, top: 0, width: 800, height: 500 }, cache, 100);
+    assert.equal(opWrites, 1);
+    assert.equal(opVal, '0');
+    shz.syncDockOverlap(idoc, { ...cfgBase, by: 102 }, { left: 0, top: 0, width: 800, height: 500 }, cache, 120);
+    assert.equal(opWrites, 1, 'no redundant dock style writes');
+    shz.syncDockOverlap(idoc, null, null, cache, 200);
+    assert.equal(opWrites, 2);
+    assert.equal(opVal, '1');
+
+    // 5. updateRailLines reuses DOM nodes across frames (no innerHTML churn)
+    const lines = idoc.createElement('div');
+    const opts = { paneW: 800, paneH: 500, isolateTarget: null, totalSpecs: 1, primaryT: '101', haloBg: '#fff' };
+    const mkSpec = (y0, y1) => [{
+        ticket: '101', lane: 0, isPrimary: true, sideColor: '#2962ff', minY: y0, maxY: y1,
+        rightEdges: [760], leftEdges: [600],
+        dots: [{ y: y0, color: '#2962ff', isEntry: true }, { y: y1, color: '#089981', isEntry: false }],
+    }];
+    shz.updateRailLines(idoc, lines, mkSpec(100, 200), 1, [], 0, opts);
+    assert.equal(lines.children.length, 1);
+    const firstNode = lines.children[0];
+    shz.updateRailLines(idoc, lines, mkSpec(120, 240), 1, [], 0, opts);
+    assert.equal(lines.children[0], firstNode, 'reuses rail DOM node in place');
+    assert.equal(firstNode.style.transform, 'translate3d(766px,120px,0)');
+    assert.equal(firstNode.style.height, '120px');
 });
