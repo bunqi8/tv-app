@@ -92,20 +92,24 @@
             from: cur.from,
             to: cur.to,
         };
-        const prices = [base.from, base.to];
-        if (ch.sl > 0) prices.push(ch.sl);
-        if (ch.tp > 0) prices.push(ch.tp);
-        if (ch.origTp > 0) prices.push(ch.origTp);
-        if (ch.beTrigger > 0) prices.push(ch.beTrigger);
+        const chainPrices = [];
+        if (ch.sl > 0) chainPrices.push(ch.sl);
+        if (ch.tp > 0) chainPrices.push(ch.tp);
+        if (ch.origTp > 0) chainPrices.push(ch.origTp);
+        if (ch.beTrigger > 0) chainPrices.push(ch.beTrigger);
         if (Array.isArray(ch.legs)) for (let i = 0; i < ch.legs.length; i++) {
-            if (ch.legs[i].ep > 0) prices.push(ch.legs[i].ep);
-            if (ch.legs[i].xp > 0) prices.push(ch.legs[i].xp);
+            if (ch.legs[i].ep > 0) chainPrices.push(ch.legs[i].ep);
+            if (ch.legs[i].xp > 0) chainPrices.push(ch.legs[i].xp);
         }
-        const rawLo = Math.min(...prices), rawHi = Math.max(...prices);
+        if (!chainPrices.length) return;
+        const chLo = Math.min(...chainPrices), chHi = Math.max(...chainPrices);
+        const rawLo = Math.min(base.from, chLo), rawHi = Math.max(base.to, chHi);
         const span = Math.max(1e-6, rawHi - rawLo);
-        const pad = span * 0.08;
-        const wantLo = rawLo < base.from ? (rawLo - pad) : base.from;
-        const wantHi = rawHi > base.to ? (rawHi + pad) : base.to;
+        const baseSpan = Math.max(1e-6, base.to - base.from);
+        const padTop = span * 0.10;
+        const padBot = span * 0.18;
+        const wantLo = chLo < (base.from + baseSpan * 0.12) ? Math.min(base.from, chLo - padBot) : base.from;
+        const wantHi = chHi > (base.to - baseSpan * 0.06) ? Math.max(base.to, chHi + padTop) : base.to;
         if (wantLo >= base.from && wantHi <= base.to) {
             if (_savedPs) restorePriceScale();
             _psFittedKey = ck;
@@ -325,6 +329,24 @@
         };
     }
 
+    function getPaneInsets(canvas) {
+        try {
+            if (typeof document === 'undefined') return { left: 56, bottom: 68 };
+            const host = document.getElementById('tv_chart_container');
+            if (!host) return { left: 56, bottom: 68 };
+            const hr = host.getBoundingClientRect();
+            const cr = canvas && typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+            if (cr && cr.width > 50 && cr.height > 50) {
+                const inIframe = canvas.ownerDocument && canvas.ownerDocument !== document;
+                const fr = inIframe ? (host.querySelector('iframe')?.getBoundingClientRect() || hr) : { left: 0, top: 0 };
+                const left = Math.max(8, Math.round((fr.left + cr.left - hr.left) + 8));
+                const bottom = Math.max(30, Math.round(hr.bottom - (fr.top + cr.bottom)));
+                return { left, bottom };
+            }
+        } catch (_) {}
+        return { left: 56, bottom: 68 };
+    }
+
     function drawOverlay(ctx, axes, paneW, paneH, scratch, _visFromSec, pushHit, isDark, curSym, curRes) {
         if (!_enabled) return;
         const M = root.TVChainOverlayMath;
@@ -471,10 +493,13 @@
         if (hasCard) {
             const cardObj = activeChainObj || (activeKey ? index.items.find((x) => (x.key || x.id) === activeKey) : null);
             const ci = cardObj && _xhairMatches.length ? _xhairMatches.findIndex((x) => (x.key || x.id) === (cardObj.key || cardObj.id)) : -1;
+            const insets = getPaneInsets(ctx && ctx.canvas);
             root.TVChainInspectorCard.renderCard(cardObj ? M.buildChainCardModel(cardObj, info.curSym) : null, {
                 pinned: Boolean(_pinnedChainKey && cardObj),
                 isDark,
                 railH,
+                paneBottom: insets.bottom,
+                paneLeft: insets.left,
                 cycleIndex: ci >= 0 ? ci : 0,
                 cycleCount: ci >= 0 ? _xhairMatches.length : 0,
             });

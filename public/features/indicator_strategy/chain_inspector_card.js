@@ -27,7 +27,7 @@
         st.textContent = `
             #${HUD_ID}{position:absolute;right:76px;top:46px;z-index:30;display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;max-width:calc(100% - 92px);pointer-events:none;box-sizing:border-box;}
             #${HUD_ID} > *{pointer-events:auto;}
-            #${CARD_ID}{position:absolute;left:10px;right:76px;bottom:96px;z-index:34;max-width:760px;box-sizing:border-box;border-radius:9px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.95);color:#0f172a;box-shadow:0 6px 20px rgba(15,23,42,0.14);backdrop-filter:blur(10px);font:10.5px/1.25 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:5px 8px;pointer-events:none;}
+            #${CARD_ID}{position:absolute;left:60px;right:76px;bottom:142px;z-index:34;width:fit-content;max-width:min(1020px,calc(100% - 140px));box-sizing:border-box;border-radius:9px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.96);color:#0f172a;box-shadow:0 6px 20px rgba(15,23,42,0.14);backdrop-filter:blur(10px);font:10.5px/1.25 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:5px 9px;pointer-events:none;}
             #${CARD_ID}.is-pin{pointer-events:auto;border-color:rgba(37,99,235,0.45);}
             #${CARD_ID}.is-dark{background:rgba(22,27,38,0.94);color:#e2e8f0;border-color:rgba(255,255,255,0.14);box-shadow:0 8px 24px rgba(0,0,0,0.45);}
             #${CARD_ID} .cc-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;}
@@ -44,7 +44,7 @@
             #${XHAIR_ID}.is-dark{background:rgba(19,23,34,0.88);color:#60a5fa;border-color:rgba(96,165,250,0.45);}
             @media (max-width:640px){
                 #${HUD_ID}{right:58px;top:44px;max-width:calc(100% - 70px);}
-                #${CARD_ID}{left:6px;right:60px;max-width:none;font-size:10px;}
+                #${CARD_ID}{left:6px;right:60px;width:auto;max-width:none;font-size:10px;}
             }
         `;
         document.head.appendChild(st);
@@ -102,8 +102,10 @@
         const idxPos = Number(opts.cycleIndex || 0);
         const cycleCount = Number(opts.cycleCount || 0);
         const railH = Math.max(24, Number(opts.railH || 66));
-        const bottomPx = railH + 34; // sits cleanly above the C1..C5 rails & time axis
-        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${idxPos}/${cycleCount}|${model.key}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}`;
+        const paneBottom = Number.isFinite(Number(opts.paneBottom)) ? Math.max(28, Number(opts.paneBottom)) : 68;
+        const paneLeft = Number.isFinite(Number(opts.paneLeft)) ? Math.max(6, Number(opts.paneLeft)) : 60;
+        const bottomPx = paneBottom + railH + 8; // sits cleanly above BOTH time axis/range bar AND C1..C5 rails
+        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}`;
         if (!el) {
             el = document.createElement('div');
             el.id = CARD_ID;
@@ -123,6 +125,7 @@
         _lastCardSig = sig;
         el.className = `${isDark ? 'is-dark' : ''}${pinned ? ' is-pin' : ''}`.trim();
         el.style.bottom = `${bottomPx}px`;
+        el.style.left = `${paneLeft}px`;
         const sideWord = model.dir === 'SHORT' ? 'SELL' : 'BUY';
         const pCol = model.pnlNum >= 0 ? (isDark ? '#34d399' : '#047857') : (isDark ? '#f87171' : '#b91c1c');
         const showLegs = pinned && _legsOpen && model.legs.length;

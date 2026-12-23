@@ -98,8 +98,9 @@
             const ew = Math.ceil(ctx.measureText(eTxt).width) + 10;
             const sbx = Math.max(2, Math.min(plotW - sw, sx + 2));
             const ebx = Math.max(sbx + sw + 4, Math.min(plotW - ew, ex - ew - 2));
-            ctx.fillStyle = spanCol; roundRect(ctx, sbx, topY, sw, 15, 3.5); ctx.fill();
-            ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(sTxt, sbx + 5, topY + 8);
+            const sTopY = (plotW >= 640 && sbx < 360) ? 104 : topY; // clear top-left floating order panel on desktop
+            ctx.fillStyle = spanCol; roundRect(ctx, sbx, sTopY, sw, 15, 3.5); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(sTxt, sbx + 5, sTopY + 8);
             ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : spanCol; roundRect(ctx, ebx, topY, ew, 15, 3.5); ctx.fill();
             ctx.fillStyle = '#fff'; ctx.fillText(eTxt, ebx + 5, topY + 8);
         } else {
@@ -145,8 +146,8 @@
         // 3. Level lines + anti-collision right-side pills (`SL`, `BE`, `BUY/SELL`, `TP`)
         const pills = [];
         const addLevel = (yRaw, col, text, dash) => {
-            if (!Number.isFinite(yRaw) || yRaw < 2 || yRaw > railTop - 4) return;
-            const yLine = Math.max(2, Math.min(railTop - 4, yRaw));
+            if (!Number.isFinite(yRaw) || yRaw < 2 || yRaw > railTop + 14) return;
+            const yLine = Math.max(2, Math.min(railTop - 2, yRaw));
             ctx.globalAlpha = 0.92;
             ctx.strokeStyle = col;
             ctx.lineWidth = 1.2;
