@@ -765,4 +765,11 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
     assert.equal(chips[1].label, 'SELL SL · −$8.20');
     assert.ok(chips[0].title.includes('TLT_1') && chips[0].title.includes('3586.06'));
     assert.equal(M.layoutClusterFan({ count: 4, items: [...items2, ...items2], px: 100, py: 200 }, 3, 14, 600), null, '4+ overlapping points stay collapsed as count badge');
+    // Study deletion / eye-OFF must suppress rails & markers via getStudyChartState
+    const cpGone = loadModule('public/features/indicator_strategy/chain_protocol.js', { tvWidget: { activeChart: () => ({ getAllStudies: () => [], _chartWidget: { model: () => ({ getStudyById: () => null }) } }) } }).TVChainProtocol;
+    const goneSt = cpGone.getStudyChartState('S');
+    assert.equal(goneSt.hasChart, true); assert.equal(goneSt.onChart, false); assert.equal(goneSt.visible, false);
+    const cpHid = loadModule('public/features/indicator_strategy/chain_protocol.js', { tvWidget: { activeChart: () => ({ getAllStudies: () => [{ id: 'X', name: 'S' }], _chartWidget: { model: () => ({ getStudyById: () => ({ properties: () => ({ visible: { value: () => false } }) }) }) } }) } }).TVChainProtocol;
+    assert.equal(cpHid.getStudyChartState('S').onChart, true);
+    assert.equal(cpHid.getStudyChartState('S').visible, false);
 });

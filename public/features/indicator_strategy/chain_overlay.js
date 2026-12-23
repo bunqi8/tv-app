@@ -303,6 +303,8 @@
         if (!name) return null;
         const buf = br?.getBuffer?.(name) || null;
         if (buf?.plotHidden) return null;
+        const st = root.TVChainProtocol?.getStudyChartState?.(name);
+        if (st?.hasChart && (!st.onChart || !st.visible)) return null;
         const res = root.StrategyEngine?.resultsByStrategy?.get?.(name)
             || (root.StrategyTesterUI?.currentData?.strategyName === name ? root.StrategyTesterUI.currentData : null);
         if (!res) return null;
@@ -751,50 +753,41 @@
         }
     }
 
+    let _unsubStudy = null;
+    function watchStudy() {
+        const name = (root.TVStrategyTesterBridge?.getActiveStrategyName?.() || '').trim();
+        if (_unsubStudy) { try { _unsubStudy(); } catch (_) {} _unsubStudy = null; }
+        if (name && root.TVChainProtocol?.watchStudyLifecycle) _unsubStudy = root.TVChainProtocol.watchStudyLifecycle(name, () => {
+            if (!resolveActiveResult()) { _hoveredChainKey = ''; _hoveredPointIdx = -1; _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0; restorePriceScale(); }
+            syncPill(); requestRepaint();
+        });
+    }
     function register() {
-        const r = root.TVStudyDrawRenderer;
+        const r = root.TVStudyDrawRenderer, ch = getActiveChart();
         if (!r || typeof r.registerOverlay !== 'function') return false;
         r.registerOverlay(OVERLAY_KEY, { draw: drawOverlay, onHoverGroup, onClickGroup, onEscape });
-        const ch = getActiveChart();
         if (ch && typeof r.ensureAttached === 'function') r.ensureAttached(ch);
         return true;
     }
-
     function init() {
-        if (_wired) { register(); bindCrosshair(); syncPill(); requestRepaint(); return; }
-        _wired = true;
-        _enabled = loadEnabled();
-        register();
-        bindUiEvents();
-        bindCrosshair();
-        syncPill();
-        if (typeof root.addEventListener === 'function') {
-            root.addEventListener('tv:studyDrawReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
-            root.addEventListener('tv:chartReady', () => { register(); bindCrosshair(); syncPill(); requestRepaint(); });
-            root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
-            root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
-            root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
-                if (ev?.detail?.reason !== 'plot_toggle' || ev?.detail?.plotEnabled === false) {
-                    _hoveredChainKey = ''; _hoveredPointIdx = -1; _hoverSource = ''; _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0; _xhairMatches = [];
-                    if (ev?.detail?.plotEnabled === false) { const ai = resolveActiveResult(); if (ai) syncNativeStudyPlotShapes(ai, false); }
-                    restorePriceScale(); root.TVChainInspectorCard?.hideAll?.();
-                }
-                bindCrosshair(); syncPill(); requestRepaint();
-            });
-        }
+        if (_wired) { register(); bindCrosshair(); watchStudy(); syncPill(); requestRepaint(); return; }
+        _wired = true; _enabled = loadEnabled(); register(); bindUiEvents(); bindCrosshair(); watchStudy(); syncPill();
+        if (typeof root.addEventListener !== 'function') return;
+        const resync = () => { register(); bindCrosshair(); watchStudy(); syncPill(); requestRepaint(); };
+        root.addEventListener('tv:studyDrawReady', resync);
+        root.addEventListener('tv:chartReady', resync);
+        root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; resync(); });
+        root.addEventListener('strategy_list_updated', () => { register(); watchStudy(); syncPill(); });
+        root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
+            if (ev?.detail?.reason !== 'plot_toggle' || ev?.detail?.plotEnabled === false) {
+                _hoveredChainKey = ''; _hoveredPointIdx = -1; _hoverSource = ''; _pinnedChainKey = ''; _pinnedPointIdx = -1; _activeClusterItems = []; _activeClusterIdx = 0; _xhairMatches = [];
+                if (ev?.detail?.plotEnabled === false) { const ai = resolveActiveResult(); if (ai) syncNativeStudyPlotShapes(ai, false); }
+                restorePriceScale(); root.TVChainInspectorCard?.hideAll?.();
+            }
+            bindCrosshair(); watchStudy(); syncPill(); requestRepaint();
+        });
     }
-
-    const api = {
-        OVERLAY_KEY,
-        LS_KEY,
-        PILL_ID,
-        isEnabled: () => _enabled,
-        setEnabled,
-        toggle: () => setEnabled(!_enabled),
-        syncPill,
-        requestRepaint,
-        init,
-    };
+    const api = { OVERLAY_KEY, LS_KEY, PILL_ID, isEnabled: () => _enabled, setEnabled, toggle: () => setEnabled(!_enabled), syncPill, requestRepaint, init };
     if (root) root.TVChainOverlay = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

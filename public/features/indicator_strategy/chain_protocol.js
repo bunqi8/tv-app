@@ -302,6 +302,42 @@
         return out;
     }
 
+    function getStudyChartState(stratName) {
+        const want = String(stratName || '').trim().toLowerCase();
+        if (!want) return { hasChart: false, onChart: false, visible: false };
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch || typeof ch.getAllStudies !== 'function') return { hasChart: false, onChart: false, visible: false };
+            const stObj = (ch.getAllStudies() || []).find((s) => s && String(s.name || '').trim().toLowerCase() === want);
+            if (!stObj) return { hasChart: true, onChart: false, visible: false };
+            const src = ch._chartWidget?.model?.()?.getStudyById?.(stObj.id);
+            const vp = src?.properties?.()?.visible;
+            const visible = vp && typeof vp.value === 'function' ? Boolean(vp.value()) : true;
+            return { hasChart: true, onChart: true, visible, studyId: stObj.id, source: src || null };
+        } catch (_) { return { hasChart: false, onChart: false, visible: false }; }
+    }
+
+    function watchStudyLifecycle(stratName, onChange) {
+        if (typeof onChange !== 'function') return () => {};
+        const unsubs = [];
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            const model = ch?._chartWidget?.model?.();
+            const colEv = model?.dataSourceCollectionChanged?.();
+            if (colEv && typeof colEv.subscribe === 'function') {
+                colEv.subscribe(null, onChange);
+                unsubs.push(() => { try { colEv.unsubscribe?.(null, onChange); } catch (_) {} });
+            }
+            const st = getStudyChartState(stratName);
+            const vp = st.source?.properties?.()?.visible;
+            if (vp && typeof vp.subscribe === 'function') {
+                vp.subscribe(null, onChange);
+                unsubs.push(() => { try { vp.unsubscribe?.(null, onChange); } catch (_) {} });
+            }
+        } catch (_) {}
+        return () => { for (const fn of unsubs) { try { fn(); } catch (_) {} } };
+    }
+
     const api = {
         POLICY_STORAGE_KEY,
         DEFAULT_MAX_PARALLEL,
@@ -318,6 +354,8 @@
         applyPolicyToChartStudy,
         readNativeChainPlotsFromStudy,
         syncNativeStudyPlotShapes,
+        getStudyChartState,
+        watchStudyLifecycle,
         formatMarkerLegendText,
         isExternalPlotInput,
         applyDefaultExternalPlotOff,
