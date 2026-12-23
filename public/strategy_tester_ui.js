@@ -2738,18 +2738,20 @@
 
             if (openChains.length > 0) {
                 openChains.forEach(oc => {
-                    const isProf = (oc.unrealizedPnL || 0) >= 0;
+                    const isWait = oc.waitingReentry || !(Number(oc.openQty) > 0);
+                    const isProf = ((oc.netPnL || 0) + (oc.unrealizedPnL || 0)) >= 0;
+                    const totPnl = (oc.netPnL || 0) + (oc.unrealizedPnL || 0);
                     html += `
-                        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <div style="background:${isWait ? '#fffbeb' : '#f0fdf4'}; border:1px solid ${isWait ? '#fde68a' : '#bbf7d0'}; border-radius:8px; padding:10px 14px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#10b981; box-shadow:0 0 6px #10b981;"></span>
-                                <strong style="color:#15803d; font-size:12px;">Active Open Position:</strong>
-                                <span style="color:#166534; font-size:12px; font-weight:600;">Chain #${oc.chainNumber} (${oc.chainId}) &bull; ${oc.direction} ${oc.openQty} qty @ ${oc.avgEntryPrice.toFixed(2)}</span>
-                                <span style="font-weight:700; font-size:12px; color:${isProf ? '#15803d' : '#b91c1c'};">(${this.formatCurrency(oc.unrealizedPnL || 0, true)} Floating)</span>
+                                <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${isWait ? '#d97706' : '#10b981'}; box-shadow:0 0 6px ${isWait ? '#d97706' : '#10b981'};"></span>
+                                <strong style="color:${isWait ? '#92400e' : '#15803d'}; font-size:12px;">${isWait ? 'Active Chain (Waiting Re-entry):' : 'Active Open Position:'}</strong>
+                                <span style="color:${isWait ? '#78350f' : '#166534'}; font-size:12px; font-weight:600;">Chain #${oc.chainNumber} (${oc.chainId}) &bull; ${oc.direction} ${isWait ? `${oc.entries.length} closed leg(s)` : `${oc.openQty} qty @ ${oc.avgEntryPrice.toFixed(2)}`}</span>
+                                <span style="font-weight:700; font-size:12px; color:${isProf ? '#15803d' : '#b91c1c'};">(${this.formatCurrency(totPnl, true)} ${isWait ? 'Realized' : 'Net'})</span>
                             </div>
-                            <button onclick="window.StrategyEngine.manualExit('${stratName}', '${oc.chainId}')" style="background:#ef4444; color:#ffffff; border:none; padding:4px 12px; border-radius:4px; font-size:11px; font-weight:700; cursor:pointer;" title="Manually exit this open position now (market close)">
+                            ${isWait ? '' : `<button onclick="window.StrategyEngine.manualExit('${stratName}', '${oc.chainId}')" style="background:#ef4444; color:#ffffff; border:none; padding:4px 12px; border-radius:4px; font-size:11px; font-weight:700; cursor:pointer;" title="Manually exit this open position now (market close)">
                                 ⚡ Close Position
-                            </button>
+                            </button>`}
                         </div>
                     `;
                 });
@@ -2775,17 +2777,18 @@
 
             allChains.forEach((c, idx) => {
                 const isOpen = c.status === 'OPEN';
-                const pnl = isOpen ? (c.unrealizedPnL || 0) : c.netPnL;
-                const retPct = isOpen ? (c.unrealizedReturnPct || 0) : c.returnPct;
+                const isWait = isOpen && (c.waitingReentry || !(Number(c.openQty) > 0));
+                const pnl = isOpen ? ((c.netPnL || 0) + (c.unrealizedPnL || 0)) : c.netPnL;
+                const retPct = isOpen ? ((c.returnPct || 0) + (c.unrealizedReturnPct || 0)) : c.returnPct;
                 const isProf = pnl >= 0;
                 const startDateStr = new Date(c.startTime).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' });
-                const endDateStr = isOpen ? '<span style="color:#059669; font-weight:700;">Open (Live 🟢)</span>' : (c.endTime ? new Date(c.endTime).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : 'Open');
+                const endDateStr = isOpen ? (isWait ? '<span style="color:#d97706; font-weight:700;">Waiting (SL/TP)</span>' : '<span style="color:#059669; font-weight:700;">Open (Live 🟢)</span>') : (c.endTime ? new Date(c.endTime).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : 'Open');
                 const dirBadge = c.direction === 'LONG' ? '<span class="st-tag-long">LONG</span>' : '<span class="st-tag-short">SHORT</span>';
                 const entryPrice = (c.entries && c.entries[0]) ? c.entries[0].price : 0;
                 const chainDisplayNum = c.chainNumber || (idx + 1);
 
                 const statusBadge = isOpen
-                    ? '<span class="st-badge" style="background:#ecfdf5; color:#059669; border:1px solid #a7f3d0; font-weight:700;">● OPEN</span>'
+                    ? (isWait ? '<span class="st-badge" style="background:#fffbeb; color:#d97706; border:1px solid #fde68a; font-weight:700;">● WAIT</span>' : '<span class="st-badge" style="background:#ecfdf5; color:#059669; border:1px solid #a7f3d0; font-weight:700;">● OPEN</span>')
                     : `<span class="st-badge">${c.status}</span>`;
 
                 html += `
@@ -2795,8 +2798,8 @@
                         <td>${startDateStr}</td>
                         <td>${endDateStr}</td>
                         <td>${c.bars || 1}</td>
-                        <td>${c.entries.length} / ${c.exits.length}${isOpen ? ` (Open: ${c.openQty})` : ''}</td>
-                        <td class="${isProf ? 'profit' : 'loss'}"><strong>${this.formatCurrency(pnl, true)}</strong>${isOpen ? ' <span style="font-size:10px; opacity:0.8;">(Unrealized)</span>' : ''}</td>
+                        <td>${c.entries.length} / ${c.exits.length}${isOpen && !isWait ? ` (Open: ${c.openQty})` : ''}</td>
+                        <td class="${isProf ? 'profit' : 'loss'}"><strong>${this.formatCurrency(pnl, true)}</strong>${isOpen ? ` <span style="font-size:10px; opacity:0.8;">(${isWait ? 'Realized' : 'Net'})</span>` : ''}</td>
                         <td class="${isProf ? 'profit' : 'loss'}">${retPct >= 0 ? '+' : ''}${retPct.toFixed(2)}%</td>
                         <td>${statusBadge}</td>
                     </tr>

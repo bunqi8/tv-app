@@ -41,12 +41,12 @@
 
     function getPnL(ch) {
         if (!ch) return 0;
-        return Number(ch.status === 'OPEN' ? (ch.unrealizedPnL || 0) : (ch.netPnL || 0));
+        return Number(ch.status === 'OPEN' ? ((ch.netPnL || 0) + (ch.unrealizedPnL || 0)) : (ch.netPnL || 0));
     }
 
     function getRetPct(ch) {
         if (!ch) return 0;
-        return Number(ch.status === 'OPEN' ? (ch.unrealizedReturnPct || 0) : (ch.returnPct || 0));
+        return Number(ch.status === 'OPEN' ? ((ch.returnPct || 0) + (ch.unrealizedReturnPct || 0)) : (ch.returnPct || 0));
     }
 
     function pxDiffers(a, b) {

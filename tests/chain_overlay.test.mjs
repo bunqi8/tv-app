@@ -144,3 +144,26 @@ test('TVChainOverlay defaults enabled, persists toggle, and dispatches tv_chain_
     assert.equal(O.toggle(), true);
     assert.equal(store.get(O.LS_KEY), '1');
 });
+
+test('TVChainOverlayMath assigns unique keys, combines realized+live P&L, and honors outcomeTag', () => {
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const t0 = Date.UTC(2026, 11, 22, 10, 0);
+    const idx = M.buildChainIndex({
+        closedChains: [
+            { chainId: 'DUP', chainNumber: 1, direction: 'LONG', startTime: t0, endTime: t0 + 600_000, netPnL: -5, outcomeTag: 'TL_SL', status: 'CLOSED', entries: [{ time: t0, price: 100 }], exits: [{ time: t0 + 300_000, price: 95, pnl: -5, tag: 'HA_RED_EXIT' }] },
+            { chainId: 'DUP', chainNumber: 2, direction: 'LONG', startTime: t0 + 700_000, endTime: t0 + 1_000_000, netPnL: 8, outcomeTag: 'TL_TP_1R', status: 'CLOSED', entries: [{ time: t0 + 700_000, price: 100 }], exits: [{ time: t0 + 1_000_000, price: 108, pnl: 8, tag: 'TL_TP_1R' }] },
+        ],
+        openChains: [
+            { chainId: 'OPEN_ML', chainNumber: 3, direction: 'LONG', startTime: t0 + 1_200_000, openQty: 0.01, netPnL: -15.17, unrealizedPnL: 14.93, returnPct: -0.4, unrealizedReturnPct: 0.35, status: 'OPEN', entries: [{ time: t0 + 1_200_000, price: 100 }, { time: t0 + 1_500_000, price: 96 }], exits: [{ time: t0 + 1_300_000, price: 95, pnl: -15.17, tag: 'HA_RED_EXIT' }] },
+            { chainId: 'WAIT_ML', chainNumber: 4, direction: 'SHORT', startTime: t0 + 2_000_000, openQty: 0, waitingReentry: true, netPnL: -4, unrealizedPnL: 0, status: 'OPEN', entries: [{ time: t0 + 2_000_000, price: 100 }], exits: [{ time: t0 + 2_100_000, price: 104, pnl: -4, tag: 'HA_GREEN_EXIT' }] },
+        ],
+    }, { maxLanes: 5, nowMs: t0 + 2_500_000 });
+    assert.notEqual(idx.items[0].key, idx.items[1].key);
+    assert.equal(idx.items[0].outcome, 'SL', 'outcomeTag TL_SL must override last leg HA_RED_EXIT');
+    const openMl = idx.items.find((x) => x.id === 'OPEN_ML');
+    assert.equal(Number(openMl.pnl.toFixed(2)), -0.24);
+    assert.ok(M.formatChainTooltip(openMl, '$').includes('Closed: −$15.17 · Live: +$14.93'));
+    const waitMl = idx.items.find((x) => x.id === 'WAIT_ML');
+    assert.equal(waitMl.outcome, 'WAIT');
+    assert.ok(M.formatChainTooltip(waitMl, '$').includes('Live: Waiting'));
+});

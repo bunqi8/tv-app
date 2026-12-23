@@ -64,7 +64,7 @@
     function normalizeSignalEvent(bar, rawIntent, meta = {}) {
         if (!rawIntent || !rawIntent.action) return null;
         const action = String(rawIntent.action).toUpperCase().trim();
-        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_CHAIN', 'CANCEL_CHAIN'].includes(action)) return null;
+        if (!['BUY', 'SELL', 'CLOSE', 'EXIT', 'CLOSE_LEG', 'EXIT_LEG', 'CLOSE_CHAIN', 'CANCEL_CHAIN'].includes(action)) return null;
         const time = normalizeTsMs((rawIntent && rawIntent.time) || (bar && bar.time) || 0);
         const price = num(rawIntent.price, num(bar && bar.close, 0));
         if (!(time > 0) || !(price > 0)) return null;
@@ -87,6 +87,7 @@
             tp: num(rawIntent.tp, 0),
             tpR: num(rawIntent.tpR, 0),
             slMode: String(rawIntent.slMode || ''),
+            legOnly: Boolean(rawIntent.legOnly || action === 'CLOSE_LEG' || action === 'EXIT_LEG'),
             replaceChain: Boolean(rawIntent.replaceChain),
             trigger: resolveSignalTrigger(rawIntent, meta.accountTiming || 'bar_close'),
             closed: meta.closed !== undefined ? Boolean(meta.closed) : true,
@@ -343,10 +344,8 @@
 
         const defaultSymbol = String(opts.symbol || (list.find((s) => s && s.symbol)?.symbol) || '').trim();
         const explicitCs = num(opts.contractSize, 0);
-        const closeChain = (chainId, sig, reason) => {
-            const ch = openChainsMap.get(chainId);
-            if (!ch) return;
-            openChainsMap.delete(chainId);
+        const closeOpenQty = (ch, sig, reason) => {
+            if (!(ch.openQty > 0)) return false;
             const exitAction = ch.direction === 'LONG' ? 'SELL' : 'BUY';
             const dir = ch.direction === 'LONG' ? 1 : -1;
             const sym = ch.symbol || sig.symbol || defaultSymbol;
@@ -371,28 +370,55 @@
             ch.legs.push(exitLeg);
             ch.endTime = sig.time;
             ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
-            const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.totalEntryQty, explicitCs));
-            ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
             ch.bars = Math.max(1, ch.bars + 1);
+            ch.openQty = 0;
+            ch.unrealizedPnL = 0;
+            ch.unrealizedReturnPct = 0;
+            ch.waitingReentry = true;
+            equitySeries.push({ time: sig.time, equity });
+            return true;
+        };
+        const closeChainLeg = (chainId, sig, reason) => {
+            const ch = openChainsMap.get(chainId);
+            if (!ch) return;
+            closeOpenQty(ch, sig, reason);
+            const sym = ch.symbol || sig.symbol || defaultSymbol;
+            const avgPx = ch.totalEntryQty > 0 ? (ch.entryNotionalSum / ch.totalEntryQty) : ch.avgEntryPrice;
+            const notional = Math.max(1e-9, computePositionNotional(sym, avgPx, ch.totalEntryQty, explicitCs));
+            ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
+        };
+        const closeChain = (chainId, sig, reason) => {
+            const ch = openChainsMap.get(chainId);
+            if (!ch) return;
+            openChainsMap.delete(chainId);
+            closeOpenQty(ch, sig, reason);
+            const sym = ch.symbol || sig.symbol || defaultSymbol;
+            const avgPx = ch.totalEntryQty > 0 ? (ch.entryNotionalSum / ch.totalEntryQty) : ch.avgEntryPrice;
+            const notional = Math.max(1e-9, computePositionNotional(sym, avgPx, ch.totalEntryQty, explicitCs));
+            ch.returnPct = Number(((ch.netPnL / notional) * 100).toFixed(2));
+            ch.endTime = Math.max(num(ch.endTime, 0), num(sig.time, 0)) || sig.time;
+            ch.waitingReentry = false;
+            ch.outcomeTag = reason || sig.tag || 'exit';
             ch.status = 'CLOSED';
             ch.openQty = 0;
             ch.unrealizedPnL = 0;
             closedChains.push(ch);
-            equitySeries.push({ time: sig.time, equity });
         };
 
         for (const sig of filtered) {
             const act = sig.action;
-            if (act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
+            const isLegClose = act === 'CLOSE_LEG' || act === 'EXIT_LEG' || Boolean(sig.legOnly);
+            if (isLegClose || act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_CHAIN' || act === 'CANCEL_CHAIN') {
+                const closeFn = isLegClose ? closeChainLeg : closeChain;
                 if (sig.chainId && openChainsMap.has(sig.chainId)) {
-                    closeChain(sig.chainId, sig, sig.tag || act.toLowerCase());
+                    closeFn(sig.chainId, sig, sig.tag || act.toLowerCase());
                 } else if (sig.chainId && skippedChainIds.has(sig.chainId)) {
-                    skippedChainIds.delete(sig.chainId);
+                    if (!isLegClose) skippedChainIds.delete(sig.chainId);
                 } else if (!allowConcurrentChains && openChainsMap.size === 1 && sig.chainId && /^[A-Z]{2,4}\d+$/i.test(sig.chainId)) {
                     // Legacy non-deterministic counter fallback only (never closes unrelated deterministic chainIds)
-                    closeChain(Array.from(openChainsMap.keys())[0], sig, sig.tag || act.toLowerCase());
+                    closeFn(Array.from(openChainsMap.keys())[0], sig, sig.tag || act.toLowerCase());
                 } else if (!sig.chainId && openChainsMap.size) {
-                    for (const cid of Array.from(openChainsMap.keys())) closeChain(cid, sig, sig.tag || 'exit');
+                    for (const cid of Array.from(openChainsMap.keys())) closeFn(cid, sig, sig.tag || 'exit');
                 }
                 continue;
             }
@@ -448,6 +474,7 @@
                     legs: [entryLeg],
                     openQty: qty,
                     totalEntryQty: qty,
+                    entryNotionalSum: fillEntry * qty,
                     avgEntryPrice: fillEntry,
                     sl: num(sig.sl, 0),
                     tp: num(sig.tp, 0),
@@ -455,14 +482,19 @@
                     returnPct: 0,
                     unrealizedPnL: 0,
                     unrealizedReturnPct: 0,
+                    waitingReentry: false,
+                    outcomeTag: '',
                     status: 'OPEN',
                 });
             } else {
                 const ch = openChainsMap.get(cid);
-                const newTotal = ch.totalEntryQty + qty;
-                ch.avgEntryPrice = ((ch.avgEntryPrice * ch.totalEntryQty) + (fillEntry * qty)) / newTotal;
-                ch.totalEntryQty = newTotal;
-                ch.openQty = Number((ch.openQty + qty).toFixed(6));
+                const prevOpen = ch.openQty;
+                const newOpen = Number((prevOpen + qty).toFixed(6));
+                ch.avgEntryPrice = prevOpen > 0 ? (((ch.avgEntryPrice * prevOpen) + (fillEntry * qty)) / newOpen) : fillEntry;
+                ch.totalEntryQty = Number((ch.totalEntryQty + qty).toFixed(6));
+                ch.entryNotionalSum = num(ch.entryNotionalSum, 0) + (fillEntry * qty);
+                ch.openQty = newOpen;
+                ch.waitingReentry = false;
                 if (num(sig.sl, 0) > 0) ch.sl = num(sig.sl, 0);
                 if (num(sig.tp, 0) > 0) ch.tp = num(sig.tp, 0);
                 ch.entries.push(entryLeg);
@@ -474,14 +506,14 @@
         const lastSig = filtered.length ? filtered[filtered.length - 1] : null;
         const markPx = rawMark > 0 ? rawMark : (lastSig ? num(lastSig.close, num(lastSig.price, 0)) : 0);
         const openChains = Array.from(openChainsMap.values()).map((ch) => {
-            if (markPx > 0) {
+            if (ch.openQty > 0 && markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;
                 const sym = ch.symbol || defaultSymbol;
                 const u = Number(computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs).toFixed(2));
                 const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.openQty, explicitCs));
-                return { ...ch, markPrice: markPx, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
+                return { ...ch, markPrice: markPx, waitingReentry: false, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
             }
-            return ch;
+            return { ...ch, markPrice: markPx, waitingReentry: !(ch.openQty > 0), unrealizedPnL: 0, unrealizedReturnPct: 0 };
         });
 
         const config = {
@@ -574,7 +606,8 @@
             equitySeries.push({ time: tClose, equity });
         }
 
-        const openChains = openPos.map((p) => {
+        const openMap = new Map();
+        for (const p of openPos) {
             const parsed = parseChainComment(p.comment);
             const side = String(p.type || 'BUY').toUpperCase() === 'SELL' ? 'SHORT' : 'LONG';
             const lots = num(p.lots, 0.01);
@@ -583,16 +616,43 @@
             const u = Number(num(p.profit, 0).toFixed(2));
             const eLeg = { tradeNumber: tradeSeq++, chainId: parsed.chainId, action: side === 'LONG' ? 'BUY' : 'SELL', time: tOpen, price: entryPx, qty: lots, pnl: 0, cumulativeEquity: equity };
             executedTrades.push(eLeg);
-            return {
-                chainId: parsed.chainId, chainNumber: chainSeq++, direction: side,
-                startTime: tOpen, endTime: null, bars: 1,
-                entries: [eLeg], exits: [], legs: [eLeg],
-                openQty: lots, totalEntryQty: lots, avgEntryPrice: entryPx,
-                netPnL: 0, returnPct: 0,
-                unrealizedPnL: u, unrealizedReturnPct: Number(((u / Math.max(1e-9, computePositionNotional(p.symbol || opts.symbol || '', entryPx, lots, explicitCs))) * 100).toFixed(2)),
-                status: 'OPEN',
-            };
-        });
+            if (!openMap.has(parsed.chainId)) {
+                const prior = closedMap.get(parsed.chainId);
+                if (prior) closedMap.delete(parsed.chainId);
+                openMap.set(parsed.chainId, prior ? {
+                    ...prior,
+                    endTime: null,
+                    openQty: lots,
+                    totalEntryQty: Number((prior.totalEntryQty + lots).toFixed(6)),
+                    avgEntryPrice: entryPx,
+                    unrealizedPnL: u,
+                    unrealizedReturnPct: Number(((u / Math.max(1e-9, computePositionNotional(p.symbol || opts.symbol || '', entryPx, lots, explicitCs))) * 100).toFixed(2)),
+                    waitingReentry: false,
+                    status: 'OPEN',
+                    entries: [...prior.entries, eLeg],
+                    legs: [...prior.legs, eLeg],
+                } : {
+                    chainId: parsed.chainId, chainNumber: chainSeq++, direction: side,
+                    startTime: tOpen, endTime: null, bars: 1,
+                    entries: [eLeg], exits: [], legs: [eLeg],
+                    openQty: lots, totalEntryQty: lots, avgEntryPrice: entryPx,
+                    netPnL: 0, returnPct: 0,
+                    unrealizedPnL: u, unrealizedReturnPct: Number(((u / Math.max(1e-9, computePositionNotional(p.symbol || opts.symbol || '', entryPx, lots, explicitCs))) * 100).toFixed(2)),
+                    waitingReentry: false,
+                    status: 'OPEN',
+                });
+            } else {
+                const ch = openMap.get(parsed.chainId);
+                const newOpen = Number((ch.openQty + lots).toFixed(6));
+                ch.avgEntryPrice = ((ch.avgEntryPrice * ch.openQty) + (entryPx * lots)) / newOpen;
+                ch.openQty = newOpen;
+                ch.totalEntryQty = Number((ch.totalEntryQty + lots).toFixed(6));
+                ch.unrealizedPnL = Number((ch.unrealizedPnL + u).toFixed(2));
+                ch.entries.push(eLeg);
+                ch.legs.push(eLeg);
+            }
+        }
+        const openChains = Array.from(openMap.values());
 
         const closedChains = Array.from(closedMap.values());
         const allowConcurrentChains = Boolean(opts.allowConcurrentChains);

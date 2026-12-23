@@ -79,7 +79,7 @@
     function inferOutcome(ch) {
         if (ch.status === 'OPEN') return 'OPEN';
         const lastExit = (Array.isArray(ch.exits) && ch.exits.length) ? ch.exits[ch.exits.length - 1] : null;
-        const tag = String((lastExit && lastExit.tag) || '').toUpperCase();
+        const tag = String(ch.outcomeTag || (lastExit && lastExit.tag) || '').toUpperCase();
         if (tag.includes('TP')) return 'TP';
         if (tag.includes('SL')) return 'SL';
         const pnl = Number(ch.netPnL || 0);
@@ -102,20 +102,27 @@
             const sMs = normTsMs(c.startTime || (c.entries && c.entries[0] && c.entries[0].time));
             if (!(sMs > 0)) return;
             const rawEnd = isOpen ? Math.max(sMs, nowMs || normTsMs(c.endTime) || sMs) : Math.max(sMs, normTsMs(c.endTime) || sMs);
-            const outcome = isOpen ? 'OPEN' : inferOutcome(c);
-            const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+            const outcome = isOpen ? (c.waitingReentry || !(Number(c.openQty) > 0) && Array.isArray(c.exits) && c.exits.length > 0 ? 'WAIT' : 'OPEN') : inferOutcome(c);
+            const realizedPnl = Number(c.netPnL || 0);
+            const openPnl = isOpen ? Number(c.unrealizedPnL || 0) : 0;
+            const pnl = isOpen ? (realizedPnl + openPnl) : realizedPnl;
             const legs = extractLegs(c, rawEnd);
             const eMs = legs.length ? Math.max(rawEnd, legs[legs.length - 1].xtMs || rawEnd) : rawEnd;
+            const idStr = String(c.chainId || c.chainNumber || items.length + 1);
+            const numVal = Number(c.chainNumber || 0);
             items.push({
-                id: String(c.chainId || c.chainNumber || items.length + 1),
-                num: Number(c.chainNumber || 0),
+                id: idStr,
+                key: `${idStr}#${numVal || sMs}`,
+                num: numVal,
                 dir: String(c.direction || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG',
                 startMs: sMs,
                 endMs: eMs,
                 sl: Number(c.sl || 0),
                 tp: Number(c.tp || 0),
                 pnl: Number.isFinite(pnl) ? pnl : 0,
-                retPct: Number(isOpen ? (c.unrealizedReturnPct || 0) : (c.returnPct || 0)),
+                realizedPnl: Number.isFinite(realizedPnl) ? realizedPnl : 0,
+                openPnl: Number.isFinite(openPnl) ? openPnl : 0,
+                retPct: Number(isOpen ? (Number(c.returnPct || 0) + Number(c.unrealizedReturnPct || 0)) : (c.returnPct || 0)),
                 outcome,
                 isOpen,
                 legs,
@@ -205,6 +212,9 @@
             `${ch.id} [C${ch.lane + 1} · ${ch.dir} · ${ch.outcome}]`,
             `Legs: ${ch.legs.length} · Net: ${fmtMoney(ch.pnl, curSym)} (${ch.retPct >= 0 ? '+' : ''}${ch.retPct.toFixed(2)}%)`,
         ];
+        if (ch.isOpen && (ch.legs.some((l) => !l.open) || ch.outcome === 'WAIT')) {
+            lines.push(`Closed: ${fmtMoney(ch.realizedPnl, curSym)} · Live: ${ch.outcome === 'WAIT' ? 'Waiting' : fmtMoney(ch.openPnl, curSym)}`);
+        }
         if (ch.sl > 0 || ch.tp > 0) {
             lines.push(`SL: ${ch.sl > 0 ? ch.sl.toFixed(2) : '—'} · TP: ${ch.tp > 0 ? ch.tp.toFixed(2) : '—'}`);
         }

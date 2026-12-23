@@ -264,17 +264,18 @@
                         <tbody>
                             ${slice.length ? slice.map((c, idxInSlice) => {
                                 const isOpen = c.status === 'OPEN';
-                                const pnl = isOpen ? Number(c.unrealizedPnL || 0) : Number(c.netPnL || 0);
+                                const isWait = isOpen && (c.waitingReentry || !(Number(c.openQty) > 0));
+                                const pnl = isOpen ? (Number(c.netPnL || 0) + Number(c.unrealizedPnL || 0)) : Number(c.netPnL || 0);
                                 const dispNum = all.length - (_chainsPage * PAGE + idxInSlice);
                                 return `<tr>
                                     <td><b>#${dispNum}</b> <span style="color:#64748b;">(${esc(c.chainId)})</span></td>
                                     <td><span class="tv-pst-badge ${c.direction === 'LONG' ? 'tv-pst-long' : 'tv-pst-short'}">${esc(c.direction)}</span></td>
                                     <td>${esc(fmtTime(c.startTime))}</td>
-                                    <td>${isOpen ? '<b style="color:#047857;">Open (Live)</b>' : esc(fmtTime(c.endTime))}</td>
+                                    <td>${isOpen ? (isWait ? '<b style="color:#d97706;">Waiting (SL/TP)</b>' : '<b style="color:#047857;">Open (Live)</b>') : esc(fmtTime(c.endTime))}</td>
                                     <td>${(c.entries || []).length} / ${(c.exits || []).length}</td>
                                     <td style="font-weight:700;color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${fmtPnl(pnl)}</td>
-                                    <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? c.unrealizedReturnPct : c.returnPct) || 0).toFixed(2)}%</td>
-                                    <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? '● OPEN' : 'CLOSED'}</span></td>
+                                    <td style="color:${pnl >= 0 ? '#047857' : '#b91c1c'};">${Number((isOpen ? (Number(c.returnPct || 0) + Number(c.unrealizedReturnPct || 0)) : c.returnPct) || 0).toFixed(2)}%</td>
+                                    <td><span class="tv-pst-badge ${isOpen ? 'tv-pst-open' : 'tv-pst-closed'}">${isOpen ? (isWait ? '● WAIT' : '● OPEN') : 'CLOSED'}</span></td>
                                     <td><button type="button" class="tv-pst-btn" data-pst-chart-idx="${_chainsPage * PAGE + idxInSlice}" title="Plot this chain on chart with Prev/Next navigation">Chart</button></td>
                                 </tr>`;
                             }).join('') : `<tr><td colspan="9" style="text-align:center;color:#64748b;padding:24px;">${emptyMsg}</td></tr>`}

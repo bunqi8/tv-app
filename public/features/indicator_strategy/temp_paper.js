@@ -158,11 +158,11 @@
         const openChains = Array.isArray(simResult.openChains) ? simResult.openChains : [];
         for (let i = 0; i < openChains.length; i++) {
             const c = openChains[i];
-            if (!c) continue;
-            const eLeg = (c.entries && c.entries[0]) || null;
+            if (!c || !(Number(c.openQty) > 0)) continue;
+            const eLeg = (c.entries && c.entries[c.entries.length - 1]) || null;
             const openTs = Number((eLeg && eLeg.time) || c.startTime || Date.now());
             const openPx = Number(c.avgEntryPrice || 0);
-            const lots = Number(c.openQty || c.totalEntryQty || 0.01);
+            const lots = Number(c.openQty || 0.01);
             const curPx = Number(meta.markPrice || c.markPrice || openPx || 0);
             let posMargin = 0;
             try {

@@ -256,9 +256,10 @@
 
         for (let i = 0; i < q.items.length; i++) {
             const ch = q.items[i];
-            const isHovered = Boolean(hotId && hotId === ch.id);
+            const chKey = ch.key || ch.id;
+            const isHovered = Boolean(hotId && hotId === chKey);
             const dim = Boolean(hotId && !isHovered);
-            const grp = `ov:${ch.id}`;
+            const grp = `ov:${chKey}`;
             const sxRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.startMs);
             const exRaw = resolveXMs(ts, items, sdMath, stepSec, win.lastIdx, ch.endMs);
             if (!Number.isFinite(sxRaw) || !Number.isFinite(exRaw)) continue;

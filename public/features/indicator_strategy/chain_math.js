@@ -210,10 +210,10 @@
         const act = String(rawIntent?.action || '').toUpperCase();
         const explicitId = rawIntent?.chainId ? String(rawIntent.chainId) : '';
         const out = [];
-        if (act === 'CLOSE' || act === 'EXIT') {
+        if (act === 'CLOSE' || act === 'EXIT' || act === 'CLOSE_LEG' || act === 'EXIT_LEG') {
             if (st.openLegs > 0) {
                 if (explicitId && openSet && openSet.size > 0 && !openSet.has(explicitId)) return out;
-                out.push({ action: 'CLOSE', chainId: explicitId || st.activeChainId || '1', tag: rawIntent.tag || 'exit' });
+                out.push({ action: (act === 'CLOSE_LEG' || act === 'EXIT_LEG') ? 'CLOSE_LEG' : 'CLOSE', chainId: explicitId || st.activeChainId || '1', tag: rawIntent.tag || 'exit' });
             }
             return out;
         }
@@ -409,7 +409,7 @@
 
             const fillBase = (c.execTiming === 'bar_close' && i + 1 < list.length) ? num(list[i + 1].open, bar.close) : num(bar.close, 0);
             for (const it of intents) {
-                if (it.action === 'CLOSE') closeMatching(it.chainId, fillBase, bar.time, it.tag || 'signal_exit');
+                if (it.action === 'CLOSE' || it.action === 'CLOSE_LEG' || it.action === 'EXIT_LEG') closeMatching(it.chainId, fillBase, bar.time, it.tag || 'signal_exit');
                 else if (it.action === 'BUY' || it.action === 'SELL') {
                     const dir = it.action === 'BUY' ? 1 : -1;
                     const entryPx = fillBase + dir * slippagePts;

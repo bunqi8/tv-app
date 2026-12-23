@@ -126,7 +126,7 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     assert.equal(sigs[0].price, 114);
     assert.equal(sigs[0].sl, 100);
     assert.equal(sigs[0].tp, 128);
-    assert.equal(sigs[1].action, 'CLOSE');
+    assert.equal(sigs[1].action, 'CLOSE_LEG');
     assert.equal(sigs[1].tag, 'HA_RED_EXIT');
     assert.equal(sigs[1].time, bars[9].time, 'Bar 8 (HA red, close >= entryLow) must hold; bar 9 (< entryLow) exits');
     assert.equal(sigs[1].price, 102);
@@ -138,6 +138,83 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     assert.equal(sigs[3].tag, 'TL_TP_1R');
     assert.equal(sigs[3].price, 145);
 
+    // 2b. Verify tester_math groups multi-leg HA_RED_EXIT -> re-entry -> TP into ONE chain!
+    const testerMath = require(path.join(ROOT, 'public/features/indicator_strategy/tester_math.js'));
+    const simMulti = testerMath.simulateSignals('TLB', sigs, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, initialCapital: 100000, contractSize: 1 });
+    assert.equal(simMulti.closedChains.length, 1, 'All legs of one trendline must stay in ONE chain');
+    assert.equal(simMulti.closedChains[0].entries.length, 2);
+    assert.equal(simMulti.closedChains[0].exits.length, 2);
+    assert.equal(simMulti.closedChains[0].avgEntryPrice, 119, 'avgEntryPrice on re-entry must reflect open leg, not closed leg');
+    assert.equal(simMulti.closedChains[0].netPnL, 0.14, 'Cumulative net = (-12 + 26) * 0.01 = +0.14');
+    assert.equal(simMulti.closedChains[0].outcomeTag, 'TL_TP_1R');
+
+    // 2c. Verify flat SL after CLOSE_LEG emits CLOSE TL_SL and closes chain without fake extra fill
+    const rawFlatSl = raw.slice(0, 10).concat([
+        [102, 103, 99, 101] // 10: flat after HA_RED_EXIT, wick breaches SL 100
+    ]);
+    const resFlatSl = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', rawFlatSl.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3])), {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential' }
+    });
+    assert.equal(resFlatSl.signals.length, 3);
+    assert.equal(resFlatSl.signals[1].action, 'CLOSE_LEG');
+    assert.equal(resFlatSl.signals[2].action, 'CLOSE');
+    assert.equal(resFlatSl.signals[2].tag, 'TL_SL');
+    const simFlatSl = testerMath.simulateSignals('TLB', resFlatSl.signals, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, initialCapital: 100000, contractSize: 1 });
+    assert.equal(simFlatSl.closedChains.length, 1);
+    assert.equal(simFlatSl.openChains.length, 0);
+    assert.equal(simFlatSl.closedChains[0].exits.length, 1, 'Flat SL must not invent a fake second exit fill');
+    assert.equal(simFlatSl.closedChains[0].outcomeTag, 'TL_SL');
+    assert.equal(simFlatSl.closedChains[0].netPnL, -0.12);
+
+    // 2d. Verify green trendline (pivot high) SHORT exact mirror reverse!
+    const rawShort = raw.map(([o, h, l, c]) => [250 - o, 250 - l, 250 - h, 250 - c]);
+    const shortBars = rawShort.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3]));
+    const resShort = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', shortBars, {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential', in_rrRatio: 1.0 }
+    });
+    assert.equal(resShort.ok, true);
+    const sSigs = resShort.signals;
+    assert.equal(sSigs.length, 4, `Expected 4 SHORT signals, got: ${JSON.stringify(sSigs)}`);
+    assert.ok(sSigs[0].chainId.startsWith('TLBS_'));
+    assert.equal(sSigs[0].action, 'SELL');
+    assert.equal(sSigs[0].price, 136); // 250 - 114
+    assert.equal(sSigs[0].sl, 150);    // 250 - 100
+    assert.equal(sSigs[0].tp, 122);    // 250 - 128
+    assert.equal(sSigs[1].action, 'CLOSE_LEG');
+    assert.equal(sSigs[1].tag, 'HA_GREEN_EXIT');
+    assert.equal(sSigs[1].time, shortBars[9].time, 'Bar 8 (HA green, close <= entryHigh) holds; bar 9 (> entryHigh) exits');
+    assert.equal(sSigs[1].price, 148);
+    assert.equal(sSigs[2].action, 'SELL');
+    assert.equal(sSigs[2].tag, 'HA_RED_REENTRY');
+    assert.equal(sSigs[2].price, 131);
+    assert.equal(sSigs[2].tp, 105);
+    assert.equal(sSigs[3].action, 'CLOSE');
+    assert.equal(sSigs[3].tag, 'TL_TP_1R');
+    assert.equal(sSigs[3].price, 105);
+    const simShort = testerMath.simulateSignals('TLB_S', sSigs, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, initialCapital: 100000, contractSize: 1 });
+    assert.equal(simShort.closedChains.length, 1);
+    assert.equal(simShort.closedChains[0].direction, 'SHORT');
+    assert.equal(simShort.closedChains[0].entries.length, 2);
+    assert.equal(simShort.closedChains[0].exits.length, 2);
+    assert.equal(simShort.closedChains[0].netPnL, 0.14);
+
+    // 2e. buildResultsFromPaperAccount merges closed leg + open re-entry leg under one chainId
+    const mergedPaper = testerMath.buildResultsFromPaperAccount(
+        'TLB',
+        { id: 'paper_1', initialBalance: 100000 },
+        [{ symbol: 'DERIV:XAUUSD', type: 'BUY', lots: 0.01, open_price: 119, profit: 5, ts: bars[10].time, comment: '[STRAT:TLB_m1] HA_GREEN_REENTRY' }],
+        [{ symbol: 'DERIV:XAUUSD', type: 'BUY', lots: 0.01, open_price: 114, close_price: 102, profit: -12, open_ts: bars[7].time, close_ts: bars[9].time, comment: '[STRAT:TLB_m1] HA_RED_EXIT' }],
+        { symbol: 'DERIV:XAUUSD', contractSize: 1 }
+    );
+    assert.equal(mergedPaper.closedChains.length, 0);
+    assert.equal(mergedPaper.openChains.length, 1);
+    assert.equal(mergedPaper.openChains[0].entries.length, 2);
+    assert.equal(mergedPaper.openChains[0].exits.length, 1);
+    assert.equal(mergedPaper.openChains[0].netPnL, -12);
+    assert.equal(mergedPaper.openChains[0].unrealizedPnL, 5);
+
     // 3. Same-bar SL & TP collision resolves to SL first + flat SL cancel check
     const rawSLTP = raw.slice(0, 8).concat([
         [114, 150, 99, 130] // 8: hits BOTH high>=128 AND low<=100 -> must close TL_SL @ 100!
@@ -148,6 +225,15 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     });
     assert.equal(resSLTP.signals[1].tag, 'TL_SL');
     assert.equal(resSLTP.signals[1].price, 100);
+
+    // 3b. SHORT same-bar SL & TP collision resolves to SL first + flat SL cancel
+    const rawShortSLTP = rawShort.slice(0, 8).concat([[136, 151, 100, 120]]);
+    const resShortSLTP = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', rawShortSLTP.map((r, i) => makeBar(i, r[0], r[1], r[2], r[3])), {
+        code: stratCode,
+        inputs: { in_length: 3, in_execMode: 'Sequential' }
+    });
+    assert.equal(resShortSLTP.signals[1].tag, 'TL_SL');
+    assert.equal(resShortSLTP.signals[1].price, 150);
 
     // 4. Flat SL cancel (never even enters if low touches SL while waiting flat)
     const rawCancel = raw.slice(0, 7).concat([
@@ -190,13 +276,14 @@ test('TrendlineBreaksHAStrategy & HeikinAshiPane: HA parity, zero-lookahead, cum
     const ovlChains = Array.from(new Set(ovlRes.signals.map((s) => s.chainId))).sort();
     const pl1Cid = 'TLB_' + Math.floor(twoBars[3].time / 1000).toString(36);
     const pl2Cid = 'TLB_' + Math.floor(twoBars[9].time / 1000).toString(36);
+    const ph1Cid = 'TLBS_' + Math.floor(twoBars[8].time / 1000).toString(36);
     assert.deepEqual(seqChains, [pl1Cid]);
-    assert.deepEqual(ovlChains, [pl1Cid, pl2Cid].sort());
+    assert.deepEqual(ovlChains, [ph1Cid, pl1Cid, pl2Cid].sort());
 
     // Left-scroll reload determinism: prepending earlier history keeps identical chainId for the same pivot low
     const earlierPrefix = Array.from({ length: 10 }, (_, k) => {
         const t = bars[0].time - (10 - k) * 60000;
-        const p = 150 + k; // strictly higher than pivot low 100 so no new setup triggers
+        const p = 150 - k; // smoothly descending into bar 0 so no synthetic pivot high/low triggers
         return { time: t, open: p, high: p + 1, low: p - 1, close: p, volume: 100 };
     });
     const scrolledRes = headlessPine.runScriptOnBars('Trendline Breaks HA Strategy', earlierPrefix.concat(bars), {

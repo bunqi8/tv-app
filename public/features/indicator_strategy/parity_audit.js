@@ -226,7 +226,7 @@
         const clean = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
         for (const s of clean) {
             const a = String(s.action || '').toUpperCase();
-            if (a === 'BUY') buy++; else if (a === 'SELL') sell++; else if (a === 'CLOSE' || a === 'EXIT') close++;
+            if (a === 'BUY') buy++; else if (a === 'SELL') sell++; else if (a === 'CLOSE' || a === 'EXIT' || a === 'CLOSE_LEG' || a === 'EXIT_LEG') close++;
             const t = Number(s.time);
             if (t < firstMs) firstMs = t;
             if (t > lastMs) lastMs = t;

@@ -156,7 +156,7 @@
         const results = [];
 
         for (const it of intents) {
-            if (it.action === 'CLOSE') {
+            if (it.action === 'CLOSE' || it.action === 'CLOSE_LEG' || it.action === 'EXIT_LEG') {
                 const positions = (typeof pt.getPositions === 'function' ? pt.getPositions(accountId) : []) || [];
                 const symClean = normBaseSym(sym);
                 for (const p of positions) {
