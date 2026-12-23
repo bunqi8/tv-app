@@ -372,4 +372,9 @@ test('isPassiveHoverBlockedByTool forwards passiveHover and findBarePosLineHitAt
     assert.ok(compBlock, '_computeExecCandleRenderData header found');
     assert.equal(compBlock[0].includes('isCleanChartMode'), false, '_computeExecCandleRenderData must not hide arrows during tool mode');
     assert.equal(hpsSrc.includes("d.isPointerBlockedByDrawingTool()"), false, '_getLineCanvasHitMetrics wrapper must not call zero-arg isPointerBlockedByDrawingTool()');
+
+    // study_draw canvas_renderer must only clear pointer cursor it owns (never stomp order-line ns-resize)
+    const sdSrc = fs.readFileSync(path.join(REPO, 'public/features/study_draw/canvas_renderer.js'), 'utf8');
+    assert.match(sdSrc, /cv\._tvSdCursorOwned\s*=\s*true/);
+    assert.equal(sdSrc.includes("var wantCur = nextGrp ? 'pointer' : ''"), false);
 });

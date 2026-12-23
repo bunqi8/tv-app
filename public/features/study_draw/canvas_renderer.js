@@ -126,8 +126,13 @@
                 var nextGrp = hit && hit.groupId ? hit.groupId : '';
                 if (sc && nextGrp !== (sc.activeGroup || '')) { sc.activeGroup = nextGrp; notifyHoverGroup(nextGrp); }
                 if (cv.style) {
-                    var wantCur = nextGrp ? 'pointer' : '';
-                    if (cv.style.cursor !== wantCur) cv.style.cursor = wantCur;
+                    if (nextGrp) {
+                        if (cv.style.cursor !== 'pointer') cv.style.cursor = 'pointer';
+                        cv._tvSdCursorOwned = true;
+                    } else if (cv._tvSdCursorOwned) {
+                        cv._tvSdCursorOwned = false;
+                        if (cv.style.cursor === 'pointer') cv.style.cursor = '';
+                    }
                 }
                 if (!hit || !hit.tip) { if (_tooltipEl) _tooltipEl.style.display = 'none'; return; }
                 var el = ensureTooltipEl();
@@ -153,7 +158,8 @@
             var onLeave = function () {
                 var sc = pw._tvSdScratch;
                 if (sc && sc.activeGroup) { sc.activeGroup = ''; notifyHoverGroup(''); }
-                if (cv.style && cv.style.cursor) cv.style.cursor = '';
+                if (cv._tvSdCursorOwned && cv.style && cv.style.cursor === 'pointer') cv.style.cursor = '';
+                cv._tvSdCursorOwned = false;
                 if (_tooltipEl) _tooltipEl.style.display = 'none';
             };
             cv.addEventListener('mousemove', onMove, { passive: true });

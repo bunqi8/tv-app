@@ -15,5 +15,5 @@
             load('features/hover_price_scale/universal_pill.js?v=20261224uop2'),
             load('features/hover_price_scale/crosshair_quick_rail.js?v=20261224qr3')
         ]))
-        .then(() => load('features/hover_price_scale.js?v=20261224hps5'));
+        .then(() => load('features/hover_price_scale.js?v=20261224hps6'));
 })(window);

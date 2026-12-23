@@ -8754,7 +8754,7 @@
                 ? window.TVOrderLineHit.isPassiveHoverBlockedByTool(e)
                 : Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
             if (hoverBlocked) {
-                if (e.target && e.target.style && (e.target.style.cursor === 'ns-resize' || e.target.style.cursor === 'pointer')) {
+                if (e.target && e.target.style && (e.target.style.cursor === 'ns-resize' || (!e.target._tvSdCursorOwned && e.target.style.cursor === 'pointer'))) {
                     e.target.style.cursor = '';
                 }
                 ui._hoveredOrderTicket = null;
@@ -8942,7 +8942,7 @@
                 }
                 if (tpHit.inAction || slHit.inAction || dynSlHit.inAction || posHit.inAction) {
                     if (e && e.target && e.target.style) e.target.style.cursor = 'pointer';
-                } else if (e && e.target && e.target.style && e.target.style.cursor === 'pointer') {
+                } else if (e && e.target && e.target.style && !e.target._tvSdCursorOwned && e.target.style.cursor === 'pointer') {
                     e.target.style.cursor = '';
                 }
                 if (directTop && !directTop.hit.inAction && posLike) {
@@ -9124,7 +9124,7 @@
                 ui._hoveredLineTarget = hoveredQtyTarget;
             }
             if (e && e.target && e.target.style) {
-                if (foundTicket == null && e.target.style.cursor === 'pointer') {
+                if (foundTicket == null && !e.target._tvSdCursorOwned && e.target.style.cursor === 'pointer') {
                     e.target.style.cursor = '';
                 }
                 const curBareTol = e.target.style.cursor === 'ns-resize' ? 6.5 : 4.5;

@@ -6,7 +6,7 @@
     'use strict';
     if (root.TVStudyDraw && root.TVStudyDraw.isCanvasAvailable) return;
     var BASE = 'features/study_draw/';
-    var VER = '20261223sd8';
+    var VER = '20261224sd9';
     if (typeof root.TVLazyLoadFeature !== 'function') return;
 
     root.__tvStudyDrawReady = (async function () {

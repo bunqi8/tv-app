@@ -992,7 +992,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
-            window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261223sd8', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
+            window.__tvStudyDrawLoad = window.__tvStudyDrawLoad || window.TVLazyLoadFeature('features/study_draw/index.js?v=20261224sd9', { immediate: true }).then(() => window.__tvStudyDrawReady).catch(() => {});
             try { if (localStorage.getItem('tv_local_folder_linked') === '1') window.TVLazyLoadFeature('features/local_folder_sync/index.js?v=20261223lfs6', { immediate: true }).catch(() => {}); } catch (_) {}
             window.__tvMt5AuthSignerLoad = window.TVLazyLoadFeature('features/mt5_auth_signer.js?v=20261219as2', { immediate: true }).catch(() => {});
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261223bd9', { immediate: true })
@@ -1057,7 +1057,7 @@ const _tvAppBootOnLoad = function() {
         const orderUiKitPromise = window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true })
             .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
         window.__tvHoverScalePromise = orderUiKitPromise
-            .then(() => window.TVLazyLoadFeature('features/hover_price_scale/boot.js?v=20261224hps5', { immediate: true }))
+            .then(() => window.TVLazyLoadFeature('features/hover_price_scale/boot.js?v=20261224hps6', { immediate: true }))
             .then(() => window.__tvHoverScaleBootLoad)
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261224dom28', { immediate: true }))
