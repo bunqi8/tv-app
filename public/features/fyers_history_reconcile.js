@@ -578,6 +578,8 @@
         return Array.from(histMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
     }
 
+    const cleanSym = (s) => String(s || '').trim().toUpperCase().split(':').pop();
+
     function openBrokerSymbolChart({ panel, brokerKey, symbol, item = null, snap = null } = {}) {
         const rawSymInput = String(symbol || (item && (item.rawSymbol || item.symbol)) || '').trim();
         if (!rawSymInput) return false;
@@ -585,7 +587,6 @@
         if (isExecFill && panel && typeof panel.jumpChartToTrade === 'function') {
             return panel.jumpChartToTrade(item, false, snap, null);
         }
-        const cleanSym = (s) => String(s || '').trim().toUpperCase().split(':').pop();
         const rawFull = String((item && (item.rawSymbol || item.symbol)) || rawSymInput).trim();
         const bareSym = cleanSym(rawFull);
         const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || Boolean(global.TradingEngine && typeof global.TradingEngine.getMarketType === 'function' && global.TradingEngine.getMarketType(rawFull) === 'indian');

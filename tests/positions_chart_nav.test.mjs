@@ -82,6 +82,13 @@ test('bindRowChartNav plots Positions via jumpChartToTrade (with fallback when o
     btn2.onclick({ stopPropagation() {} });
     assert.equal(jumps.length, 1);
     assert.ok(focused.includes(102));
+
+    // Symbol fallback when data-ticket is absent or mismatched must match via cleanSym without ReferenceError
+    const btn3 = mkBtn({ 'data-row-kind': 'pos', 'data-symbol': 'XAUUSD' });
+    fhr.bindRowChartNav({ querySelectorAll: () => [btn3] }, { panel, brokerKey: 'mt5', snap: { positions: [posOpen], isInspectingOther: false } });
+    btn3.onclick({ stopPropagation() {} });
+    assert.equal(jumps.length, 2);
+    assert.equal(jumps[1].item.ticket, 101);
 });
 
 test('trade_mark_nav steps through open positions with Position #k / N HUD row', () => {
