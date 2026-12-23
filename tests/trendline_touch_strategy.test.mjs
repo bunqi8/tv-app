@@ -239,3 +239,67 @@ test('TrendlineTouchStrategy: new same-side trendline expires untouched older li
     assert.equal(entrySigs.length, 1, 'stale PH #1 must NOT enter once PH #2 confirms');
     assert.equal(entrySigs[0].chainId, `TLTS_${Math.floor(bars[6].time / 1000).toString(36)}`);
 });
+
+test('TrendlineTouchStrategy: 1:1 R:R TP mode sets exact SL-matching TP distance for LONG and SHORT', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    const rawLong = [
+        [115, 116, 112, 113],
+        [113, 114, 108, 109],
+        [109, 110, 104, 106],
+        [106, 108, 100, 107],
+        [107, 115, 106, 114],
+        [114, 118, 110, 117],
+        [117, 125, 115, 124],
+        [124, 130, 120, 128],
+    ];
+    const probeBars = rawLong.map((r, i) => makeBar(i, ...r));
+    const inst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const ctx = headlessPine.createPineContext(probeBars);
+    const getInp = (i) => [3, 1.0, 'Atr', 'Sequential', 5, false, false, 2500, false, false, '1:1 R:R (match SL distance)'][i];
+    inst.init(ctx, getInp);
+    for (let i = 0; i < probeBars.length; i++) { ctx._resetBar(i); inst.main(ctx, getInp); inst.signals(); }
+    const s0 = inst._state.active[0];
+    const lp8 = s0.startPrice + s0.slope * (8 - s0.pivotBar);
+    const riskL = lp8 - 70; // startPrice=100, diff=30 => SL=70
+    assert.ok(riskL > 30, 'sloped entry must have risk > diff');
+
+    // LONG 1:1 R:R -> TP = lp8 + (lp8 - 70), NOT lp8 + 30
+    const longBars = probeBars.concat([
+        makeBar(8, 128, 129, lp8 - 1, lp8 + 2),
+        makeBar(9, lp8 + 1, lp8 + riskL + 1, lp8, lp8 + riskL),
+    ]);
+    const resL = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', longBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential', in_tpMode: '1:1 R:R (match SL distance)' },
+    });
+    assert.equal(resL.signals[0].action, 'BUY');
+    assert.ok(Math.abs((resL.signals[0].tp - resL.signals[0].price) - (resL.signals[0].price - resL.signals[0].sl)) < 1e-9);
+    assert.equal(resL.signals[1].tag, 'TL_TP');
+    assert.ok(Math.abs(resL.signals[1].price - (lp8 + riskL)) < 1e-9);
+
+    // SHORT 1:1 R:R mirror -> TP = lp8S - (180 - lp8S)
+    const inv = ([o, h, l, c]) => [250 - o, 250 - l, 250 - h, 250 - c];
+    const shortProbe = rawLong.map((r, i) => makeBar(i, ...inv(r)));
+    const instS = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const ctxS = headlessPine.createPineContext(shortProbe);
+    instS.init(ctxS, getInp);
+    for (let i = 0; i < shortProbe.length; i++) { ctxS._resetBar(i); instS.main(ctxS, getInp); instS.signals(); }
+    const sS = instS._state.active[0];
+    const lp8S = sS.startPrice - sS.slope * (8 - sS.pivotBar);
+    const shortBars = shortProbe.concat([
+        makeBar(8, 122, lp8S + 1, 121, lp8S - 2),
+    ]);
+    const resS = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', shortBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential', in_tpMode: '1:1 R:R (match SL distance)' },
+    });
+    assert.equal(resS.signals[0].action, 'SELL');
+    assert.ok(Math.abs((resS.signals[0].price - resS.signals[0].tp) - (resS.signals[0].sl - resS.signals[0].price)) < 1e-9);
+
+    // Verify BE rescue still preserves 1:1 origTp
+    const beS = shortBars.concat([makeBar(9, lp8S - 1, 151, lp8S - 5, 149)]);
+    const resBeS = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', beS, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential', in_tpMode: '1:1 R:R (match SL distance)' },
+    });
+    const simBeS = testerMath.simulateSignals('TLT', resBeS.signals, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, contractSize: 1 });
+    assert.equal(simBeS.openChains[0].beMoved, true);
+    assert.ok(Math.abs((resBeS.signals[0].price - simBeS.openChains[0].origTp) - (resBeS.signals[0].sl - resBeS.signals[0].price)) < 1e-6);
+});
