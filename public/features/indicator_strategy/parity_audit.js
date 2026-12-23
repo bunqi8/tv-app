@@ -34,13 +34,20 @@
         return s === 'D' || s === '1D' || s === 'D1' || s === 'W' || s === '1W' || s === 'W1' || s === 'M' || s === '1M' || s === '1MO' || s === 'MN' || s === 'MN1' || s === 'DAY' || s === 'WEEK' || s === 'MONTH';
     }
 
+    function isLegacyCounterChainId(cid) {
+        return Boolean(cid && /^[A-Z]{1,6}\d+$/i.test(cid));
+    }
+
     function sigParityKey(sig, dailyMode = false) {
         const act = String(sig.action || '').toUpperCase().trim();
         const t = Math.floor(Number(sig.time || 0));
+        const cid = String(sig.chainId || '').trim();
+        const idPart = (cid && !isLegacyCounterChainId(cid)) ? `|${cid}` : '';
+        const tagPart = sig.tag ? `|${String(sig.tag).trim()}` : '';
         if (dailyMode && t > 0) {
-            return `${new Date(t).toISOString().slice(0, 10)}|${act}`;
+            return `${new Date(t).toISOString().slice(0, 10)}|${act}${idPart}${tagPart}`;
         }
-        return `${t}|${act}`;
+        return `${t}|${act}${idPart}${tagPart}`;
     }
 
     function compareSignals(chartSignals, headlessSignals, opts = {}) {
@@ -104,7 +111,7 @@
                 matched++;
                 const diff = Math.abs(Number(cs.price || 0) - Number(hs.price || 0));
                 if (diff > maxPriceDiff) maxPriceDiff = diff;
-                if (diff > Math.max(0.01, Number(cs.price || 0) * 0.0005)) {
+                if (diff > Math.max(1e-4, Math.abs(Number(cs.price || 0)) * 1e-6)) {
                     priceDiffs++;
                     if (samples.length < 12) {
                         samples.push({ kind: 'price_diff', time: cs.time, action: cs.action, chartPrice: cs.price, headlessPrice: hs.price, diff });
@@ -313,7 +320,21 @@
         ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
     }
 
-    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, summarizeSignals, computeStrategyInsights, openParityModal };
+    function readChartStudyInputs(strategyName) {
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            if (!ch || typeof ch.getAllStudies !== 'function' || typeof ch.getStudyById !== 'function') return {};
+            const target = String(strategyName || '').trim().toLowerCase();
+            const match = (ch.getAllStudies() || []).find((s) => s && String(s.name || '').trim().toLowerCase() === target);
+            const vals = match?.id ? ch.getStudyById(match.id)?.getInputValues?.() : null;
+            if (!Array.isArray(vals)) return {};
+            const out = {};
+            for (const it of vals) { if (it && it.id) out[it.id] = it.value; }
+            return out;
+        } catch (_) { return {}; }
+    }
+
+    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, summarizeSignals, computeStrategyInsights, readChartStudyInputs, openParityModal };
     if (root) root.TVParityAudit = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

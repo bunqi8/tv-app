@@ -26,35 +26,76 @@
         return Number(barCount || 0) > STREAM_HALF_YEAR_THRESHOLD ? HALF_YEAR_SEC : YEAR_SEC;
     }
 
-    function createStreamingAggregator(aggregateBars, aggArg) {
+    function resolveSessionOffsetMin(symbol, explicitMin) {
+        if (Number.isFinite(Number(explicitMin))) return Number(explicitMin);
+        const s = String(symbol || '').trim().toUpperCase();
+        if (!s) return 0;
+        // Indian NSE/BSE equity & index sessions open at 09:15 IST (03:45 UTC = 225 min)
+        if ((/^(NSE|BSE):/.test(s) || /-(INDEX|EQ|FUT)$/i.test(s)) && !/^MCX:/.test(s)) return 225;
+        return 0;
+    }
+
+    function aggregateBars(bars, tfMinutes, opts = {}) {
+        const list = Array.isArray(bars) ? bars : [];
+        const isStrTf = tfMinutes === 'W' || tfMinutes === 'M';
+        const tfNum = Number(tfMinutes || 1);
+        if (!list.length || (!isStrTf && !(tfNum > 0 && tfNum !== 1))) return list.slice();
+        const bucketMs = isStrTf ? 86400000 : (tfNum * 60000);
+        const offMin = !isStrTf ? resolveSessionOffsetMin(opts.symbol, opts.sessionOffsetMin) : 0;
+        const offMs = (offMin > 0 && (offMin % tfNum !== 0)) ? ((offMin % tfNum) * 60000) : 0;
+        const bucketOf = (t) => {
+            if (tfMinutes === 'W') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); }
+            if (tfMinutes === 'M') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }
+            return offMs ? (Math.floor((t - offMs) / bucketMs) * bucketMs + offMs) : (Math.floor(t / bucketMs) * bucketMs);
+        };
+        const out = [];
+        let cur = null, curBucket = -1;
+        for (let i = 0; i < list.length; i++) {
+            const b = list[i];
+            if (!b || !Number.isFinite(Number(b.time))) continue;
+            const bucket = bucketOf(Number(b.time));
+            if (bucket !== curBucket) {
+                if (cur) out.push(cur);
+                curBucket = bucket;
+                cur = { time: bucket, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 0) };
+            } else {
+                const h = Number(b.high), l = Number(b.low);
+                if (h > cur.high) cur.high = h;
+                if (l < cur.low) cur.low = l;
+                cur.close = Number(b.close);
+                cur.volume += Number(b.volume || 0);
+            }
+        }
+        if (cur) out.push(cur);
+        return out;
+    }
+
+    function createStreamingAggregator(aggregateBarsFn, aggArg) {
+        const fn = typeof aggregateBarsFn === 'function' ? aggregateBarsFn : aggregateBars;
         let carry = null;
         return {
             pushChunk(rawBars) {
                 if (!Array.isArray(rawBars) || !rawBars.length) return [];
-                const agg = aggregateBars(rawBars, aggArg);
+                const agg = fn(rawBars, aggArg);
                 if (!agg.length) return [];
-                const ready = [];
-                if (carry) {
-                    if (agg[0].time === carry.time) {
-                        const head = agg.shift();
-                        if (head.high > carry.high) carry.high = head.high;
-                        if (head.low < carry.low) carry.low = head.low;
-                        carry.close = head.close;
-                        carry.volume = Number(carry.volume || 0) + Number(head.volume || 0);
-                        ready.push(carry);
-                    } else if (agg[0].time > carry.time) {
-                        ready.push(carry);
+                const merged = [];
+                const pool = carry ? [carry, ...agg] : agg;
+                pool.sort((a, b) => Number(a.time) - Number(b.time));
+                for (let i = 0; i < pool.length; i++) {
+                    const cur = pool[i];
+                    if (!cur) continue;
+                    const prev = merged.length ? merged[merged.length - 1] : null;
+                    if (prev && prev.time === cur.time) {
+                        if (Number(cur.high) > Number(prev.high)) prev.high = Number(cur.high);
+                        if (Number(cur.low) < Number(prev.low)) prev.low = Number(cur.low);
+                        prev.close = Number(cur.close);
+                        prev.volume = Number(prev.volume || 0) + Number(cur.volume || 0);
                     } else {
-                        // Out-of-order overlap guard: keep strictly newer buckets sorted safely
-                        ready.push(carry);
+                        merged.push({ ...cur });
                     }
-                    carry = null;
                 }
-                if (agg.length) {
-                    carry = agg.pop();
-                    for (let i = 0; i < agg.length; i++) ready.push(agg[i]);
-                }
-                return ready;
+                carry = merged.length ? merged.pop() : null;
+                return merged;
             },
             flush() {
                 if (!carry) return [];
@@ -73,7 +114,7 @@
         const spanSec = pickChunkSpanSec(totalBarCount);
         const totalSpan = Math.max(1, endSec - startSec);
         const aggStream = willAggregate ? createStreamingAggregator(aggregateBars, aggArg) : null;
-        for (let cFrom = startSec; cFrom < endSec; cFrom += spanSec) {
+        for (let cFrom = startSec; cFrom <= endSec; cFrom += spanSec) {
             if (typeof shouldCancel === 'function' && shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
             const cTo = Math.min(endSec, cFrom + spanSec);
             const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
@@ -89,12 +130,16 @@
             if (typeof onProgress === 'function') {
                 onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'stream', new Date(cTo * 1000).getUTCFullYear());
             }
+            if (cFrom === endSec) break;
             if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
         }
         if (typeof shouldCancel === 'function' && shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
         if (aggStream) {
             const tail = aggStream.flush();
-            if (tail.length) await evaluator.feedChunk(tail);
+            if (tail.length) {
+                const fr = await evaluator.feedChunk(tail, null, shouldCancel);
+                if (fr === -1 || (typeof shouldCancel === 'function' && shouldCancel())) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
+            }
         }
         return evaluator.finish();
     }
@@ -124,7 +169,7 @@
         return pool.find((m) => normRes(m.res) === wr)
             || (/^\d+$/.test(wr) ? pool.find((m) => normRes(m.res) === '1') : null)
             || ((wr === 'W' || wr === 'M') ? pool.find((m) => normRes(m.res) === 'D') : null)
-            || pool[0] || null;
+            || null;
     }
 
     function evaluateDeferReason(barCount, memInfo = null) {
@@ -161,6 +206,8 @@
         STREAM_HALF_YEAR_THRESHOLD,
         HEAP_DEFER_RATIO,
         pickChunkSpanSec,
+        resolveSessionOffsetMin,
+        aggregateBars,
         createStreamingAggregator,
         streamToEvaluator,
         pickBestCacheMeta,

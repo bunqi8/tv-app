@@ -46,7 +46,9 @@ test('buildTimeframeOptions derives 5m/15m/1H/4H from 1m, W/M from D, and 15S/30
 
 test('runner aggregateBars handles 1m->5m, 5S->15S, and D->W/M; loadCachedBarsForBacktest honors broker', async () => {
     const readCalls = [];
+    const slMod = loadModule('public/features/indicator_strategy/stream_loader.js');
     const sb = loadModule('public/features/indicator_strategy/runner.js', {
+        TVStrategyStreamLoader: slMod.TVStrategyStreamLoader,
         TVBarCache: {
             listAllCaches: async () => CACHES,
             readBars: async (broker, symbol, res) => {

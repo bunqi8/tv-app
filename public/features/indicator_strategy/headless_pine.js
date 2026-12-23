@@ -24,20 +24,24 @@
         return v === null || v === undefined || !Number.isFinite(Number(v));
     }
 
-    function createPineContext(bars, ringCap = 512) {
+    function createPineContext(bars, ringCap = 512, symMeta = null) {
         const cap = Math.max(16, Math.floor(Number(ringCap) || 512));
+        const unlimCap = Math.max(cap, 4096);
         const vars = [];
         let varCursor = 0;
         let curIdx = 0;
 
         const ctx = {
-            symbol: { index: 0, time: 0, info: null },
+            symbol: { index: 0, time: 0, info: symMeta?.info || null, ticker: String(symMeta?.ticker || ''), isLastBar: false },
             _bars: bars,
             _barOffset: 0,
-            _resetBar(i) {
+            _evalSeq: 0,
+            _resetBar(i, isLast = false) {
                 curIdx = i;
                 varCursor = 0;
+                ctx._evalSeq += 1;
                 ctx.symbol.index = i;
+                ctx.symbol.isLastBar = Boolean(isLast);
                 const local = bars[i - ctx._barOffset];
                 ctx.symbol.time = local ? Number(local.time || 0) : 0;
             },
@@ -46,27 +50,28 @@
                 ctx._bars = nextBars;
                 ctx._barOffset = offset;
             },
-            new_var(initialVal) {
+            _allocVar(initialVal, slotCap) {
                 const slot = varCursor++;
                 let v = vars[slot];
-                if (!v) {
-                    const ring = new Float64Array(cap);
+                if (!v || v._cap < slotCap) {
+                    const ring = new Float64Array(slotCap);
                     ring.fill(NaN);
-                    const idxs = new Int32Array(cap);
+                    const idxs = new Int32Array(slotCap);
                     idxs.fill(-1);
                     v = {
+                        _cap: slotCap,
                         _ring: ring,
                         _idxs: idxs,
                         get(offset = 0) {
                             const off = Math.max(0, Math.floor(Number(offset) || 0));
-                            if (off >= cap) return NaN;
+                            if (off >= slotCap) return NaN;
                             const target = curIdx - off;
                             if (target < 0) return NaN;
-                            const pos = target % cap;
+                            const pos = target % slotCap;
                             return idxs[pos] === target ? ring[pos] : NaN;
                         },
                         set(val) {
-                            const pos = curIdx % cap;
+                            const pos = curIdx % slotCap;
                             ring[pos] = Number(val);
                             idxs[pos] = curIdx;
                             return val;
@@ -74,14 +79,13 @@
                     };
                     vars[slot] = v;
                 }
-                const pos = curIdx % cap;
+                const pos = curIdx % v._cap;
                 v._ring[pos] = Number(initialVal);
                 v._idxs[pos] = curIdx;
                 return v;
             },
-            new_unlimited_var(initialVal) {
-                return ctx.new_var(initialVal);
-            },
+            new_var(initialVal) { return ctx._allocVar(initialVal, cap); },
+            new_unlimited_var(initialVal) { return ctx._allocVar(initialVal, unlimCap); },
         };
         return ctx;
     }
@@ -96,11 +100,12 @@
         function getState(ctx) {
             let st = stateByCtx.get(ctx);
             if (!st) {
-                st = { ema: new Map(), rma: new Map(), sma: new Map(), barCursor: 0, lastBarIdx: -1 };
+                st = { ema: new Map(), rma: new Map(), sma: new Map(), barCursor: 0, lastBarIdx: -1, lastEvalSeq: -1 };
                 stateByCtx.set(ctx, st);
             }
-            if (st.lastBarIdx !== ctx.symbol.index) {
+            if (st.lastBarIdx !== ctx.symbol.index || st.lastEvalSeq !== ctx._evalSeq) {
                 st.lastBarIdx = ctx.symbol.index;
+                st.lastEvalSeq = ctx._evalSeq;
                 st.barCursor = 0;
             }
             return st;
@@ -155,8 +160,15 @@
                 if (!Number.isFinite(val)) return NaN;
                 let s = st.ema.get(k);
                 if (!s) {
-                    s = { prev: NaN, seedSum: 0, seedCnt: 0, lastIdx: -1 };
+                    s = { prev: NaN, seedSum: 0, seedCnt: 0, lastIdx: -1, snapPrev: NaN, snapSeedSum: 0, snapSeedCnt: 0 };
                     st.ema.set(k, s);
+                }
+                // Roll back cleanly on same-bar re-evaluation (intrabar tick parity with TradingView)
+                if (s.lastIdx === ctx.symbol.index) {
+                    s.prev = s.snapPrev; s.seedSum = s.snapSeedSum; s.seedCnt = s.snapSeedCnt;
+                } else {
+                    s.snapPrev = s.prev; s.snapSeedSum = s.seedSum; s.snapSeedCnt = s.seedCnt;
+                    s.lastIdx = ctx.symbol.index;
                 }
                 if (!Number.isFinite(s.prev)) {
                     // Exact TradingView SMA seed over the first `n` finite samples
@@ -164,14 +176,11 @@
                     s.seedCnt += 1;
                     if (s.seedCnt < n) return NaN;
                     s.prev = s.seedSum / n;
-                    s.lastIdx = ctx.symbol.index;
                     return s.prev;
                 }
                 const alpha = 2 / (n + 1);
-                const out = alpha * val + (1 - alpha) * s.prev;
-                s.prev = out;
-                s.lastIdx = ctx.symbol.index;
-                return out;
+                s.prev = alpha * val + (1 - alpha) * s.prev;
+                return s.prev;
             },
             rma(src, len, ctx) {
                 const n = Math.max(1, Math.floor(Number(len) || 1));
@@ -181,8 +190,14 @@
                 if (!Number.isFinite(val)) return NaN;
                 let s = st.rma.get(k);
                 if (!s) {
-                    s = { prev: NaN, seedSum: 0, seedCnt: 0 };
+                    s = { prev: NaN, seedSum: 0, seedCnt: 0, lastIdx: -1, snapPrev: NaN, snapSeedSum: 0, snapSeedCnt: 0 };
                     st.rma.set(k, s);
+                }
+                if (s.lastIdx === ctx.symbol.index) {
+                    s.prev = s.snapPrev; s.seedSum = s.snapSeedSum; s.seedCnt = s.snapSeedCnt;
+                } else {
+                    s.snapPrev = s.prev; s.snapSeedSum = s.seedSum; s.snapSeedCnt = s.seedCnt;
+                    s.lastIdx = ctx.symbol.index;
                 }
                 if (!Number.isFinite(s.prev)) {
                     s.seedSum += val;
@@ -192,9 +207,8 @@
                     return s.prev;
                 }
                 const alpha = 1 / n;
-                const out = alpha * val + (1 - alpha) * s.prev;
-                s.prev = out;
-                return out;
+                s.prev = alpha * val + (1 - alpha) * s.prev;
+                return s.prev;
             },
             wma(src, len, ctx) {
                 const n = Math.max(1, Math.floor(Number(len) || 1));
@@ -394,19 +408,21 @@
             return spec ? spec.defval : undefined;
         };
 
-        const ctx = createPineContext(list);
+        const sym = String(opts.symbol || '');
+        const ctx = createPineContext(list, opts.ringCap || 512, { ticker: sym, info: opts.symbolInfo || null });
         inst.init(ctx, getInput);
         const signals = [];
-        const sym = String(opts.symbol || '');
         const hasSignalsFn = typeof inst.signals === 'function';
 
         for (let i = 0; i < list.length; i++) {
             const bar = list[i];
             if (!bar) continue;
-            ctx._resetBar(i);
-            inst.main(ctx, getInput);
+            const isForming = Boolean(opts.markLastBarForming && i === list.length - 1);
+            ctx._resetBar(i, isForming);
+            const mainOut = inst.main(ctx, getInput);
             if (!hasSignalsFn) continue;
-            const raw = inst.signals(bar, ctx, getInput);
+            const barState = { closed: !isForming, isLastBar: isForming, isForming, isConfirmedClose: !isForming, barTime: Number(bar.time || 0) };
+            const raw = inst.signals(bar, ctx, getInput, mainOut, barState);
             const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
             for (let j = 0; j < arr.length; j++) {
                 const s = arr[j];
@@ -476,7 +492,7 @@
                 if (spec && Object.prototype.hasOwnProperty.call(overrides, idx)) return overrides[idx];
                 return spec ? spec.defval : undefined;
             };
-            ctx = createPineContext(list, opts.ringCap || 512);
+            ctx = createPineContext(list, opts.ringCap || 512, { ticker: String(opts.symbol || ''), info: opts.symbolInfo || null });
             inst.init(ctx, getInput);
         } catch (err) {
             return { ok: false, signals: [], barsCount: 0, error: String((err && err.message) || err) };
@@ -493,10 +509,12 @@
                 for (let i = start; i < end; i++) {
                     const bar = list[i];
                     if (!bar) continue;
-                    ctx._resetBar(i);
-                    inst.main(ctx, getInput);
+                    const isForming = Boolean(opts.markLastBarForming && i === list.length - 1);
+                    ctx._resetBar(i, isForming);
+                    const mainOut = inst.main(ctx, getInput);
                     if (!hasSignalsFn) continue;
-                    const raw = inst.signals(bar, ctx, getInput);
+                    const barState = { closed: !isForming, isLastBar: isForming, isForming, isConfirmedClose: !isForming, barTime: Number(bar.time || 0) };
+                    const raw = inst.signals(bar, ctx, getInput, mainOut, barState);
                     const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
                     for (let j = 0; j < arr.length; j++) {
                         const s = arr[j];
@@ -543,7 +561,7 @@
                 if (spec && Object.prototype.hasOwnProperty.call(overrides, idx)) return overrides[idx];
                 return spec ? spec.defval : undefined;
             };
-            ctx = createPineContext([], ringCap);
+            ctx = createPineContext([], ringCap, { ticker: String(opts.symbol || ''), info: opts.symbolInfo || null });
             inst.init(ctx, getInput);
         } catch (err) {
             return { ok: false, error: String((err && err.message) || err) };
@@ -570,10 +588,11 @@
                     const e = Math.min(fresh.length, s + chunkYield);
                     for (let j = s; j < e; j++) {
                         const bar = fresh[j];
-                        ctx._resetBar(globalIdx++);
-                        inst.main(ctx, getInput);
+                        ctx._resetBar(globalIdx++, false);
+                        const mainOut = inst.main(ctx, getInput);
                         if (!hasSignalsFn) continue;
-                        const raw = inst.signals(bar, ctx, getInput);
+                        const barState = { closed: true, isLastBar: false, isForming: false, isConfirmedClose: true, barTime: Number(bar.time || 0) };
+                        const raw = inst.signals(bar, ctx, getInput, mainOut, barState);
                         const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
                         for (let k = 0; k < arr.length; k++) {
                             const sg = arr[k];

@@ -279,8 +279,9 @@
         const timingMath = root.TVStrategyTesterMath;
         const isModAct = timingMath?.isModifyAction ? timingMath.isModifyAction(rawIntent?.action) : /^(UPDATE_SL|MODIFY_SL|UPDATE_TP|UPDATE_LEVEL|MODIFY)$/i.test(String(rawIntent?.action || ''));
         const isClosed = opts.closed !== undefined ? Boolean(opts.closed) : true;
-        // Always capture confirmed (or explicit touch/intrabar) study signals for Temp Sandbox / Strategy Tester
-        if (!isModAct && indicatorName && rawIntent && root.TVStrategyTesterBridge && typeof root.TVStrategyTesterBridge.recordStudySignal === 'function') {
+        // Always capture confirmed (or explicit touch/intrabar) study signals + UPDATE_TP/MODIFY_TP
+        // for Temp Sandbox / Strategy Tester so TV Chart Only matches Headless 1:1.
+        if (indicatorName && rawIntent && root.TVStrategyTesterBridge && typeof root.TVStrategyTesterBridge.recordStudySignal === 'function') {
             try { root.TVStrategyTesterBridge.recordStudySignal(indicatorName, bar, rawIntent, { symbol, closed: isClosed, resolution: opts.resolution }); } catch (_) {}
         }
         const store = getStore();
@@ -381,39 +382,9 @@
         });
     }
 
-    function aggregateBars(bars, tfMinutes) {
-        const list = Array.isArray(bars) ? bars : [];
-        const isStrTf = tfMinutes === 'W' || tfMinutes === 'M';
-        const tfNum = Number(tfMinutes || 1);
-        if (!list.length || (!isStrTf && !(tfNum > 0 && tfNum !== 1))) return list.slice();
-        const bucketMs = isStrTf ? 86400000 : (tfNum * 60000);
-        const bucketOf = (t) => {
-            if (tfMinutes === 'W') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); }
-            if (tfMinutes === 'M') { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }
-            return Math.floor(t / bucketMs) * bucketMs;
-        };
-        const out = [];
-        let cur = null;
-        let curBucket = -1;
-        for (let i = 0; i < list.length; i++) {
-            const b = list[i];
-            if (!b || !Number.isFinite(Number(b.time))) continue;
-            const t = Number(b.time);
-            const bucket = bucketOf(t);
-            if (bucket !== curBucket) {
-                if (cur) out.push(cur);
-                curBucket = bucket;
-                cur = { time: bucket, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 0) };
-            } else {
-                const h = Number(b.high), l = Number(b.low);
-                if (h > cur.high) cur.high = h;
-                if (l < cur.low) cur.low = l;
-                cur.close = Number(b.close);
-                cur.volume += Number(b.volume || 0);
-            }
-        }
-        if (cur) out.push(cur);
-        return out;
+    function aggregateBars(bars, tfMinutes, opts = {}) {
+        const sl = root.TVStrategyStreamLoader || (typeof require === 'function' ? require('./stream_loader.js') : null);
+        return sl && typeof sl.aggregateBars === 'function' ? sl.aggregateBars(bars, tfMinutes, opts) : (Array.isArray(bars) ? bars.slice() : []);
     }
 
     function resolveRegisteredStrategy(cfg) {
@@ -483,13 +454,13 @@
         const baseS = pool.find((m) => normRes(m.res) === '5S' || normRes(m.res) === '1S');
         const isWm = wantResNorm === 'W' || wantResNorm === 'M';
         const isSec = /^\d+S$/.test(wantResNorm);
-        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : (isWm ? baseD : (isSec ? baseS : null))) || pool[0];
+        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : (isWm ? baseD : (isSec ? baseS : null)));
         if (!pick && !(all || []).length) {
             return { bars: [], broker: '', sourceRes: res, diag: `No cached series in IndexedDB yet (sym="${sym || '(empty)'}")` };
         }
         if (!pick) {
             const avail = (all || []).slice(0, 4).map((m) => `${m.broker}:${m.symbol}(${m.res})`).join(', ');
-            return { bars: [], broker: '', sourceRes: res, diag: `No cache match for "${sym || '(empty)'}" ${res}. Available: ${avail}` };
+            return { bars: [], broker: '', sourceRes: res, diag: `No compatible cache for "${sym || '(empty)'}" ${res} (need ${res} or base TF). Available: ${avail}` };
         }
         const broker = String(pick.broker);
         const readSym = String(pick.symbol);
@@ -503,21 +474,23 @@
         const aggArg = (normRes(readRes) === '1' && wantMin > 1) ? wantMin : ((normRes(readRes) === 'D' && isWm) ? wantResNorm : ((isSec && baseSec > 0 && wantSec > baseSec) ? (wantSec / 60) : 0));
         const willAggregate = Boolean(aggArg);
         const YEAR_SEC = 365 * 86400;
+        const aggFn = (chunkBars, arg) => aggregateBars(chunkBars, arg, { symbol: sym });
         try {
             let bars = [];
             if (opts.evaluator && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000 && root.TVStrategyStreamLoader?.streamToEvaluator) {
-                const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars, aggArg, onProgress: opts.onProgress, shouldCancel: opts.shouldCancel });
+                const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars: aggFn, aggArg, onProgress: opts.onProgress, shouldCancel: opts.shouldCancel });
                 return { bars: [], streamed, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
             if (opts.evaluator && !willAggregate && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000) {
                 const totalSpan = Math.max(1, endSec - startSec);
-                for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                for (let cFrom = startSec; cFrom <= endSec; cFrom += YEAR_SEC) {
                     if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
                     if (chunk.length && await opts.evaluator.feedChunk(chunk, null, opts.shouldCancel) === -1) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                     if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'stream', new Date(cTo * 1000).getUTCFullYear());
+                    if (cFrom === endSec) break;
                     if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
                 }
                 if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
@@ -528,23 +501,28 @@
                 // Stream 1-year chunks so multi-year 1m caches (e.g. 4.7M BTCUSD bars) never spike V8 JS heap
                 const totalSpan = Math.max(1, endSec - startSec);
                 const bucketMap = new Map();
-                for (let cFrom = startSec; cFrom < endSec; cFrom += YEAR_SEC) {
+                for (let cFrom = startSec; cFrom <= endSec; cFrom += YEAR_SEC) {
                     if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], broker, sourceRes: readRes, diag: '' };
                     const cTo = Math.min(endSec, cFrom + YEAR_SEC);
                     const rd = await bc.readBars(broker, readSym, readRes, cFrom, cTo, { touch: false });
                     const chunk = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
                     if (chunk.length) {
-                        const agg = aggregateBars(chunk, aggArg);
-                        for (let i = 0; i < agg.length; i++) bucketMap.set(agg[i].time, agg[i]);
+                        const agg = aggFn(chunk, aggArg);
+                        for (let i = 0; i < agg.length; i++) {
+                            const b = agg[i], ex = bucketMap.get(b.time);
+                            if (!ex) bucketMap.set(b.time, b);
+                            else { if (b.high > ex.high) ex.high = b.high; if (b.low < ex.low) ex.low = b.low; ex.close = b.close; ex.volume = Number(ex.volume || 0) + Number(b.volume || 0); }
+                        }
                     }
                     if (typeof opts.onProgress === 'function') opts.onProgress(Math.min(99, Math.round(((cTo - startSec) / totalSpan) * 100)), 'load', new Date(cTo * 1000).getUTCFullYear());
+                    if (cFrom === endSec) break;
                     if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
                 }
                 bars = Array.from(bucketMap.values()).sort((a, b) => a.time - b.time);
             } else {
                 const rd = await bc.readBars(broker, readSym, readRes, startSec, endSec, { touch: false });
                 bars = (rd && Array.isArray(rd.bars)) ? rd.bars : [];
-                if (bars.length && willAggregate) bars = aggregateBars(bars, aggArg);
+                if (bars.length && willAggregate) bars = aggFn(bars, aggArg);
             }
             const rangeStartMs = bars.length ? Number(bars[0].time) : 0;
             const rangeEndMs = bars.length ? Number(bars[bars.length - 1].time) : 0;

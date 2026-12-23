@@ -32,7 +32,7 @@
 
     function isModifyAction(action) {
         const a = String(action || '').toUpperCase().trim();
-        return a === 'UPDATE_SL' || a === 'MODIFY_SL' || a === 'UPDATE_TP' || a === 'UPDATE_LEVEL' || a === 'MODIFY';
+        return a === 'UPDATE_SL' || a === 'MODIFY_SL' || a === 'UPDATE_TP' || a === 'MODIFY_TP' || a === 'UPDATE_LEVEL' || a === 'MODIFY';
     }
 
     /**

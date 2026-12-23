@@ -314,7 +314,9 @@
         syncControlsUI(buf.name);
         setProgress(3, `1/3 Reading ${sym} ${res} cache…`, { busy: true, sym, res });
         try {
-            const effInputs = root.TVChainProtocol?.mergePolicyIntoHeadlessInputs ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(hp.parseScriptInputsMeta?.(code) || [], opts.inputs || (getViewOpts(buf.name).inputs || {}), getViewOpts(buf.name)) : (opts.inputs || (getViewOpts(buf.name).inputs || {}));
+            const chartInputs = root.TVParityAudit?.readChartStudyInputs?.(buf.name) || {};
+            const baseInputs = { ...chartInputs, ...(opts.inputs || (getViewOpts(buf.name).inputs || {})) };
+            const effInputs = root.TVChainProtocol?.mergePolicyIntoHeadlessInputs ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(hp.parseScriptInputsMeta?.(code) || [], baseInputs, getViewOpts(buf.name)) : baseInputs;
             const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, chunkSize: 12000 }) : null;
             const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: opts.broker || buf.targetBroker || '', lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, shouldCancel: isCancelled, onProgress: (pct, ph, yr) => { if (isCancelled()) return; const isLoad = ph === 'load'; if (isLoad) didLoadPhase = true; const uiPct = isLoad ? 4 + Math.round(pct * 0.4) : 6 + Math.round(pct * 0.8); const msg = `${isLoad ? '1/3 Reading' : '2/3 Streaming'} ${yr ? `${yr} · ` : ''}${sym} ${res} (${pct}%)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } });
             if (isCancelled() || loaded?.streamed?.cancelled) return null;
