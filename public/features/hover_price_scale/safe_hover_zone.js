@@ -456,9 +456,10 @@
     }
 
     function buildTightCorridorBounds(input) {
-        const padX = 10;
-        const padY = 6;
+        const padX = 12;
+        const padY = 8;
         const floatPad = 6;
+        const adjMaxPx = 56;
         const paneW = input.paneW > 0 ? input.paneW : 820;
         const paneH = input.paneH > 0 ? input.paneH : 400;
         const isLeft = Boolean(input.isLeft);
@@ -470,35 +471,34 @@
         });
         const onPane = (b) => b && b.bottom >= -16 && b.top <= paneH + 16 && b.right >= -16 && b.left <= paneW + 16;
         const rawCards = Array.isArray(input.cardBoxes) ? input.cardBoxes.filter(onPane) : [];
-        const safeRegions = rawCards.map((b) => clampBox(b, padX, padY));
+        const cardBoxes = rawCards.map((b) => clampBox(b, padX, padY));
         const orig = onPane(input.origRect) ? clampBox(input.origRect, padX, padY) : null;
+        const unionInputs = orig ? [...cardBoxes, orig] : cardBoxes;
+        if (!unionInputs.length) return null;
+
+        let uLeft = Math.min(...unionInputs.map((b) => b.left));
+        let uRight = Math.max(...unionInputs.map((b) => b.right));
+        let uTop = Math.min(...unionInputs.map((b) => b.top));
+        let uBottom = Math.max(...unionInputs.map((b) => b.bottom));
+        const safeRegions = [
+            { left: uLeft, right: uRight, top: uTop, bottom: uBottom },
+            ...cardBoxes,
+        ];
         if (orig) safeRegions.push(orig);
 
-        const sorted = rawCards.map((b) => ({ ...clampBox(b, padX, padY), isEntry: Boolean(b.isEntry), isActive: Boolean(b.isActive) })).sort((a, b) => a.top - b.top);
-        let maxGap = 0;
-        for (let i = 0; i < sorted.length - 1; i++) {
-            const cur = sorted[i];
-            const nxt = sorted[i + 1];
-            const gap = nxt.top - cur.bottom;
-            if (gap > maxGap) maxGap = gap;
-            if (gap > 0) {
-                const railL = isLeft ? Math.max(2, Math.min(cur.left, nxt.left) - 4) : Math.max(2, Math.max(cur.right, nxt.right) - 36);
-                const railR = isLeft ? Math.min(paneW - 2, Math.min(cur.left, nxt.left) + 36) : Math.min(paneW - 2, Math.max(cur.right, nxt.right) + 4);
-                safeRegions.push({ left: railL, right: railR, top: Math.max(2, cur.bottom - 2), bottom: Math.min(paneH - 2, nxt.top + 2) });
-            }
-        }
-
-        const anchor = input.anchorEntry || sorted.find((b) => b.isEntry) || sorted[0] || orig;
+        const anchor = input.anchorEntry || cardBoxes[0] || orig;
         const floats = Array.isArray(input.floats) ? input.floats : [];
         for (let i = 0; i < floats.length; i++) {
             const fr = floats[i];
+            if (!fr || fr.rx < 0 || fr.lx > paneW || fr.by < 0 || fr.ty > paneH) continue;
             if (fr.id === 'tv-cluster-picker' && !input.clusterPickerMatchesTicket) continue;
-            safeRegions.push({
+            const fBox = {
                 left: Math.max(2, Math.round(fr.lx - floatPad)),
                 right: Math.min(paneW - 2, Math.round(fr.rx + floatPad)),
                 top: Math.max(2, Math.round(fr.ty - floatPad)),
                 bottom: Math.min(paneH - 2, Math.round(fr.by + floatPad)),
-            });
+            };
+            safeRegions.push(fBox);
             if (fr.id === 'tv-cluster-picker' && anchor) {
                 safeRegions.push({
                     left: Math.max(2, Math.round(Math.min(fr.lx - 10, anchor.left - 10))),
@@ -506,27 +506,24 @@
                     top: Math.max(2, Math.round(Math.min(fr.ty - 8, anchor.top - 8))),
                     bottom: Math.min(paneH - 2, Math.round(Math.max(fr.by + 8, anchor.bottom + 8))),
                 });
+            } else {
+                // Expand the visual zone only when the float sits adjacent to the order's cards (prevents edge-of-page stretching).
+                const dx = Math.max(0, Math.max(uLeft - fBox.right, fBox.left - uRight));
+                const dy = Math.max(0, Math.max(uTop - fBox.bottom, fBox.top - uBottom));
+                if (dx <= adjMaxPx && dy <= adjMaxPx) {
+                    uLeft = Math.min(uLeft, fBox.left);
+                    uRight = Math.max(uRight, fBox.right);
+                    uTop = Math.min(uTop, fBox.top);
+                    uBottom = Math.max(uBottom, fBox.bottom);
+                }
             }
         }
-
-        // Visual dashed box hugs the active card when TP/SL are far apart, or tightly unions stacked cards (gap <= 72px).
-        let visBoxes = sorted;
-        if (sorted.length === 0) {
-            visBoxes = orig ? [orig] : [];
-        } else if (maxGap > 72) {
-            const focus = sorted.find((b) => b.isActive) || sorted.find((b) => b.isEntry) || sorted[0];
-            visBoxes = [focus];
-        } else if (orig) {
-            const uTop = Math.min(...sorted.map((b) => b.top));
-            const uBot = Math.max(...sorted.map((b) => b.bottom));
-            if (orig.top <= uBot + 72 && orig.bottom >= uTop - 72) visBoxes = [...sorted, orig];
-        }
-        if (!visBoxes.length) return null;
+        safeRegions[0] = { left: uLeft, right: uRight, top: uTop, bottom: uBottom };
         return {
-            corrLeft: Math.min(...visBoxes.map((b) => b.left)),
-            corrRight: Math.max(...visBoxes.map((b) => b.right)),
-            corrTop: Math.min(...visBoxes.map((b) => b.top)),
-            corrBottom: Math.max(...visBoxes.map((b) => b.bottom)),
+            corrLeft: uLeft,
+            corrRight: uRight,
+            corrTop: uTop,
+            corrBottom: uBottom,
             safeRegions,
             paneW,
             paneH,

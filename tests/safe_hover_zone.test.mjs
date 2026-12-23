@@ -86,8 +86,7 @@ test('hover_price_scale delegates bracket/safe-zone rendering to TVSafeHoverZone
     assert.match(rBody, /shz\.updateRailContainer\(/);
     assert.match(rBody, /shz\.updateZoneElement\(/);
     assert.match(rBody, /shz\.updateRailLines\(/);
-    assert.match(rBody, /const isActiveAction = Boolean\([\s\S]*?_pendingTargetConfirm[\s\S]*?_isDraggingTargetLine/);
-    assert.match(rBody, /const hoverTicketForZone = \(!isActiveAction && ui\._hoveredOrderTicket != null\)/);
+    assert.match(rBody, /const hoverTicketForZone = \(ui\._hoveredOrderTicket != null\) \? ui\._hoveredOrderTicket : isolateTarget;/);
     assert.ok(rBody.indexOf('shz.syncDockOverlap(iframeDoc, zoneCfg') < rBody.indexOf('shz.updateRailContainer('), 'reads dock overlap before writing rail/zone');
     assert.match(rBody, /_needsBracketSync|shz\.hideRail/);
     assert.match(src, /_hoverScaleState\._needsBracketSync = false;/);
@@ -184,32 +183,34 @@ test('TVSafeHoverZone caches railZ, skips unchanged dock writes, uses translate3
     assert.equal(firstNode.style.height, '120px');
 });
 
-test('buildTightCorridorBounds keeps zone tight on distant TP/SL, offscreen lines, floats, and cluster picker', () => {
+test('buildTightCorridorBounds unifies full on-pane TP/Entry/SL while blocking offscreen and far-float edge bleed', () => {
     const shz = loadSafeHoverZone(makeFakeDoc());
     const inAny = (b, x, y) => b.safeRegions.some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
 
-    // 1. Distant Entry + TP (gap > 72px): visual box hugs active card only; empty middle is NOT in safeRegions; rail bridge IS
-    const distant = shz.buildTightCorridorBounds({
+    // 1. Unified on-pane Entry + TP + SL stay in ONE zone; offscreen TP (-900) and far float (x=400) do NOT stretch to page edge
+    const full = shz.buildTightCorridorBounds({
         cardBoxes: [
             { left: 1450, right: 1710, top: 620, bottom: 644, isEntry: true, isActive: true },
             { left: 1520, right: 1710, top: 100, bottom: 122, isEntry: false, isActive: false },
+            { left: 1520, right: 1710, top: 700, bottom: 722, isEntry: false, isActive: false },
             { left: 1520, right: 1710, top: -900, bottom: -878, isEntry: false, isActive: false }, // offscreen ignored
         ],
         floats: [
-            { id: 'tv-line-hover-projection', lx: 900, rx: 1020, ty: 600, by: 624 },
+            { id: 'tv-target-confirm-bar', lx: 1320, rx: 1435, ty: 615, by: 648 }, // adjacent -> included in zone
+            { id: 'tv-line-hover-projection', lx: 400, rx: 520, ty: 600, by: 624 }, // far -> clickable, doesn't stretch zone
             { id: 'tv-cluster-picker', lx: 1100, rx: 1320, ty: 300, by: 450 }, // wrong ticket ignored
         ],
         paneW: 1728, paneH: 826, isLeft: false, isExpanded: false,
         clusterPickerMatchesTicket: false,
     });
-    assert.deepEqual({ t: distant.corrTop, b: distant.corrBottom }, { t: 614, b: 650 });
-    assert.equal(inAny(distant, 1500, 380), false, 'empty middle chart area between Entry and TP is undisturbed');
-    assert.equal(inAny(distant, 1705, 380), true, 'narrow right bracket rail bridge remains traversable');
-    assert.equal(inAny(distant, 950, 610), true, 'projection float itself stays usable');
-    assert.equal(inAny(distant, 1200, 610), false, 'no giant rectangle union between Entry and distant projection float');
-    assert.equal(inAny(distant, 1200, 350), false, 'unowned cluster picker excluded');
+    assert.deepEqual({ l: full.corrLeft, t: full.corrTop, b: full.corrBottom }, { l: 1314, t: 92, b: 730 });
+    assert.equal(inAny(full, 1550, 380), true, 'unified Entry+TP+SL safe zone remains continuous');
+    assert.equal(inAny(full, 1380, 630), true, 'adjacent TP/delete confirm bar stays inside zone');
+    assert.equal(inAny(full, 460, 610), true, 'far projection float stays clickable');
+    assert.equal(inAny(full, 800, 610), false, 'no giant rectangle stretch to page edge');
+    assert.equal(inAny(full, 1200, 350), false, 'unowned cluster picker excluded');
 
-    // 2. Tightly stacked cards (gap <= 72px) union cleanly
+    // 2. Owned cluster picker bridges cleanly into anchor entry
     const stacked = shz.buildTightCorridorBounds({
         cardBoxes: [
             { left: 1480, right: 1710, top: 400, bottom: 422, isEntry: true, isActive: true },
@@ -219,7 +220,7 @@ test('buildTightCorridorBounds keeps zone tight on distant TP/SL, offscreen line
         paneW: 1728, paneH: 826, isLeft: false, isExpanded: false,
         clusterPickerMatchesTicket: true,
     });
-    assert.deepEqual({ t: stacked.corrTop, b: stacked.corrBottom }, { t: 394, b: 468 });
+    assert.deepEqual({ t: stacked.corrTop, b: stacked.corrBottom }, { t: 392, b: 470 });
     assert.equal(inAny(stacked, 1300, 420), true, 'owned cluster picker included');
     assert.equal(inAny(stacked, 1460, 420), true, 'bridge between owned cluster picker and entry included');
 });

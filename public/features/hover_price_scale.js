@@ -138,9 +138,7 @@
             if (isEntry && !anchorEntry) anchorEntry = box;
         }
 
-        const isActiveHoverForTicket = ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket)
-            && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated);
-        const rawOrig = (isActiveHoverForTicket && ui._hoveredOrderOrigRect && String(ui._hoveredOrderOrigRect.ticket) === String(ticket))
+        const rawOrig = (ui._hoveredOrderOrigRect && String(ui._hoveredOrderOrigRect.ticket) === String(ticket))
             ? ui._hoveredOrderOrigRect
             : null;
         if (!cardBoxes.length && !rawOrig) return null;
@@ -4480,15 +4478,9 @@
                 : allEntries;
             const primaryT = activeTicket ?? isolateTarget ?? ui._focusedOrderTicket ?? null;
             const specs = collectRailSpecs(ui, entries, primaryT);
-            const isActiveAction = Boolean(
-                ui._pendingTargetConfirm
-                || ui._isDraggingTargetLine
-                || (ui._posDragSession && ui._posDragSession.activated)
-            );
-            const hoverTicketForZone = (!isActiveAction && ui._hoveredOrderTicket != null) ? ui._hoveredOrderTicket : null;
-            const lookupTicket = hoverTicketForZone ?? isolateTarget;
-            const hoverPair = lookupTicket != null
-                ? allEntries.find(([t, d]) => d && !d.destroyed && String(t) === String(lookupTicket))
+            const hoverTicketForZone = (ui._hoveredOrderTicket != null) ? ui._hoveredOrderTicket : isolateTarget;
+            const hoverPair = hoverTicketForZone != null
+                ? allEntries.find(([t, d]) => d && !d.destroyed && String(t) === String(hoverTicketForZone))
                 : null;
             const hoverData = hoverPair && hoverPair[1];
             const hoverEntryAd = hoverData ? (hoverData.posLine || hoverData.line || hoverData.slLine || hoverData.tpLine || hoverData.dynSlLine) : null;
