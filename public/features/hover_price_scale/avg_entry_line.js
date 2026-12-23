@@ -175,25 +175,43 @@
         return parts.join(' | ');
     }
 
-    function badgeOverlapsOrderPill(ui, bx, by, bw, bh) {
-        if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return false;
+    function findClearBadgeX(ui, startX, by, bw, bh, paneW) {
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return startX;
+        const rects = [];
         const entries = ui._getAllChartGroupEntries();
         for (let i = 0; i < entries.length; i++) {
             const d = entries[i] && entries[i][1];
             if (!d || d.destroyed) continue;
-            const ads = [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine];
+            const ads = [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine, d.tpArmLine, d.slArmLine];
             for (let j = 0; j < ads.length; j++) {
                 const ad = ads[j];
                 if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
                 const m = ui._getLineCanvasHitMetrics(ad);
                 const c = m && m.cache;
                 if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right) || !Number.isFinite(c.top) || !Number.isFinite(c.bottom)) continue;
-                if (bx < c.right + 4 && (bx + bw) > c.left - 4 && by < c.bottom + 2 && (by + bh) > c.top - 2) {
-                    return true;
+                const rLeft = Number.isFinite(c._tvTargetLeft) ? Math.min(c.left, c._tvTargetLeft) : c.left;
+                const rRight = Number.isFinite(c._tvTargetRight) ? Math.max(c.right, c._tvTargetRight) : c.right;
+                const rTop = Number.isFinite(c._tvTargetTop) ? Math.min(c.top, c._tvTargetTop) : c.top;
+                const rBottom = Number.isFinite(c._tvTargetBottom) ? Math.max(c.bottom, c._tvTargetBottom) : c.bottom;
+                if (by < rBottom + 3 && (by + bh) > rTop - 3) {
+                    rects.push({ left: rLeft, right: rRight });
                 }
             }
         }
-        return false;
+        let bx = startX;
+        for (let step = 0; step < 6; step++) {
+            let hit = null;
+            for (let k = 0; k < rects.length; k++) {
+                const rc = rects[k];
+                if (bx < rc.right + 6 && (bx + bw) > rc.left - 6) {
+                    if (!hit || rc.right > hit.right) hit = rc;
+                }
+            }
+            if (!hit) return (bx + bw <= paneW - 12) ? bx : -1;
+            bx = Math.ceil(hit.right + 8);
+            if (bx + bw > paneW - 12) return -1;
+        }
+        return -1;
     }
 
     function drawInPane(ctx, meta, axes, ui, paneW, paneH) {
@@ -252,7 +270,6 @@
                 // 2. Compact left-edge badge (skip badge if overlapping any order card or out of vertical safe zone)
                 const tw = Math.ceil(ctx.measureText(line.label).width);
                 const bw = tw + 12;
-                const bx = 8;
                 let by = Math.round(rawY - bh / 2);
                 if (by < 24 || by + bh > paneH - 22) continue;
                 for (let k = 0; k < drawnBadgeYs.length; k++) {
@@ -261,7 +278,8 @@
                     }
                 }
                 if (by < 24 || by + bh > paneH - 22) continue;
-                if (badgeOverlapsOrderPill(ui, bx, by, bw, bh)) continue;
+                const bx = findClearBadgeX(ui, 8, by, bw, bh, paneW);
+                if (bx < 0) continue;
                 drawnBadgeYs.push(by);
 
                 const bgAlpha = ui._tvHighlightAvgEntry ? 0.96 : 0.90;
@@ -305,6 +323,7 @@
         computeAvgEntrySummary,
         computeSummaryForUi,
         formatTooltipText,
+        findClearBadgeX,
         drawInPane
     };
 })(typeof window !== 'undefined' ? window : globalThis);

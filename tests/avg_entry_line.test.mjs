@@ -140,15 +140,23 @@ test('drawInPane draws dashed line, balances save/restore, and skips overlapping
     assert.ok(ops.some((o) => o[0] === 'dash' && o[1] === 4 && o[2] === 4));
     assert.ok(ops.some((o) => o[0] === 'text' && o[1] === 'AVG -0.03 · 3,593.27'));
 
-    // Overlapping order pill hides only the badge while keeping the dashed line
+    // Overlapping order pill nudges badge right (stays visible!) instead of hiding
     ops.length = 0;
+    let badgeX = null;
+    const origFillText = ctx.fillText;
+    ctx.fillText = (t, x) => { badgeX = x; ops.push(['text', t]); };
     const overlapUi = {
         ...ui,
         _getAllChartGroupEntries: () => [['1', { posLine: { _tvGroupOpacity: 1 } }]],
-        _getLineCanvasHitMetrics: () => ({ cache: { left: 4, right: 180, top: 200, bottom: 228 } })
+        _getLineCanvasHitMetrics: () => ({ cache: { left: 4, right: 140, top: 200, bottom: 228, _tvTargetRight: 165 } })
     };
     assert.equal(mod.drawInPane(ctx, null, axes, overlapUi, 800, 500), true);
     assert.ok(ops.some((o) => o[0] === 'dash' && o[1] === 4));
-    assert.equal(ops.some((o) => o[0] === 'text'), false);
+    assert.ok(ops.some((o) => o[0] === 'text' && o[1] === 'AVG -0.03 · 3,593.27'));
+    assert.ok(badgeX > 165, `expected badge shifted right of _tvTargetRight (165), got ${badgeX}`);
+    ctx.fillText = origFillText;
+
+    // Tiny pane width with no horizontal room left skips only the badge (line still draws)
+    assert.equal(mod.findClearBadgeX(overlapUi, 8, 204, 150, 17, 250), -1);
     assert.equal(saves, restores);
 });
