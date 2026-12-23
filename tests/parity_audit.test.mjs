@@ -500,8 +500,17 @@ test('connection_health never blames MT5/FYERS for Paper rejections and Saved Pa
             { time: Date.parse('2026-12-17T00:00:00Z'), action: 'BUY', chainId: 'OLD', tag: 't', price: 90 },
             { time: Date.parse('2026-12-19T00:00:00Z'), action: 'BUY', chainId: 'N1', tag: 't', price: 105 },
         ];
-        const r1 = LS.syncLiveCatchUp('DayLater', missed);
-        const r2 = LS.syncLiveCatchUp('DayLater', missed);
+        // Node 22+/26+ exposes navigator.locks; exercise sync fallback path until tests await async Web Lock catch-up
+        const navDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+        Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+        let r1, r2;
+        try {
+            r1 = LS.syncLiveCatchUp('DayLater', missed);
+            r2 = LS.syncLiveCatchUp('DayLater', missed);
+        } finally {
+            if (navDesc) Object.defineProperty(globalThis, 'navigator', navDesc);
+            else delete globalThis.navigator;
+        }
         assert.equal(r1.savedPaper, true);
         assert.equal(r1.applied, 1, 'first reopen must execute missed post-start signal once');
         assert.equal(r2.applied, 0, 'second reopen must NOT duplicate already-processed signal');
@@ -622,15 +631,23 @@ test('All 8 edge cases: TF-aware cutoff, closed-only catch-up, monotonic waterma
         LS.startSession('WM', 'live', Date.parse('2026-12-01T00:00:00Z'), { drawMarker: false, accountId: 'paper_saved_wm', symbol: 'BTCUSD', res: 'D' });
         const t1 = Date.parse('2026-12-10T00:00:00Z');
         const t2 = Date.parse('2026-12-11T00:00:00Z');
-        const r1 = LS.syncLiveCatchUp('WM', [
-            { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
-            { time: t2, action: 'SELL', chainId: 'B', tag: 't', price: 102, closed: false }, // forming bar ignored!
-        ]);
-        assert.equal(r1.applied, 1, 'forming bar (closed: false) must be skipped');
-        assert.equal(LS.getSession('WM').lastProcessedTimeMs, t1);
-        const r2 = LS.syncLiveCatchUp('WM', [
-            { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
-        ]);
+        const navDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+        Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+        let r1, r2;
+        try {
+            r1 = LS.syncLiveCatchUp('WM', [
+                { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
+                { time: t2, action: 'SELL', chainId: 'B', tag: 't', price: 102, closed: false }, // forming bar ignored!
+            ]);
+            assert.equal(r1.applied, 1, 'forming bar (closed: false) must be skipped');
+            assert.equal(LS.getSession('WM').lastProcessedTimeMs, t1);
+            r2 = LS.syncLiveCatchUp('WM', [
+                { time: t1, action: 'BUY', chainId: 'A', tag: 't', price: 100, closed: true },
+            ]);
+        } finally {
+            if (navDesc) Object.defineProperty(globalThis, 'navigator', navDesc);
+            else delete globalThis.navigator;
+        }
         assert.equal(r2.applied, 0, 'watermark must prevent replay');
         LS.clearSession('WM');
         await Store.deleteConfig('paper_saved_wm');
