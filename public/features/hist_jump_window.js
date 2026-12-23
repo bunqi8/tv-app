@@ -159,7 +159,9 @@
 
     async function fetchWindowBars({ targetSym, brokerKey, resStr, resSec, focusSec, fromSec, toSec, snap }) {
         const cleanSym = normBaseSym(targetSym);
-        const isFyers = brokerKey === 'fyers' || /^(NSE|BSE|MCX):/i.test(String(targetSym || ''));
+        const sUp = String(targetSym || '').trim().toUpperCase();
+        // `broker_panel.js` flags any symbol containing `:` (including `DERIV:XAUUSD`) as `brokerKey:'fyers'`, so key off real Indian exchange prefixes first
+        const isFyers = /^(NSE|BSE|MCX|NFO|BFO|CDS):/.test(sUp) || (brokerKey === 'fyers' && !sUp.includes(':'));
         if (isFyers) {
             if (!root.FyersAPI) return [];
             try {

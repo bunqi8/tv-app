@@ -141,7 +141,7 @@ test('TVHistJumpWindow ignores Paper snap.targetAccount and resolves real MT5 ac
         },
     });
     const bars = await sb.TVHistJumpWindow.fetchWindowBars({
-        targetSym: 'DERIV:XAUUSD', brokerKey: 'paper', resStr: '5', resSec: 300,
+        targetSym: 'DERIV:XAUUSD', brokerKey: 'fyers', resStr: '5', resSec: 300,
         focusSec: tJan30, fromSec: tJan30 - 86400, toSec: tJan30 + 86400,
         snap: { brokerKey: 'paper', targetAccount: { id: 'paper_temp_1' } },
     });
