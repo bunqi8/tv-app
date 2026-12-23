@@ -9104,7 +9104,15 @@
                 hideDesktopClusterPicker(ui);
             } else if (!ui._hoverFromExecMarker && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
                 const hovAd = ui._hoveredLineAdapter || null;
-                const autoCluster = _findLiveClusterForTicket(ui, ui._hoveredOrderTicket, ui._hoveredClusterKey || null);
+                let autoCluster = (hovAd && ui._tvClusterByAdapter && ui._tvClusterByAdapter.get(hovAd)) || null;
+                if (!autoCluster && hovAd && ui._tvAllEntryClustersByKey) {
+                    for (const cb of ui._tvAllEntryClustersByKey.values()) {
+                        if (cb && Array.isArray(cb.members) && cb.members.some(m => m && m.adapter === hovAd)) {
+                            autoCluster = _refreshClusterBundleFromEntries(ui, cb);
+                            break;
+                        }
+                    }
+                }
                 const hovIsClusterAd = Boolean(autoCluster && hovAd && (hovAd === autoCluster.leaderAdapter || (Array.isArray(autoCluster.members) && autoCluster.members.some(m => m && m.adapter === hovAd))));
                 if (!ui._activeClusterSelection && hovIsClusterAd && String(ui._tvExpandedClusterKey || '') !== String(autoCluster.key)) {
                     ui._activeClusterSelection = { bundle: autoCluster, selectedTicket: String(ui._hoveredOrderTicket) };

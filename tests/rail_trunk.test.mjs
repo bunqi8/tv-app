@@ -165,3 +165,9 @@ test('_getClusterRoleMeta colors negative TP P&L red instead of green', () => {
     assert.equal(lossMeta.valCol, '#f23645', 'underwater TP leg must render red');
     assert.equal(lossMeta.val, '-$17.29');
 });
+
+test('hover autoCluster resolves directly by hoveredLineAdapter so dual-cluster tickets open the right badge', () => {
+    const hps = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
+    assert.match(hps, /let autoCluster = \(hovAd && ui\._tvClusterByAdapter && ui\._tvClusterByAdapter\.get\(hovAd\)\) \|\| null;/);
+    assert.match(hps, /if \(!actClusterSel\) return false;/);
+});
