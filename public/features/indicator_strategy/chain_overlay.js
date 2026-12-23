@@ -33,8 +33,10 @@
     let _cachedIndex = null;
     let _cachedOpenAt = 0;
     let _savedPs = null;   // { psApi, autoScale, from, to, key }
+    let _restoringPs = null;
     let _psAnimRaf = 0;
     let _psFittedKey = '';
+    let _lastLayout = { paneH: 520, railH: 66 };
 
     function getPsApi() {
         try {
@@ -86,12 +88,13 @@
         if (!psApi) return;
         const cur = psApi.getVisiblePriceRange?.();
         if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
-        const base = _savedPs && _savedPs.psApi === psApi ? _savedPs : {
-            psApi,
-            autoScale: typeof psApi.isAutoScale === 'function' ? Boolean(psApi.isAutoScale()) : true,
-            from: cur.from,
-            to: cur.to,
-        };
+        const base = (_savedPs && _savedPs.psApi === psApi) ? _savedPs
+            : ((_restoringPs && _restoringPs.psApi === psApi) ? _restoringPs : {
+                psApi,
+                autoScale: typeof psApi.isAutoScale === 'function' ? Boolean(psApi.isAutoScale()) : true,
+                from: cur.from,
+                to: cur.to,
+            });
         const chainPrices = [];
         if (ch.sl > 0) chainPrices.push(ch.sl);
         if (ch.tp > 0) chainPrices.push(ch.tp);
@@ -102,23 +105,20 @@
             if (ch.legs[i].xp > 0) chainPrices.push(ch.legs[i].xp);
         }
         if (!chainPrices.length) return;
-        const chLo = Math.min(...chainPrices), chHi = Math.max(...chainPrices);
-        const rawLo = Math.min(base.from, chLo), rawHi = Math.max(base.to, chHi);
-        const span = Math.max(1e-6, rawHi - rawLo);
-        const baseSpan = Math.max(1e-6, base.to - base.from);
-        const padTop = span * 0.10;
-        const padBot = span * 0.18;
-        const wantLo = chLo < (base.from + baseSpan * 0.12) ? Math.min(base.from, chLo - padBot) : base.from;
-        const wantHi = chHi > (base.to - baseSpan * 0.06) ? Math.max(base.to, chHi + padTop) : base.to;
-        if (wantLo >= base.from && wantHi <= base.to) {
+        const M = root.TVChainOverlayMath;
+        const fit = M && typeof M.computeChainPriceRange === 'function'
+            ? M.computeChainPriceRange(base, chainPrices, _lastLayout)
+            : { changed: false };
+        if (!fit.changed) {
             if (_savedPs) restorePriceScale();
             _psFittedKey = ck;
             return;
         }
+        _restoringPs = null;
         _savedPs = base;
         _psFittedKey = ck;
         try { if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false); } catch (_) {}
-        animatePriceRange(psApi, wantLo, wantHi);
+        animatePriceRange(psApi, fit.from, fit.to);
     }
 
     function restorePriceScale() {
@@ -126,7 +126,9 @@
         if (!_savedPs) return;
         const saved = _savedPs;
         _savedPs = null;
+        _restoringPs = saved;
         animatePriceRange(saved.psApi, saved.from, saved.to, () => {
+            if (_restoringPs === saved) _restoringPs = null;
             if (saved.autoScale && typeof saved.psApi.setAutoScale === 'function') {
                 try { saved.psApi.setAutoScale(true); } catch (_) {}
             }
@@ -376,6 +378,7 @@
         const laneGap = 3;
         const railH = lanesShown * (laneH + laneGap) + 7;
         const railTop = paneH - railH - 2;
+        _lastLayout = { paneH, railH };
         const ts = axes.ts, ps = axes.ps, fv = axes.firstVal, items = axes.items, stepSec = scratch.stepSec;
         const activeKey = _pinnedChainKey || _hoveredChainKey;
         const hasCard = Boolean(root.TVChainInspectorCard);

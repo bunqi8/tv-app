@@ -84,16 +84,19 @@
         if (!endClipped) { ctx.beginPath(); ctx.moveTo(ex - 0.5, 48); ctx.lineTo(ex - 0.5, railTop); ctx.stroke(); }
         ctx.setLineDash([]);
 
-        // Non-overlapping top span pill(s) placed at y=31 to clear the top-right #tv-chain-hud bar
-        ctx.globalAlpha = 0.96;
+        // Non-overlapping top span + explicit status pill (RUNNING / TP HIT / SL HIT / BE HIT / WAITING)
+        ctx.globalAlpha = 0.97;
         ctx.font = `700 8.5px ${fontBase}`;
         const sideLbl = isShort ? 'SELL' : 'BUY';
         const spanCol = isShort ? '#dc2626' : '#059669';
-        const endTxt = ch.isOpen ? (ch.outcome === 'WAIT' ? 'WAIT' : 'LIVE') : M.formatShortTs(ch.endMs);
+        const stInfo = typeof M.getChainStatusInfo === 'function'
+            ? M.getChainStatusInfo(ch, curSym)
+            : { short: ch.isOpen ? 'RUNNING' : (ch.outcome || 'CLOSED'), label: ch.isOpen ? 'RUNNING' : (ch.outcome || 'CLOSED'), color: spanCol };
+        const endTxt = ch.isOpen ? (ch.outcome === 'WAIT' ? 'WAITING' : 'RUNNING') : M.formatShortTs(ch.endMs);
         const topY = 31;
-        if (ex - sx >= 195 && !startClipped && !endClipped) {
-            const sTxt = `START ${M.formatShortTs(ch.startMs)}`;
-            const eTxt = ch.isOpen ? endTxt : `END ${endTxt}`;
+        if (ex - sx >= 225 && !startClipped && !endClipped) {
+            const sTxt = `${sideLbl} · ${M.formatShortTs(ch.startMs)}`;
+            const eTxt = stInfo.label;
             const sw = Math.ceil(ctx.measureText(sTxt).width) + 10;
             const ew = Math.ceil(ctx.measureText(eTxt).width) + 10;
             const sbx = Math.max(2, Math.min(plotW - sw, sx + 2));
@@ -101,13 +104,14 @@
             const sTopY = (plotW >= 640 && sbx < 360) ? 104 : topY; // clear top-left floating order panel on desktop
             ctx.fillStyle = spanCol; roundRect(ctx, sbx, sTopY, sw, 15, 3.5); ctx.fill();
             ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(sTxt, sbx + 5, sTopY + 8);
-            ctx.fillStyle = ch.outcome === 'SL' ? '#dc2626' : spanCol; roundRect(ctx, ebx, topY, ew, 15, 3.5); ctx.fill();
+            ctx.fillStyle = stInfo.color; roundRect(ctx, ebx, topY, ew, 15, 3.5); ctx.fill();
             ctx.fillStyle = '#fff'; ctx.fillText(eTxt, ebx + 5, topY + 8);
         } else {
-            const mTxt = `${sideLbl} · ${M.formatShortTs(ch.startMs)} → ${endTxt} (${M.formatDuration(ch.endMs - ch.startMs)})`;
+            const durTxt = M.formatDuration(ch.endMs - ch.startMs);
+            const mTxt = plotW < 420 ? `${sideLbl} · ${stInfo.label} (${durTxt})` : `${sideLbl} · ${stInfo.label} · ${M.formatShortTs(ch.startMs)} → ${endTxt} (${durTxt})`;
             const mw = Math.ceil(ctx.measureText(mTxt).width) + 12;
             const mx = Math.max(2, Math.min(plotW - mw, ((sx + ex) * 0.5) - mw * 0.5));
-            ctx.fillStyle = spanCol; roundRect(ctx, mx, topY, mw, 15, 4); ctx.fill();
+            ctx.fillStyle = stInfo.color; roundRect(ctx, mx, topY, mw, 15, 4); ctx.fill();
             ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(mTxt, mx + 6, topY + 8);
         }
 
@@ -169,14 +173,17 @@
         }
         if (pills.length) {
             ctx.font = `700 9px ui-monospace,SFMono-Regular,Menlo,monospace`;
-            resolvePillYs(pills, 54, Math.max(70, railTop - 52), 16);
+            const minPillY = Math.min(54, Math.max(30, railTop - pills.length * 16 - 44));
+            const maxPillY = Math.max(minPillY + 16, railTop - (plotW < 420 ? 42 : 52));
+            resolvePillYs(pills, minPillY, maxPillY, 16);
             for (let i = 0; i < pills.length; i++) {
                 const pl = pills[i];
                 const pw = Math.ceil(ctx.measureText(pl.text).width) + 10;
-                const px = (bx2 + pw + 6 <= plotW) ? (bx2 + 4) : Math.max(2, plotW - pw - 2);
+                const px = (bx2 + pw + 6 <= plotW) ? (bx2 + 4) : (bx1 - pw - 4 >= 2 ? bx1 - pw - 4 : Math.max(2, plotW - pw - 2));
                 ctx.globalAlpha = 0.96;
-                if (Math.abs(pl.ry - pl.y) > 2 && px > bx2) {
-                    ctx.strokeStyle = pl.col; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(bx2, pl.y); ctx.lineTo(px, pl.ry); ctx.stroke();
+                if (Math.abs(pl.ry - pl.y) > 2) {
+                    const lx = px >= bx2 ? bx2 : (px + pw <= bx1 ? bx1 : px);
+                    if (lx !== px) { ctx.strokeStyle = pl.col; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(lx, pl.y); ctx.lineTo(px >= bx2 ? px : px + pw, pl.ry); ctx.stroke(); }
                 }
                 ctx.fillStyle = pl.col; roundRect(ctx, px, pl.ry - 7, pw, 14, 3.5); ctx.fill();
                 ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';

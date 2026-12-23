@@ -299,9 +299,9 @@ test('TVChainSpotlightDraw separates overlapping pills and clears HUD/bottom str
         globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
     };
     const ch = {
-        dir: 'SHORT', outcome: 'TP', isOpen: false,
+        dir: 'SHORT', outcome: 'BE', isOpen: false,
         startMs: Date.UTC(2026, 11, 23, 0, 30), endMs: Date.UTC(2026, 11, 23, 1, 5),
-        sl: 3616.45, tp: 3605.16, origTp: 3592.00, beTrigger: 3610.00, beMoved: true,
+        sl: 3616.45, tp: 3605.16, origTp: 3592.00, beTrigger: 3610.00, beMoved: true, pnl: 0,
         legs: [{ n: 1, etMs: Date.UTC(2026, 11, 23, 0, 30), ep: 3605.16, xtMs: Date.UTC(2026, 11, 23, 1, 5), xp: 3605.16, pnl: 0, open: false }],
     };
     const sdMath = { clampCoord: (v) => v };
@@ -314,11 +314,54 @@ test('TVChainSpotlightDraw separates overlapping pills and clears HUD/bottom str
     });
     assert.equal(saves, restores, 'ctx.save() and ctx.restore() must stay balanced');
     const joined = texts.map((x) => x.t).join(' | ');
-    for (const tok of ['SELL ·', 'SL 3616.45', 'SELL 3605.16', 'TP→BE 3605.16', 'ORIG TP 3592.00', 'BE HIT 3610.00']) {
+    for (const tok of ['SELL ·', 'BE HIT', 'SL 3616.45', 'SELL 3605.16', 'TP→BE 3605.16', 'ORIG TP 3592.00', 'BE HIT 3610.00']) {
         assert.ok(joined.includes(tok), `missing expected spotlight label "${tok}" in: ${joined}`);
     }
     const headerPill = texts.find((x) => x.t.startsWith('SELL ·'));
     assert.ok(headerPill && headerPill.y >= 31, `header pill must clear top-right HUD, got y=${headerPill?.y}`);
+});
+
+test('computeChainPriceRange handles zoomed-in clipping, zoomed-out pancake, already-framed, and mobile heights', () => {
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    // 1. Clipped (too zoomed IN) -> zooms OUT to cover SL & TP with rail/HUD clearance
+    const rOut = M.computeChainPriceRange({ from: 3585, to: 3630 }, [3561.43, 3657.71], { paneH: 520, railH: 66 });
+    assert.equal(rOut.changed, true);
+    assert.equal(rOut.reason, 'zoom_out');
+    assert.ok(rOut.from < 3561.43 && rOut.to > 3657.71);
+
+    // 2. Pancake (way too zoomed OUT like 3200..4000) -> zooms IN so trade fills safe viewport cleanly
+    const rIn = M.computeChainPriceRange({ from: 3200, to: 4000 }, [3561.43, 3657.71], { paneH: 520, railH: 66 });
+    assert.equal(rIn.changed, true);
+    assert.equal(rIn.reason, 'zoom_in');
+    assert.ok(rIn.from > 3450 && rIn.from < 3561.43 && rIn.to > 3657.71 && rIn.to < 3760, `unexpected zoom_in range ${JSON.stringify(rIn)}`);
+
+    // 3. Already comfortably framed -> untouched
+    const rOk = M.computeChainPriceRange({ from: 3540, to: 3680 }, [3580, 3645], { paneH: 520, railH: 66 });
+    assert.equal(rOk.changed, false);
+    assert.equal(rOk.reason, 'already_framed');
+
+    // 4. Short mobile pane (paneH=260) reserves larger bottom fraction for rails + strip
+    const rMob = M.computeChainPriceRange({ from: 3550, to: 3670 }, [3561.43, 3657.71], { paneH: 260, railH: 54 });
+    assert.equal(rMob.changed, true);
+    assert.ok((3561.43 - rMob.from) / (rMob.to - rMob.from) >= 0.30, 'mobile SL must clear bottom rails + strip');
+
+    // 5. Status info covers RUNNING, WAITING, TP HIT, SL HIT, BE HIT, and TL_BE_TP outcomeTag
+    const idx = M.buildChainIndex({
+        closedChains: [
+            { chainId: 'BE1', chainNumber: 1, direction: 'LONG', startTime: 1000, endTime: 2000, netPnL: 0, outcomeTag: 'TL_BE_TP', status: 'CLOSED', beMoved: true },
+            { chainId: 'TP1', chainNumber: 2, direction: 'LONG', startTime: 3000, endTime: 4000, netPnL: 7.02, outcomeTag: 'TL_TP', status: 'CLOSED' },
+            { chainId: 'SL1', chainNumber: 3, direction: 'SHORT', startTime: 5000, endTime: 6000, netPnL: -10.5, outcomeTag: 'TL_SL', status: 'CLOSED' },
+        ],
+        openChains: [
+            { chainId: 'OP1', chainNumber: 4, direction: 'SHORT', startTime: 7000, openQty: 0.01, unrealizedPnL: -1.23, status: 'OPEN' },
+            { chainId: 'WT1', chainNumber: 5, direction: 'LONG', startTime: 8000, openQty: 0, waitingReentry: true, exits: [{ time: 8100, price: 100, pnl: -2 }], netPnL: -2, status: 'OPEN' },
+        ],
+    }, { nowMs: 9000 });
+    assert.equal(M.getChainStatusInfo(idx.items.find((x) => x.id === 'BE1'), '$').short, 'BE HIT');
+    assert.equal(M.getChainStatusInfo(idx.items.find((x) => x.id === 'TP1'), '$').label, 'TP HIT · +$7.02');
+    assert.equal(M.getChainStatusInfo(idx.items.find((x) => x.id === 'SL1'), '$').label, 'SL HIT · −$10.50');
+    assert.equal(M.getChainStatusInfo(idx.items.find((x) => x.id === 'OP1'), '$').label, 'RUNNING · −$1.23');
+    assert.equal(M.getChainStatusInfo(idx.items.find((x) => x.id === 'WT1'), '$').short, 'WAITING');
 });
 
 test('TVChainOverlay prevents flicker on candle-marker hover while auto-fitting on rail hover & pin', () => {
@@ -327,7 +370,7 @@ test('TVChainOverlay prevents flicker on candle-marker hover while auto-fitting 
         config: { symbol: 'DERIV:XAUUSD' },
         closedChains: [
             { chainId: 'WIDE', chainNumber: 1, direction: 'LONG', startTime: t0, endTime: t0 + 300_000, sl: 3500, tp: 3700, netPnL: 10, status: 'CLOSED', entries: [{ time: t0, price: 3600 }], exits: [{ time: t0 + 300_000, price: 3610, pnl: 10 }] },
-            { chainId: 'SMALL', chainNumber: 2, direction: 'LONG', startTime: t0 + 600_000, endTime: t0 + 900_000, sl: 3595, tp: 3610, netPnL: 5, status: 'CLOSED', entries: [{ time: t0 + 600_000, price: 3600 }], exits: [{ time: t0 + 900_000, price: 3605, pnl: 5 }] },
+            { chainId: 'SMALL', chainNumber: 2, direction: 'LONG', startTime: t0 + 600_000, endTime: t0 + 900_000, sl: 3597, tp: 3610, netPnL: 5, status: 'CLOSED', entries: [{ time: t0 + 600_000, price: 3600 }], exits: [{ time: t0 + 900_000, price: 3605, pnl: 5 }] },
         ],
         openChains: [],
     };

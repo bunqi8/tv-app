@@ -80,12 +80,67 @@
         if (ch.status === 'OPEN') return 'OPEN';
         const lastExit = (Array.isArray(ch.exits) && ch.exits.length) ? ch.exits[ch.exits.length - 1] : null;
         const tag = String(ch.outcomeTag || (lastExit && lastExit.tag) || '').toUpperCase();
+        if (tag.includes('BE')) return 'BE';
         if (tag.includes('TP')) return 'TP';
         if (tag.includes('SL')) return 'SL';
         const pnl = Number(ch.netPnL || 0);
+        if (ch.beMoved && Math.abs(pnl) < 0.01) return 'BE';
         if (pnl > 0) return 'TP';
         if (pnl < 0) return 'SL';
         return 'CLOSED';
+    }
+
+    function getChainStatusInfo(ch, curSym = '$') {
+        if (!ch) return { code: 'CLOSED', short: 'CLOSED', label: 'CLOSED', color: '#64748b' };
+        const pTxt = fmtMoney(ch.pnl, curSym);
+        if (ch.isOpen) {
+            if (ch.outcome === 'WAIT') return { code: 'WAIT', short: 'WAITING', label: `WAITING · ${pTxt}`, color: '#d97706' };
+            return { code: 'OPEN', short: 'RUNNING', label: `RUNNING · ${pTxt}`, color: '#2563eb' };
+        }
+        if (ch.outcome === 'BE') return { code: 'BE', short: 'BE HIT', label: `BE HIT · ${pTxt}`, color: '#d97706' };
+        if (ch.outcome === 'TP') return { code: 'TP', short: 'TP HIT', label: `TP HIT · ${pTxt}`, color: '#059669' };
+        if (ch.outcome === 'SL') return { code: 'SL', short: 'SL HIT', label: `SL HIT · ${pTxt}`, color: '#dc2626' };
+        return { code: 'CLOSED', short: 'CLOSED', label: `CLOSED · ${pTxt}`, color: '#64748b' };
+    }
+
+    /**
+     * Computes a smooth target price range that frames a focused trade chain cleanly:
+     *   - Zooms OUT when SL/TP/BE are clipped or hidden behind top HUD / bottom rails+strip.
+     *   - Zooms IN when the chart is zoomed far out so the trade isn't squished into a pancake.
+     *   - Leaves the range untouched when the chain is already nicely framed.
+     */
+    function computeChainPriceRange(base, chainPrices, layout = {}) {
+        if (!base || !Number.isFinite(base.from) || !Number.isFinite(base.to) || base.to <= base.from) return { changed: false, reason: 'invalid' };
+        const valid = (Array.isArray(chainPrices) ? chainPrices : []).filter((v) => Number.isFinite(v) && v > 0);
+        if (!valid.length) return { changed: false, reason: 'empty' };
+        const chLo = Math.min(...valid);
+        const chHi = Math.max(...valid);
+        const baseSpan = Math.max(1e-6, base.to - base.from);
+        const chSpan = Math.max(baseSpan * 0.005, chHi - chLo);
+        const paneH = Math.max(180, Number(layout.paneH || 520));
+        const railH = Math.max(24, Number(layout.railH || 66));
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const botFrac = Number.isFinite(layout.botFrac) ? layout.botFrac : clamp((railH + 40) / paneH, 0.16, 0.36);
+        const topFrac = Number.isFinite(layout.topFrac) ? layout.topFrac : clamp(50 / paneH, 0.10, 0.20);
+        const availFrac = Math.max(0.36, 1 - topFrac - botFrac);
+
+        const clippedBot = chLo < (base.from + baseSpan * botFrac);
+        const clippedTop = chHi > (base.to - baseSpan * topFrac);
+        const tooZoomedOut = (chHi > chLo) && (chSpan < baseSpan * (availFrac * 0.34));
+        if (!clippedBot && !clippedTop && !tooZoomedOut) {
+            return { changed: false, from: base.from, to: base.to, reason: 'already_framed' };
+        }
+        // Zoom directly onto the trade when zoomed far out OR when base is huge compared to the chain
+        const focusOnly = tooZoomedOut || (baseSpan > chSpan * 2.5);
+        const uLo = focusOnly ? chLo : Math.min(base.from, chLo);
+        const uHi = focusOnly ? chHi : Math.max(base.to, chHi);
+        const uSpan = Math.max(1e-6, uHi - uLo);
+        const fillRatio = focusOnly ? 0.80 : 1.0;
+        const targetSpan = uSpan / Math.max(0.28, availFrac * fillRatio);
+        const extraHalf = (targetSpan * availFrac - uSpan) * 0.5;
+        const wantLo = uLo - extraHalf - targetSpan * botFrac;
+        const wantHi = wantLo + targetSpan;
+        return { changed: true, from: wantLo, to: wantHi, reason: tooZoomedOut ? 'zoom_in' : 'zoom_out' };
     }
 
     function buildChainIndex(simResult, opts = {}) {
@@ -261,12 +316,16 @@
             etTxt: formatShortTs(lg.etMs),
             xtTxt: lg.open ? 'LIVE' : formatShortTs(lg.xtMs),
         }));
+        const stInfo = getChainStatusInfo(ch, curSym);
         return {
             key: ch.key || ch.id,
             id: ch.id,
             lane: `C${ch.lane + 1}`,
             dir: ch.dir,
             outcome: ch.outcome,
+            statusShort: stInfo.short,
+            statusLabel: stInfo.label,
+            statusColor: stInfo.color,
             isOpen: Boolean(ch.isOpen),
             color: ch.color,
             pnlNum: ch.pnl,
@@ -325,6 +384,8 @@
         formatChainChip,
         formatChainTooltip,
         buildChainCardModel,
+        getChainStatusInfo,
+        computeChainPriceRange,
     };
     if (root) root.TVChainOverlayMath = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

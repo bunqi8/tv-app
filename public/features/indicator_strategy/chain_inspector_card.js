@@ -80,8 +80,8 @@
         if (kind === 'SELL') return isDark ? 'background:rgba(239,68,68,0.25);color:#f87171;' : 'background:#dc2626;color:#fff;';
         if (kind === 'TP') return isDark ? 'background:rgba(16,185,129,0.2);color:#34d399;' : 'background:rgba(5,150,105,0.13);color:#047857;';
         if (kind === 'SL') return isDark ? 'background:rgba(239,68,68,0.2);color:#f87171;' : 'background:rgba(220,38,38,0.13);color:#b91c1c;';
-        if (kind === 'WAIT') return isDark ? 'background:rgba(245,158,11,0.2);color:#fbbf24;' : 'background:rgba(217,119,6,0.15);color:#92400e;';
-        if (kind === 'OPEN') return isDark ? 'background:rgba(59,130,246,0.22);color:#60a5fa;' : 'background:rgba(37,99,235,0.13);color:#1d4ed8;';
+        if (kind === 'BE' || kind === 'WAIT') return isDark ? 'background:rgba(245,158,11,0.22);color:#fbbf24;' : 'background:rgba(217,119,6,0.16);color:#92400e;';
+        if (kind === 'OPEN') return isDark ? 'background:rgba(59,130,246,0.22);color:#60a5fa;' : 'background:rgba(37,99,235,0.14);color:#1d4ed8;';
         return isDark ? 'background:rgba(148,163,184,0.18);color:#cbd5e1;' : 'background:rgba(100,116,139,0.13);color:#475569;';
     }
 
@@ -137,11 +137,12 @@
                 <span class="cc-grp">
                     <span class="cc-dot" style="background:${esc(model.color)};"></span>
                     <span class="cc-tag" style="${badgeStyle(sideWord, isDark)}">${sideWord}</span>
-                    <b>${esc(model.id)}</b>
-                    <span class="cc-tag" style="${badgeStyle(model.outcome, isDark)}">${esc(model.outcome)}</span>
+                    <span class="cc-tag" style="${badgeStyle(model.outcome, isDark)}">${esc(model.statusShort || model.outcome)}</span>
+                    <b style="color:${pCol};">${esc(model.pnlTxt)}</b>
+                    <span style="opacity:.72;">(${esc(model.retTxt)})</span>
                 </span>
                 <span class="cc-sep">|</span>
-                <span class="cc-grp"><b style="color:${pCol};">${esc(model.pnlTxt)}</b> <span style="opacity:.72;">(${esc(model.retTxt)})</span></span>
+                <span class="cc-grp"><b>${esc(model.id)}</b></span>
                 <span class="cc-sep">|</span>
                 <span class="cc-grp">SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b></span>
                 <span class="cc-grp">${model.beMoved ? 'TP→BE' : 'TP'} <b style="color:${model.beMoved ? '#d97706' : (isDark ? '#34d399' : '#059669')};">${esc(model.tpTxt)}</b>${model.beMoved && model.origTpTxt ? ` <span style="opacity:.6;">(was ${esc(model.origTpTxt)})</span>` : ''}</span>
