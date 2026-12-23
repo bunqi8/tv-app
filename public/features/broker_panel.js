@@ -9570,8 +9570,9 @@
                     this.setChartHoverTicket(null);
                 };
                 row.onclick = (e) => {
-                    if (e.target && e.target.closest('button, input, select, label')) return;
-                    if (rowKeyAttr && ((window.innerWidth || 1200) <= 720 || (ui && (Date.now() - (ui._lastTouchInteractAt || 0)) < 1500))) {
+                    if (e.target && e.target.closest('button, input, a, select, label')) return;
+                    const isMobTap = (window.innerWidth || 1200) <= 720 || (ui && (Date.now() - (ui._lastTouchInteractAt || 0)) < 1500);
+                    if (rowKeyAttr && isMobTap) {
                         if (this.expandedMobileRows.has(rowKeyAttr)) {
                             this.expandedMobileRows.delete(rowKeyAttr);
                             row.classList.remove('tv-bp-mob-row-open');
@@ -9579,6 +9580,12 @@
                             this.expandedMobileRows.add(rowKeyAttr);
                             row.classList.add('tv-bp-mob-row-open');
                         }
+                    }
+                    const selTxt = (typeof window !== 'undefined' && window.getSelection) ? String(window.getSelection() || '').trim() : '';
+                    const isBusyRow = Boolean(row.classList.contains('tv-bp-inline-edit-row') || (rowKeyAttr && ((this.inlineDraft && this.inlineDraft.key === rowKeyAttr) || (this.reverseDockDraft && this.reverseDockDraft.key === `rev:${rowKeyAttr}`) || this.confirmActionKey === rowKeyAttr)));
+                    if (!isMobTap && !isBusyRow && !selTxt && !(e.target && e.target.closest('.tv-bp-dbl-edit')) && window.TVFyersHistoryReconcile?.navigateRowChart) {
+                        window.TVFyersHistoryReconcile.navigateRowChart(row, { panel: this, brokerKey, snap });
+                        return;
                     }
                     if (tAttr && ui && !snap.isInspectingOther) {
                         const num = Number(tAttr);

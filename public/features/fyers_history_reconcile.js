@@ -686,48 +686,47 @@
         };
     }
 
+    function navigateRowChart(el, { panel, brokerKey, snap } = {}) {
+        if (!el) return;
+        const rowKind = el.getAttribute('data-row-kind') || el.getAttribute('data-edit-kind') || '';
+        const symAttr = el.getAttribute('data-symbol') || '';
+        const tktAttr = el.getAttribute('data-ticket') || '';
+        if (rowKind === 'pos' && Array.isArray(snap?.positions) && snap.positions.length) {
+            const posList = snap.positions;
+            const pos = (tktAttr ? posList.find((p) => p && String(p.ticket ?? p.id ?? '') === String(tktAttr)) : null)
+                || (symAttr ? posList.find((p) => p && cleanSym(p.symbol || '') === cleanSym(symAttr)) : null);
+            if (pos) {
+                if (panel) panel._renderedPositionRows = posList.slice();
+                const item = positionToTradeItem(pos, { panel, brokerKey, snap });
+                if (item && item.openTime > 0 && typeof panel?.jumpChartToTrade === 'function') panel.jumpChartToTrade(item, true, snap, null);
+                else openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr || pos.symbol || '', item: pos, snap });
+                if (!snap?.isInspectingOther && pos.ticket && global.TradeUIInstance?.setFocusedOrderTicket) {
+                    const n = Number(pos.ticket);
+                    global.TradeUIInstance.setFocusedOrderTicket(Number.isFinite(n) && String(n) === String(pos.ticket) ? n : pos.ticket);
+                }
+                return;
+            }
+        }
+        const hIdx = el.getAttribute('data-hist-idx');
+        const rows = panel && panel._renderedHistoryRows;
+        const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows) ? rows[Number(hIdx)] : (tktAttr ? { ticket: tktAttr, symbol: symAttr } : null);
+        openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr, item, snap });
+        if (rowKind === 'order' && tktAttr && !snap?.isInspectingOther && global.TradeUIInstance?.setFocusedOrderTicket) {
+            const n = Number(tktAttr);
+            global.TradeUIInstance.setFocusedOrderTicket(Number.isFinite(n) && String(n) === String(tktAttr) ? n : tktAttr);
+        }
+    }
+
     function bindRowChartNav(slot, { panel, brokerKey, snap } = {}) {
         if (!slot) return;
         slot.querySelectorAll('.tv-bp-sym-chart-btn, .tv-bp-fyers-row').forEach((el) => {
             if (el.classList.contains('tv-bp-sym-chart-btn')) {
-                el.onclick = (e) => {
-                    if (e) e.stopPropagation();
-                    const rowKind = el.getAttribute('data-row-kind') || '';
-                    const symAttr = el.getAttribute('data-symbol') || '';
-                    const tktAttr = el.getAttribute('data-ticket') || '';
-                    if (rowKind === 'pos' && Array.isArray(snap?.positions) && snap.positions.length) {
-                        const posList = snap.positions;
-                        const pos = (tktAttr ? posList.find((p) => p && String(p.ticket ?? p.id ?? '') === String(tktAttr)) : null)
-                            || (symAttr ? posList.find((p) => p && cleanSym(p.symbol || '') === cleanSym(symAttr)) : null);
-                        if (pos) {
-                            if (panel) panel._renderedPositionRows = posList.slice();
-                            const item = positionToTradeItem(pos, { panel, brokerKey, snap });
-                            if (item && item.openTime > 0 && typeof panel?.jumpChartToTrade === 'function') {
-                                panel.jumpChartToTrade(item, true, snap, null);
-                                if (!snap?.isInspectingOther && pos.ticket && global.TradeUIInstance?.setFocusedOrderTicket) {
-                                    const n = Number(pos.ticket);
-                                    global.TradeUIInstance.setFocusedOrderTicket(Number.isFinite(n) && String(n) === String(pos.ticket) ? n : pos.ticket);
-                                }
-                                return;
-                            }
-                            openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr || pos.symbol || '', item: pos, snap });
-                            return;
-                        }
-                    }
-                    const hIdx = el.getAttribute('data-hist-idx');
-                    const rows = panel && panel._renderedHistoryRows;
-                    const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows)
-                        ? rows[Number(hIdx)]
-                        : (tktAttr ? { ticket: tktAttr, symbol: symAttr } : null);
-                    openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr, item, snap });
-                };
+                el.onclick = (e) => { if (e) e.stopPropagation(); navigateRowChart(el, { panel, brokerKey, snap }); };
             } else if (!el.classList.contains('tv-bp-hist-row') || el.getAttribute('data-row-kind') === 'trade') {
                 el.onclick = (e) => {
                     if (e && e.target && e.target.closest && e.target.closest('button, input, a, select')) return;
-                    const hIdx = el.getAttribute('data-hist-idx');
-                    const rows = panel && panel._renderedHistoryRows;
-                    const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows) ? rows[Number(hIdx)] : null;
-                    openBrokerSymbolChart({ panel, brokerKey, symbol: el.getAttribute('data-symbol') || '', item, snap });
+                    if (global.getSelection && String(global.getSelection() || '').trim()) return;
+                    navigateRowChart(el, { panel, brokerKey, snap });
                 };
             }
         });
@@ -780,6 +779,7 @@
         buildUnifiedExecutionHistory,
         openBrokerSymbolChart,
         positionToTradeItem,
+        navigateRowChart,
         bindRowChartNav
     };
 })(typeof window !== 'undefined' ? window : globalThis);
