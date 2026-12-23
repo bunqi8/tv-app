@@ -2120,7 +2120,7 @@
                     syncCrosshairQuickRail(ui, ev, null, null, { fromParentDoc: true });
                 }
                 return;
-            } else if (ui._isPointerInCrosshairRail) {
+            } else if (ui._isPointerInCrosshairRail && !ui._cqrHoldActive && !ui._cqrLeaveTimer) {
                 ui._isPointerInCrosshairRail = false;
                 if (!(tgt && tgt.tagName === 'IFRAME')) hideCrosshairQuickRail(ui);
             }

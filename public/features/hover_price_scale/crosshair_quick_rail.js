@@ -139,6 +139,9 @@
         const rawDefLots = Number(ui.lots || (ui.settings && ui.settings.defaultLots) || 0);
         const lotTag = rawDefLots > 0 ? ` · ${fmtQ(rawDefLots)}` : '';
         const mkDraftLabel = (side, ordKind) => `${side === 'BUY' ? 'Buy' : 'Sell'} ${ordKind}${lotTag}`;
+        const mkDraftTitle = (side, ordName, pxStr) => marketClosed
+            ? `Market closed · Click: Draft ${side} ${ordName}${lotTag} @ ${pxStr}`
+            : `Click: Draft · Hold 0.3s: Place ${side} ${ordName}${lotTag} @ ${pxStr}`;
         const lotSpec = typeof ui._getSymbolVolumeSpec === 'function' ? ui._getSymbolVolumeSpec(sym) : null;
         const minLot = Math.max(1e-6, Number((lotSpec && (lotSpec.lot_step || lotSpec.min_lot)) || 0.01));
         const minSplitLots = Math.max(minLot * 2 - 1e-9, (lotSpec && Number(lotSpec.min_lot) > 0 ? Number(lotSpec.min_lot) * 2 - 1e-9 : 2 - 1e-9));
@@ -197,8 +200,14 @@
                     }
                 }
             }
-            if (canDraft && (!dirLock || dirLock === 'BUY')) actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: mkDraftLabel('BUY', price < mid ? 'Lmt' : 'Stp'), title: `${closedPrefix}Draft BUY ${price < mid ? 'Limit' : 'Stop'}${lotTag} @ ${price.toFixed(dec)}`, color: '#2962ff' });
-            if (canDraft && (!dirLock || dirLock === 'SELL')) actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: mkDraftLabel('SELL', price > mid ? 'Lmt' : 'Stp'), title: `${closedPrefix}Draft SELL ${price > mid ? 'Limit' : 'Stop'}${lotTag} @ ${price.toFixed(dec)}`, color: '#f23645' });
+            if (canDraft && (!dirLock || dirLock === 'BUY')) {
+                const isStp = !(price < mid);
+                actions.push({ id: 'draft_buy', kind: 'draft', ordKind: isStp ? 'stop' : 'limit', side: 'BUY', label: mkDraftLabel('BUY', isStp ? 'Stp' : 'Lmt'), title: mkDraftTitle('BUY', isStp ? 'Stop' : 'Limit', price.toFixed(dec)), color: '#2962ff' });
+            }
+            if (canDraft && (!dirLock || dirLock === 'SELL')) {
+                const isStp = !(price > mid);
+                actions.push({ id: 'draft_sell', kind: 'draft', ordKind: isStp ? 'stop' : 'limit', side: 'SELL', label: mkDraftLabel('SELL', isStp ? 'Stp' : 'Lmt'), title: mkDraftTitle('SELL', isStp ? 'Stop' : 'Limit', price.toFixed(dec)), color: '#f23645' });
+            }
         } else if (isNet) {
             if (symPos.length > 0) {
                 const netPos = symPos[0];
@@ -217,11 +226,11 @@
             }
             if (canDraft) {
                 if (price <= mid) {
-                    actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: mkDraftLabel('BUY', 'Lmt'), title: `${closedPrefix}Draft BUY Limit${lotTag} @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                    actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: mkDraftLabel('SELL', 'Stp'), title: `${closedPrefix}Draft SELL Stop${lotTag} @ ${price.toFixed(dec)}`, color: '#f23645' });
+                    actions.push({ id: 'draft_buy', kind: 'draft', ordKind: 'limit', side: 'BUY', label: mkDraftLabel('BUY', 'Lmt'), title: mkDraftTitle('BUY', 'Limit', price.toFixed(dec)), color: '#2962ff' });
+                    actions.push({ id: 'draft_sell', kind: 'draft', ordKind: 'stop', side: 'SELL', label: mkDraftLabel('SELL', 'Stp'), title: mkDraftTitle('SELL', 'Stop', price.toFixed(dec)), color: '#f23645' });
                 } else {
-                    actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: mkDraftLabel('SELL', 'Lmt'), title: `${closedPrefix}Draft SELL Limit${lotTag} @ ${price.toFixed(dec)}`, color: '#f23645' });
-                    actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: mkDraftLabel('BUY', 'Stp'), title: `${closedPrefix}Draft BUY Stop${lotTag} @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                    actions.push({ id: 'draft_sell', kind: 'draft', ordKind: 'limit', side: 'SELL', label: mkDraftLabel('SELL', 'Lmt'), title: mkDraftTitle('SELL', 'Limit', price.toFixed(dec)), color: '#f23645' });
+                    actions.push({ id: 'draft_buy', kind: 'draft', ordKind: 'stop', side: 'BUY', label: mkDraftLabel('BUY', 'Stp'), title: mkDraftTitle('BUY', 'Stop', price.toFixed(dec)), color: '#2962ff' });
                 }
             }
         } else {
@@ -238,39 +247,97 @@
             }
             if (canDraft) {
                 if (price <= mid) {
-                    actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: mkDraftLabel('BUY', 'Lmt'), title: `${closedPrefix}Draft BUY Limit${lotTag} @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                    actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: mkDraftLabel('SELL', 'Stp'), title: `${closedPrefix}Draft SELL Stop${lotTag} @ ${price.toFixed(dec)}`, color: '#f23645' });
+                    actions.push({ id: 'draft_buy', kind: 'draft', ordKind: 'limit', side: 'BUY', label: mkDraftLabel('BUY', 'Lmt'), title: mkDraftTitle('BUY', 'Limit', price.toFixed(dec)), color: '#2962ff' });
+                    actions.push({ id: 'draft_sell', kind: 'draft', ordKind: 'stop', side: 'SELL', label: mkDraftLabel('SELL', 'Stp'), title: mkDraftTitle('SELL', 'Stop', price.toFixed(dec)), color: '#f23645' });
                 } else {
-                    actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: mkDraftLabel('SELL', 'Lmt'), title: `${closedPrefix}Draft SELL Limit${lotTag} @ ${price.toFixed(dec)}`, color: '#f23645' });
-                    actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: mkDraftLabel('BUY', 'Stp'), title: `${closedPrefix}Draft BUY Stop${lotTag} @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                    actions.push({ id: 'draft_sell', kind: 'draft', ordKind: 'limit', side: 'SELL', label: mkDraftLabel('SELL', 'Lmt'), title: mkDraftTitle('SELL', 'Limit', price.toFixed(dec)), color: '#f23645' });
+                    actions.push({ id: 'draft_buy', kind: 'draft', ordKind: 'stop', side: 'BUY', label: mkDraftLabel('BUY', 'Stp'), title: mkDraftTitle('BUY', 'Stop', price.toFixed(dec)), color: '#2962ff' });
                 }
             }
         }
         return { price, formattedPx: price.toFixed(dec), dec, mode, sym, cleanSym, ask, bid, mid, marketClosed, actions };
     }
 
-    function hideCrosshairQuickRail(ui) {
+    function _clearCqrLeaveTimer(ui) {
+        if (ui && ui._cqrLeaveTimer) {
+            clearTimeout(ui._cqrLeaveTimer);
+            ui._cqrLeaveTimer = null;
+        }
+    }
+
+    function hideCrosshairQuickRail(ui, opts) {
+        const force = Boolean(opts && opts.force);
+        if (!force && ui && (ui._cqrHoldActive || ui._cqrLeaveTimer)) return;
+        _clearCqrLeaveTimer(ui);
         const doc = typeof document !== 'undefined' ? document : null;
         const rail = doc ? doc.getElementById('tv-crosshair-quick-rail') : null;
         if (rail) {
             rail.style.display = 'none';
             rail._tvActSig = null;
             rail._tvExpanded = false;
+            rail._tvHoverLock = false;
             rail._tvTouchTapMode = false;
+            if (rail.setAttribute) rail.setAttribute('data-expanded', '0');
         }
         if (globalScope.TVCrosshairRailUI && typeof globalScope.TVCrosshairRailUI.hideMobileBar === 'function') {
             globalScope.TVCrosshairRailUI.hideMobileBar(doc);
         }
         if (ui) {
             ui._crosshairQuickCtx = null;
+            ui._cqrLockedCtx = null;
+            ui._cqrLockedTopPx = null;
+            ui._cqrHoldActive = false;
             ui._isPointerInCrosshairRail = false;
             ui._mobBarOpen = false;
         }
     }
 
+    function executeQuickAxisHoldOrder(ui, ctx, act, targetBtn = null) {
+        if (!ui || !ctx || !act || act.kind !== 'draft') return false;
+        if (typeof ui._ensureLiveBrokerReady === 'function' && !ui._ensureLiveBrokerReady()) return false;
+        const te = globalScope.TradingEngine;
+        if (!te || typeof te.placeOrder !== 'function') return false;
+        const sideU = String(act.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const dirLock = te.getHybridDirectionalLock ? te.getHybridDirectionalLock(ui.currentSymbol) : null;
+        if (dirLock && (dirLock.lockedSide === sideU || dirLock.lockedSide === 'BOTH')) {
+            globalScope.FyersAPI?.showToast?.(dirLock.reason, 'warning');
+            return false;
+        }
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(ui.currentSymbol) : 2;
+        const rawPx = Number(ctx.price || 0);
+        const orderPx = (typeof ui._roundTargetPrice === 'function' ? ui._roundTargetPrice(rawPx, ui.currentSymbol) : 0) || Number(rawPx.toFixed(dec));
+        if (!(orderPx > 0)) return false;
+        const spec = typeof ui._getSymbolVolumeSpec === 'function' ? ui._getSymbolVolumeSpec(ui.currentSymbol) : { min_lot: 0.01 };
+        const rawLots = Number(ui.lots || (ui.settings && ui.settings.defaultLots) || spec.min_lot || 0.01);
+        const lots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(rawLots, ui.currentSymbol) : rawLots;
+        const isStop = act.ordKind ? act.ordKind === 'stop' : (sideU === 'BUY' ? orderPx > Number(ctx.mid || 0) : orderPx < Number(ctx.mid || 0));
+        const quoteSource = sideU === 'BUY' ? 'ask' : 'bid';
+        hideCrosshairQuickRail(ui, { force: true });
+        Promise.resolve(te.placeOrder({
+            symbol: ui.currentSymbol,
+            type: sideU,
+            orderType: isStop ? 'stop' : 'exact_limit',
+            exactLimit: !isStop,
+            lots,
+            price: orderPx,
+            requestedPrice: orderPx,
+            sl: 0.0,
+            tp: 0.0,
+            comment: isStop ? `TV QuickRail ${sideU}_STOP` : `TV QuickRail Exact@${quoteSource.toUpperCase()}`,
+            entryTimeframe: typeof ui._getActiveChartResolution === 'function' ? ui._getActiveChartResolution() : undefined,
+        })).then((res) => {
+            if (typeof ui._handleQuickOrderResponse === 'function') {
+                ui._handleQuickOrderResponse(res, { side: sideU, lots, targetPrice: orderPx, isExactLimit: !isStop, quoteSource, targetBtn });
+            }
+        }).catch((err) => {
+            globalScope.FyersAPI?.showToast?.(`Order failed: ${err && err.message ? err.message : String(err)}`, 'error');
+        });
+        return true;
+    }
+
     function executeQuickAxisAction(ui, ctx, act, deps = {}) {
         if (!ui || !ctx || !act) return false;
-        hideCrosshairQuickRail(ui);
+        hideCrosshairQuickRail(ui, { force: true });
         if (ui._mobTapQuickCtx) {
             ui._mobTapQuickCtx = null;
             deps.hideMobileOrderHud?.(ui);
@@ -331,10 +398,17 @@
             const isTouchUiMode = Boolean(isMobileEnv || isTouchTap || isTouchCrosshair || (opts && opts.touchCrosshair));
             const railExisting = document.getElementById('tv-crosshair-quick-rail');
             const fromParent = Boolean(opts && opts.fromParentDoc);
-            const inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
+            const isHoverLocked = Boolean(!isMobileEnv && railExisting && railExisting.style.display !== 'none' && (railExisting._tvHoverLock || ui._cqrHoldActive));
+            const inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || ui._cqrHoldActive || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
+            if (!isMobileEnv && (ui._cqrHoldActive || (isHoverLocked && ui._cqrLeaveTimer && (!e || !Number.isFinite(e.clientY) || Math.abs(e.clientY - Number(ui._cqrLockedTopPx || e.clientY)) <= 40)))) {
+                return true;
+            }
+            if (!isMobileEnv && isHoverLocked && fromParent && ui._cqrLockedCtx) {
+                return true;
+            }
             if (!isMobileEnv) {
                 if (ui._tvChartScrolling) {
-                    hideCrosshairQuickRail(ui);
+                    hideCrosshairQuickRail(ui, { force: true });
                     return false;
                 }
                 if (xh.available) {
@@ -347,19 +421,19 @@
                     return false;
                 }
                 if (ui._mouseIsDownInChart) {
-                    hideCrosshairQuickRail(ui);
+                    hideCrosshairQuickRail(ui, { force: true });
                     return false;
                 }
             }
             if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || (isMobileEnv && ui._touchHoverPinned)) {
-                hideCrosshairQuickRail(ui);
+                hideCrosshairQuickRail(ui, { force: true });
                 return false;
             }
             const pk = document.getElementById('tv-cluster-picker');
             const hm = document.getElementById('tv-hybrid-merge-popover');
             const mh = document.getElementById('tv-mobile-order-hud');
             if ((pk && pk.style.display !== 'none') || (hm && hm.style.display !== 'none') || (isMobileEnv && mh && mh.style.display !== 'none')) {
-                hideCrosshairQuickRail(ui);
+                hideCrosshairQuickRail(ui, { force: true });
                 return false;
             }
             const dm = globalScope.TVDraftOrderModes;
@@ -481,7 +555,17 @@
             const rightPx = Math.max(isTouchUiMode ? 8 : 10, Math.round(vw - (ifRect.left + cvRect.right) + railReserve + 6));
             const minTop = Math.round(ifRect.top + cvRect.top + 24);
             const maxTop = Math.max(minTop, Math.round(vh - (isTouchUiMode ? (m.bottomOffset + railH + 8) : (railH + 24))));
-            const topPx = Math.max(minTop, Math.min(maxTop, Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2))));
+            const topPx = (isHoverLocked && Number.isFinite(ui._cqrLockedTopPx))
+                ? ui._cqrLockedTopPx
+                : Math.max(minTop, Math.min(maxTop, Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2))));
+            if (!isMobileEnv && isHoverLocked && !fromParent && Math.abs((ifRect.top + cvRect.top + localY) - topPx) > 40) {
+                // Pointer deliberately moved far away vertically on the chart -> unlock and follow new price.
+                _clearCqrLeaveTimer(ui);
+                railExisting._tvHoverLock = false;
+                railExisting._tvExpanded = false;
+                ui._cqrLockedCtx = null;
+                ui._cqrLockedTopPx = null;
+            }
             const tvTb = docRef && typeof docRef.querySelectorAll === 'function' ? docRef.querySelectorAll('.tv-floating-toolbar:not(.i-hidden):not(.i-closed)') : null;
             if (tvTb && tvTb.length > 0) {
                 const rRight = vw - rightPx;
@@ -516,66 +600,79 @@
                 ui._touchHoverPinned = false;
                 deps.hideMobileOrderHud?.(ui, { keepTapQuickCtx: true });
             }
-            const onExecBtn = (btn, ev) => {
+            const onExecBtn = (btn) => {
                 const idx = Number(btn.getAttribute('data-idx'));
                 const actId = btn.getAttribute('data-id');
-                let liveCtx = ui._crosshairQuickCtx;
-                try {
-                    if (!rail._tvTouchTapMode && ev && Number.isFinite(ev.clientY) && ev.clientY > 0) {
-                        const curIfEl = (ui.widget && ui.widget._iFrame) || (globalScope.tvWidget && globalScope.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-                        const curDoc = ui._crosshairQuickIframeDoc || (curIfEl && curIfEl.contentDocument);
-                        const curCv = ui._crosshairQuickCanvas || (curDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(curDoc) : null);
-                        if (curCv && typeof ui._getMainChartPriceAtClientY === 'function') {
-                            const curIfR = curIfEl && typeof curIfEl.getBoundingClientRect === 'function' ? curIfEl.getBoundingClientRect() : { left: 0, top: 0 };
-                            const livePx = ui._getMainChartPriceAtClientY(curCv, ev.clientY - curIfR.top);
-                            const freshCtx = livePx > 0 ? computeQuickAxisActionsAtPrice(ui, livePx, deps) : null;
-                            if (freshCtx && Array.isArray(freshCtx.actions) && freshCtx.actions.some(a => a.id === actId)) liveCtx = freshCtx;
-                        }
-                    }
-                } catch (_) {}
+                const liveCtx = ui._cqrLockedCtx || ui._crosshairQuickCtx;
                 const act = (liveCtx && Array.isArray(liveCtx.actions)) ? (liveCtx.actions.find(a => a.id === actId) || liveCtx.actions[idx]) : null;
                 if (act) executeQuickAxisAction(ui, liveCtx, act, deps);
             };
+            const holdHooks = {
+                getCtx: () => ui._cqrLockedCtx || ui._crosshairQuickCtx,
+                canHoldExec: (c) => Boolean(c && !c.marketClosed && (typeof ui._ensureLiveBrokerReady !== 'function' || ui._ensureLiveBrokerReady())),
+                onHoldState: (active) => {
+                    ui._cqrHoldActive = Boolean(active);
+                    if (active) _clearCqrLeaveTimer(ui);
+                },
+                onHoldExec: (c, act, btn) => executeQuickAxisHoldOrder(ui, c, act, btn),
+            };
             const rui = globalScope.TVCrosshairRailUI;
             if (rui && typeof rui.renderRail === 'function') {
-                const expanded = Boolean(!isTouchUiMode && (inRail || rail._tvExpanded));
+                const expanded = Boolean(!isTouchUiMode && (inRail || rail._tvExpanded || rail._tvHoverLock));
                 if (isTouchTap) ui._mobBarOpen = true;
                 const showMobBar = Boolean(isTouchUiMode && ui._mobBarOpen);
                 rui.renderRail(document, rail, {
-                    ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded,
+                    ctx: (isHoverLocked && ui._cqrLockedCtx) ? ui._cqrLockedCtx : ctx,
+                    rightPx, topPx, themeKey, isTouchUiMode, expanded,
                     marketClosed: Boolean(ctx.marketClosed),
                     showMobBar,
                     bottomOffset: m.bottomOffset || 0,
                 }, onExecBtn, () => {
                     ui._mobBarOpen = !ui._mobBarOpen;
                     const bar = document.getElementById('tv-cqr-mob-bar');
-                    if (ui._mobBarOpen) rui.renderRail(document, rail, { ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded: false, marketClosed: Boolean(ctx.marketClosed), showMobBar: true, bottomOffset: m.bottomOffset || 0 }, onExecBtn, () => {});
+                    if (ui._mobBarOpen) rui.renderRail(document, rail, { ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded: false, marketClosed: Boolean(ctx.marketClosed), showMobBar: true, bottomOffset: m.bottomOffset || 0 }, onExecBtn, () => {}, holdHooks);
                     else if (bar) bar.style.display = 'none';
-                });
+                }, holdHooks);
             }
             if (!rail._tvRailBound) {
                 rail._tvRailBound = true;
                 rail.onmouseenter = () => {
                     if (rail._tvTouchTapMode) return;
+                    _clearCqrLeaveTimer(ui);
                     ui._isPointerInCrosshairRail = true;
+                    rail._tvHoverLock = true;
+                    if (ui._crosshairQuickCtx && !ui._cqrLockedCtx) ui._cqrLockedCtx = ui._crosshairQuickCtx;
+                    if (rail._tvLastTr) {
+                        const tm = /translate3d\(0,\s*(-?\d+(?:\.\d+)?)px/.exec(rail._tvLastTr);
+                        if (tm) ui._cqrLockedTopPx = Number(tm[1]) + 6;
+                    }
                     rail.setAttribute('data-expanded', '1');
                 };
                 rail.onmousemove = (ev) => {
                     if (rail._tvTouchTapMode) return;
+                    _clearCqrLeaveTimer(ui);
                     ui._isPointerInCrosshairRail = true;
-                    if (ev && !ev._tvRailHandled) {
-                        ev._tvRailHandled = true;
-                        syncCrosshairQuickRail(ui, ev, ui._crosshairQuickIframeDoc, ui._crosshairQuickCanvas, { fromParentDoc: true }, deps);
-                    }
+                    rail._tvHoverLock = true;
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
                 };
                 rail.onmouseleave = (ev) => {
-                    ui._isPointerInCrosshairRail = false;
-                    rail._tvExpanded = false;
-                    rail.setAttribute('data-expanded', '0');
                     if (rail._tvTouchTapMode) return;
+                    if (ui._cqrHoldActive) return;
                     const rel = ev && ev.relatedTarget;
                     const intoIframe = Boolean(rel && (rel.tagName === 'IFRAME' || (ui._crosshairQuickIframeDoc && rel.ownerDocument === ui._crosshairQuickIframeDoc)));
-                    if (!intoIframe) hideCrosshairQuickRail(ui);
+                    _clearCqrLeaveTimer(ui);
+                    ui._cqrLeaveTimer = setTimeout(() => {
+                        ui._cqrLeaveTimer = null;
+                        if (ui._cqrHoldActive) return;
+                        if (rail.matches && rail.matches(':hover')) return;
+                        ui._isPointerInCrosshairRail = false;
+                        rail._tvHoverLock = false;
+                        rail._tvExpanded = false;
+                        ui._cqrLockedCtx = null;
+                        ui._cqrLockedTopPx = null;
+                        rail.setAttribute('data-expanded', '0');
+                        if (!intoIframe) hideCrosshairQuickRail(ui, { force: true });
+                    }, 280);
                 };
             }
             return true;
@@ -599,6 +696,7 @@
         getMainPaneCrosshairState,
         computeQuickAxisActionsAtPrice,
         hideCrosshairQuickRail,
+        executeQuickAxisHoldOrder,
         executeQuickAxisAction,
         syncCrosshairQuickRail,
         showMobileEmptyTapHud

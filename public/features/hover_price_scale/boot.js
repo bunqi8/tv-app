@@ -18,8 +18,8 @@
             load('features/hover_price_scale/rail_trunk.js?v=20261224rt1'),
             load('features/hover_price_scale/price_scale_zoom.js?v=20261224psz3'),
             load('features/hover_price_scale/universal_pill.js?v=20261224uop4'),
-            load('features/hover_price_scale/crosshair_rail_ui.js?v=20261224cru1'),
-            load('features/hover_price_scale/crosshair_quick_rail.js?v=20261224qr5')
+            load('features/hover_price_scale/crosshair_rail_ui.js?v=20261224cru2'),
+            load('features/hover_price_scale/crosshair_quick_rail.js?v=20261224qr6')
         ]))
-        .then(() => load('features/hover_price_scale.js?v=20261224hps22'));
+        .then(() => load('features/hover_price_scale.js?v=20261224hps23'));
 })(window);

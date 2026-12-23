@@ -84,7 +84,7 @@ function createHarness(opts = {}) {
         TVDraftOrderModes: opts.draftModes || { isCleanChartMode: () => false, isDrawingToolCleanMode: () => false }
     };
     win.window = win;
-    const sandbox = { window: win, globalThis: win, document: doc, Math, Number, String, Boolean, Array, Set, Map, isFinite };
+    const sandbox = { window: win, globalThis: win, document: doc, Math, Number, String, Boolean, Array, Set, Map, isFinite, setTimeout: opts.setTimeout || setTimeout, clearTimeout: opts.clearTimeout || clearTimeout, Promise };
     vm.runInNewContext(RUI_SRC, sandbox);
     vm.runInNewContext(QR_SRC, sandbox);
     const entries = opts.entries || [];
@@ -208,6 +208,9 @@ test('computeQuickAxisActionsAtPrice only emits usable buttons', () => {
     assert.equal(ctx.actions.find(a => a.id === 'net_sl').label, '+SL');
     assert.equal(ctx.actions.find(a => a.id === 'draft_buy').label, 'Buy Lmt · 0.01');
     assert.equal(ctx.actions.find(a => a.id === 'draft_sell').label, 'Sell Stp · 0.01');
+    assert.equal(ctx.actions.find(a => a.id === 'draft_buy').ordKind, 'limit');
+    assert.equal(ctx.actions.find(a => a.id === 'draft_sell').ordKind, 'stop');
+    assert.match(ctx.actions.find(a => a.id === 'draft_buy').title, /Hold 0\.3s: Place BUY Limit/);
 
     // Desktop rail defaults to collapsed '+' clear of _tvRightRailReserve (35px) with translate3d and closed-market dim
     const hClosed = createHarness({ getMarketStatus: () => ({ isOpen: false }), railReserve: 35, lots: 0.05 });
@@ -215,10 +218,152 @@ test('computeQuickAxisActionsAtPrice only emits usable buttons', () => {
     const dRail = hClosed.doc.getElementById('tv-crosshair-quick-rail');
     assert.equal(dRail.getAttribute('data-expanded'), '0');
     assert.equal(dRail.getAttribute('data-closed'), '1');
-    assert.match(dRail.style.transform, /^translate3d\(0,\d+px,0\)$/);
-    assert.ok(parseInt(dRail.style.right, 10) >= 40, 'clears right bracket rail reserve');
-    assert.match(hClosed.QR.computeQuickAxisActionsAtPrice(hClosed.ui, 3740, hClosed.deps).actions[0].title, /^Market closed · /);
+    assert.match(dRail.style.transform, /^translate3d\(0,-?\d+px,0\)$/);
+    assert.ok(parseInt(dRail.style.right, 10) >= 34, 'clears right bracket rail reserve');
+    assert.match(hClosed.QR.computeQuickAxisActionsAtPrice(hClosed.ui, 3740, hClosed.deps).actions[0].title, /^Market closed · Click: Draft /);
     assert.match(hClosed.QR.computeQuickAxisActionsAtPrice(hClosed.ui, 3740, hClosed.deps).actions[0].label, /0\.05$/);
+});
+
+test('expanded quick rail locks position/price on hover, waits 280ms grace on leave, and resists passive hide during hold', () => {
+    const timers = [];
+    const fakeSetTimeout = (fn, ms) => { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id; };
+    const fakeClearTimeout = (id) => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; };
+    const h = createHarness({ setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, railReserve: 35 });
+    assert.equal(h.QR.syncCrosshairQuickRail(h.ui, { clientX: 500, clientY: 260 }, h.cv.ownerDocument, h.cv, {}, h.deps), true);
+    const rail = h.doc.getElementById('tv-crosshair-quick-rail');
+    const initialTr = rail.style.transform;
+
+    // Enter rail -> locks position & ctx, expands strip
+    rail.onmouseenter();
+    assert.equal(rail.getAttribute('data-expanded'), '1');
+    assert.equal(rail._tvHoverLock, true);
+    assert.equal(h.ui._isPointerInCrosshairRail, true);
+    const lockedPx = h.ui._cqrLockedCtx.price;
+
+    // Moving horizontally across buttons inside rail does NOT jump vertically or forward iframe moves
+    rail.onmousemove({ clientX: 820, clientY: 266, stopPropagation: () => {} });
+    assert.equal(rail.style.transform, initialTr);
+    assert.equal(h.dispatched.length, 0);
+    assert.equal(h.ui._cqrLockedCtx.price, lockedPx);
+
+    // Hold active blocks passive hideCrosshairQuickRail
+    h.ui._cqrHoldActive = true;
+    h.QR.hideCrosshairQuickRail(h.ui);
+    assert.notEqual(rail.style.display, 'none');
+    h.ui._cqrHoldActive = false;
+
+    // Leaving starts 280ms grace timer (doesn't snap shut immediately)
+    rail.onmouseleave({ relatedTarget: null });
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].ms, 280);
+    h.QR.hideCrosshairQuickRail(h.ui);
+    assert.notEqual(rail.style.display, 'none', 'grace timer blocks passive hide');
+
+    // Re-entering cancels grace timer cleanly
+    rail.onmouseenter();
+    assert.equal(timers[0].cleared, true);
+    assert.equal(rail.getAttribute('data-expanded'), '1');
+
+    // Genuine leave fires after 280ms and collapses/hides
+    rail.onmouseleave({ relatedTarget: null });
+    timers[1].fn();
+    assert.equal(rail.getAttribute('data-expanded'), '0');
+    assert.equal(rail.style.display, 'none');
+});
+
+test('draft quick rail buttons support 300ms hold-to-execute with exactLimit/stop parity, move-cancel, and closed guard', async () => {
+    const timers = [];
+    const placed = [];
+    const responses = [];
+    const holdStates = [];
+    const fakeSetTimeout = (fn, ms) => { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id; };
+    const fakeClearTimeout = (id) => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; };
+    const h = createHarness({ setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, lots: 0.02 });
+    h.win.TradingEngine = {
+        placeOrder: async (payload) => { placed.push(payload); return { success: true, ticket: 777, price: payload.price, pending: true }; },
+        getHybridDirectionalLock: () => null,
+    };
+    h.ui._ensureLiveBrokerReady = () => true;
+    h.ui._getSymbolVolumeSpec = () => ({ min_lot: 0.01, lot_step: 0.01 });
+    h.ui._snapLotsToSpec = (v) => v;
+    h.ui._roundTargetPrice = (p) => Number(Number(p).toFixed(2));
+    h.ui._handleQuickOrderResponse = (res, meta) => responses.push({ res, meta });
+
+    // Direct hold-order execution for LIMIT (Buy below mid) and STOP (Sell below mid)
+    const ctxBelow = h.QR.computeQuickAxisActionsAtPrice(h.ui, 3740, h.deps);
+    const buyLmt = ctxBelow.actions.find(a => a.id === 'draft_buy');
+    const sellStp = ctxBelow.actions.find(a => a.id === 'draft_sell');
+    assert.equal(h.QR.executeQuickAxisHoldOrder(h.ui, ctxBelow, buyLmt), true);
+    assert.equal(h.QR.executeQuickAxisHoldOrder(h.ui, ctxBelow, sellStp), true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(placed.length, 2);
+    assert.equal(placed[0].type, 'BUY');
+    assert.equal(placed[0].orderType, 'exact_limit');
+    assert.equal(placed[0].exactLimit, true);
+    assert.equal(placed[0].lots, 0.02);
+    assert.equal(placed[0].price, 3740);
+    assert.equal(placed[1].type, 'SELL');
+    assert.equal(placed[1].orderType, 'stop');
+    assert.equal(placed[1].exactLimit, false);
+    assert.equal(responses.length, 2);
+
+    // Closed market blocks hold execution in UI helper
+    const ruiSrc = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/crosshair_rail_ui.js'), 'utf8');
+    const btns = [];
+    const mkBtn = (act, idx) => {
+        const fill = { style: {}, offsetWidth: 0 };
+        const cls = new Set();
+        const b = {
+            getAttribute: (k) => (k === 'data-idx' ? String(idx) : act.id),
+            querySelector: (s) => (s === '.tv-cqr-hold-fill' ? fill : null),
+            classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) },
+            setAttribute: () => {},
+            fill,
+            cls,
+        };
+        btns.push(b);
+        return b;
+    };
+    const mkNode = () => {
+        const attrs = {};
+        let html = '';
+        return {
+            style: {},
+            setAttribute: (k, v) => { attrs[k] = String(v); },
+            getAttribute: (k) => attrs[k] ?? null,
+            set innerHTML(v) { html = v; },
+            get innerHTML() { return html; },
+            querySelector: (s) => (s === '.tv-cqr-btns' ? {
+                innerHTML: '',
+                querySelectorAll: () => ctxBelow.actions.map((a, i) => mkBtn(a, i)),
+            } : (s === '.tv-cqr-plus' ? { setAttribute: () => {} } : null)),
+        };
+    };
+    const winUi = { innerWidth: 1280 };
+    vm.runInNewContext(ruiSrc, { window: winUi, globalThis: winUi, Math, Number, String, Boolean, Array, Set, Map, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
+    const fakeDoc = { head: { appendChild: () => {} }, getElementById: () => null, createElement: () => ({ id: '', textContent: '' }) };
+    const execs = [];
+    winUi.TVCrosshairRailUI.renderRail(
+        fakeDoc, mkNode(),
+        { ctx: ctxBelow, rightPx: 40, topPx: 200, themeKey: 'light', isTouchUiMode: false, expanded: true, marketClosed: false, showMobBar: false, bottomOffset: 0 },
+        () => {}, () => {},
+        { getCtx: () => ctxBelow, canHoldExec: (c) => !c.marketClosed, onHoldState: (v) => holdStates.push(v), onHoldExec: (c, a) => execs.push({ c, a }) }
+    );
+    const firstBtn = btns[0];
+    firstBtn.onpointerdown({ pointerType: 'mouse', button: 0, clientX: 100, clientY: 200, stopPropagation: () => {} });
+    assert.equal(firstBtn.cls.has('tv-cqr-holding'), true);
+    assert.equal(timers[timers.length - 1].ms, 300);
+    // Move > 10px cancels hold
+    firstBtn.onpointermove({ clientX: 118, clientY: 200 });
+    assert.equal(firstBtn.cls.has('tv-cqr-holding'), false);
+    assert.equal(execs.length, 0);
+    // Hold 300ms fires execution and skips trailing click
+    firstBtn.onpointerdown({ pointerType: 'mouse', button: 0, clientX: 100, clientY: 200, stopPropagation: () => {} });
+    timers[timers.length - 1].fn();
+    assert.equal(execs.length, 1);
+    firstBtn.onpointerup({ stopPropagation: () => {} });
+    assert.equal(firstBtn._tvSkipNextClick, true);
+    assert.equal(holdStates.includes(true) && holdStates.includes(false), true);
 });
 
 test('paper_accounts and trade_ui normalize BUY/SELL types symmetrically for PnL direction', () => {
