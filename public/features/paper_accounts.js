@@ -5880,7 +5880,7 @@
             const list = this._historyMemCache.get(hot.scopeKey) || [];
             const isTempHist = String(accountId || '').startsWith('paper_temp_');
             list.unshift(row);
-            const maxMemHist = isTempHist ? 100000 : 400;
+            const maxMemHist = isTempHist ? 500000 : 400;
             if (list.length > maxMemHist) list.length = maxMemHist;
             this._historyMemCache.set(hot.scopeKey, list);
             if (isTempHist) {
@@ -6270,7 +6270,7 @@
         const list = this._historyMemCache.get(hot.scopeKey) || [];
         const isTempHist = String(accountId || '').startsWith('paper_temp_');
         list.unshift(row);
-        const maxMemHist = isTempHist ? 100000 : 400;
+        const maxMemHist = isTempHist ? 500000 : 400;
         if (list.length > maxMemHist) list.length = maxMemHist;
         this._historyMemCache.set(hot.scopeKey, list);
         if (isTempHist) {

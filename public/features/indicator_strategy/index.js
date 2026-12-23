@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261223isAQ';
+    const VER = '20261223isAR';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -115,6 +115,7 @@
                 root.TVLazyLoadFeature(`${BASE}chain_inspector_card.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}chain_overlay.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}warmup_estimator.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}run_cache.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}stream_loader.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tv_chunk_recorder.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}trade_mark_nav.js?v=${VER}`, { immediate: true }),

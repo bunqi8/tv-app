@@ -227,12 +227,17 @@
     function bindMismatchBanner(el, info, stratName, bridge, onUpdated) {
         if (!el || !info) return;
         el.querySelector('#tvss-mm-goto')?.addEventListener('click', async () => {
+            const ch = root.tvWidget?.activeChart?.();
+            if (ch && root.TVHistJumpWindow?.clear && root._tvHistJumpWindow?.active) {
+                try { root.TVHistJumpWindow.clear(ch, { restoreRange: false }); } catch (_) {}
+            }
             if (info.accId && root.TVStrategyPlotController?.jumpToTarget && root.TVStrategyPlotController.getEntry?.(info.accId)) {
                 await root.TVStrategyPlotController.jumpToTarget(info.accId);
-            } else {
-                const ch = root.tvWidget?.activeChart?.();
-                if (ch && info.stratSym && typeof ch.setSymbol === 'function') await new Promise((r) => { try { ch.setSymbol(info.stratSym, () => r()); } catch (_) { r(); } setTimeout(r, 1500); });
-                if (ch && info.stratRes && typeof ch.setResolution === 'function') await new Promise((r) => { try { ch.setResolution(info.stratRes, () => r()); } catch (_) { r(); } setTimeout(r, 1200); });
+            }
+            const chNow = root.tvWidget?.activeChart?.() || ch;
+            if (chNow) {
+                if (info.stratSym && baseSym(chNow.symbol?.() || '') !== info.stratBase && typeof chNow.setSymbol === 'function') await new Promise((r) => { try { chNow.setSymbol(info.stratSym, () => r()); } catch (_) { r(); } setTimeout(r, 1500); });
+                if (info.stratRes && normTf(chNow.resolution?.() || '') !== info.stratRes && typeof chNow.setResolution === 'function') await new Promise((r) => { try { chNow.setResolution(info.stratRes, () => r()); } catch (_) { r(); } setTimeout(r, 1200); });
             }
             if (typeof onUpdated === 'function') setTimeout(onUpdated, 220);
         });
@@ -592,10 +597,15 @@
             if (lotsEl) lotsEl.value = String(roundedLots);
             const nextInputs = {};
             let inputsChanged = false;
+            let signalInputsChanged = false;
+            const isVisOnly = (id, grp) => root.TVStrategyRunCache?.isVisualOrSimOnlyInput
+                ? root.TVStrategyRunCache.isVisualOrSimOnlyInput({ id, group: grp })
+                : (/^in_show/i.test(id) || id === 'in_pastCount' || id === 'in_execMode' || id === 'in_maxOverlap' || String(grp || '').toLowerCase() === 'clean ui');
             body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
                 const idx = Number(el.getAttribute('data-sinp-idx'));
                 const id = el.getAttribute('data-sinp-id') || '';
                 const tp = el.getAttribute('data-sinp-type') || 'float';
+                const def = allScriptInputs.find((d) => d && d.id === id);
                 let val;
                 if (tp === 'bool') val = Boolean(el.checked);
                 else if (tp === 'text') val = String(el.value ?? '');
@@ -606,11 +616,14 @@
                 }
                 nextInputs[idx] = val;
                 if (id) nextInputs[id] = val;
-                if (!opts.inputs || (id ? opts.inputs[id] !== val : opts.inputs[idx] !== val)) inputsChanged = true;
+                if (!opts.inputs || (id ? opts.inputs[id] !== val : opts.inputs[idx] !== val)) {
+                    inputsChanged = true;
+                    if (!isVisOnly(id, def?.group)) signalInputsChanged = true;
+                }
             });
             opts.inputs = nextInputs;
             const stEl = body.querySelector('#tvss-status');
-            if (inputsChanged) {
+            if (signalInputsChanged) {
                 root.TVBacktestAutoSync?.register?.(name, { accountId: bridge.getSelectedAccountId?.(name) || '', symbol: buf?.targetSym || '', res: buf?.targetRes || 'D', inputs: nextInputs, lastBarCount: 0, lastSpanEndMs: 0 });
             }
             if (inputsChanged && bridge.getSignalSource?.(name) === 'tv_chart') {
@@ -623,14 +636,17 @@
                     bridge.recalculate(name);
                     if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update chart study Settings.';
                 }
-            } else if (inputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
+            } else if (signalInputsChanged && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
                 bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {
                     if (stEl) stEl.textContent = 'Updated & re-run complete.';
                 });
             } else {
+                if (inputsChanged) applyInputsToChartStudy(name, nextInputs);
                 bridge.recalculate(name);
-                if (stEl) stEl.textContent = `Applied: ${opts.fixedLots} ${brokerDefaults.lotUnitLabel} · ${brokerDefaults.contractSize}/lot · Comm ${opts.commissionPerLot} · Spread ${opts.spreadPips}p.`;
+                if (stEl) stEl.textContent = inputsChanged && !signalInputsChanged
+                    ? 'Updated visual/display settings instantly (0ms recalc).'
+                    : `Applied: ${opts.fixedLots} ${brokerDefaults.lotUnitLabel} · ${brokerDefaults.contractSize}/lot · Comm ${opts.commissionPerLot} · Spread ${opts.spreadPips}p.`;
             }
             root.FyersAPI?.showToast?.('Strategy settings applied', 'success', 2000);
         };
@@ -639,7 +655,7 @@
             e.stopPropagation();
             const nextTf = normTf(e.target.value);
             if (!nextTf || nextTf === curTf) return;
-            await applyTargetChange(name, bridge, { res: nextTf }, { accountId: accId, switchChart: runMode !== 'backtest' });
+            await applyTargetChange(name, bridge, { res: nextTf }, { accountId: accId, switchChart: true });
             render(body, bridge, name);
         });
         body.querySelector('#tvss-lock').onclick = (e) => {
@@ -690,7 +706,7 @@
             e.stopPropagation();
             const stEl = body.querySelector('#tvss-status');
             if (stEl) stEl.textContent = 'Running All Cached bars…';
-            bridge.runAllCachedForStrategy(name, { force: true }).then(() => {
+            bridge.runAllCachedForStrategy(name, { force: true, bypassCache: true }).then(() => {
                 if (stEl) stEl.textContent = 'All Cached backtest complete.';
                 render(body, bridge, name);
             });

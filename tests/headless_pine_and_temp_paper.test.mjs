@@ -270,6 +270,6 @@ test('broker_panel serves full memHistory to paper_temp_* P&L and filtered Histo
     assert.ok(bpSrc.includes('item.closeTime || item.close_ts || item.lastFillTime || item.openTime || item.open_ts'), 'Raw paper_temp_* rows use close_ts/open_ts and must match date filter');
     const paSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_accounts.js'), 'utf8');
     assert.ok(!paSrc.includes('if (list.length > 400) list.length = 400;'), 'paper_temp_* closes must never truncate 42k+ backtest history down to 400 rows');
-    assert.equal((paSrc.match(/const maxMemHist = isTempHist \? 100000 : 400;/g) || []).length, 2, 'Both close paths must preserve paper_temp_* history up to 100k while keeping normal accounts at 400');
+    assert.equal((paSrc.match(/const maxMemHist = isTempHist \? 500000 : 400;/g) || []).length, 2, 'Both close paths must preserve paper_temp_* history up to 500k while keeping normal accounts at 400');
     assert.equal((paSrc.match(/window\.TVTempPaper\?\.computeStats\?\.\(accountId, scope\)/g) || []).length, 2, 'Both close paths must refresh paper_temp_* stats in memory instead of zeroing from empty IDB');
 });
