@@ -54,6 +54,8 @@
             rangePreset: String(patch.rangePreset !== undefined ? patch.rangePreset : (prev.rangePreset || 'default')).toLowerCase(),
             tpMode: String(patch.tpMode !== undefined ? patch.tpMode : (prev.tpMode || 'auto')).toLowerCase() === 'manual' ? 'manual' : 'auto',
             tpRr: (Number(patch.tpRr !== undefined ? patch.tpRr : prev.tpRr) > 0) ? Number(patch.tpRr !== undefined ? patch.tpRr : prev.tpRr) : 1,
+            slMode: String(patch.slMode !== undefined ? patch.slMode : (prev.slMode || 'auto')).toLowerCase() === 'manual' ? 'manual' : 'auto',
+            slRr: (Number(patch.slRr !== undefined ? patch.slRr : prev.slRr) > 0) ? Number(patch.slRr !== undefined ? patch.slRr : prev.slRr) : 1,
             activeSub: String(patch.activeSub !== undefined ? patch.activeSub : (prev.activeSub || 'chains')),
             dockOpen: patch.dockOpen !== undefined ? Boolean(patch.dockOpen) : (prev.dockOpen !== false),
             updatedAt: Date.now(),
@@ -232,7 +234,7 @@
             if (!exists) { clearTabStrategy(); return { restored: false, reason: 'account_deleted' }; }
         }
         if (br?.setSignalSource) br.setSignalSource(rec.strategyName, rec.signalSource);
-        if (br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) { if (rec.rangePreset) vo.rangePreset = String(rec.rangePreset).toLowerCase(); if (rec.tpMode) vo.tpMode = rec.tpMode === 'manual' ? 'manual' : 'auto'; if (Number(rec.tpRr) > 0) vo.tpRr = Number(rec.tpRr); } }
+        if (br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) { if (rec.rangePreset) vo.rangePreset = String(rec.rangePreset).toLowerCase(); const slMan = rec.slMode === 'manual'; vo.slMode = slMan ? 'manual' : 'auto'; vo.tpMode = (!slMan && rec.tpMode === 'manual') ? 'manual' : 'auto'; if (Number(rec.tpRr) > 0) vo.tpRr = Number(rec.tpRr); if (Number(rec.slRr) > 0) vo.slRr = Number(rec.slRr); } }
         if (br?.setRunMode) await br.setRunMode(rec.strategyName, rec.runMode, isTemp ? (accId.startsWith('paper_temp_') ? accId : undefined) : accId);
         const effAccId = isTemp && tp?.ensureTempAccount
             ? (tp.ensureTempAccount(rec.strategyName, {

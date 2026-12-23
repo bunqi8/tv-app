@@ -107,7 +107,7 @@
         const key = normKey(strategyName);
         if (!_viewOptsByStrat.has(key)) {
             const pol = root.TVChainProtocol?.loadGlobalPolicy?.() || { allowConcurrentChains: false, maxConcurrentChains: 5 };
-            _viewOptsByStrat.set(key, { allowConcurrentChains: Boolean(pol.allowConcurrentChains), maxConcurrentChains: pol.maxConcurrentChains, tpMode: 'auto', tpRr: 1, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
+            _viewOptsByStrat.set(key, { allowConcurrentChains: Boolean(pol.allowConcurrentChains), maxConcurrentChains: pol.maxConcurrentChains, tpMode: 'auto', tpRr: 1, slMode: 'auto', slRr: 1, rangePreset: 'default', startDate: '', endDate: '', isLiveEnd: true });
         }
         return _viewOptsByStrat.get(key);
     }

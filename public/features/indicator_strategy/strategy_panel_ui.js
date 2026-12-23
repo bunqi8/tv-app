@@ -243,8 +243,10 @@
         const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(bd.spreadPips || m.opts.spreadPips || 0);
         const spreadHint = bd.liveSpreadPips > 0 ? `Spread (live ${bd.liveSpreadPips}p)` : 'Spread (pips)';
         const isCon = m.curMode === 'concurrent';
-        const isManTp = String(m.opts?.tpMode || 'auto').toLowerCase() === 'manual';
+        const isManSl = String(m.opts?.slMode || 'auto').toLowerCase() === 'manual';
+        const isManTp = !isManSl && String(m.opts?.tpMode || 'auto').toLowerCase() === 'manual';
         const tpRrVal = Number(m.opts?.tpRr) > 0 ? Number(m.opts.tpRr) : 1;
+        const slRrVal = Number(m.opts?.slRr) > 0 ? Number(m.opts.slRr) : 1;
 
         return `
             <div class="tvsp-root${isDark() ? ' is-dark' : ''}">
@@ -268,10 +270,20 @@
                             <span class="tvsp-lbl-inline" style="flex-shrink:0;width:18px;">TP</span>
                             <div class="tvsp-seg tvss-tp-seg">
                                 <button type="button" data-tpmode="auto" class="${!isManTp ? 'active' : ''}" title="Strategy code dynamically decides Take Profit">Auto</button>
-                                <button type="button" data-tpmode="manual" class="${isManTp ? 'active' : ''}" title="Override Take Profit to a fixed R:R ratio relative to SL (Headless)">Manual</button>
+                                <button type="button" data-tpmode="manual" class="${isManTp ? 'active' : ''}" title="Uses strategy SL × ratio for TP (switches SL to Auto)">Manual</button>
                             </div>
-                            <label class="tvsp-maxpar" id="tvss-tp-rr-wrap" style="display:${isManTp ? 'inline-flex' : 'none'};" title="Manual TP target as R:R multiple of SL distance (e.g. 0.05, 0.5, 1, 1.5, 2, 3)">
+                            <label class="tvsp-maxpar" id="tvss-tp-rr-wrap" style="display:${isManTp ? 'inline-flex' : 'none'};" title="TP = entry ± |entry − SL| × ratio (e.g. 0.05, 0.5, 1, 2, 3)">
                                 1:<input id="tvss-tp-rr" type="number" min="0.01" max="50" step="any" value="${esc(tpRrVal)}" style="width:52px;" />
+                            </label>
+                        </div>
+                        <div class="tvsp-pol-row">
+                            <span class="tvsp-lbl-inline" style="flex-shrink:0;width:18px;">SL</span>
+                            <div class="tvsp-seg tvss-sl-seg">
+                                <button type="button" data-slmode="auto" class="${!isManSl ? 'active' : ''}" title="Strategy code dynamically decides Stop Loss">Auto</button>
+                                <button type="button" data-slmode="manual" class="${isManSl ? 'active' : ''}" title="Uses strategy TP ÷ ratio for SL (switches TP to Auto)">Manual</button>
+                            </div>
+                            <label class="tvsp-maxpar" id="tvss-sl-rr-wrap" style="display:${isManSl ? 'inline-flex' : 'none'};" title="SL = entry ∓ |TP − entry| ÷ ratio (e.g. 0.5, 1, 2, 3)">
+                                1:<input id="tvss-sl-rr" type="number" min="0.01" max="50" step="any" value="${esc(slRrVal)}" style="width:52px;" />
                             </label>
                         </div>
                         <div class="tvsp-ranges">

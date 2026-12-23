@@ -2,11 +2,12 @@
  * Universal Chain TP Override (`window.TVChainTpOverride`)
  * --------------------------------------------------------
  * Pure module (zero DOM / `<head>` bytes; runs under `node --test`).
- * Lets ANY strategy run with either:
- *   - `Auto`   : strategy code dynamically decides TP per trade (default, zero change)
- *   - `Manual` : overrides TP relative to entry->SL risk (`1:rr`, e.g. `0.05`, `0.5`, `1`, `2`, `3`)
- *                and re-evaluates real OHLC candles (SL checked before TP, conservative)
- *                so P&L, Win Rate, PF, chains, and overlays reflect true manual-TP fills.
+ * Lets ANY strategy run with dynamic strategy levels OR one mutually-exclusive R:R override:
+ *   - `Auto`      : strategy code dynamically decides both TP and SL (default, zero change)
+ *   - `Manual TP` : SL from strategy; TP = entry ± |entry - SL| * ratio
+ *   - `Manual SL` : TP from strategy; SL = entry ∓ |TP - entry| / ratio
+ * Re-evaluates real OHLC candles (SL checked before TP, conservative) so P&L, Win Rate,
+ * PF, chains, and overlays reflect true manual fills. Both TP and SL cannot be manual together.
  */
 (function (root) {
     'use strict';
@@ -25,9 +26,16 @@
 
     function normalizeTpPolicy(raw) {
         const r = (raw && typeof raw === 'object') ? raw : {};
-        const mode = String(r.tpMode || 'auto').trim().toLowerCase() === 'manual' ? 'manual' : 'auto';
+        let tpMode = String(r.tpMode || 'auto').trim().toLowerCase() === 'manual' ? 'manual' : 'auto';
+        let slMode = String(r.slMode || 'auto').trim().toLowerCase() === 'manual' ? 'manual' : 'auto';
+        // Mutual exclusion: TP derives from SL, SL derives from TP — only ONE may be manual
+        if (tpMode === 'manual' && slMode === 'manual') {
+            if (r.preferSl) tpMode = 'auto';
+            else slMode = 'auto';
+        }
         const tpRr = parseRrValue(r.tpRr, 1);
-        return { tpMode: mode, tpRr };
+        const slRr = parseRrValue(r.slRr, tpRr);
+        return { tpMode, tpRr, slMode, slRr };
     }
 
     function formatRr(rr) {
@@ -49,6 +57,20 @@
         return isShort ? (entry - risk * ratio) : (entry + risk * ratio);
     }
 
+    function computeManualSl(dir, entryPrice, tpPrice, rr) {
+        const entry = Number(entryPrice || 0);
+        const tp = Number(tpPrice || 0);
+        const ratio = parseRrValue(rr, 0);
+        if (!(entry > 0) || !(tp > 0) || !(ratio > 0)) return 0;
+        const isShort = dir === -1 || String(dir).toUpperCase() === 'SHORT' || String(dir).toUpperCase() === 'SELL';
+        // Only apply when TP is on the profit side of entry
+        if (isShort ? tp >= entry : tp <= entry) return 0;
+        const reward = Math.abs(tp - entry);
+        if (!(reward > 1e-12)) return 0;
+        const risk = reward / ratio;
+        return isShort ? (entry + risk) : Math.max(1e-9, entry - risk);
+    }
+
     function isTpCloseTag(tag) {
         const t = String(tag || '').toUpperCase();
         if (!t) return false;
@@ -56,10 +78,18 @@
         return t.includes('TP') || t.includes('TAKE_PROFIT') || t.includes('TARGET');
     }
 
+    function isSlCloseTag(tag) {
+        const t = String(tag || '').toUpperCase();
+        if (!t) return false;
+        return t.includes('SL') || t.includes('STOP');
+    }
+
     function createBarTpOverride(rawPolicy) {
         const pol = normalizeTpPolicy(rawPolicy);
-        if (pol.tpMode !== 'manual') return null;
-        const active = new Map(); // chainId -> { dir, entry, sl, tp, entryBar, beMoved, beBar }
+        const isManTp = pol.tpMode === 'manual';
+        const isManSl = pol.slMode === 'manual';
+        if (!isManTp && !isManSl) return null;
+        const active = new Map(); // chainId -> { dir, entry, sl, tp, entryBar, beMoved, beBar, symbol }
         const closed = new Set(); // chainIds already finalized by manual TP/SL
 
         function closeRec(id, bar, price, tag, out) {
@@ -122,22 +152,28 @@
                     if (act === 'BUY' || act === 'SELL') {
                         closed.delete(cid);
                         const dir = act === 'SELL' ? -1 : 1;
-                        const manualTp = computeManualTp(dir, sg.price, sg.sl, pol.tpRr);
-                        if (manualTp > 0) {
-                            active.set(cid, {
-                                dir,
-                                entry: Number(sg.price),
-                                sl: Number(sg.sl),
-                                tp: manualTp,
-                                entryBar: barIdx,
-                                beMoved: false,
-                                beBar: -1,
-                                symbol: String(sg.symbol || sym || ''),
-                            });
-                            out.push({ ...sg, tp: manualTp });
-                        } else {
-                            out.push(sg);
+                        if (isManTp) {
+                            const manualTp = computeManualTp(dir, sg.price, sg.sl, pol.tpRr);
+                            if (manualTp > 0) {
+                                active.set(cid, {
+                                    dir, entry: Number(sg.price), sl: Number(sg.sl), tp: manualTp,
+                                    entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || ''),
+                                });
+                                out.push({ ...sg, tp: manualTp });
+                                continue;
+                            }
+                        } else if (isManSl) {
+                            const manualSl = computeManualSl(dir, sg.price, sg.tp, pol.slRr);
+                            if (manualSl > 0) {
+                                active.set(cid, {
+                                    dir, entry: Number(sg.price), sl: manualSl, tp: Number(sg.tp),
+                                    entryBar: barIdx, beMoved: false, beBar: -1, symbol: String(sg.symbol || sym || ''),
+                                });
+                                out.push({ ...sg, sl: manualSl });
+                                continue;
+                            }
                         }
+                        out.push(sg);
                         continue;
                     }
 
@@ -147,8 +183,11 @@
                     if (!rec) { out.push(sg); continue; }
 
                     if (act === 'UPDATE_SL' || act === 'MODIFY_SL') {
-                        if (Number(sg.sl) > 0) rec.sl = Number(sg.sl);
-                        out.push({ ...sg, tp: rec.tp });
+                        if (isManTp) {
+                            if (Number(sg.sl) > 0) rec.sl = Number(sg.sl);
+                            out.push({ ...sg, tp: rec.tp });
+                        }
+                        // In Manual SL mode, ignore strategy SL updates so 1:R SL stays locked
                         continue;
                     }
 
@@ -161,14 +200,14 @@
                             rec.beBar = barIdx;
                             out.push({ ...sg, sl: rec.sl, tp: rec.entry });
                         }
-                        // Ignore non-BE strategy TP updates so manual R:R stays locked
+                        // Ignore non-BE strategy TP updates while overridden
                         continue;
                     }
 
                     if (act === 'CLOSE') {
-                        // Suppress premature strategy TP closes — manual TP governs exit
+                        // Suppress premature strategy TP/SL closes — OHLC override governs exit
                         if (isTpCloseTag(sg.tag)) continue;
-                        // Allow SL / BE_TP / manual / reverse closes and untrack chain
+                        if (isManSl && isSlCloseTag(sg.tag)) continue;
                         active.delete(cid);
                         closed.add(cid);
                         out.push(sg);
@@ -185,7 +224,7 @@
         return { policy: pol, onBar, getActiveCount: () => active.size };
     }
 
-    const api = { MIN_RR, MAX_RR, parseRrValue, normalizeTpPolicy, formatRr, computeManualTp, isTpCloseTag, createBarTpOverride };
+    const api = { MIN_RR, MAX_RR, parseRrValue, normalizeTpPolicy, formatRr, computeManualTp, computeManualSl, isTpCloseTag, isSlCloseTag, createBarTpOverride };
     if (root) root.TVChainTpOverride = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

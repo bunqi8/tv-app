@@ -144,4 +144,74 @@ test('strategy_panel_ui renders Auto/Manual TP R:R selector and tab_session pers
     await ts.restoreTabStrategy();
     assert.equal(viewOpts.tpMode, 'manual');
     assert.equal(viewOpts.tpRr, 0.5);
+    assert.equal(viewOpts.slMode, 'auto');
+
+    ts.saveTabStrategy({ strategyName: 'TL', accountId: 'paper_temp_t', symbol: 'XAUUSD', res: '5', tpMode: 'manual', tpRr: 2, slMode: 'manual', slRr: 3 });
+    await ts.restoreTabStrategy();
+    assert.equal(viewOpts.slMode, 'manual');
+    assert.equal(viewOpts.slRr, 3);
+    assert.equal(viewOpts.tpMode, 'auto', 'restoreTabStrategy must enforce mutual exclusion');
+});
+
+test('Manual SL mode computes SL from strategy TP, enforces mutual exclusion, suppresses premature strategy SL, and hits exact 1:R', async () => {
+    const TP = loadMod('public/features/indicator_strategy/chain_tp_override.js').TVChainTpOverride;
+    // Mutual exclusion
+    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3 }) }, { tpMode: 'manual', tpRr: 2, slMode: 'auto', slRr: 3 });
+    assert.deepEqual({ ...TP.normalizeTpPolicy({ tpMode: 'manual', slMode: 'manual', tpRr: 2, slRr: 3, preferSl: true }) }, { tpMode: 'auto', tpRr: 2, slMode: 'manual', slRr: 3 });
+
+    // Math: LONG entry 100, TP 120 (reward=20): 1:2 -> risk=10 -> SL=90; 1:0.5 -> risk=40 -> SL=60
+    assert.equal(TP.computeManualSl('LONG', 100, 120, 2), 90);
+    assert.equal(TP.computeManualSl('LONG', 100, 120, 0.5), 60);
+    assert.equal(TP.computeManualSl('SHORT', 100, 80, 2), 110);
+    assert.equal(TP.computeManualSl('SHORT', 100, 80, 0.5), 140);
+    assert.equal(TP.computeManualSl('LONG', 100, 95, 2), 0, 'loss-side TP must return 0');
+
+    // Wider manual SL (1:0.5 -> SL=60) suppresses tighter strategy SL close @ 95
+    const ovWide = TP.createBarTpOverride({ tpMode: 'auto', slMode: 'manual', slRr: 0.5 });
+    const e0 = ovWide.onBar(mkBar(0, 100, 101, 99, 100), [{ action: 'BUY', chainId: 'W1', price: 100, sl: 95, tp: 120, tag: 'ENTRY' }], 0);
+    assert.equal(e0[0].sl, 60);
+    assert.equal(e0[0].tp, 120);
+    const e1 = ovWide.onBar(mkBar(1, 100, 101, 90, 94), [{ action: 'CLOSE', chainId: 'W1', price: 95, tag: 'TL_SL' }], 1);
+    assert.equal(e1.length, 0, 'premature tighter strategy SL must be suppressed');
+    const e2 = ovWide.onBar(mkBar(2, 94, 121, 93, 120), [], 2);
+    assert.equal(e2[0].tag, 'MANUAL_TP');
+    assert.equal(e2[0].price, 120);
+
+    // Tighter manual SL (1:2 -> SL=90) hits before wider strategy SL @ 80 via headless_pine
+    const hp = loadMod('public/features/indicator_strategy/headless_pine.js', { TVChainTpOverride: TP }).TVHeadlessPine;
+    const code = `({
+        name: "SlTest",
+        metainfo: { inputs: [] },
+        constructor: function () {
+            this.init = function () {};
+            this.main = function () {};
+            this.signals = function (bar) {
+                if (bar.time === 1700000000000) return [{ action: "BUY", chainId: "S1", price: 100, sl: 80, tp: 120, tag: "ENTRY" }];
+                if (bar.time === 1700000120000) return [{ action: "CLOSE", chainId: "S1", price: 80, tag: "TL_SL" }];
+                return [];
+            };
+        }
+    })`;
+    const bars = [
+        mkBar(0, 100, 101, 99, 100),
+        mkBar(1, 100, 102, 89, 91), // hits manual SL 90
+        mkBar(2, 91, 92, 79, 80),   // strategy SL 80 (already closed)
+    ];
+    const r = await hp.runScriptOnBarsAsync('SlTest', bars, { code, tpPolicy: { tpMode: 'auto', slMode: 'manual', slRr: 2 } });
+    assert.equal(r.signals.length, 2);
+    assert.equal(r.signals[0].sl, 90);
+    assert.equal(r.signals[1].tag, 'MANUAL_SL');
+    assert.equal(r.signals[1].price, 90);
+
+    // UI shows SL Auto/Manual mutually exclusive with TP
+    const ui = loadMod('public/features/indicator_strategy/strategy_panel_ui.js').TVStrategyPanelUI;
+    const html = ui.renderPanelHtml({
+        includeTopBar: false, name: 'TL', opts: { tpMode: 'manual', tpRr: 2, slMode: 'manual', slRr: 3, initialCapital: 100000, fixedLots: 0.01, inputs: {} },
+        allScriptInputs: [], scriptInputs: [], isTemp: true, locked: true, curMode: 'concurrent', maxPar: 5,
+        legendTxt: '', spanTxt: '', rangeBtnsHtml: '', tfOptsHtml: '', actionBtnsHtml: '', isLiveOrRep: false,
+        chainsKpi: '0', wr: '—', pf: '—', netProfit: 0, hasSim: false, lockLabel: 'Locked', brokerDefaults: {},
+    });
+    assert.ok(html.includes('data-slmode="manual"'));
+    assert.ok(html.includes('id="tvss-sl-rr"') && html.includes('value="3"'));
+    assert.ok(html.includes('id="tvss-tp-rr-wrap" style="display:none;"'), 'TP manual input must hide while SL is manual');
 });

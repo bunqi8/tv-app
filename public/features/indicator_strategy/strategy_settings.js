@@ -491,35 +491,59 @@
                 root.FyersAPI?.showToast?.(`Global Chain Mode: ${isCon ? `Overlapping (max ${opts.maxConcurrentChains})` : 'Sequential (1 chain)'}`, 'info', 2200);
             };
         });
-        const applyTpPolicy = (nextMode, nextRrRaw) => {
+        const applyRiskPolicy = (nextTpMode, nextTpRrRaw, nextSlMode, nextSlRrRaw, preferSl = false) => {
             const tpHelper = root.TVChainTpOverride;
             const norm = tpHelper?.normalizeTpPolicy
-                ? tpHelper.normalizeTpPolicy({ tpMode: nextMode, tpRr: nextRrRaw })
-                : { tpMode: nextMode === 'manual' ? 'manual' : 'auto', tpRr: Math.max(0.01, Math.min(50, Number(nextRrRaw) || 1)) };
+                ? tpHelper.normalizeTpPolicy({ tpMode: nextTpMode, tpRr: nextTpRrRaw, slMode: nextSlMode, slRr: nextSlRrRaw, preferSl })
+                : (() => {
+                    let tm = nextTpMode === 'manual' ? 'manual' : 'auto';
+                    let sm = nextSlMode === 'manual' ? 'manual' : 'auto';
+                    if (tm === 'manual' && sm === 'manual') { if (preferSl) tm = 'auto'; else sm = 'auto'; }
+                    return { tpMode: tm, tpRr: Math.max(0.01, Math.min(50, Number(nextTpRrRaw) || 1)), slMode: sm, slRr: Math.max(0.01, Math.min(50, Number(nextSlRrRaw) || 1)) };
+                })();
             opts.tpMode = norm.tpMode;
             opts.tpRr = norm.tpRr;
+            opts.slMode = norm.slMode;
+            opts.slRr = norm.slRr;
             body.querySelectorAll('.tvss-tp-seg button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tpmode') === norm.tpMode));
-            const rrWrap = body.querySelector('#tvss-tp-rr-wrap');
-            if (rrWrap) rrWrap.style.display = norm.tpMode === 'manual' ? 'inline-flex' : 'none';
-            const rrInp = body.querySelector('#tvss-tp-rr');
-            if (rrInp) rrInp.value = String(norm.tpRr);
-            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: norm.tpMode, tpRr: norm.tpRr });
+            body.querySelectorAll('.tvss-sl-seg button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-slmode') === norm.slMode));
+            const tpWrap = body.querySelector('#tvss-tp-rr-wrap');
+            if (tpWrap) tpWrap.style.display = norm.tpMode === 'manual' ? 'inline-flex' : 'none';
+            const slWrap = body.querySelector('#tvss-sl-rr-wrap');
+            if (slWrap) slWrap.style.display = norm.slMode === 'manual' ? 'inline-flex' : 'none';
+            const tpInp = body.querySelector('#tvss-tp-rr'); if (tpInp) tpInp.value = String(norm.tpRr);
+            const slInp = body.querySelector('#tvss-sl-rr'); if (slInp) slInp.value = String(norm.slRr);
+            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: norm.tpMode, tpRr: norm.tpRr, slMode: norm.slMode, slRr: norm.slRr });
+            const fmtR = (v) => tpHelper?.formatRr ? tpHelper.formatRr(v) : `1:${v}`;
+            const label = norm.tpMode === 'manual' ? `Manual TP ${fmtR(norm.tpRr)} (SL Auto)` : (norm.slMode === 'manual' ? `Manual SL ${fmtR(norm.slRr)} (TP Auto)` : 'TP/SL Auto (strategy code)');
             if (isTvOnly) {
-                root.FyersAPI?.showToast?.(norm.tpMode === 'manual' ? `Saved TP ${tpHelper?.formatRr ? tpHelper.formatRr(norm.tpRr) : `1:${norm.tpRr}`} (applies in Headless mode)` : 'TP Mode: Auto (strategy code)', 'info', 2600);
+                root.FyersAPI?.showToast?.(norm.tpMode === 'manual' || norm.slMode === 'manual' ? `Saved ${label} (applies in Headless mode)` : label, 'info', 2600);
                 return;
             }
             bridge.runAllCachedForStrategy?.(name, { force: true });
-            root.FyersAPI?.showToast?.(norm.tpMode === 'manual' ? `TP Mode: Manual ${tpHelper?.formatRr ? tpHelper.formatRr(norm.tpRr) : `1:${norm.tpRr}`} — re-running…` : 'TP Mode: Auto (strategy code) — re-running…', 'info', 2200);
+            root.FyersAPI?.showToast?.(`${label} — re-running…`, 'info', 2200);
         };
         body.querySelectorAll('.tvss-tp-seg button').forEach((btn) => {
             btn.onclick = (e) => {
                 e.stopPropagation();
-                applyTpPolicy(btn.getAttribute('data-tpmode'), body.querySelector('#tvss-tp-rr')?.value || opts.tpRr || 1);
+                const m = btn.getAttribute('data-tpmode');
+                applyRiskPolicy(m, body.querySelector('#tvss-tp-rr')?.value || opts.tpRr || 1, m === 'manual' ? 'auto' : opts.slMode, body.querySelector('#tvss-sl-rr')?.value || opts.slRr || 1, false);
             };
         });
         body.querySelector('#tvss-tp-rr')?.addEventListener('change', (e) => {
             e.stopPropagation();
-            applyTpPolicy('manual', e.target.value);
+            applyRiskPolicy('manual', e.target.value, 'auto', body.querySelector('#tvss-sl-rr')?.value || opts.slRr || 1, false);
+        });
+        body.querySelectorAll('.tvss-sl-seg button').forEach((btn) => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                const m = btn.getAttribute('data-slmode');
+                applyRiskPolicy(m === 'manual' ? 'auto' : opts.tpMode, body.querySelector('#tvss-tp-rr')?.value || opts.tpRr || 1, m, body.querySelector('#tvss-sl-rr')?.value || opts.slRr || 1, true);
+            };
+        });
+        body.querySelector('#tvss-sl-rr')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            applyRiskPolicy('auto', body.querySelector('#tvss-tp-rr')?.value || opts.tpRr || 1, 'manual', e.target.value, true);
         });
         body.querySelector('#tvss-maxpar')?.addEventListener('change', (e) => {
             e.stopPropagation();
@@ -629,7 +653,9 @@
             opts.maxConcurrentChains = 5;
             opts.tpMode = 'auto';
             opts.tpRr = 1;
-            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: 'auto', tpRr: 1, rangePreset: 'default' });
+            opts.slMode = 'auto';
+            opts.slRr = 1;
+            root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, tpMode: 'auto', tpRr: 1, slMode: 'auto', slRr: 1, rangePreset: 'default' });
             cp?.saveGlobalPolicy?.(opts);
             cp?.applyPolicyToChartStudy?.(name, opts, allScriptInputs);
             opts._sizingCustom = false;

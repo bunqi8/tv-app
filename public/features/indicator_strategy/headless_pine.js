@@ -502,7 +502,7 @@
         const sym = String(opts.symbol || '');
         const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
         const signals = [];
-        const tpOv = opts.tpPolicy?.tpMode === 'manual' ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
+        const tpOv = (opts.tpPolicy?.tpMode === 'manual' || opts.tpPolicy?.slMode === 'manual') ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
         try {
             for (let start = 0; start < list.length; start += chunkSize) {
                 if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { ok: false, cancelled: true, signals: [], barsCount: 0 };
@@ -575,7 +575,7 @@
         const hasSignalsFn = typeof inst.signals === 'function';
         const sym = String(opts.symbol || '');
         const signals = [];
-        const tpOv = opts.tpPolicy?.tpMode === 'manual' ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
+        const tpOv = (opts.tpPolicy?.tpMode === 'manual' || opts.tpPolicy?.slMode === 'manual') ? root.TVChainTpOverride?.createBarTpOverride?.(opts.tpPolicy) : null;
         let tail = [], globalIdx = 0, lastSeenTime = 0, rangeStartMs = 0, rangeEndMs = 0;
         const chunkYield = Math.max(2000, Number(opts.chunkSize || 12000));
         return {
