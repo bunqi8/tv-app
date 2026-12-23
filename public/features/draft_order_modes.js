@@ -2745,10 +2745,6 @@
             const st = iframeDoc.createElement('style');
             st.id = 'tv-mobile-clean-lock-styles';
             st.textContent = `
-                body.tv-mob-clean-lock #tv-native-onchart-trade-widget,
-                body.tv-mob-clean-lock.tv-mob-hud-visible #tv-native-onchart-trade-widget,
-                body.tv-mob-clean-lock #tv-mob-quick-draft-bar,
-                body.tv-mob-clean-lock:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar,
                 body.tv-mob-clean-lock #tv-native-chart-tooltip,
                 body.tv-mob-clean-lock #tv-global-ui-tooltip {
                     opacity: 0 !important;
@@ -2756,7 +2752,23 @@
                     pointer-events: none !important;
                     transition: none !important;
                 }
+                @media (min-width: 721px) and (pointer: fine) {
+                    body.tv-mob-clean-lock #tv-native-onchart-trade-widget,
+                    body.tv-mob-clean-lock.tv-mob-hud-visible #tv-native-onchart-trade-widget {
+                        opacity: 0.55 !important;
+                        pointer-events: none !important;
+                    }
+                }
                 @media (max-width: 720px), (pointer: coarse) {
+                    body.tv-mob-clean-lock #tv-native-onchart-trade-widget,
+                    body.tv-mob-clean-lock.tv-mob-hud-visible #tv-native-onchart-trade-widget,
+                    body.tv-mob-clean-lock #tv-mob-quick-draft-bar,
+                    body.tv-mob-clean-lock:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar {
+                        opacity: 0 !important;
+                        visibility: hidden !important;
+                        pointer-events: none !important;
+                        transition: none !important;
+                    }
                     body.tv-mob-clean-lock [data-tv-nonvol="1"],
                     body.tv-mob-clean-lock.tv-mob-hud-visible [data-tv-nonvol="1"],
                     body.tv-mob-clean-lock .tv-mob-nonvol-study,
@@ -2792,12 +2804,22 @@
             const pst = document.createElement('style');
             pst.id = 'tv-parent-clean-lock-styles';
             pst.textContent = `
-                body.tv-tool-clean-lock #tv-universal-orders-pill,
                 body.tv-tool-clean-lock #tv-cluster-picker,
                 body.tv-tool-clean-lock #tv-mobile-order-hud {
                     opacity: 0 !important;
                     visibility: hidden !important;
                     pointer-events: none !important;
+                }
+                body.tv-tool-clean-lock #tv-universal-orders-pill {
+                    opacity: 0.5 !important;
+                    pointer-events: none !important;
+                }
+                @media (max-width: 720px), (pointer: coarse) {
+                    body.tv-tool-clean-lock #tv-universal-orders-pill {
+                        opacity: 0 !important;
+                        visibility: hidden !important;
+                        pointer-events: none !important;
+                    }
                 }
             `;
             document.head.appendChild(pst);
@@ -2997,11 +3019,7 @@
                         if (!nextEditing && Array.isArray(moved) && moved.some(isUserDrawingSource)) {
                             nextEditing = true;
                         }
-                        const hoveredSrc = typeof model.hoveredSource === 'function' ? model.hoveredSource() : null;
-                        if (!nextEditing && hoveredSrc && isUserDrawingSource(hoveredSrc)) {
-                            nextEditing = true;
-                        }
-                        if (!nextEditing && isPointNearSelectedDrawingHandle(evOpt)) {
+                        if (!nextEditing && state.pointerDownInChart && isPointNearSelectedDrawingHandle(evOpt)) {
                             nextEditing = true;
                         }
                     }
@@ -3139,6 +3157,13 @@
 
         window.TVDraftOrderModes.isCleanChartMode = () => Boolean(state.active);
         window.TVDraftOrderModes.isDrawingToolCleanMode = () => Boolean(state.toolActive || state.toolPlacing || state.toolEditing);
+        window.TVDraftOrderModes.getCleanChartState = () => ({
+            active: Boolean(state.active),
+            crosshairHold: Boolean(state.crosshairHold),
+            toolActive: Boolean(state.toolActive),
+            toolPlacing: Boolean(state.toolPlacing),
+            toolEditing: Boolean(state.toolEditing),
+        });
         window.TVDraftOrderModes.isPointerBlockedByDrawingTool = (evOpt) => {
             try {
                 if (state.toolActive || state.toolPlacing || state.toolEditing) return true;

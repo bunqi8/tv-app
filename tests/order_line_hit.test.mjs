@@ -250,3 +250,77 @@ test('startPosLineDrag blocks during drawing tool and checkBareLineMoveIntent re
     assert.equal(ui._posDragSession, null);
     assert.equal(dispatched.length, 2);
 });
+
+test('resolveOrderCardCleanMode dims read-only on desktop and hides on mobile or hidden peer', () => {
+    const hit = loadOrderLineHit();
+    const norm = (o) => ({ ...o });
+    // Hidden peer always hides regardless of clean state
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: false }, { groupOpacity: 0, isMobile: false })), { mode: 'hide', alpha: 0, interactive: false });
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: false }, { groupOpacity: 0.005, isMobile: false })), { mode: 'hide', alpha: 0, interactive: false });
+    // Inactive clean mode stays normal & interactive
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode(null, { isMobile: false })), { mode: 'normal', alpha: 1, interactive: true });
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: false }, { isMobile: true })), { mode: 'normal', alpha: 1, interactive: true });
+    // Mobile active clean mode hides completely
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: true, toolActive: true }, { isMobile: true })), { mode: 'hide', alpha: 0, interactive: false });
+    // Desktop tool active dims to 0.50 read-only; placing/editing/crosshair dims to 0.30 read-only
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: true, toolActive: true }, { isMobile: false })), { mode: 'dim', alpha: 0.50, interactive: false });
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: true, toolPlacing: true }, { isMobile: false })), { mode: 'dim', alpha: 0.30, interactive: false });
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: true, toolEditing: true }, { isMobile: false })), { mode: 'dim', alpha: 0.30, interactive: false });
+    assert.deepEqual(norm(hit.resolveOrderCardCleanMode({ active: true, crosshairHold: true }, { isMobile: false })), { mode: 'dim', alpha: 0.30, interactive: false });
+});
+
+test('resolveCardCleanStateForDraw and parkCardCacheOffscreen handle viewport, coarse pointer, and cache parking', () => {
+    const hit = loadOrderLineHit();
+    const norm = (o) => ({ ...o });
+    const dm = { getCleanChartState: () => ({ active: true, toolActive: true }) };
+    assert.deepEqual(
+        norm(hit.resolveCardCleanStateForDraw({ _tvGroupOpacity: 1 }, dm, { innerWidth: 1440, matchMedia: () => ({ matches: false }) })),
+        { mode: 'dim', alpha: 0.50, interactive: false }
+    );
+    assert.deepEqual(
+        norm(hit.resolveCardCleanStateForDraw({ _tvGroupOpacity: 1 }, dm, { innerWidth: 720, matchMedia: () => ({ matches: false }) })),
+        { mode: 'hide', alpha: 0, interactive: false }
+    );
+    assert.deepEqual(
+        norm(hit.resolveCardCleanStateForDraw({ _tvGroupOpacity: 1 }, dm, { innerWidth: 1440, matchMedia: () => ({ matches: true }) })),
+        { mode: 'hide', alpha: 0, interactive: false }
+    );
+    // Fallback when getCleanChartState is absent
+    assert.deepEqual(
+        norm(hit.resolveCardCleanStateForDraw({ _tvGroupOpacity: 1 }, { isCleanChartMode: () => true }, { innerWidth: 1280 })),
+        { mode: 'dim', alpha: 0.50, interactive: false }
+    );
+
+    const cache = { left: 10, right: 90, top: 20, bottom: 44, _uiChipHits: [{ x1: 1 }], _tvTargetLeft: 5 };
+    hit.parkCardCacheOffscreen(cache, 800);
+    assert.equal(cache.left, 900);
+    assert.equal(cache.right, 900);
+    assert.equal(cache.top, -100);
+    assert.equal(cache._uiCloseLeft, null);
+    assert.equal(cache._uiRevLeft, null);
+    assert.equal(cache._uiChipHits.length, 0);
+    assert.equal(cache._tvTargetLeft, null);
+});
+
+test('draft_order_modes CSS dims on desktop, hides on mobile, and syncSelectedTool ignores bare hoveredSource', () => {
+    const src = fs.readFileSync(path.join(REPO, 'public/features/draft_order_modes.js'), 'utf8');
+    // Desktop iframe dims #tv-native-onchart-trade-widget instead of hiding
+    assert.match(src, /@media \(min-width: 721px\) and \(pointer: fine\)[\s\S]*?#tv-native-onchart-trade-widget[\s\S]*?opacity:\s*0\.55\s*!important;[\s\S]*?pointer-events:\s*none\s*!important;/);
+    // Mobile iframe hides #tv-native-onchart-trade-widget
+    assert.match(src, /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*?#tv-native-onchart-trade-widget[\s\S]*?opacity:\s*0\s*!important;[\s\S]*?visibility:\s*hidden\s*!important;/);
+    // Parent CSS dims #tv-universal-orders-pill on desktop and hides on mobile
+    assert.match(src, /body\.tv-tool-clean-lock #tv-universal-orders-pill\s*\{[\s\S]*?opacity:\s*0\.5\s*!important;[\s\S]*?pointer-events:\s*none\s*!important;/);
+    assert.match(src, /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*?body\.tv-tool-clean-lock #tv-universal-orders-pill\s*\{[\s\S]*?opacity:\s*0\s*!important;[\s\S]*?visibility:\s*hidden\s*!important;/);
+    // getCleanChartState exported
+    assert.match(src, /window\.TVDraftOrderModes\.getCleanChartState\s*=\s*\(\)\s*=>/);
+    // syncSelectedTool no longer sets nextEditing from bare hoveredSource() and gates handle dot on pointerDownInChart
+    const syncBlock = src.match(/const syncSelectedTool = [\s\S]*?\n        \};/);
+    assert.ok(syncBlock, 'syncSelectedTool block found');
+    assert.equal(syncBlock[0].includes('hoveredSource'), false, 'syncSelectedTool must not blink pills on hoveredSource');
+    assert.match(syncBlock[0], /state\.pointerDownInChart\s*&&\s*isPointNearSelectedDrawingHandle/);
+});
+
+test('universal_pill only hides during clean mode on mobile or touch layout', () => {
+    const src = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/universal_pill.js'), 'utf8');
+    assert.match(src, /cleanToolActive\s*&&\s*\(m\.isMobileLayout\s*\|\|\s*m\.isTouchMode\)/);
+});

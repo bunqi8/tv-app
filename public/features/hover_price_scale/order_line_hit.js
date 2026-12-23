@@ -354,6 +354,51 @@
         return intent;
     }
 
+    function resolveOrderCardCleanMode(cleanState, opts = null) {
+        const groupOp = (opts && Number.isFinite(Number(opts.groupOpacity))) ? Number(opts.groupOpacity) : 1;
+        if (groupOp <= 0.01) return { mode: 'hide', alpha: 0, interactive: false };
+        if (!cleanState || !cleanState.active) return { mode: 'normal', alpha: 1, interactive: true };
+        const isMobile = Boolean(opts && opts.isMobile);
+        if (isMobile) return { mode: 'hide', alpha: 0, interactive: false };
+        const activeEdit = Boolean(cleanState.crosshairHold || cleanState.toolPlacing || cleanState.toolEditing);
+        return { mode: 'dim', alpha: activeEdit ? 0.30 : 0.50, interactive: false };
+    }
+
+    function resolveCardCleanStateForDraw(laDraw, dmDraw, win = globalScope) {
+        const cleanState = dmDraw && (typeof dmDraw.getCleanChartState === 'function'
+            ? dmDraw.getCleanChartState()
+            : { active: Boolean(typeof dmDraw.isCleanChartMode === 'function' && dmDraw.isCleanChartMode()), toolActive: true });
+        const innerW = (win && Number(win.innerWidth)) || 1200;
+        const isCoarse = Boolean(win && typeof win.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches);
+        const groupOp = (laDraw && Number.isFinite(Number(laDraw._tvGroupOpacity))) ? Number(laDraw._tvGroupOpacity) : 1;
+        return resolveOrderCardCleanMode(cleanState, { isMobile: innerW <= 720 || isCoarse, groupOpacity: groupOp });
+    }
+
+    function parkCardCacheOffscreen(cache, availW) {
+        if (!cache) return;
+        const offX = (Number(availW) || 0) + 100;
+        cache.left = offX;
+        cache.right = offX;
+        cache.top = -100;
+        cache.bottom = -100;
+        cache._uiQtyLeft = offX;
+        cache._uiQtyRight = offX;
+        cache._uiBodyLeft = offX;
+        cache._uiBodyRight = offX;
+        cache._uiRevLeft = null;
+        cache._uiCloseLeft = null;
+        cache._uiCloseRight = null;
+        cache._uiRevRight = null;
+        cache._uiChipHits = [];
+        cache._tvTargetLeft = null;
+        cache._tvTargetRight = null;
+        cache._tvTargetTop = null;
+        cache._tvTargetBottom = null;
+        cache.bodyRight = offX;
+        cache.quantityRight = offX;
+        cache.reverseButtonRight = offX;
+    }
+
     globalScope.TVOrderLineHit = {
         BARE_LINE_TOL_PX,
         DESKTOP_DRAG_THRESHOLD_PX,
@@ -361,6 +406,9 @@
         TOUCH_UNPINNED_TOL_PX,
         TOUCH_PINNED_TOL_PX,
         isOrderInteractionBlockedByTool,
+        resolveOrderCardCleanMode,
+        resolveCardCleanStateForDraw,
+        parkCardCacheOffscreen,
         classifyBareLineDragIntent,
         replayBareLinePanToCanvas,
         resolvePosLineDragHitDetail,

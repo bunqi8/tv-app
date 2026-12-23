@@ -130,8 +130,10 @@
             const buildBundleFn = deps.buildUniversalAllOrdersBundle;
             const bundle = buildBundleFn ? buildBundleFn(ui) : null;
             let pill = document.getElementById('tv-universal-orders-pill');
-            const cleanToolHide = Boolean(globalScope.TVDraftOrderModes && typeof globalScope.TVDraftOrderModes.isCleanChartMode === 'function' && globalScope.TVDraftOrderModes.isCleanChartMode());
-            if (!bundle || bundle.count < 2 || ui._pendingTargetConfirm || cleanToolHide) {
+            const getMob = deps.getMobileViewportMetrics;
+            const m = getMob ? getMob(ui) : { isMobileLayout: false, isTouchMode: false };
+            const cleanToolActive = Boolean(globalScope.TVDraftOrderModes && typeof globalScope.TVDraftOrderModes.isCleanChartMode === 'function' && globalScope.TVDraftOrderModes.isCleanChartMode());
+            if (!bundle || bundle.count < 2 || ui._pendingTargetConfirm || (cleanToolActive && (m.isMobileLayout || m.isTouchMode))) {
                 if (pill) pill.style.display = 'none';
                 return;
             }
@@ -148,8 +150,6 @@
                 return;
             }
             const vw = globalScope.innerWidth || 1280;
-            const getMob = deps.getMobileViewportMetrics;
-            const m = getMob ? getMob(ui) : { isMobileLayout: false, isTouchMode: false };
             const fmtPnl = deps.formatConsolidatedPnl || globalScope.TVCanvasCardShapes?.formatConsolidatedPnl || ((v, s) => `${s}${Number(v || 0).toFixed(2)}`);
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
             const bgCol = isDark ? 'rgba(30,34,45,0.95)' : 'rgba(255,255,255,0.96)';

@@ -5416,7 +5416,11 @@
                 const mgrDraw = this._tvGroupMgr || window.TradeUI;
                 const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
                 const laDraw = this._tvLineAdapter;
-                const isCloseConfirmCard = Boolean(
+                const cleanCard = window.TVOrderLineHit?.resolveCardCleanStateForDraw
+                    ? window.TVOrderLineHit.resolveCardCleanStateForDraw(laDraw, window.TVDraftOrderModes, window)
+                    : (((laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01) || window.TVDraftOrderModes?.isCleanChartMode?.()) ? { mode: 'hide', alpha: 0, interactive: false } : { mode: 'normal', alpha: 1, interactive: true });
+                const cleanNonNormal = cleanCard.mode !== 'normal';
+                const isCloseConfirmCard = !cleanNonNormal && Boolean(
                     pendDraw &&
                     laDraw &&
                     isPendingDestructiveTarget(pendDraw) &&
@@ -5424,17 +5428,17 @@
                         ? String(pendDraw.ticket) === String(laDraw._tvGroupTicket)
                         : (pendDraw.lineObj ? (pendDraw.lineObj === laDraw) : (String(pendDraw.ticket) === String(laDraw._tvGroupTicket))))
                 );
-                const hoverActiveNow = isHoverExpanded(this);
-                const hoverT = isEditExpanded(this) ? 1 : _stepCardHoverAnim(mgrDraw, laDraw, hoverActiveNow);
-                const revActiveNow = !isCloseConfirmCard && isCardHoveredForReverse(this);
-                if (isCloseConfirmCard) this._tvLastHadRev = false;
+                const hoverActiveNow = !cleanNonNormal && isHoverExpanded(this);
+                const hoverT = cleanNonNormal ? 0 : (isEditExpanded(this) ? 1 : _stepCardHoverAnim(mgrDraw, laDraw, hoverActiveNow));
+                const revActiveNow = !cleanNonNormal && !isCloseConfirmCard && isCardHoveredForReverse(this);
+                if (cleanNonNormal || isCloseConfirmCard) this._tvLastHadRev = false;
                 else if (revActiveNow) this._tvLastHadRev = true;
                 else if (hoverT <= 0.01) this._tvLastHadRev = false;
                 const h = this._height();
                 const qtyW = this._quantityWidth(ctx);
                 const bodyW = this._bodyWidth(ctx);
-                const revW = (typeof this._reverseButtonWidth === 'function') ? this._reverseButtonWidth(ctx) : 0;
-                const closeW = isOrder ? this._cancelButtonWidth() : this._closeButtonWidth();
+                const revW = cleanNonNormal ? 0 : ((typeof this._reverseButtonWidth === 'function') ? this._reverseButtonWidth(ctx) : 0);
+                const closeW = cleanNonNormal ? 0 : (isOrder ? this._cancelButtonWidth() : this._closeButtonWidth());
                 const lenUnitDraw = la && typeof la.getLineLengthUnit === 'function' ? la.getLineLengthUnit() : 'pixel';
                 const lenValDraw = la && typeof la.getLineLength === 'function' ? Number(la.getLineLength()) : 16;
                 const isLeftCard = Boolean(lenUnitDraw === 'pixel' && lenValDraw < 0);
@@ -5445,9 +5449,9 @@
                 let slotSide = isLeftCard ? 'after_body' : 'left_of_qty';
                 const dragActiveDraw = isCardDragActive(mgrDraw, laDraw);
                 const confirmDomHiddenDraw = isConfirmDomHidden();
-                if (!isCloseConfirmCard && !dragActiveDraw && !confirmDomHiddenDraw && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
+                if (!cleanNonNormal && !isCloseConfirmCard && !dragActiveDraw && !confirmDomHiddenDraw && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
                     targetEditSlotW = Number(pendDraw._shiftRightPx) || 0;
-                } else if (!isCloseConfirmCard && !dragActiveDraw && !(laDraw && laDraw._tvMixedBuySell)) {
+                } else if (!cleanNonNormal && !isCloseConfirmCard && !dragActiveDraw && !(laDraw && laDraw._tvMixedBuySell)) {
                     if (hoverActiveNow || hoverT > 0.01) {
                         chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
                     } else if (laDraw && laDraw._tvMergedTargetId) {
@@ -5481,7 +5485,7 @@
                         right: baseLoc.right,
                         coreW
                     };
-                    if (laDraw && isUnhoveredBase) laDraw._tvBasePin = pinRec;
+                    if (laDraw && isUnhoveredBase && !cleanNonNormal) laDraw._tvBasePin = pinRec;
                 }
 
                 const maxExpandSpace = isLeftCard
@@ -5650,16 +5654,14 @@
                     this._cache._tvTargetTop = null;
                     this._cache._tvTargetBottom = null;
                 }
-                if (mgrDraw) _scheduleActivePopoverFollow(mgrDraw);
+                if (mgrDraw && !cleanNonNormal) _scheduleActivePopoverFollow(mgrDraw);
 
-                const cleanHideCards = Boolean(
-                    (laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01)
-                    || (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
-                );
+                const cleanHideCards = cleanCard.mode === 'hide';
+                const cleanDimCards = cleanCard.mode === 'dim';
                 // Ensure Quantity and Price/PnL pills always stay on top of other order/target horizontal lines
                 const paneHDraw = (target.mediaSize && Number.isFinite(target.mediaSize.height)) ? target.mediaSize.height : 2000;
                 let clippedLines = false;
-                if (!cleanHideCards && mgrDraw && typeof mgrDraw._getAllChartGroupEntries === 'function') {
+                if (!cleanNonNormal && mgrDraw && typeof mgrDraw._getAllChartGroupEntries === 'function') {
                     const lineClipRects = [];
                     for (const [, grpData] of mgrDraw._getAllChartGroupEntries()) {
                         if (!grpData || grpData.destroyed) continue;
@@ -5699,29 +5701,21 @@
                 if (!clippedLines) {
                     drawLinesStyled();
                 }
-                if (cleanHideCards) {
-                    this._cache.left = availW + 100;
-                    this._cache.right = availW + 100;
-                    this._cache.top = -100;
-                    this._cache.bottom = -100;
-                    this._cache._uiQtyLeft = availW + 100;
-                    this._cache._uiQtyRight = availW + 100;
-                    this._cache._uiBodyLeft = availW + 100;
-                    this._cache._uiBodyRight = availW + 100;
-                    this._cache._uiRevLeft = null;
-                    this._cache._uiCloseLeft = null;
-                    this._cache._uiCloseRight = null;
-                    this._cache._uiRevRight = null;
-                    this._cache.bodyRight = availW + 100;
-                    this._cache.quantityRight = availW + 100;
-                    this._cache.reverseButtonRight = availW + 100;
-                    if (scrollAlpha < 1) ctx.restore();
-                    return;
+                if (cleanNonNormal) {
+                    window.TVOrderLineHit?.parkCardCacheOffscreen?.(this._cache, availW);
+                    if (cleanHideCards) {
+                        if (scrollAlpha < 1) ctx.restore();
+                        return;
+                    }
+                }
+                if (cleanDimCards) {
+                    ctx.save();
+                    ctx.globalAlpha *= cleanCard.alpha;
                 }
 
-                const hoverFeatAlpha = Math.max(0, Math.min(1, (hoverT - 0.1) / 0.9));
+                const hoverFeatAlpha = cleanNonNormal ? 0 : Math.max(0, Math.min(1, (hoverT - 0.1) / 0.9));
                 const chipHits = [];
-                this._cache._uiChipHits = chipHits;
+                if (!cleanNonNormal) this._cache._uiChipHits = chipHits;
                 const drawSegDividers = (segs, divCol, divAlpha, skipBordersFn = null) => {
                     const vis = segs.filter(s => s && s.w > 0);
                     if (vis.length < 2) return;
@@ -5936,6 +5930,9 @@
                     ctx.strokeStyle = borderColor;
                     ctx.lineWidth = 1;
                     ctx.stroke();
+                    ctx.restore();
+                }
+                if (cleanDimCards) {
                     ctx.restore();
                 }
                 if (scrollAlpha < 1) {
