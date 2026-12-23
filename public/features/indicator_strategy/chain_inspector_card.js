@@ -25,7 +25,8 @@
         const st = document.createElement('style');
         st.id = CSS_ID;
         st.textContent = `
-            #${HUD_ID}{position:absolute;right:76px;top:46px;z-index:30;display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;max-width:calc(100% - 92px);pointer-events:none;box-sizing:border-box;}
+            #${HUD_ID}{position:absolute;right:74px;bottom:70px;z-index:32;display:inline-flex;align-items:center;gap:3px;padding:1px;border-radius:999px;pointer-events:auto;box-sizing:border-box;backdrop-filter:blur(6px);box-shadow:0 1px 4px rgba(15,23,42,.16);border:1px solid rgba(148,163,184,0.38);background:rgba(255,255,255,0.92);}
+            #${HUD_ID}.is-dark{background:rgba(19,23,34,0.88);border-color:rgba(148,163,184,0.28);box-shadow:0 2px 8px rgba(0,0,0,.42);}
             #${HUD_ID} > *{pointer-events:auto;}
             #${CARD_ID}{position:absolute;left:60px;right:76px;bottom:142px;z-index:40;width:fit-content;max-width:calc(100% - 144px);box-sizing:border-box;border-radius:9px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.96);color:#0f172a;box-shadow:0 6px 20px rgba(15,23,42,0.14);backdrop-filter:blur(10px);font:10.5px/1.25 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:4px 9px;pointer-events:none;}
             #${CARD_ID}.is-pin{pointer-events:auto;border-color:rgba(37,99,235,0.45);}
@@ -40,10 +41,10 @@
             #${CARD_ID} .cc-acts{margin-left:auto;display:inline-flex;align-items:center;gap:3px;}
             #${CARD_ID} .cc-legs{display:flex;flex-direction:column;gap:2px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.22);max-height:110px;overflow-y:auto;}
             #${CARD_ID} .cc-leg{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-variant-numeric:tabular-nums;}
-            #${XHAIR_ID}{display:none;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 1px 4px rgba(15,23,42,.12);border:1px solid rgba(37,99,235,0.42);background:rgba(255,255,255,0.92);color:#1d4ed8;white-space:nowrap;}
-            #${XHAIR_ID}.is-dark{background:rgba(19,23,34,0.88);color:#60a5fa;border-color:rgba(96,165,250,0.45);}
+            #${XHAIR_ID}{display:none;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;border:0;font:700 9.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;background:#2563eb;color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums;}
+            #${XHAIR_ID}.is-dark{background:#3b82f6;color:#fff;}
             @media (max-width:640px){
-                #${HUD_ID}{right:58px;top:44px;max-width:calc(100% - 70px);}
+                #${HUD_ID}{right:58px;bottom:68px;}
                 #${CARD_ID}{left:6px;right:60px;width:auto;max-width:calc(100% - 74px);padding:3px 7px;font-size:9.5px;}
                 #${CARD_ID} .cc-row{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:5px;}
                 #${CARD_ID} .cc-row::-webkit-scrollbar{display:none;}
@@ -73,6 +74,17 @@
             host.appendChild(hud);
         }
         return hud;
+    }
+
+    function positionHud(opts = {}) {
+        if (typeof document === 'undefined') return;
+        const hud = document.getElementById(HUD_ID);
+        if (!hud) return;
+        if (opts.visible === false) { hud.style.display = 'none'; return; }
+        hud.style.display = 'inline-flex';
+        hud.classList.toggle('is-dark', Boolean(opts.isDark));
+        if (Number.isFinite(Number(opts.right))) hud.style.right = `${Math.max(4, Math.round(Number(opts.right)))}px`;
+        if (Number.isFinite(Number(opts.bottom))) hud.style.bottom = `${Math.max(28, Math.round(Number(opts.bottom)))}px`;
     }
 
     function badgeStyle(kind, isDark) {
@@ -108,7 +120,7 @@
         const paneBottom = Number.isFinite(Number(opts.paneBottom)) ? Math.max(28, Number(opts.paneBottom)) : 68;
         const paneLeft = Number.isFinite(Number(opts.paneLeft)) ? Math.max(6, Number(opts.paneLeft)) : 60;
         const bottomPx = paneBottom + railH + 8; // sits cleanly above BOTH time axis/range bar AND C1..C5 rails
-        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}`;
+        const sig = `${isDark ? 1 : 0}|${pinned ? 1 : 0}|${_legsOpen ? 1 : 0}|${bottomPx}|${paneLeft}|${idxPos}/${cycleCount}|${model.key}|${model.pnlTxt}|${model.legCount}|${model.outcome}|${model.beMoved ? 1 : 0}|${model.rrTxt || ''}|${model.slDistTxt || ''}|${model.tpDistTxt || ''}`;
         if (!el) {
             el = document.createElement('div');
             el.id = CARD_ID;
@@ -144,8 +156,9 @@
                 <span class="cc-sep">|</span>
                 <span class="cc-grp"><b>${esc(model.id)}</b></span>
                 <span class="cc-sep">|</span>
-                <span class="cc-grp">SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b></span>
-                <span class="cc-grp">${model.beMoved ? 'TP→BE' : 'TP'} <b style="color:${model.beMoved ? '#d97706' : (isDark ? '#34d399' : '#059669')};">${esc(model.tpTxt)}</b>${model.beMoved && model.origTpTxt ? ` <span style="opacity:.6;">(was ${esc(model.origTpTxt)})</span>` : ''}</span>
+                <span class="cc-grp">SL <b style="color:${isDark ? '#f87171' : '#dc2626'};">${esc(model.slTxt)}</b>${model.slDistTxt ? ` <span style="opacity:.72;">(${esc(model.slDistTxt)} · ${esc(model.slPctTxt)})</span>` : ''}</span>
+                <span class="cc-grp">${model.beMoved ? 'TP→BE' : 'TP'} <b style="color:${model.beMoved ? '#d97706' : (isDark ? '#34d399' : '#059669')};">${esc(model.tpTxt)}</b>${model.tpDistTxt && !model.beMoved ? ` <span style="opacity:.72;">(${esc(model.tpDistTxt)} · ${esc(model.tpPctTxt)})</span>` : ''}${model.beMoved && model.origTpTxt ? ` <span style="opacity:.6;">(was ${esc(model.origTpTxt)}${model.origTpDistTxt ? ` ${esc(model.origTpDistTxt)}` : ''})</span>` : ''}</span>
+                ${model.rrTxt ? `<span class="cc-tag" style="${badgeStyle(model.beMoved ? 'BE' : 'OPEN', isDark)}">R:R ${esc(model.rrTxt)}${model.origRrTxt ? ` (was ${esc(model.origRrTxt)})` : ''}</span>` : ''}
                 ${model.beTrigTxt ? `<span class="cc-grp" style="color:${model.beMoved ? (isDark ? '#34d399' : '#047857') : (isDark ? '#fbbf24' : '#b45309')};">${model.beMoved ? '✓ BE' : 'BE@'} <b>${esc(model.beTrigTxt)}</b></span>` : ''}
                 <span class="cc-sep">|</span>
                 <span class="cc-grp" style="opacity:.82;">${model.legCount}L · ${esc(model.durTxt)} · ${esc(model.startTxt)} → ${esc(model.endTxt)}</span>
@@ -183,14 +196,15 @@
                 e.stopPropagation();
                 if (_handlers.onPickXhair) _handlers.onPickXhair();
             });
-            hud.insertBefore(el, hud.firstChild);
+            hud.appendChild(el);
         }
         const sig = `${isDark ? 1 : 0}|${count}|${timeLabel}`;
         if (sig === _lastXhSig && el.style.display === 'inline-flex') return;
         _lastXhSig = sig;
         el.className = isDark ? 'is-dark' : '';
-        const txt = `${count} chain${count > 1 ? 's' : ''}${timeLabel ? ` @ ${timeLabel}` : ''}`;
+        const txt = String(count);
         if (el.textContent !== txt) el.textContent = txt;
+        el.title = `${count} chain${count > 1 ? 's' : ''}${timeLabel ? ` @ ${timeLabel}` : ''} — click to inspect`;
         el.style.display = 'inline-flex';
     }
 
@@ -200,7 +214,7 @@
         renderXhairChip(0, '', false);
     }
 
-    const api = { HUD_ID, CARD_ID, XHAIR_ID, ensureHud, bindHandlers, renderCard, renderXhairChip, hideAll };
+    const api = { HUD_ID, CARD_ID, XHAIR_ID, ensureHud, positionHud, bindHandlers, renderCard, renderXhairChip, hideAll };
     if (root) root.TVChainInspectorCard = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

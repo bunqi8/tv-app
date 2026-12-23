@@ -293,6 +293,46 @@
         return `${n >= 0 ? (n > 0 ? '+' : '') : '−'}${curSym}${Math.abs(n).toFixed(2)}`;
     }
 
+    function fmtPts(v) {
+        const d = Math.abs(Number(v || 0));
+        if (!Number.isFinite(d)) return '0';
+        if (d >= 100) return d.toFixed(1);
+        if (d >= 1) return d.toFixed(2);
+        if (d >= 0.01) return d.toFixed(4);
+        return d.toFixed(5);
+    }
+
+    function computeRiskReward(ch) {
+        if (!ch) return { entryPx: 0, slDist: 0, slPct: 0, tpDist: 0, tpPct: 0, origTpDist: 0, rr: null, origRr: null, slDistTxt: '', slPctTxt: '', tpDistTxt: '', tpPctTxt: '', origTpDistTxt: '', rrTxt: '', origRrTxt: '' };
+        const firstLeg = Array.isArray(ch.legs) && ch.legs[0] ? ch.legs[0] : null;
+        const entryPx = Number((firstLeg && firstLeg.ep) || 0);
+        const sl = Number(ch.sl || 0);
+        const tp = Number(ch.tp || 0);
+        const origTp = Number(ch.origTp || 0);
+        const isShort = ch.dir === 'SHORT';
+        const hasSl = entryPx > 0 && sl > 0;
+        const hasTp = entryPx > 0 && tp > 0;
+        const slDist = hasSl ? Math.abs(entryPx - sl) : 0;
+        const tpDist = hasTp ? Math.abs(tp - entryPx) : 0;
+        const origTpDist = (entryPx > 0 && origTp > 0) ? Math.abs(origTp - entryPx) : 0;
+        const slIsProfit = hasSl && (isShort ? sl < entryPx : sl > entryPx);
+        const slPct = hasSl ? (slDist / entryPx) * 100 : 0;
+        const tpPct = hasTp ? (tpDist / entryPx) * 100 : 0;
+        const rr = (hasSl && hasTp && slDist > 1e-9 && !slIsProfit) ? (tpDist / slDist) : null;
+        const origRr = (hasSl && origTp > 0 && slDist > 1e-9 && !slIsProfit) ? (origTpDist / slDist) : null;
+        const slDistTxt = hasSl ? `${slIsProfit ? '+' : '−'}${fmtPts(slDist)}` : '';
+        const tpDistTxt = hasTp ? `${tpDist < 1e-6 ? '±0' : `+${fmtPts(tpDist)}`}` : '';
+        const rrTxt = ch.beMoved ? 'BE' : (rr != null ? `1:${rr.toFixed(2)}` : '');
+        const origRrTxt = (ch.beMoved && origRr != null) ? `1:${origRr.toFixed(2)}` : '';
+        return {
+            entryPx, slDist, slPct, tpDist, tpPct, origTpDist, rr, origRr,
+            slDistTxt, slPctTxt: hasSl ? `${slPct.toFixed(2)}%` : '',
+            tpDistTxt, tpPctTxt: hasTp ? `${tpPct.toFixed(2)}%` : '',
+            origTpDistTxt: origTpDist > 0 ? `+${fmtPts(origTpDist)}` : '',
+            rrTxt, origRrTxt,
+        };
+    }
+
     function formatChainChip(ch, curSym = '$', opts = {}) {
         if (!ch) return '';
         const lTag = ch.legs.length > 1 ? `${ch.legs.length}L ` : '';
@@ -317,6 +357,7 @@
             xtTxt: lg.open ? 'LIVE' : formatShortTs(lg.xtMs),
         }));
         const stInfo = getChainStatusInfo(ch, curSym);
+        const rr = computeRiskReward(ch);
         return {
             key: ch.key || ch.id,
             id: ch.id,
@@ -340,10 +381,18 @@
             durTxt: formatDuration(ch.endMs - ch.startMs),
             slTxt: ch.sl > 0 ? ch.sl.toFixed(2) : '—',
             tpTxt: ch.tp > 0 ? ch.tp.toFixed(2) : '—',
+            entryTxt: rr.entryPx > 0 ? rr.entryPx.toFixed(2) : '',
+            slDistTxt: rr.slDistTxt,
+            slPctTxt: rr.slPctTxt,
+            tpDistTxt: rr.tpDistTxt,
+            tpPctTxt: rr.tpPctTxt,
+            rrTxt: rr.rrTxt,
+            origRrTxt: rr.origRrTxt,
             beTrigger: Number(ch.beTrigger || 0),
             beTrigTxt: ch.beTrigger > 0 ? ch.beTrigger.toFixed(2) : '',
             beMoved: Boolean(ch.beMoved),
             origTpTxt: ch.origTp > 0 && ch.beMoved ? ch.origTp.toFixed(2) : '',
+            origTpDistTxt: rr.origTpDistTxt,
             legCount: ch.legs.length,
             legs: legs.slice(0, 8),
             moreLegs: Math.max(0, legs.length - 8),
@@ -360,7 +409,10 @@
             lines.push(`Closed: ${fmtMoney(ch.realizedPnl, curSym)} · Live: ${ch.outcome === 'WAIT' ? 'Waiting' : fmtMoney(ch.openPnl, curSym)}`);
         }
         if (ch.sl > 0 || ch.tp > 0) {
-            lines.push(`SL: ${ch.sl > 0 ? ch.sl.toFixed(2) : '—'} · TP: ${ch.tp > 0 ? ch.tp.toFixed(2) : '—'}`);
+            const rr = computeRiskReward(ch);
+            const slPart = ch.sl > 0 ? `${ch.sl.toFixed(2)}${rr.slDistTxt ? ` (${rr.slDistTxt} / ${rr.slPctTxt})` : ''}` : '—';
+            const tpPart = ch.tp > 0 ? `${ch.tp.toFixed(2)}${rr.tpDistTxt ? ` (${rr.tpDistTxt} / ${rr.tpPctTxt})` : ''}` : '—';
+            lines.push(`SL: ${slPart} · TP: ${tpPart}${rr.rrTxt ? ` · R:R ${rr.rrTxt}${rr.origRrTxt ? ` (was ${rr.origRrTxt})` : ''}` : ''}`);
         }
         const shown = ch.legs.slice(0, 6);
         for (let i = 0; i < shown.length; i++) {
@@ -386,6 +438,8 @@
         buildChainCardModel,
         getChainStatusInfo,
         computeChainPriceRange,
+        computeRiskReward,
+        fmtPts,
     };
     if (root) root.TVChainOverlayMath = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

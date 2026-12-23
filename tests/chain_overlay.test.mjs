@@ -545,3 +545,62 @@ test('TVChainOverlay hides rails, pill, inspector card, and restores price scale
     assert.ok(fillRects > 0, 'rails must redraw after Plot Chart');
     assert.equal(pillEl.style.display, 'inline-flex', '● Chains pill must return after Plot Chart');
 });
+
+test('computeRiskReward and buildChainCardModel compute exact SL/TP distance, %, and R:R (including BE rescue)', () => {
+    const M = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const buy = { dir: 'LONG', sl: 3514.19, tp: 3639.78, origTp: 0, beMoved: false, legs: [{ ep: 3588.64 }] };
+    const r1 = M.computeRiskReward(buy);
+    assert.equal(r1.slDistTxt, '−74.45');
+    assert.equal(r1.tpDistTxt, '+51.14');
+    assert.equal(r1.slPctTxt, '2.07%');
+    assert.equal(r1.tpPctTxt, '1.43%');
+    assert.equal(r1.rrTxt, '1:0.69');
+
+    const be = { id: 'BE1', dir: 'LONG', lane: 0, startMs: 1000, endMs: 2000, sl: 3639.81, tp: 3717.45, origTp: 3761.31, beMoved: true, beTrigger: 3683.67, pnl: 0, retPct: 0, outcome: 'BE', isOpen: false, legs: [{ n: 1, ep: 3717.45, xp: 3717.45, etMs: 1000, xtMs: 2000, pnl: 0, open: false, tag: 'BE' }] };
+    const m = M.buildChainCardModel(be, '$');
+    assert.equal(m.slDistTxt, '−77.64');
+    assert.equal(m.rrTxt, 'BE');
+    assert.equal(m.origRrTxt, '1:0.56');
+    assert.equal(m.origTpDistTxt, '+43.86');
+
+    const tip = M.formatChainTooltip(be, '$');
+    assert.ok(tip.includes('R:R BE (was 1:0.56)'));
+});
+
+test('TVChainInspectorCard renders SL/TP distances, R:R badge, and compact numeric count badge on eye pill', () => {
+    const nodes = new Map();
+    const mk = (id) => ({ id, style: {}, className: '', classList: { toggle() {} }, innerHTML: '', textContent: '', title: '', listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; }, appendChild(c) { nodes.set(c.id, c); }, insertBefore(c) { nodes.set(c.id, c); } });
+    const host = mk('tv_chart_container');
+    const sb = loadModule('public/features/indicator_strategy/chain_inspector_card.js', {
+        document: {
+            getElementById: (id) => (id === 'tv_chart_container' ? host : (nodes.get(id) || null)),
+            createElement: () => mk(''),
+            head: { appendChild() {} },
+        },
+        getComputedStyle: () => ({ position: 'relative' }),
+    });
+    const C = sb.TVChainInspectorCard;
+    C.renderCard({
+        key: 'T1', id: 'TLT_tqg6s0', dir: 'LONG', outcome: 'OPEN', statusShort: 'RUNNING',
+        color: '#2563eb', pnlNum: 18.02, pnlTxt: '+$18.02', retTxt: '+0.50%',
+        slTxt: '3514.19', slDistTxt: '−74.45', slPctTxt: '2.07%',
+        tpTxt: '3639.78', tpDistTxt: '+51.14', tpPctTxt: '1.43%',
+        rrTxt: '1:0.69', origRrTxt: '', beMoved: false, beTrigTxt: '3567.91',
+        legCount: 1, durTxt: '9h', startTxt: '22 Dec 17:25', endTxt: 'LIVE', legs: [], moreLegs: 0,
+    }, { pinned: true, isDark: false, railH: 48, paneBottom: 68, paneLeft: 56 });
+    const cardHtml = nodes.get(C.CARD_ID).innerHTML;
+    assert.ok(cardHtml.includes('−74.45 · 2.07%'));
+    assert.ok(cardHtml.includes('+51.14 · 1.43%'));
+    assert.ok(cardHtml.includes('R:R 1:0.69'));
+
+    C.renderXhairChip(2, '00:10', false);
+    const chip = nodes.get(C.XHAIR_ID);
+    assert.equal(chip.textContent, '2');
+    assert.ok(chip.title.includes('2 chains @ 00:10'));
+    assert.equal(chip.style.display, 'inline-flex');
+
+    C.positionHud({ visible: true, isDark: true, right: 94, bottom: 71 });
+    const hud = nodes.get(C.HUD_ID);
+    assert.equal(hud.style.right, '94px');
+    assert.equal(hud.style.bottom, '71px');
+});

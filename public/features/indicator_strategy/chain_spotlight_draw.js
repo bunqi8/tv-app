@@ -160,13 +160,14 @@
             ctx.setLineDash([]);
             pills.push({ y: yLine, ry: yLine, col, text });
         };
-        if (Number.isFinite(ySl)) addLevel(ySl, '#dc2626', `SL ${ch.sl.toFixed(2)}`, [4, 3]);
-        if (Number.isFinite(yEntry)) addLevel(yEntry, isShort ? '#b91c1c' : '#047857', `${sideLbl} ${entryPx.toFixed(2)}`, []);
+        const rr = typeof M.computeRiskReward === 'function' ? M.computeRiskReward(ch) : null;
+        if (Number.isFinite(ySl)) addLevel(ySl, '#dc2626', `SL ${ch.sl.toFixed(2)}${rr?.slDistTxt ? ` (${rr.slDistTxt})` : ''}`, [4, 3]);
+        if (Number.isFinite(yEntry)) addLevel(yEntry, isShort ? '#b91c1c' : '#047857', `${sideLbl} ${entryPx.toFixed(2)}${rr?.rrTxt ? ` · R:R ${rr.rrTxt}${rr.origRrTxt ? ` (was ${rr.origRrTxt})` : ''}` : ''}`, []);
         if (Number.isFinite(yTp)) {
-            addLevel(yTp, ch.beMoved ? '#d97706' : '#059669', ch.beMoved ? `TP→BE ${tpDraw.toFixed(2)}` : `TP ${tpDraw.toFixed(2)}`, [4, 3]);
+            addLevel(yTp, ch.beMoved ? '#d97706' : '#059669', ch.beMoved ? `TP→BE ${tpDraw.toFixed(2)}` : `TP ${tpDraw.toFixed(2)}${rr?.tpDistTxt ? ` (${rr.tpDistTxt})` : ''}`, [4, 3]);
         }
         if (Number.isFinite(yOrigTp) && Math.abs(ch.origTp - tpDraw) > 1e-6) {
-            addLevel(yOrigTp, '#64748b', `ORIG TP ${ch.origTp.toFixed(2)}`, [2, 3]);
+            addLevel(yOrigTp, '#64748b', `ORIG TP ${ch.origTp.toFixed(2)}${rr?.origTpDistTxt ? ` (${rr.origTpDistTxt})` : ''}`, [2, 3]);
         }
         if (Number.isFinite(yBe)) {
             addLevel(yBe, '#d97706', ch.beMoved ? `BE HIT ${ch.beTrigger.toFixed(2)}` : `BE TRIG ${ch.beTrigger.toFixed(2)} → Entry`, [2, 3]);

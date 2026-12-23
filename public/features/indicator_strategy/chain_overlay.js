@@ -38,7 +38,9 @@
     let _psAnimRaf = 0;
     let _psFittedKey = '';
     let _psFittedRange = null; // { from, to } to detect manual zoom/resize drift
-    let _lastLayout = { paneH: 520, railH: 66 };
+    let _lastLayout = { paneH: 520, railH: 66, insets: { left: 56, bottom: 68, right: 74 } };
+    const EYE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const EYE_OFF_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.4 17.4 0 0 1-2.3 3.2"/><path d="M6.6 6.6A17.7 17.7 0 0 0 2 12s3.6 7 10 7a10.4 10.4 0 0 0 5.4-1.5"/><path d="M9.9 9.9a3 3 0 1 0 4.2 4.2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 
     function getPsApi() {
         try {
@@ -207,13 +209,19 @@
             if (info.targetRes && cRes && info.targetRes !== cRes) show = false;
         }
         let el = document.getElementById(PILL_ID);
-        if (!show) { if (el) el.style.display = 'none'; root.TVChainInspectorCard?.hideAll?.(); return; }
-        const host = root.TVChainInspectorCard?.ensureHud?.() || document.getElementById('tv_chart_container') || document.body;
+        const cardApi = root.TVChainInspectorCard;
+        if (!show) {
+            if (el) el.style.display = 'none';
+            cardApi?.positionHud?.({ visible: false });
+            cardApi?.hideAll?.();
+            return;
+        }
+        const host = cardApi?.ensureHud?.() || document.getElementById('tv_chart_container') || document.body;
         if (!el) {
             el = document.createElement('button');
             el.type = 'button';
             el.id = PILL_ID;
-            el.style.cssText = 'display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;box-shadow:0 1px 4px rgba(15,23,42,.12);white-space:nowrap;';
+            el.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:18px;padding:0;border:0;border-radius:999px;background:transparent;cursor:pointer;transition:all .12s;flex-shrink:0;';
             el.onclick = (e) => { e.stopPropagation(); setEnabled(!_enabled); };
             host.appendChild(el);
         } else if (host.id === 'tv-chain-hud' && el.parentNode !== host) {
@@ -221,19 +229,15 @@
         }
         const dark = Boolean(root.TVStudyDrawRenderer ? root.TVStrategyPanelUI?.isDark?.() : false);
         el.style.display = 'inline-flex';
-        if (_enabled) {
-            el.style.background = dark ? 'rgba(19,23,34,0.88)' : 'rgba(255,255,255,0.92)';
-            el.style.border = dark ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(5,150,105,0.45)';
-            el.style.color = dark ? '#34d399' : '#047857';
-            el.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#10b981;"></span><span>Chains</span>';
-            el.title = 'Click to hide Trade Chain Overlay (keeps chart clean)';
-        } else {
-            el.style.background = dark ? 'rgba(19,23,34,0.72)' : 'rgba(248,250,252,0.88)';
-            el.style.border = dark ? '1px solid rgba(148,163,184,0.3)' : '1px solid rgba(148,163,184,0.5)';
-            el.style.color = dark ? '#94a3b8' : '#475569';
-            el.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:#94a3b8;"></span><span>Show Chains</span>';
-            el.title = 'Click to show Trade Chain Overlay';
+        el.style.color = _enabled ? (dark ? '#34d399' : '#047857') : (dark ? '#94a3b8' : '#64748b');
+        const wantSvg = _enabled ? EYE_SVG : EYE_OFF_SVG;
+        if (el.getAttribute?.('data-on') !== (_enabled ? '1' : '0')) {
+            el.setAttribute?.('data-on', _enabled ? '1' : '0');
+            el.innerHTML = wantSvg;
         }
+        el.title = _enabled ? 'Hide trade chain rails' : 'Show trade chain rails';
+        const ins = _lastLayout.insets || { bottom: 68, right: 74 };
+        cardApi?.positionHud?.({ visible: true, isDark: dark, right: _enabled ? ins.right + 20 : ins.right + 2, bottom: ins.bottom + 3 });
     }
 
     function normBaseSym(s) { return String(s || '').trim().split(':').pop().toUpperCase(); }
@@ -346,9 +350,9 @@
 
     function getPaneInsets(canvas) {
         try {
-            if (typeof document === 'undefined') return { left: 56, bottom: 68 };
+            if (typeof document === 'undefined') return { left: 56, bottom: 68, right: 74 };
             const host = document.getElementById('tv_chart_container');
-            if (!host) return { left: 56, bottom: 68 };
+            if (!host) return { left: 56, bottom: 68, right: 74 };
             const hr = host.getBoundingClientRect();
             const cr = canvas && typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
             if (cr && cr.width > 50 && cr.height > 50) {
@@ -356,10 +360,11 @@
                 const fr = inIframe ? (host.querySelector('iframe')?.getBoundingClientRect() || hr) : { left: 0, top: 0 };
                 const left = Math.max(8, Math.round((fr.left + cr.left - hr.left) + 8));
                 const bottom = Math.max(30, Math.round(hr.bottom - (fr.top + cr.bottom)));
-                return { left, bottom };
+                const right = Math.max(54, Math.round(hr.right - (fr.left + cr.right)) + 4);
+                return { left, bottom, right };
             }
         } catch (_) {}
-        return { left: 56, bottom: 68 };
+        return { left: 56, bottom: 68, right: 74 };
     }
 
     function drawOverlay(ctx, axes, paneW, paneH, scratch, _visFromSec, pushHit, isDark, curSym, curRes) {
@@ -392,7 +397,9 @@
         const railH = lanesShown * (laneH + laneGap) + 7;
         const railTop = paneH - railH - 2;
         const prevH = _lastLayout.paneH;
-        _lastLayout = { paneH, railH };
+        const insetsNow = getPaneInsets(ctx && ctx.canvas);
+        _lastLayout = { paneH, railH, insets: insetsNow };
+        root.TVChainInspectorCard?.positionHud?.({ visible: true, isDark, right: insetsNow.right + 20, bottom: insetsNow.bottom + 3 });
         if (Math.abs(paneH - prevH) > 40 && _pinnedChainKey) {
             _psFittedKey = '';
             syncPriceScaleFocus(true);
