@@ -375,6 +375,7 @@
     function markUserOverride(ui) {
         if (!ui || !ui._hoverScaleState) return;
         ui._hoverScaleState.userModifiedScale = true;
+        ui._hoverScaleState.restoring = false;
         cancel(ui);
     }
 
@@ -4566,7 +4567,7 @@
                 if (rail) {
                     const z = rail.querySelector('#tv-hover-safe-zone');
                     if (z) z.style.display = 'none';
-                    rail.style.display = 'none';
+                    rail.style.display = 'none'; rail._tvLastCss = '';
                 }
                 _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
@@ -4591,7 +4592,7 @@
                 if (rail) {
                     const z = rail.querySelector('#tv-hover-safe-zone');
                     if (z) z.style.display = 'none';
-                    rail.style.display = 'none';
+                    rail.style.display = 'none'; rail._tvLastCss = '';
                 }
                 _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
@@ -4659,6 +4660,8 @@
             if (rail._tvLastCss !== nextRailCss) {
                 rail._tvLastCss = nextRailCss;
                 rail.style.cssText = nextRailCss;
+            } else if (rail.style.display !== 'block') {
+                rail.style.display = 'block';
             }
 
             const paneW = Math.max(0, Math.round(cRect.width));
@@ -4743,7 +4746,7 @@
             let zoneMoved = false;
             if (zoneCfg && zoneEl) {
                 const isNewZone = zoneEl.style.display === 'none' || zoneEl.getAttribute('data-ticket') !== zoneCfg.ticket;
-                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}`;
+                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}:${zoneCfg.chipPos}`;
                 if (isNewZone) {
                     zoneMoved = true;
                     zoneEl._tvLastZoneKey = nextZoneKey;
@@ -4777,6 +4780,12 @@
                     zoneEl.style.borderColor = zoneCfg.brdCol;
                     zoneEl.style.background = zoneCfg.bgCol;
                     zoneEl.style.opacity = '1';
+                    const lblEl = zoneEl.querySelector('[data-c="lbl"]');
+                    if (zoneCfg.chipPos) {
+                        const lCss = `position:absolute;${zoneCfg.chipPos}padding:0 5px;border-radius:3px;background:${zoneCfg.chipBg};border:1px solid ${zoneCfg.brdCol};color:${zoneCfg.tickCol};font-size:9px;font-weight:600;line-height:13px;white-space:nowrap;`;
+                        if (lblEl) lblEl.style.cssText = lCss;
+                        else { const s = iframeDoc.createElement('span'); s.setAttribute('data-c', 'lbl'); s.textContent = 'Safe hover zone'; s.style.cssText = lCss; zoneEl.appendChild(s); }
+                    } else if (lblEl) lblEl.remove();
                 }
             } else if (zoneEl && zoneEl.style.display !== 'none') {
                 zoneMoved = true;
@@ -4789,7 +4798,7 @@
                 _syncSafeZoneDockOverlap(iframeDoc, (zoneCfg && zoneEl && zoneEl.style.display !== 'none') ? zoneCfg : null, cRect);
             }
             if (!specs.length && !zoneCfg) {
-                if (rail.style.display !== 'none') rail.style.display = 'none';
+                if (rail.style.display !== 'none') { rail.style.display = 'none'; rail._tvLastCss = ''; }
                 linesEl._tvLastHtml = '';
                 return;
             }
