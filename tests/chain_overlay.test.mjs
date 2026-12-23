@@ -461,3 +461,87 @@ test('TVChainOverlay prevents flicker on candle-marker hover while auto-fitting 
     assert.equal(Math.round(curRange.from), 3590);
     assert.equal(Math.round(curRange.to), 3620);
 });
+
+test('TVChainOverlay hides rails, pill, inspector card, and restores price scale when buf.plotHidden is true', () => {
+    const t0 = Date.UTC(2026, 11, 22, 10, 0, 0);
+    const buf = { targetSym: 'XAUUSD', targetRes: '5', plotHidden: false };
+    const sim = {
+        strategyName: 'TL',
+        openChains: [],
+        closedChains: [{ chainId: 'C1', chainNumber: 1, direction: 'LONG', status: 'CLOSED', startTime: t0, endTime: t0 + 600_000, netPnL: 10, returnPct: 1, entries: [{ time: t0, price: 3600, qty: 1 }], exits: [{ time: t0 + 600_000, price: 3610, qty: 1 }], sl: 3500, tp: 3700 }],
+    };
+    const listeners = {};
+    let handlers = null;
+    let fillRects = 0;
+    let hideAllCalls = 0;
+    const pillEl = { id: 'tv-chain-ov-pill', style: { display: '' }, innerHTML: '', title: '', parentNode: null };
+    const fakeCtx = new Proxy({}, {
+        get: (_t, prop) => {
+            if (prop === 'fillRect') return () => { fillRects++; };
+            if (prop === 'measureText') return (s) => ({ width: String(s).length * 6 });
+            return () => {};
+        },
+        set: () => true,
+    });
+    const ovMath = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const sdMath = { itemIndex: (it, fb) => (it?.index ?? fb), itemTimeSec: (it) => Number(it?.value?.[0] || 0), binarySearchBarIndex: () => 1, clampCoord: (v) => v };
+    let curRange = { from: 3590, to: 3620 };
+    let autoScale = true;
+    const psApi = {
+        isLocked: () => false,
+        isAutoScale: () => autoScale,
+        setAutoScale: (v) => { autoScale = v; },
+        getVisiblePriceRange: () => ({ ...curRange }),
+        setVisiblePriceRange: (r) => { curRange = { ...r }; },
+    };
+    let fakeNow = 0;
+    const sb = loadModule('public/features/indicator_strategy/chain_overlay.js', {
+        performance: { now: () => fakeNow },
+        requestAnimationFrame: (fn) => { fakeNow += 250; fn(); return 0; },
+        cancelAnimationFrame: () => {},
+        addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+        document: { getElementById: (id) => (id === 'tv-chain-ov-pill' ? pillEl : null), addEventListener: () => {} },
+        localStorage: { getItem: () => '1', setItem: () => {} },
+        TVChainOverlayMath: ovMath,
+        TVStudyDrawMath: sdMath,
+        TVChainInspectorCard: { ensureHud: () => ({ id: 'tv-chain-hud', appendChild: () => {} }), hideAll: () => { hideAllCalls++; }, renderCard: () => {}, renderXhairChip: () => {}, bindHandlers: () => {} },
+        TVChartBridge: { getMainPriceScaleApi: () => ({ psApi }) },
+        TVStudyDrawRenderer: { registerOverlay: (_k, h) => { handlers = h; }, ensureAttached: () => {}, requestRepaint: () => {} },
+        TVStrategyTesterBridge: { getActiveStrategyName: () => 'TL', getBuffer: () => buf, resolveDisplayCurrency: () => 'USD' },
+        StrategyEngine: { activeStrategyName: 'TL', resultsByStrategy: new Map([['TL', sim]]) },
+        tvWidget: { activeChart: () => ({ symbol: () => 'XAUUSD', resolution: () => '5' }) },
+    });
+    sb.TVChainOverlay.init();
+    const axes = {
+        ts: { indexToCoordinate: (i) => i * 20, visibleBarsStrictRange: () => ({ firstBar: () => 0, lastBar: () => 10 }) },
+        ps: { priceToCoordinate: (p) => 200 - (p - 3600) },
+        firstVal: 3600,
+        items: [{ index: 0, value: [Math.floor(t0 / 1000), 3600, 3605, 3595, 3600] }, { index: 1, value: [Math.floor((t0 + 600_000) / 1000), 3600, 3610, 3598, 3610] }],
+    };
+
+    // Visible when not hidden
+    handlers.draw(fakeCtx, axes, 600, 400, { stepSec: 300 }, 0, () => {}, false, 'XAUUSD', '5');
+    assert.ok(fillRects > 0, 'expected swimlane rails drawn while visible');
+    assert.equal(pillEl.style.display, 'inline-flex');
+    handlers.onHoverGroup('ov:r:C1#1');
+    handlers.onClickGroup('ov:r:C1#1');
+    assert.equal(autoScale, false);
+
+    // Hide Chart -> plotHidden=true + plot_toggle(plotEnabled:false) clears EVERYTHING
+    fillRects = 0;
+    hideAllCalls = 0;
+    buf.plotHidden = true;
+    for (const fn of (listeners.tv_strategy_chart_ctx_changed || [])) fn({ detail: { reason: 'plot_toggle', plotEnabled: false } });
+    handlers.draw(fakeCtx, axes, 600, 400, { stepSec: 300 }, 0, () => {}, false, 'XAUUSD', '5');
+    assert.equal(fillRects, 0, 'no rails/boxes may draw when Hide Chart is active');
+    assert.equal(pillEl.style.display, 'none', '● Chains pill must hide');
+    assert.ok(hideAllCalls >= 1, 'inspector card & crosshair chip must hide');
+    assert.equal(autoScale, true, 'price scale must restore on Hide Chart');
+
+    // Plot Chart back ON -> everything reappears cleanly
+    buf.plotHidden = false;
+    for (const fn of (listeners.tv_strategy_chart_ctx_changed || [])) fn({ detail: { reason: 'plot_toggle', plotEnabled: true } });
+    handlers.draw(fakeCtx, axes, 600, 400, { stepSec: 300 }, 0, () => {}, false, 'XAUUSD', '5');
+    assert.ok(fillRects > 0, 'rails must redraw after Plot Chart');
+    assert.equal(pillEl.style.display, 'inline-flex', '● Chains pill must return after Plot Chart');
+});

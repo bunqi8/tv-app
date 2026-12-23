@@ -278,6 +278,7 @@
         const name = (br?.getActiveStrategyName?.() || root.StrategyEngine?.activeStrategyName || '').trim();
         if (!name) return null;
         const buf = br?.getBuffer?.(name) || null;
+        if (buf?.plotHidden) return null;
         const res = root.StrategyEngine?.resultsByStrategy?.get?.(name)
             || (root.StrategyTesterUI?.currentData?.strategyName === name ? root.StrategyTesterUI.currentData : null);
         if (!res) return null;
@@ -367,7 +368,7 @@
         const sdMath = root.TVStudyDrawMath;
         if (!M || !sdMath) return;
         const info = resolveActiveResult();
-        if (!info) return;
+        if (!info) { root.TVChainInspectorCard?.hideAll?.(); return; }
         // Strict ticker & timeframe isolation: never paint XAUUSD chains on NIFTY or wrong TF!
         const cSym = normBaseSym(curSym);
         const cRes = normRes(curRes);
@@ -659,7 +660,10 @@
             root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; register(); syncPill(); requestRepaint(); });
             root.addEventListener('strategy_list_updated', () => { register(); syncPill(); });
             root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
-                if (ev?.detail?.reason !== 'plot_toggle') { _pinnedChainKey = ''; _xhairMatches = []; restorePriceScale(); root.TVChainInspectorCard?.hideAll?.(); }
+                if (ev?.detail?.reason !== 'plot_toggle' || ev?.detail?.plotEnabled === false) {
+                    _hoveredChainKey = ''; _hoverSource = ''; _pinnedChainKey = ''; _xhairMatches = [];
+                    restorePriceScale(); root.TVChainInspectorCard?.hideAll?.();
+                }
                 bindCrosshair(); syncPill(); requestRepaint();
             });
         }

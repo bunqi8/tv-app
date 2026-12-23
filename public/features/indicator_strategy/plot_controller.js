@@ -405,6 +405,7 @@
                     }
                 }
                 root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: false });
+                try { root.StrategyEngine?.clearTradeShapesOnChart?.(); } catch (_) {}
                 root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName, plotEnabled: false, reason: 'plot_toggle' } }));
                 return { ok: true, plotted: false, removedCount: matching.length };
             }

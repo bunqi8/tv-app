@@ -269,6 +269,8 @@
                 plotted: Boolean(rec.plotEnabled), broker: (rec.broker !== 'fyers' && rec.server) ? `MT5@${rec.server}` : rec.broker,
                 accountId: effAccId, activeSub: wantSub, silentDock: !wantOpenDock,
             })).catch(() => {});
+            const rb = br.getBuffer?.(rec.strategyName);
+            if (rb && !rec.plotEnabled) rb.plotHidden = true;
         }
         return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: wantSub };
     }
