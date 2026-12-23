@@ -643,18 +643,82 @@
         return false;
     }
 
+    function parseTsMs(raw) {
+        if (raw == null || raw === '') return 0;
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
+        const p = Date.parse(String(raw));
+        return Number.isFinite(p) && p > 0 ? Math.floor(p) : 0;
+    }
+
+    function positionToTradeItem(pos, { panel, brokerKey, snap, nowMs } = {}) {
+        if (!pos || typeof pos !== 'object') return null;
+        const rawSym = String(pos.rawSymbol || pos.symbol || '').trim();
+        const rawType = String(pos.type || pos.orderType || '').toUpperCase();
+        const isBuy = (rawType.includes('BUY') || rawType === 'LONG') ? true
+            : ((rawType.includes('SELL') || rawType === 'SHORT') ? false : (Number(pos.side || 0) > 0 || Number(pos.netQty || 0) > 0));
+        const sideTok = isBuy ? 'BUY' : 'SELL';
+        const openMs = parseTsMs(pos.open_ts || pos.openTime || pos.ts || pos.time_msc || pos.open_time || pos.time);
+        let effNow = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+        if (!(Number(nowMs) > 0)) {
+            try {
+                if (global.TVBarReplay?.isActive?.()) {
+                    const lastSec = Number(global.tvWidget?.activeChart?.()?._chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.last?.()?.value?.[0] || 0);
+                    if (lastSec > 0) effNow = lastSec < 1e11 ? lastSec * 1000 : lastSec;
+                }
+            } catch (_) {}
+        }
+        const closeMs = openMs > 0 ? Math.max(openMs, effNow) : 0;
+        const lots = Math.abs(Number(pos.lots ?? pos.qty ?? pos.volume ?? pos.netQty ?? 0));
+        const openPx = Number(pos.open_price || pos.netAvg || pos.buyAvg || pos.sellAvg || pos.avgPrice || pos.price || 0);
+        const curPx = Number(pos.current_price || pos.ltp || pos.markPrice || openPx || 0);
+        const accId = pos.account_id ? String(pos.account_id) : (snap?.targetAccount ? String(snap.targetAccount.id || '') : '');
+        const sl = Number(panel?.getEffectiveTarget?.(pos, 'sl', accId)?.price || pos.sl || 0);
+        const tp = Number(panel?.getEffectiveTarget?.(pos, 'tp', accId)?.price || pos.tp || 0);
+        const profit = Number(pos.profit ?? pos.unrealized_profit ?? pos.unrealizedPnL ?? pos.pl ?? 0);
+        return {
+            kind: 'trade', isOpenInventory: true, isPosition: true, symbol: rawSym, rawSymbol: rawSym,
+            ticket: pos.ticket ?? pos.id ?? '', type: sideTok, side: sideTok, action: sideTok, direction: isBuy ? 'LONG' : 'SHORT',
+            openTime: openMs, closeTime: closeMs, time: openMs, durationMs: openMs > 0 ? Math.max(0, closeMs - openMs) : 0,
+            open_price: openPx, close_price: curPx, lots, volume: lots, qty: lots, tradedQty: lots, sl, tp, profit,
+            brokerKey: brokerKey || snap?.brokerKey || '', comment: String(pos.comment || ''),
+        };
+    }
+
     function bindRowChartNav(slot, { panel, brokerKey, snap } = {}) {
         if (!slot) return;
         slot.querySelectorAll('.tv-bp-sym-chart-btn, .tv-bp-fyers-row').forEach((el) => {
             if (el.classList.contains('tv-bp-sym-chart-btn')) {
                 el.onclick = (e) => {
                     if (e) e.stopPropagation();
+                    const rowKind = el.getAttribute('data-row-kind') || '';
+                    const symAttr = el.getAttribute('data-symbol') || '';
+                    const tktAttr = el.getAttribute('data-ticket') || '';
+                    if (rowKind === 'pos' && Array.isArray(snap?.positions) && snap.positions.length) {
+                        const posList = snap.positions;
+                        const pos = (tktAttr ? posList.find((p) => p && String(p.ticket ?? p.id ?? '') === String(tktAttr)) : null)
+                            || (symAttr ? posList.find((p) => p && cleanSym(p.symbol || '') === cleanSym(symAttr)) : null);
+                        if (pos) {
+                            if (panel) panel._renderedPositionRows = posList.slice();
+                            const item = positionToTradeItem(pos, { panel, brokerKey, snap });
+                            if (item && item.openTime > 0 && typeof panel?.jumpChartToTrade === 'function') {
+                                panel.jumpChartToTrade(item, true, snap, null);
+                                if (!snap?.isInspectingOther && pos.ticket && global.TradeUIInstance?.setFocusedOrderTicket) {
+                                    const n = Number(pos.ticket);
+                                    global.TradeUIInstance.setFocusedOrderTicket(Number.isFinite(n) && String(n) === String(pos.ticket) ? n : pos.ticket);
+                                }
+                                return;
+                            }
+                            openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr || pos.symbol || '', item: pos, snap });
+                            return;
+                        }
+                    }
                     const hIdx = el.getAttribute('data-hist-idx');
                     const rows = panel && panel._renderedHistoryRows;
                     const item = hIdx != null && Number.isInteger(Number(hIdx)) && Array.isArray(rows)
                         ? rows[Number(hIdx)]
-                        : (el.getAttribute('data-ticket') ? { ticket: el.getAttribute('data-ticket'), symbol: el.getAttribute('data-symbol') } : null);
-                    openBrokerSymbolChart({ panel, brokerKey, symbol: el.getAttribute('data-symbol') || '', item, snap });
+                        : (tktAttr ? { ticket: tktAttr, symbol: symAttr } : null);
+                    openBrokerSymbolChart({ panel, brokerKey, symbol: symAttr, item, snap });
                 };
             } else if (!el.classList.contains('tv-bp-hist-row') || el.getAttribute('data-row-kind') === 'trade') {
                 el.onclick = (e) => {
@@ -714,6 +778,7 @@
         reconcileManifestRowCounts,
         buildUnifiedExecutionHistory,
         openBrokerSymbolChart,
+        positionToTradeItem,
         bindRowChartNav
     };
 })(typeof window !== 'undefined' ? window : globalThis);

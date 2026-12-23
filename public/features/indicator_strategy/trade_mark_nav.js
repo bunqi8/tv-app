@@ -198,6 +198,29 @@
             };
         }
         if (item && !item._fromChain) _chainNav = null;
+        if (item && item.isPosition) {
+            const posList = Array.isArray(bp?._renderedPositionRows) ? bp._renderedPositionRows : [];
+            const pIdx = matchTradeIndex(posList, item);
+            const fhr = root.TVFyersHistoryReconcile;
+            if (pIdx >= 0 && posList.length > 0 && fhr?.positionToTradeItem) {
+                const snap = flowMeta?.snap || bp.getBrokerSnapshot?.(brokerKey);
+                const jumpPos = (i) => {
+                    const safe = Math.max(0, Math.min(posList.length - 1, i));
+                    const pItem = fhr.positionToTradeItem(posList[safe], { panel: bp, brokerKey, snap });
+                    if (pItem && pItem.openTime > 0) bp.jumpChartToTrade(pItem, true, snap, null);
+                };
+                return {
+                    mode: 'position',
+                    label: 'Position',
+                    idx: pIdx,
+                    total: posList.length,
+                    canLoadOlder: false,
+                    extraLabel: posList[pIdx]?.ticket ? `#${posList[pIdx].ticket}` : '',
+                    jump: jumpPos,
+                    step: (dir) => jumpPos((pIdx + dir + posList.length) % posList.length),
+                };
+            }
+        }
         const rows = Array.isArray(bp?._renderedHistoryRows) ? bp._renderedHistoryRows : [];
         const idx = matchTradeIndex(rows, item);
         if (idx >= 0 && rows.length > 0) {

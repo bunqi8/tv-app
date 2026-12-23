@@ -7306,7 +7306,7 @@
                                         : (isConfirmDel
                                             ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
-                                            : `<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Open ${escHtml(p.symbol)} on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                            : `<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Plot open position on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
@@ -7475,7 +7475,7 @@
                                             ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-pos-close-last" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Exit at Last Close Limit (or instant Market if already favored)" style="background:#0284c7;color:#fff;height:22px;min-block-size:22px;padding:0 6px;">Last Close</button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
-                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Open ${escHtml(p.symbol)} on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                            : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-sym-chart-btn" data-symbol="${escHtml(p.symbol)}" data-ticket="${escHtml(p.ticket)}" data-row-kind="pos" title="Plot open position on chart" style="color:${theme.accent};">${BP_SVG.chart}</button><button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Position (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Close Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
@@ -11113,7 +11113,7 @@
                         <span class="tv-hist-ov-sym" style="color:${theme.accent};">${escHtml(symbol || '')}</span>
                         <span class="tv-hist-ov-desc" style="color:${theme.muted};">${escHtml(descText || 'Trade Marked')}</span>
                     </div>
-                    ${flowMeta && flowMeta.tradeItem ? `<button type="button" class="tv-bp-btn tv-bp-hist-replay-overlay-btn" title="Replay &amp; trade this historical trade live on chart" style="height:23px;min-block-size:23px;padding:0 8px;border-radius:6px;border:1px solid rgba(41,98,255,0.4);background:rgba(41,98,255,0.14);color:${theme.accent};font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.replay}<span>Replay</span></button>` : ''}
+                    ${flowMeta && flowMeta.tradeItem && !flowMeta.tradeItem.isPosition ? `<button type="button" class="tv-bp-btn tv-bp-hist-replay-overlay-btn" title="Replay &amp; trade this historical trade live on chart" style="height:23px;min-block-size:23px;padding:0 8px;border-radius:6px;border:1px solid rgba(41,98,255,0.4);background:rgba(41,98,255,0.14);color:${theme.accent};font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.replay}<span>Replay</span></button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-hist-clear-overlay-btn" style="height:23px;min-block-size:23px;padding:0 7px;border-radius:6px;border:1px solid rgba(242,54,69,0.4);background:rgba(242,54,69,0.12);color:#f23645;font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.close}<span>Clear</span></button>
                 </div>
                 ${legsRowHtml}
@@ -11771,7 +11771,7 @@
                                     disableSelection: true,
                                     disableSave: true,
                                     disableUndo: true,
-                                    overrides: { color: '#089981', arrowColor: '#089981', fontsize: 11, bold: true }
+                                    overrides: { color: isBuy ? '#089981' : '#f23645', arrowColor: isBuy ? '#089981' : '#f23645', fontsize: 11, bold: true }
                                 }));
                             }
                             if (pClose > 0 && !item.isOpenInventory) {
@@ -11797,7 +11797,7 @@
                         if (activeLegIdx < 0) activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 60);
                     }
                     const legsCount = plottedPoints.length || (Array.isArray(item.legs) ? item.legs.length : 1);
-                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${!item.isOpenInventory ? ` · ${fmtSignedMoney(net, sym)}` : ''}`;
+                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${item.isOpenInventory ? ` · OPEN · ${fmtSignedMoney(net, sym)}` : ` · ${fmtSignedMoney(net, sym)}`}`;
                     this._showHistoryHighlightOverlay(item.symbol, flowSummary, brokerKey, {
                         legs: plottedPoints,
                         activeLegIdx,
