@@ -390,7 +390,9 @@
                         try {
                             gBars = await origFetchBars(symbol, resolution, g.from, g.to, count, accountId, opts);
                             gMeta = consumeMeta(brokerNs, cleanSym, resolution, t0);
-                            if (cached && (cached.isLargeParquet || cached.readFailed)) {
+                            if (opts && opts.skipPersist) {
+                                // Ephemeral preview/jump fetch — never create partial resolution entries in TVBarCache
+                            } else if (cached && (cached.isLargeParquet || cached.readFailed)) {
                                 const saveNs = gMeta?.brokerNs || brokerNs;
                                 scheduleBgPersist(() => { persistFetchOutcome(bc, saveNs, cleanSym, resolution, g.from, g.to, count, gBars, gMeta).catch(() => {}); }, 800);
                             } else {
@@ -423,7 +425,9 @@
 
             // Never block chart render/scroll-back, live gap heals, or Parquet merge after a large/timed-out read
             const deferPersist = Boolean((opts && (opts.fastBoot || opts.liveGap || opts.deferPersist)) || (cached && (cached.isLargeParquet || cached.readFailed)));
-            if (deferPersist) {
+            if (opts && opts.skipPersist) {
+                if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
+            } else if (deferPersist) {
                 if (meta && meta.hasEnvelope) setOutcome(targetNs, cleanSym, resolution, meta.status, meta.error || '');
                 const delayMs = (opts && opts.fastBoot) ? 2500 : ((cached && (cached.isLargeParquet || cached.readFailed)) ? 800 : 250);
                 scheduleBgPersist(() => { persistFetchOutcome(bc, targetNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta).catch(() => {}); }, delayMs);

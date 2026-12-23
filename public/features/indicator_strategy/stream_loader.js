@@ -144,6 +144,22 @@
         return evaluator.finish();
     }
 
+    function pickHigherCoverageCache(exact, base) {
+        if (!exact) return base || null;
+        if (!base) return exact;
+        const spanOf = (m) => {
+            const e = Number(m?.earliestMs || 0) || (Number(m?.spanStartSec || 0) * 1000);
+            const l = Number(m?.latestMs || 0) || (Number(m?.spanEndSec || 0) * 1000);
+            return (e > 0 && l > e) ? (l - e) : 0;
+        };
+        const eSpan = spanOf(exact), bSpan = spanOf(base);
+        const eCnt = Number(exact.barCount || 0), bCnt = Number(base.barCount || 0);
+        // Never let a small partial slice (e.g. 9d / 1,886b 5m window) shadow a multi-year 1m/D cache
+        if (bSpan > 0 && (eSpan === 0 || bSpan > eSpan * 1.5) && bCnt > eCnt * 2) return base;
+        if (eSpan === 0 && bSpan === 0 && bCnt > eCnt * 4) return base;
+        return exact;
+    }
+
     function pickBestCacheMeta(caches, sym, res, brokerHint = '') {
         const list = Array.isArray(caches) ? caches : [];
         const cleanBare = String(sym || '').split(':').pop().toUpperCase().trim();
@@ -166,10 +182,11 @@
         const bPool = bU ? pool.filter((m) => String(m.broker || '').trim().toUpperCase() === bU) : [];
         if (bPool.length) pool = bPool;
         const wr = normRes(res);
-        return pool.find((m) => normRes(m.res) === wr)
-            || (/^\d+$/.test(wr) ? pool.find((m) => normRes(m.res) === '1') : null)
-            || ((wr === 'W' || wr === 'M') ? pool.find((m) => normRes(m.res) === 'D') : null)
-            || null;
+        const exact = pool.find((m) => normRes(m.res) === wr) || null;
+        const base = /^\d+$/.test(wr)
+            ? (pool.find((m) => normRes(m.res) === '1') || null)
+            : ((wr === 'W' || wr === 'M') ? (pool.find((m) => normRes(m.res) === 'D') || null) : null);
+        return pickHigherCoverageCache(exact, base);
     }
 
     function evaluateDeferReason(barCount, memInfo = null) {
@@ -210,6 +227,7 @@
         aggregateBars,
         createStreamingAggregator,
         streamToEvaluator,
+        pickHigherCoverageCache,
         pickBestCacheMeta,
         evaluateDeferReason,
         shouldDeferAutoCachedRun,

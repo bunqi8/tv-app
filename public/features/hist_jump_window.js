@@ -194,7 +194,7 @@
         }
         if (!coversFocus(bars, focusSec, resSec) && root.MT5API?.fetchBars) {
             try {
-                const live = await root.MT5API.fetchBars(cleanSym, resStr, fromSec, toSec, 5000, accId);
+                const live = await root.MT5API.fetchBars(cleanSym, resStr, fromSec, toSec, 5000, accId, { skipPersist: true });
                 const liveNorm = normalizeBars(live || [], focusSec);
                 if (liveNorm.length) bars = coversFocus(liveNorm, focusSec, resSec) ? liveNorm : (bars.length ? bars : liveNorm);
             } catch (_) {}

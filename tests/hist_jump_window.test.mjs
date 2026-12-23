@@ -125,8 +125,8 @@ test('TVHistJumpWindow activates isolated Jan 30 window from MT5 bridge and clea
     assert.equal(sb._tvHistJumpWindow, null);
 });
 
-test('TVHistJumpWindow ignores Paper snap.targetAccount and resolves real MT5 account for fetchBars', async () => {
-    const usedIds = [];
+test('TVHistJumpWindow ignores Paper snap.targetAccount and passes skipPersist to MT5API.fetchBars', async () => {
+    const calls = [];
     const G = loadMod('public/features/chart_plot_guard.js').TVChartPlotGuard;
     const tJan30 = 1769711400;
     const sb = loadMod('public/features/hist_jump_window.js', {
@@ -134,8 +134,8 @@ test('TVHistJumpWindow ignores Paper snap.targetAccount and resolves real MT5 ac
         MT5API: {
             resolveAccountForExchange: (ex) => (ex === 'DERIV' ? { id: 'mt5_deriv_1', server: 'Deriv-Demo' } : null),
             getActiveAccount: () => ({ id: 'mt5_other', server: 'Other' }),
-            fetchBars: async (_sym, _res, _f, _t, _lim, accId) => {
-                usedIds.push(accId);
+            fetchBars: async (_sym, _res, _f, _t, _lim, accId, opts) => {
+                calls.push({ accId, skipPersist: Boolean(opts?.skipPersist) });
                 return [{ time: tJan30 * 1000, open: 5330, high: 5355, low: 5325, close: 5350, volume: 100 }];
             },
         },
@@ -146,10 +146,43 @@ test('TVHistJumpWindow ignores Paper snap.targetAccount and resolves real MT5 ac
         snap: { brokerKey: 'paper', targetAccount: { id: 'paper_temp_1' } },
     });
     assert.equal(bars.length, 1);
-    assert.deepEqual(usedIds, ['mt5_deriv_1']);
+    assert.deepEqual(calls, [{ accId: 'mt5_deriv_1', skipPersist: true }]);
 });
 
-test('datafeed.js isolates BarLimitManager, _barsCache, and MT5 tail stitch during hist jump window', () => {
+test('stream_loader & runner prefer full 1m cache over tiny partial 5m slice (1,886b)', async () => {
+    const t2011 = Date.UTC(2011, 0, 2);
+    const t2026 = Date.UTC(2026, 11, 23);
+    const caches = [
+        { broker: 'MT5@DERIV-DEMO', symbol: 'XAUUSD', res: '5', barCount: 1886, earliestMs: Date.UTC(2026, 0, 25), latestMs: Date.UTC(2026, 1, 3) },
+        { broker: 'MT5@DERIV-DEMO', symbol: 'XAUUSD', res: '1', barCount: 5560000, earliestMs: t2011, latestMs: t2026 },
+    ];
+    const SL = loadMod('public/features/indicator_strategy/stream_loader.js').TVStrategyStreamLoader;
+    const picked = SL.pickBestCacheMeta(caches, 'DERIV:XAUUSD', '5', 'MT5@DERIV-DEMO');
+    assert.equal(picked?.res, '1');
+
+    // When 5m cache covers the full span too, still pick exact 5m (5x faster)
+    const fullBoth = [
+        { broker: 'MT5@DERIV-DEMO', symbol: 'XAUUSD', res: '5', barCount: 1115583, earliestMs: t2011, latestMs: t2026 },
+        caches[1],
+    ];
+    assert.equal(SL.pickBestCacheMeta(fullBoth, 'DERIV:XAUUSD', '5', 'MT5@DERIV-DEMO')?.res, '5');
+
+    // Verify runner.loadCachedBarsForBacktest also selects '1' over partial 1,886b '5'
+    let readRes = '';
+    const R = loadMod('public/features/indicator_strategy/runner.js', {
+        TVStrategyStreamLoader: SL,
+        TVBarCache: {
+            listAllCaches: async () => caches,
+            readBars: async (_b, _s, res) => { readRes = res; return { bars: [] }; },
+        },
+    }).TVIndicatorStrategyRunner;
+    await R.loadCachedBarsForBacktest('DERIV:XAUUSD', '5', { broker: 'MT5@DERIV-DEMO', lookbackDays: 'all' });
+    assert.equal(readRes, '1');
+});
+
+test('mt5_wrap honors skipPersist and datafeed isolates hist jump window', () => {
+    const wrapSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache/mt5_wrap.js'), 'utf8');
+    assert.ok(wrapSrc.includes('opts && opts.skipPersist'));
     const src = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
     assert.ok(src.includes('window.TVHistJumpWindow?.isSymbolActive?.(s)'));
     assert.ok(src.includes('window.TVHistJumpWindow?.isMatch?.(symbolInfo, resolution)'));

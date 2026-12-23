@@ -454,7 +454,16 @@
         const baseS = pool.find((m) => normRes(m.res) === '5S' || normRes(m.res) === '1S');
         const isWm = wantResNorm === 'W' || wantResNorm === 'M';
         const isSec = /^\d+S$/.test(wantResNorm);
-        const pick = exact || (/^\d+$/.test(wantResNorm) ? base1m : (isWm ? baseD : (isSec ? baseS : null)));
+        const base = /^\d+$/.test(wantResNorm) ? base1m : (isWm ? baseD : (isSec ? baseS : null));
+        const pick = root.TVStrategyStreamLoader?.pickHigherCoverageCache
+            ? root.TVStrategyStreamLoader.pickHigherCoverageCache(exact, base)
+            : (() => {
+                if (!exact) return base;
+                if (!base) return exact;
+                const sp = (m) => { const e = Number(m?.earliestMs || 0), l = Number(m?.latestMs || 0); return (e > 0 && l > e) ? (l - e) : 0; };
+                const es = sp(exact), bs = sp(base);
+                return (bs > 0 && (es === 0 || bs > es * 1.5) && Number(base.barCount || 0) > Number(exact.barCount || 0) * 2) ? base : exact;
+            })();
         if (!pick && !(all || []).length) {
             return { bars: [], broker: '', sourceRes: res, diag: `No cached series in IndexedDB yet (sym="${sym || '(empty)'}")` };
         }
