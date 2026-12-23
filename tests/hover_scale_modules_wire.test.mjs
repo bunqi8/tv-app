@@ -37,6 +37,7 @@ test('hover_price_scale/boot.js loads tv_chart_bridge first, then submodules in 
         'features/hover_price_scale/target_display_mode.js',
         'features/hover_price_scale/cluster_confirm_scope.js',
         'features/hover_price_scale/safe_hover_zone.js',
+        'features/hover_price_scale/rail_trunk.js',
         'features/hover_price_scale/price_scale_zoom.js',
         'features/hover_price_scale/universal_pill.js',
         'features/hover_price_scale/crosshair_quick_rail.js'

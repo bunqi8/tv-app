@@ -122,11 +122,15 @@ test('collectRailSpecs connects all hidden cluster peers to shared leader badge 
     assert.ok(fnStart > 0 && fnEnd > fnStart, 'collectRailSpecs block found');
     const collectSrc = hps.slice(fnStart, fnEnd);
 
+    const rtSrc = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/rail_trunk.js'), 'utf8');
     const ctx = {
         Math, Number, String, Boolean, Array, Object, Set, Map,
         _getMemberRole: (b, m) => String((m && m.role) || (b && b.role) || 'pos'),
     };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
     vm.createContext(ctx);
+    vm.runInContext(rtSrc, ctx, { filename: 'rail_trunk.js' });
     vm.runInContext(`${collectSrc}\nglobalThis.collectRailSpecs = collectRailSpecs;`, ctx);
 
     const ep1 = { getPrice: () => 3574.15, _tvGroupOpacity: 0.68 };
@@ -159,12 +163,12 @@ test('collectRailSpecs connects all hidden cluster peers to shared leader badge 
         ['829', { pos: { type: 'SELL' }, posLine: ep3, tpLine: tp3 }],
     ];
     const specs = ctx.collectRailSpecs(ui, entries, null);
-    assert.equal(specs.length, 3, 'all 3 merged orders must produce bracket rails');
-    for (const sp of specs) {
-        assert.equal(sp.dots.length, 2);
-        assert.equal(sp.dots[0].isEntry, true);
-        assert.equal(sp.dots[1].y, 486, 'every rail must terminate at the shared leader TP y');
-    }
+    assert.equal(specs.length, 1, '3 orders sharing one TP leader collapse into 1 shared trunk');
+    assert.equal(specs[0].isTrunk, true);
+    assert.equal(specs[0].dots.filter(d => d.isEntry).length, 3, 'all 3 order entry dots stay connected on the trunk');
+    const tgtDots = specs[0].dots.filter(d => !d.isEntry);
+    assert.equal(tgtDots.length, 1, 'only 1 shared target diamond renders on the trunk');
+    assert.equal(tgtDots[0].y, 486, 'shared diamond sits at the leader TP y');
 
     // Confirm cluster drag guard wiring stays intact.
     const tui = fs.readFileSync(path.join(REPO, 'public/trade_ui.js'), 'utf8');

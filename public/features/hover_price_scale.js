@@ -831,7 +831,8 @@
         for (const it of rawItems) {
             if (!it || it.isDraft || !it.adapter) continue;
             if (it.role !== 'pos' && it.role !== 'tp' && it.role !== 'sl' && it.role !== 'dyn') continue;
-            const bKey = it.isLeftSide ? 'L' : 'R';
+            const roleBucket = it.role === 'pos' ? 'pos' : (it.role === 'tp' ? 'tp' : 'stop');
+            const bKey = `${it.isLeftSide ? 'L' : 'R'}:${roleBucket}`;
             if (!buckets.has(bKey)) buckets.set(bKey, []);
             buckets.get(bKey).push(it);
         }
@@ -2605,7 +2606,7 @@
             }
             const estPnl = (px > 0 && ui._estimatePositionPnlAtPrice) ? Number(ui._estimatePositionPnlAtPrice(pnlSubject, px) || 0) : 0;
             const sign = estPnl >= 0 ? '+' : '-';
-            const col = role === 'tp' ? '#089981' : (estPnl > 0.004 ? '#089981' : '#f23645');
+            const col = estPnl > 0.004 ? '#089981' : (estPnl < -0.004 ? '#f23645' : (role === 'tp' ? '#089981' : '#f23645'));
             const kindPrefix = mixedPrefix || (role === 'dyn' ? '⚡' : '');
             const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
             return {
@@ -4337,25 +4338,19 @@
         };
         const multi = entries.length > 1;
         const stealthTarget = ui._hoveredStealthTarget;
-        let peerLeaderMap = null;
-        if (ui._tvClusterByKey && ui._tvClusterByKey.size > 0) {
-            peerLeaderMap = new Map();
-            for (const cb of ui._tvClusterByKey.values()) {
-                if (!cb || !cb.leaderAdapter || !Array.isArray(cb.members)) continue;
-                for (const m of cb.members) {
-                    if (!m || !m.adapter || m.adapter === cb.leaderAdapter) continue;
-                    peerLeaderMap.set(m.adapter, cb.leaderAdapter);
-                    const mr = _getMemberRole(cb, m);
-                    peerLeaderMap.set(`${m.ticket}:${mr}`, cb.leaderAdapter);
-                }
-            }
-        }
+        const rt = (typeof window !== 'undefined' && window.TVRailTrunk) ? window.TVRailTrunk : null;
+        const peerLeaderMap = rt ? rt.buildPeerLeaderMap(ui._tvClusterByKey, _getMemberRole) : null;
 
         for (const [ticket, data] of entries) {
             if (!data || data.destroyed) continue;
-            const entryAd = data.posLine || data.line;
-            if (!isVis(entryAd)) continue;
-            const pm = ui._getLineCanvasHitMetrics(entryAd);
+            const rawEntryAd = data.posLine || data.line;
+            if (!rawEntryAd) continue;
+            const resolvedEntryAd = isVis(rawEntryAd)
+                ? rawEntryAd
+                : ((rt && rt.resolveClusterLeaderAdapter(rawEntryAd, ticket, 'pos', ui, peerLeaderMap)) || null);
+            if (!resolvedEntryAd || !isVis(resolvedEntryAd)) continue;
+            const isDirectEntry = resolvedEntryAd === rawEntryAd;
+            const pm = ui._getLineCanvasHitMetrics(resolvedEntryAd);
             if (!pm || !Number.isFinite(pm.y)) continue;
             const pH = (pm.pane && typeof pm.pane.height === 'function' && Number(pm.pane.height()) > 0) ? Number(pm.pane.height()) : 1600;
             const yLim = Math.max(4000, pH * 4);
@@ -4365,16 +4360,12 @@
                 if (!ad) return null;
                 if (isVis(ad)) {
                     const m = ui._getLineCanvasHitMetrics(ad);
-                    if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) return m;
-                } else if (roleKey && (ad._tvClusterHiddenPeer || (ui._tvClusterHiddenAdapters && ui._tvClusterHiddenAdapters.has(ad)))) {
-                    // Connect hidden cluster peer orders to their shared visible cluster leader badge (e.g. ×3 TP).
-                    // ui._tvClusterByTicketRole stores only the leader ticket, so peers must resolve via ui._tvClusterByKey.
-                    const leadAd = (peerLeaderMap && (peerLeaderMap.get(ad) || peerLeaderMap.get(`${ticket}:${roleKey}`)))
-                        || (ui._tvClusterByTicketRole && ui._tvClusterByTicketRole.get(`${ticket}:${roleKey}`)?.leaderAdapter)
-                        || null;
-                    if (leadAd && leadAd !== ad && isVis(leadAd)) {
+                    if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) return { m, ref: ad };
+                } else if (roleKey && rt) {
+                    const leadAd = rt.resolveClusterLeaderAdapter(ad, ticket, roleKey, ui, peerLeaderMap);
+                    if (leadAd && isVis(leadAd)) {
                         const lm = ui._getLineCanvasHitMetrics(leadAd);
-                        if (lm && Number.isFinite(lm.y) && Math.abs(lm.y) <= yLim) return lm;
+                        if (lm && Number.isFinite(lm.y) && Math.abs(lm.y) <= yLim) return { m: lm, ref: leadAd };
                     }
                 }
                 return null;
@@ -4395,23 +4386,23 @@
             if (!multi && stealthFocus) {
                 rawDots = stealthTarget.field === 'tp'
                     ? [
-                        tm && Number.isFinite(tm.y) ? { y: tm.y, m: tm, color: '#089981' } : null,
-                        tam && Number.isFinite(tam.y) ? { y: tam.y, m: tam, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null
+                        tm && Number.isFinite(tm.m.y) ? { y: tm.m.y, m: tm.m, targetRef: tm.ref, color: '#089981' } : null,
+                        tam && Number.isFinite(tam.m.y) ? { y: tam.m.y, m: tam.m, targetRef: tam.ref, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null
                     ].filter(Boolean)
                     : [
-                        sm && Number.isFinite(sm.y) ? { y: sm.y, m: sm, color: '#f97316' } : null,
-                        dm && Number.isFinite(dm.y) ? { y: dm.y, m: dm, color: '#8b5cf6' } : null,
-                        sam && Number.isFinite(sam.y) ? { y: sam.y, m: sam, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
+                        sm && Number.isFinite(sm.m.y) ? { y: sm.m.y, m: sm.m, targetRef: sm.ref, color: '#f97316' } : null,
+                        dm && Number.isFinite(dm.m.y) ? { y: dm.m.y, m: dm.m, targetRef: dm.ref, color: '#8b5cf6' } : null,
+                        sam && Number.isFinite(sam.m.y) ? { y: sam.m.y, m: sam.m, targetRef: sam.ref, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
                     ].filter(Boolean);
             } else {
                 rawDots = [
-                    { y: pm.y, m: pm, color: sideColor, isEntry: true },
-                    tm && Number.isFinite(tm.y) ? { y: tm.y, m: tm, color: '#089981' } : null,
-                    tam && Number.isFinite(tam.y) ? { y: tam.y, m: tam, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null,
-                    sm && Number.isFinite(sm.y) ? { y: sm.y, m: sm, color: '#f97316' } : null,
-                    dm && Number.isFinite(dm.y) ? { y: dm.y, m: dm, color: '#8b5cf6' } : null,
-                    prm && Number.isFinite(prm.y) ? { y: prm.y, m: prm, color: '#0d9488' } : null,
-                    sam && Number.isFinite(sam.y) ? { y: sam.y, m: sam, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
+                    { y: pm.y, m: pm, color: sideColor, isEntry: true, isDirectEntry },
+                    tm && Number.isFinite(tm.m.y) ? { y: tm.m.y, m: tm.m, targetRef: tm.ref, color: '#089981' } : null,
+                    tam && Number.isFinite(tam.m.y) ? { y: tam.m.y, m: tam.m, targetRef: tam.ref, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null,
+                    sm && Number.isFinite(sm.m.y) ? { y: sm.m.y, m: sm.m, targetRef: sm.ref, color: '#f97316' } : null,
+                    dm && Number.isFinite(dm.m.y) ? { y: dm.m.y, m: dm.m, targetRef: dm.ref, color: '#8b5cf6' } : null,
+                    prm && Number.isFinite(prm.m.y) ? { y: prm.m.y, m: prm.m, targetRef: prm.ref, color: '#0d9488' } : null,
+                    sam && Number.isFinite(sam.m.y) ? { y: sam.m.y, m: sam.m, targetRef: sam.ref, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
                 ].filter(Boolean);
             }
             if (rawDots.length < 2) continue;
@@ -4439,7 +4430,7 @@
                 sampleMetric: pm
             });
         }
-        return specs;
+        return rt ? rt.collapseSharedTargetTrunks(specs) : specs;
     }
 
     function assignRailLanes(sideSpecs) {
@@ -4510,8 +4501,12 @@
             }
             const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
             const isolateTarget = editTicket ?? ui._hoveredOrderTicket ?? ((ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket) || ui._draggingTargetTicket || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket) || null);
+            const actSelForRail = (ui._activeClusterSelection && ui._activeClusterSelection.bundle && !ui._activeClusterSelection.selectedMemberKey) ? ui._activeClusterSelection.bundle : null;
+            const railMemberSet = (isolateTarget != null && actSelForRail && Array.isArray(actSelForRail.members))
+                ? new Set(actSelForRail.members.map(m => String(m.ticket)))
+                : null;
             const entries = isolateTarget != null
-                ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || ui._isDraftGroupEntry(d))
+                ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || (railMemberSet && railMemberSet.has(String(t))) || ui._isDraftGroupEntry(d))
                 : allEntries;
             const primaryT = activeTicket ?? isolateTarget ?? ui._focusedOrderTicket ?? null;
             const specs = collectRailSpecs(ui, entries, primaryT);
@@ -9107,11 +9102,16 @@
                 ui._activeClusterSelection = null;
                 ui._hoveredClusterKey = null;
                 hideDesktopClusterPicker(ui);
-            } else if (!ui._hoverFromExecMarker && !ui._activeClusterSelection && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
+            } else if (!ui._hoverFromExecMarker && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
+                const hovAd = ui._hoveredLineAdapter || null;
                 const autoCluster = _findLiveClusterForTicket(ui, ui._hoveredOrderTicket, ui._hoveredClusterKey || null);
-                if (autoCluster && String(ui._tvExpandedClusterKey || '') !== String(autoCluster.key)) {
+                const hovIsClusterAd = Boolean(autoCluster && hovAd && (hovAd === autoCluster.leaderAdapter || (Array.isArray(autoCluster.members) && autoCluster.members.some(m => m && m.adapter === hovAd))));
+                if (!ui._activeClusterSelection && hovIsClusterAd && String(ui._tvExpandedClusterKey || '') !== String(autoCluster.key)) {
                     ui._activeClusterSelection = { bundle: autoCluster, selectedTicket: String(ui._hoveredOrderTicket) };
                     ui._hoveredClusterKey = autoCluster.key;
+                } else if (ui._activeClusterSelection && !ui._activeClusterSelection.selectedMemberKey && !ui._isPointerInClusterPicker && !hovIsClusterAd) {
+                    ui._activeClusterSelection = null;
+                    ui._hoveredClusterKey = null;
                 }
             }
             if (!ui._activeClusterSelection && !ui._isPointerInClusterPicker) hideDesktopClusterPicker(ui);
@@ -9137,6 +9137,9 @@
         const adClusters = ((!isolateExists || keepEditClusterLead) && ui._tvClusterByAdapter) ? ui._tvClusterByAdapter : null;
         const actClusterSel = (ui._activeClusterSelection && ui._activeClusterSelection.bundle) ? ui._activeClusterSelection : null;
         const actClusterB = actClusterSel ? actClusterSel.bundle : null;
+        const pickerMemberSet = (isolateExists && actClusterB && !actClusterSel.selectedMemberKey && Array.isArray(actClusterB.members))
+            ? new Set(actClusterB.members.map(m => String(m.ticket)))
+            : null;
         const rawHiddenAds = ui._tvClusterHiddenAdapters || null;
         const rawAdClusters = ui._tvClusterByAdapter || null;
 
@@ -9155,8 +9158,15 @@
                     (data.isMergedTargetEntry && Array.isArray(data.mergedTarget?.tickets) && data.mergedTarget.tickets.some(mt => String(mt) === String(isolateTarget)))
                 )
             );
-            const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget) && !isLinkedMergedParent);
+            const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget) && !isLinkedMergedParent && !(pickerMemberSet && pickerMemberSet.has(String(ticket))));
             const entryAd = data.posLine || data.line;
+            if (!isDraft && !data.isPendingOrderData && entryAd && typeof entryAd.setTooltip === 'function') {
+                const wantTip = (isolateExists || ui._hoveredClusterKey != null || (adClusters && adClusters.has(entryAd))) ? '' : 'd';
+                if (data.lastPosTip !== wantTip) {
+                    data.lastPosTip = wantTip;
+                    try { entryAd.setTooltip(wantTip ? 'Drag up/down to set TP / SL' : ''); entryAd.setProtectTooltip?.(wantTip ? 'Double-click to edit SL / TP' : ''); } catch (_) {}
+                }
+            }
             const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
             const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
             const rawEntryCluster = (adClusters && entryAd) ? adClusters.get(entryAd) : null;
@@ -9175,6 +9185,8 @@
                     if (actClusterSel && actClusterSel.selectedMemberKey && String(actClusterSel.selectedTicket) === String(ticket)) {
                         return String(actClusterSel.selectedRole || '') !== String(adRole);
                     }
+                    // Individual-order hover hides the cluster leader, so reveal this order's own target line.
+                    if (!actClusterSel) return false;
                     return true;
                 }
                 if (isolateExists && !hiddenByHover && actClusterB && actClusterSel && String(actClusterSel.selectedTicket) === String(ticket)) {

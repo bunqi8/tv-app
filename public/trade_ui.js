@@ -11986,9 +11986,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 posLine.setPrice(Number(pos.open_price));
             }
             const bundle = this._getActiveClusterBundle(pos && pos.ticket, 'pos');
-            if (data.lastPosTip !== (bundle ? '' : 'd')) {
-                data.lastPosTip = bundle ? '' : 'd';
-                try { posLine.setTooltip?.(bundle ? '' : 'Drag up/down to set TP / SL'); posLine.setProtectTooltip?.(bundle ? '' : 'Double-click to edit SL / TP'); } catch (_) {}
+            const hidePosTip = Boolean(bundle || this._hoveredOrderTicket != null || this._hoveredClusterKey != null || this._activeClusterSelection);
+            if (data.lastPosTip !== (hidePosTip ? '' : 'd')) {
+                data.lastPosTip = hidePosTip ? '' : 'd';
+                try { posLine.setTooltip?.(hidePosTip ? '' : 'Drag up/down to set TP / SL'); posLine.setProtectTooltip?.(hidePosTip ? '' : 'Double-click to edit SL / TP'); } catch (_) {}
             }
             const posQtyText = this._fmtClusterQty(bundle, pos.lots, isBuy);
             const dispPnl = bundle ? Number(bundle.totalPnl || 0) : pnl;
