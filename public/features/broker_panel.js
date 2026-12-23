@@ -5345,7 +5345,7 @@
         matchesHistoryDateFilter(item) {
             if (!this.historyFromDate && !this.historyToDate) return true;
             if (!item) return false;
-            const ms = toEpochMs(item.closeTime || item.lastFillTime || item.openTime || item.time || item.updatedAtMs || 0);
+            const ms = toEpochMs(item.closeTime || item.close_ts || item.lastFillTime || item.openTime || item.open_ts || item.time || item.updatedAtMs || 0);
             if (!(ms > 0)) return false;
             if (this.historyFromDate) {
                 const fromMs = Date.parse(`${this.historyFromDate}T00:00:00+05:30`);

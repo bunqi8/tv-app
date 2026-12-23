@@ -5878,15 +5878,23 @@
                 comment: pos.comment || ''
             };
             const list = this._historyMemCache.get(hot.scopeKey) || [];
+            const isTempHist = String(accountId || '').startsWith('paper_temp_');
             list.unshift(row);
-            if (list.length > 400) list.length = 400;
+            const maxMemHist = isTempHist ? 100000 : 400;
+            if (list.length > maxMemHist) list.length = maxMemHist;
             this._historyMemCache.set(hot.scopeKey, list);
-            dbStore.addHistory(row).then(() => {
-                dbStore.computeStats(accountId, scope).then(st => {
-                    this._statsCache.set(hot.scopeKey, st);
-                    try { this._notifyListeners(); } catch (_) {}
-                });
-            }).catch(() => {});
+            if (isTempHist) {
+                const st = window.TVTempPaper?.computeStats?.(accountId, scope);
+                if (st) this._statsCache.set(hot.scopeKey, st);
+                try { this._notifyListeners(); } catch (_) {}
+            } else {
+                dbStore.addHistory(row).then(() => {
+                    dbStore.computeStats(accountId, scope).then(st => {
+                        this._statsCache.set(hot.scopeKey, st);
+                        try { this._notifyListeners(); } catch (_) {}
+                    });
+                }).catch(() => {});
+            }
 
             if (excessLots > 1e-6) {
                 // Crossing 0 -> Open new opposite-side net position for remaining quantity
@@ -6260,15 +6268,23 @@
             comment: pos.comment || ''
         };
         const list = this._historyMemCache.get(hot.scopeKey) || [];
+        const isTempHist = String(accountId || '').startsWith('paper_temp_');
         list.unshift(row);
-        if (list.length > 400) list.length = 400;
+        const maxMemHist = isTempHist ? 100000 : 400;
+        if (list.length > maxMemHist) list.length = maxMemHist;
         this._historyMemCache.set(hot.scopeKey, list);
-        dbStore.addHistory(row).then(() => {
-            dbStore.computeStats(accountId, scope).then(st => {
-                this._statsCache.set(hot.scopeKey, st);
-                try { this._notifyListeners(); } catch (_) {}
-            });
-        }).catch(() => {});
+        if (isTempHist) {
+            const st = window.TVTempPaper?.computeStats?.(accountId, scope);
+            if (st) this._statsCache.set(hot.scopeKey, st);
+            try { this._notifyListeners(); } catch (_) {}
+        } else {
+            dbStore.addHistory(row).then(() => {
+                dbStore.computeStats(accountId, scope).then(st => {
+                    this._statsCache.set(hot.scopeKey, st);
+                    try { this._notifyListeners(); } catch (_) {}
+                });
+            }).catch(() => {});
+        }
         if (usesFyersFees && Math.abs(exitComm) >= 0.005) {
             const balBeforeExitFee = Math.round((hot.balance + exitComm) * 100) / 100;
             const symTag = cleanSym(pos.symbol);
