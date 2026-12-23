@@ -250,6 +250,67 @@
         return { count: clean.length, rawCount: list.length, dupes: list.length - clean.length, buy, sell, close, firstMs: firstMs === Infinity ? 0 : firstMs, lastMs, chains, netPnL };
     }
 
+    function normMs(v) {
+        const n = Number(v || 0);
+        if (!Number.isFinite(n) || !(n > 0)) return 0;
+        return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
+    }
+
+    function compareBars(tvBars, cachedBars, opts = {}) {
+        const tv = Array.isArray(tvBars) ? tvBars.filter((b) => b && Number(b.time) > 0 && Number.isFinite(Number(b.close))) : [];
+        const ca = Array.isArray(cachedBars) ? cachedBars.filter((b) => b && Number(b.time) > 0 && Number.isFinite(Number(b.close))) : [];
+        const tol = Number.isFinite(opts.tol) ? opts.tol : 1e-4;
+        if (!tv.length || !ca.length) {
+            return { status: 'pending', totalTvBars: tv.length, barMatch: 0, barDiff: 0, barMiss: tv.length, matchPct: 0, coveragePct: 0, maxOhlcDiff: 0, firstBarDiff: false, samples: [] };
+        }
+        const cMap = new Map();
+        for (let i = 0; i < ca.length; i++) cMap.set(normMs(ca[i].time), ca[i]);
+        let barMatch = 0, barDiff = 0, barMiss = 0, maxOhlcDiff = 0, firstBarDiff = false;
+        const samples = [];
+        for (let i = 0; i < tv.length; i++) {
+            const tb = tv[i];
+            const cb = cMap.get(normMs(tb.time));
+            if (!cb) { barMiss++; continue; }
+            const d = Math.max(
+                Math.abs(Number(tb.open) - Number(cb.open)),
+                Math.abs(Number(tb.high) - Number(cb.high)),
+                Math.abs(Number(tb.low) - Number(cb.low)),
+                Math.abs(Number(tb.close) - Number(cb.close)),
+            );
+            if (d > maxOhlcDiff) maxOhlcDiff = d;
+            if (d > tol) {
+                barDiff++;
+                if (i === 0) firstBarDiff = true;
+                if (samples.length < 6) {
+                    samples.push({ idx: i, time: normMs(tb.time), tv: [tb.open, tb.high, tb.low, tb.close], cache: [cb.open, cb.high, cb.low, cb.close], diff: Number(d.toFixed(4)) });
+                }
+            } else {
+                barMatch++;
+            }
+        }
+        const compared = barMatch + barDiff;
+        const matchPct = compared > 0 ? Number(((barMatch / compared) * 100).toFixed(2)) : 0;
+        const coveragePct = Number(((compared / tv.length) * 100).toFixed(1));
+        const status = compared === 0 ? 'pending' : (barDiff === 0 ? 'match' : 'drift');
+        return { status, totalTvBars: tv.length, barMatch, barDiff, barMiss, matchPct, coveragePct, maxOhlcDiff: Number(maxOhlcDiff.toFixed(4)), firstBarDiff, samples };
+    }
+
+    function extractChartBars() {
+        const out = [];
+        try {
+            const ms = root.tvWidget?.activeChart?.()?._chartWidget?.model?.()?.mainSeries?.();
+            const src = (ms?.bars?.()?.each && ms.bars()) || (ms?.data?.()?.each && ms.data()) || null;
+            if (src) {
+                src.each((_i, v) => {
+                    if (v && v[0] > 0 && Number.isFinite(v[4])) {
+                        out.push({ time: normMs(v[0]), open: Number(v[1]), high: Number(v[2]), low: Number(v[3]), close: Number(v[4]), volume: Number(v[5] || 0) });
+                    }
+                });
+            }
+        } catch (_) {}
+        return out;
+    }
+
     function openParityModal(strategyName, parity, insights, compareCtx = null) {
         if (typeof document === 'undefined') return;
         const id = 'tv-parity-audit-modal';
@@ -296,6 +357,11 @@
                 </div>
             </div>
             <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:11.5px;max-height:75vh;overflow-y:auto;">
+                <div id="tv-parity-cert-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+                    <div id="tv-cert-bars" style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;"><div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b>Checking…</b><div style="font-size:10px;color:#64748b;">TV vs Cache</div></div>
+                    <div id="tv-cert-eng" style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;"><div style="color:#64748b;font-size:10px;">Engine (Same Bars)</div><b>Checking…</b><div style="font-size:10px;color:#64748b;">Math parity</div></div>
+                    <div style="padding:7px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;"><div style="color:#64748b;font-size:10px;">All-Cached Signals</div><b style="color:${statusColor};">${parity.status === 'pending' ? 'Pending' : `${parity.matchPct}%`}</b><div style="font-size:10px;color:#64748b;">${parity.status === 'pending' ? 'Need overlap' : `max Δ ${parity.maxPriceDiff}`}</div></div>
+                </div>
                 <div style="padding:8px 10px;border-radius:7px;background:#f8fafc;border:1px solid #e2e8f0;">
                     <div style="font-weight:700;color:${statusColor};">${esc(statusLabel)}</div>
                     <div style="color:#64748b;margin-top:3px;">Active Source: <b>${esc(compareCtx?.signalSource === 'tv_chart' ? 'TradingView Chart Only' : 'Headless (All Cached)')}</b> · Overlap: ${fmtDate(parity.overlapStartMs)} → ${fmtDate(parity.overlapEndMs)}${parity.dailyMode ? ' (UTC date)' : ''} · Max price diff: ${parity.maxPriceDiff}</div>
@@ -318,6 +384,38 @@
             await compareCtx.onRunHeadless();
         });
         ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+        // Async certainty probe: verifies exact OHLC Bar Match % + Same-Bar Engine Parity live
+        (async () => {
+            const barEl = ov.querySelector('#tv-cert-bars');
+            const engEl = ov.querySelector('#tv-cert-eng');
+            const tvBars = extractChartBars();
+            const ch = root.tvWidget?.activeChart?.();
+            const sym = ch?.symbol?.() || '';
+            const res = ch?.resolution?.() || '5';
+            if (barEl && tvBars.length && root.TVIndicatorStrategyRunner?.loadCachedBarsForBacktest) {
+                try {
+                    const loaded = await root.TVIndicatorStrategyRunner.loadCachedBarsForBacktest(sym, res, { lookbackDays: 60 });
+                    const bp = compareBars(tvBars, loaded?.bars || []);
+                    if (bp.status === 'match') barEl.innerHTML = `<div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b style="color:#059669;">100% (${bp.barMatch}/${bp.barMatch})</b><div style="font-size:10px;color:#059669;">max Δ 0.0000${bp.barMiss ? ` · ${bp.barMiss} uncached live` : ''}</div>`;
+                    else if (bp.status === 'drift') barEl.innerHTML = `<div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b style="color:#d97706;">${bp.matchPct}% (${bp.barDiff} diff)</b><div style="font-size:10px;color:#b45309;">max Δ ${bp.maxOhlcDiff}${bp.firstBarDiff ? ' (bar #0)' : ''}</div>`;
+                    else barEl.innerHTML = `<div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b>No overlap</b><div style="font-size:10px;color:#64748b;">Sync cache first</div>`;
+                } catch (_) { barEl.innerHTML = `<div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b>Unavailable</b><div style="font-size:10px;color:#64748b;">Cache read error</div>`; }
+            } else if (barEl) {
+                barEl.innerHTML = `<div style="color:#64748b;font-size:10px;">OHLC Bar Match</div><b>—</b><div style="font-size:10px;color:#64748b;">No chart bars</div>`;
+            }
+            if (engEl && tvBars.length > 20 && compareCtx?.chartSignals?.length && root.TVHeadlessPine?.runScriptOnBars) {
+                try {
+                    const code = root.TVHeadlessPine.findLocalScriptSource?.(strategyName);
+                    const chartInputs = readChartStudyInputs(strategyName);
+                    const runTv = root.TVHeadlessPine.runScriptOnBars(strategyName, tvBars, { symbol: sym, code, inputs: chartInputs });
+                    const ep = compareSignals(compareCtx.chartSignals, runTv.signals || [], { resolution: res });
+                    if (ep.status === 'match') engEl.innerHTML = `<div style="color:#64748b;font-size:10px;">Engine (Same Bars)</div><b style="color:#059669;">100% (${ep.matched}/${ep.overlapChart})</b><div style="font-size:10px;color:#059669;">max Δ 0.0000</div>`;
+                    else engEl.innerHTML = `<div style="color:#64748b;font-size:10px;">Engine (Same Bars)</div><b style="color:#d97706;">${ep.matchPct}% (${ep.priceDiffs} Δ)</b><div style="font-size:10px;color:#b45309;">max Δ ${ep.maxPriceDiff}</div>`;
+                } catch (_) { engEl.innerHTML = `<div style="color:#64748b;font-size:10px;">Engine (Same Bars)</div><b>Error</b><div style="font-size:10px;color:#64748b;">Could not run</div>`; }
+            } else if (engEl) {
+                engEl.innerHTML = `<div style="color:#64748b;font-size:10px;">Engine (Same Bars)</div><b>Pending</b><div style="font-size:10px;color:#64748b;">Load chart signals</div>`;
+            }
+        })();
     }
 
     function readChartStudyInputs(strategyName) {
@@ -334,7 +432,7 @@
         } catch (_) { return {}; }
     }
 
-    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, summarizeSignals, computeStrategyInsights, readChartStudyInputs, openParityModal };
+    const api = { isDailyOrHigherRes, fmtDuration, fmtDate, compareSignals, compareBars, extractChartBars, summarizeSignals, computeStrategyInsights, readChartStudyInputs, openParityModal };
     if (root) root.TVParityAudit = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

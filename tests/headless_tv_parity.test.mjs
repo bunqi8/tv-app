@@ -141,3 +141,31 @@ test('parity_audit preserves parallel chains on the same bar and catches tiny pr
     assert.equal(p.priceDiffs, 1);
     assert.equal(p.maxPriceDiff, 0.02);
 });
+
+test('parity_audit.compareBars flags truncated bar #0, exact match, and uncached live bars', () => {
+    const t0 = Date.UTC(2026, 11, 8, 7, 10);
+    const cached = [
+        { time: t0, open: 26033.25, high: 26048.2, low: 26030.0, close: 26035.85 },
+        { time: t0 + 300000, open: 26035.85, high: 26040.0, low: 26032.0, close: 26038.0 },
+    ];
+    // 1. Truncated bar #0 (exact live bug reproduced!)
+    const tvTrunc = [
+        { time: t0, open: 26036.05, high: 26048.2, low: 26030.85, close: 26035.85 },
+        { time: t0 + 300000, open: 26035.85, high: 26040.0, low: 26032.0, close: 26038.0 },
+        { time: t0 + 600000, open: 26038.0, high: 26045.0, low: 26037.0, close: 26044.0 }, // uncached live tail
+    ];
+    const rDrift = PA.compareBars(tvTrunc, cached);
+    assert.equal(rDrift.status, 'drift');
+    assert.equal(rDrift.barMatch, 1);
+    assert.equal(rDrift.barDiff, 1);
+    assert.equal(rDrift.barMiss, 1);
+    assert.equal(rDrift.firstBarDiff, true);
+    assert.equal(rDrift.maxOhlcDiff, 2.8);
+
+    // 2. Exact match
+    const rExact = PA.compareBars(cached, cached);
+    assert.equal(rExact.status, 'match');
+    assert.equal(rExact.matchPct, 100);
+    assert.equal(rExact.maxOhlcDiff, 0);
+    assert.equal(rExact.firstBarDiff, false);
+});

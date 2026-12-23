@@ -1785,7 +1785,10 @@ const Datafeed = {
             }
             onHistoryCallback = (b, m) => { const f = (Array.isArray(b) && cutMs > 0) ? b.filter(x => x && Number(x.time) <= cutMs) : b; _rb.onCutBarsDelivered?.(symbolInfo, resolution, f); return _orig(f, m); };
         }
-        const rawFrom = from;
+        const _rf = Math.floor(Number(from || 0)), _rs = String(resolution || '').toUpperCase();
+        const _step = /^(\d+)S$/.test(_rs) ? +RegExp.$1 : (/^[DWM]$|^1[DWM]O?$/.test(_rs) ? 86400 : (/^\d+$/.test(_rs) && +_rs > 1 ? +_rs * 60 : 0));
+        const _off = (_step >= 1800 && /^(NSE|BSE)$/i.test(symbolInfo?.exchange || '') && (13500 % _step)) ? (13500 % _step) : 0;
+        const rawFrom = (_rf > 0 && _step > 1) ? (_off ? Math.floor((_rf - _off) / _step) * _step + _off : Math.floor(_rf / _step) * _step) : from;
         const rawTo = to;
         countBack = countBack || 300;
 
