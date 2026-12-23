@@ -1,0 +1,187 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const LOCAL_IND_ROOT = path.resolve(ROOT, '..', 'local-indicators');
+
+const syncCore = require(path.join(ROOT, 'public/features/local_folder_sync/sync_core.js'));
+const headlessPine = require(path.join(ROOT, 'public/features/indicator_strategy/headless_pine.js'));
+const chainProtocol = require(path.join(ROOT, 'public/features/indicator_strategy/chain_protocol.js'));
+const testerMath = require(path.join(ROOT, 'public/features/indicator_strategy/tester_math.js'));
+
+const stratPath = path.join(LOCAL_IND_ROOT, 'strategies/TrendlineTouchStrategy.js');
+const hasStrat = fs.existsSync(stratPath);
+const makeBar = (i, o, h, l, c) => ({ time: 1700000000000 + i * 60000, open: o, high: h, low: l, close: c, volume: 100 });
+
+test('TrendlineTouchStrategy: metadata, standard plots, default-OFF visuals', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    const meta = syncCore.parseScriptMeta(code);
+    assert.equal(meta.ok, true);
+    assert.equal(meta.isStrategy, true);
+    const obj = headlessPine.compileScript(code, headlessPine.createPineJS());
+    const stdIds = chainProtocol.STANDARD_PLOTS.map((p) => p.id);
+    assert.deepEqual(obj.metainfo.plots.map((p) => p.id), stdIds);
+    assert.equal(obj.metainfo.defaults.styles.tv_active_sl.visible, false);
+    assert.equal(obj.metainfo.defaults.styles.tv_active_sl.display, 8);
+    assert.equal(obj.metainfo.defaults.inputs.in_showLines, false);
+    assert.equal(obj.metainfo.defaults.inputs.in_showOriginal, false);
+    assert.equal(obj.metainfo.defaults.inputs.in_showStatusCard, false);
+    assert.equal(obj.metainfo.defaults.inputs.in_showBreakLabels, false);
+});
+
+test('TrendlineTouchStrategy: LONG touch entry, diff TP/SL, earlier touch ignored, and breakeven TP rescue', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    // mult=0 -> flat horizontal line at startPrice=100 so exact math is crystal clear!
+    // Pivot low len=3 at bar 3 (low=100, confirmed strictly at bar 6).
+    // Bar 5 touches low=100 BEFORE confirmBar -> MUST NOT skip or enter!
+    // Bar 7 moves up to high=120 (highestHigh=120 before touch -> diff = 120-100 = 20).
+    // Bar 8 touches 100 (low=99, open=115) -> BUY @ 100, TP = 120, SL = 80!
+    const raw = [
+        [115, 116, 112, 113], // 0
+        [113, 114, 108, 109], // 1
+        [109, 110, 104, 106], // 2
+        [106, 108, 100, 107], // 3 <- pivot low = 100 (startPrice)
+        [107, 112, 105, 110], // 4
+        [110, 113, 100.5, 112], // 5 <- close to line before confirm (no entry)
+        [112, 114, 108, 113], // 6 <- confirmBar (highestHigh = 116)
+        [113, 120, 112, 118], // 7 <- new highestHigh = 120 before touch (diff = 20)
+        [118, 119, 99.5, 105], // 8 <- FIRST touch after confirm -> BUY @ 100, TP=120, SL=80
+        [105, 121, 104, 119], // 9 <- high=121 >= TP=120 -> CLOSE TL_TP @ 120 (+20)
+    ];
+    const bars = raw.map((r, i) => makeBar(i, ...r));
+    const resTp = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', bars, {
+        code, inputs: { in_length: 3, in_mult: 0, in_execMode: 'Sequential' },
+    });
+    assert.equal(resTp.ok, true);
+    assert.equal(resTp.signals.length, 2);
+    assert.equal(resTp.signals[0].action, 'BUY');
+    assert.equal(resTp.signals[0].price, 100);
+    assert.equal(resTp.signals[0].tp, 120);
+    assert.equal(resTp.signals[0].sl, 80);
+    assert.equal(resTp.signals[0].time, bars[8].time);
+    assert.equal(resTp.signals[1].action, 'CLOSE');
+    assert.equal(resTp.signals[1].tag, 'TL_TP');
+    assert.equal(resTp.signals[1].price, 120);
+
+    // Slope > 0 test + Breakeven TP rescue (mult=1 -> linePrice rises above startPrice!)
+    const rawSlope = [
+        [115, 116, 112, 113], // 0
+        [113, 114, 108, 109], // 1
+        [109, 110, 104, 106], // 2
+        [106, 108, 100, 107], // 3 <- startPrice = 100
+        [107, 115, 106, 114], // 4
+        [114, 118, 110, 117], // 5
+        [117, 125, 115, 124], // 6 <- confirmBar
+        [124, 130, 120, 128], // 7 <- highestHigh = 130 (diff = 30!)
+    ];
+    // Run up to bar 7 first to read exact lineAt(8) from active setup
+    const inst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const probeBars = rawSlope.map((r, i) => makeBar(i, ...r));
+    const ctx = headlessPine.createPineContext(probeBars);
+    const getInp = (i) => [3, 1.0, 'Atr', 'Sequential', 5, false, false, 2500, false, false][i];
+    inst.init(ctx, getInp);
+    for (let i = 0; i < probeBars.length; i++) { ctx._resetBar(i); inst.main(ctx, getInp); inst.signals(); }
+    const s0 = inst._state.active[0];
+    const lp8 = s0.startPrice + s0.slope * (8 - s0.pivotBar);
+    assert.ok(lp8 > s0.startPrice);
+    const beBars = probeBars.concat([
+        makeBar(8, 128, 129, lp8 - 1, lp8 + 2),  // touch BUY @ lp8, TP=lp8+30, SL=70
+        makeBar(9, lp8 + 1, lp8 + 35, 99, 101),  // hits startPrice=100 BEFORE TP -> moves TP to lp8 (no BE fill same bar!)
+        makeBar(10, 101, lp8 + 2, 95, lp8),      // hits moved BE TP @ lp8 -> CLOSE TL_BE_TP!
+    ]);
+    const resBe = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', beBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential' },
+    });
+    assert.equal(resBe.signals.length, 3);
+    assert.equal(resBe.signals[0].action, 'BUY');
+    assert.ok(Math.abs(resBe.signals[0].price - lp8) < 1e-9);
+    assert.ok(Math.abs(resBe.signals[0].tp - (lp8 + 30)) < 1e-9);
+    assert.ok(Math.abs(resBe.signals[0].sl - 70) < 1e-9);
+    assert.equal(resBe.signals[1].action, 'UPDATE_TP');
+    assert.ok(Math.abs(resBe.signals[1].tp - lp8) < 1e-9);
+    assert.equal(resBe.signals[1].sl, 70);
+    assert.equal(resBe.signals[2].action, 'CLOSE');
+    assert.equal(resBe.signals[2].tag, 'TL_BE_TP');
+    assert.ok(Math.abs(resBe.signals[2].price - lp8) < 1e-9);
+
+    // Same setup hitting SL AFTER TP moved to BE -> executes SL @ 70
+    const slBars = beBars.slice(0, 10).concat([makeBar(10, 101, 102, 69, 75)]);
+    const resSl = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', slBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential' },
+    });
+    assert.equal(resSl.signals[2].tag, 'TL_SL');
+    assert.equal(resSl.signals[2].price, 70);
+
+    // tester_math ignores UPDATE_TP cleanly and records 0 P&L on BE_TP
+    const simBe = testerMath.simulateSignals('TLT', resBe.signals, { symbol: 'DERIV:XAUUSD', fixedLots: 0.01, contractSize: 1 });
+    assert.equal(simBe.closedChains.length, 1);
+    assert.equal(simBe.closedChains[0].netPnL, 0);
+    assert.equal(simBe.closedChains[0].outcomeTag, 'TL_BE_TP');
+});
+
+test('TrendlineTouchStrategy: SHORT mirror reverse + gap open fill + tick rewind safety', { skip: !hasStrat }, () => {
+    const code = fs.readFileSync(stratPath, 'utf8');
+    // Invert the sloped LONG series around 250 for exact green-line SHORT mirror
+    const rawLong = [
+        [115, 116, 112, 113],
+        [113, 114, 108, 109],
+        [109, 110, 104, 106],
+        [106, 108, 100, 107],
+        [107, 115, 106, 114],
+        [114, 118, 110, 117],
+        [117, 125, 115, 124],
+        [124, 130, 120, 128],
+    ];
+    const inv = ([o, h, l, c]) => [250 - o, 250 - l, 250 - h, 250 - c];
+    const shortProbe = rawLong.map((r, i) => makeBar(i, ...inv(r)));
+    const inst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const ctx = headlessPine.createPineContext(shortProbe);
+    const getInp = (i) => [3, 1.0, 'Atr', 'Sequential', 5, false, false, 2500, false, false][i];
+    inst.init(ctx, getInp);
+    for (let i = 0; i < shortProbe.length; i++) { ctx._resetBar(i); inst.main(ctx, getInp); inst.signals(); }
+    const s0 = inst._state.active[0];
+    assert.equal(s0.dir, -1);
+    const lp8 = s0.startPrice - s0.slope * (8 - s0.pivotBar);
+    const shortBars = shortProbe.concat([
+        makeBar(8, 122, lp8 + 1, 121, lp8 - 2),   // touch SELL @ lp8, TP=lp8-30, SL=180
+        makeBar(9, lp8 - 1, 151, lp8 - 35, 149),  // hits startPrice=150 before TP -> TP moves to BE
+        makeBar(10, 149, 155, lp8 - 2, lp8),      // hits BE TP @ lp8
+    ]);
+    const resShort = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', shortBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential' },
+    });
+    assert.equal(resShort.signals.length, 3);
+    assert.equal(resShort.signals[0].action, 'SELL');
+    assert.ok(resShort.signals[0].chainId.startsWith('TLTS_'));
+    assert.ok(Math.abs(resShort.signals[0].price - lp8) < 1e-9);
+    assert.ok(Math.abs(resShort.signals[0].tp - (lp8 - 30)) < 1e-9);
+    assert.equal(resShort.signals[0].sl, 180);
+    assert.equal(resShort.signals[1].action, 'UPDATE_TP');
+    assert.equal(resShort.signals[2].tag, 'TL_BE_TP');
+
+    // Gap above green line fills at open (> lp8)
+    const gapBars = shortProbe.concat([makeBar(8, lp8 + 5, lp8 + 6, lp8 + 2, lp8 + 3)]);
+    const resGap = headlessPine.runScriptOnBars('Trendline Touch Retest Strategy', gapBars, {
+        code, inputs: { in_length: 3, in_mult: 1.0, in_execMode: 'Sequential' },
+    });
+    assert.ok(Math.abs(resGap.signals[0].price - (lp8 + 5)) < 1e-9);
+
+    // Tick rewind safety on bar 8: intrabar touch then recovery cancels tentative entry
+    const rwBars = shortBars.slice(0, 9);
+    const rwInst = new (headlessPine.compileScript(code, headlessPine.createPineJS()).constructor)();
+    const rwCtx = headlessPine.createPineContext(rwBars);
+    rwInst.init(rwCtx, getInp);
+    for (let i = 0; i < 8; i++) { rwCtx._resetBar(i); rwInst.main(rwCtx, getInp); rwInst.signals(); }
+    rwBars[8] = makeBar(8, 122, lp8 + 1, 121, 122);
+    rwCtx._resetBar(8); rwInst.main(rwCtx, getInp); rwInst.signals();
+    assert.equal(rwInst._state.active[0].inTrade, true);
+    rwBars[8] = makeBar(8, 122, lp8 - 2, 121, 122);
+    rwCtx._resetBar(8); rwInst.main(rwCtx, getInp);
+    assert.equal(rwInst.signals().length, 0);
+    assert.equal(rwInst._state.active[0].inTrade, false);
+});
