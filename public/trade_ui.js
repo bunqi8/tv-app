@@ -16711,7 +16711,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         msg = `✓ [${brokerName}] Exact Limit${srcTag} ${side} ${lots} ${this.currentSymbol} filled @ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;
                     }
                 } else {
-                    msg = `✓ [${brokerName}] 1-Click ${side} ${lots} ${this.currentSymbol} filled @ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;
+                    msg = `✓ [${brokerName}] 1-Click ${side} ${lots} ${this.currentSymbol} ${res.reconciled ? 'verified open' : 'filled'} @ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;
                 }
                 this.logActivity(isExactLimit ? 'Exact Limit' : '1-Click Fill', msg, brokerName);
                 if (window.FyersAPI && window.FyersAPI.showToast) {
@@ -16883,7 +16883,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this.playExecutionSound();
                 const ordLabel = (res.order_type || `${type}${this.orderType === 'market' ? '' : '_' + this.orderType.toUpperCase()}`).replace('_', ' ');
                 const fillPx = res.price ? this.formatPrice(res.price) : this.formatPrice(price);
-                let msg = `✓ [${brokerName}] ${ordLabel} ${lots} ${this.currentSymbol} @ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;
+                let msg = `✓ [${brokerName}] ${ordLabel} ${lots} ${this.currentSymbol} ${res.reconciled ? 'verified open ' : ''}@ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;
                 if (res.total_accounts && res.total_accounts > 1) {
                     msg = `✓ [Fleet Multi-Copy] Filled on ${res.successful_orders}/${res.total_accounts} accounts`;
                     if (res.skipped_orders > 0) {

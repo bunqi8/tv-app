@@ -196,6 +196,9 @@
                 if ((type === 'error' || type === 'critical') && !isPaperMsg && (!inPaperMode || explicitRealBroker) && /order|position|close|modify|readtimeout|timed out/i.test(msg)) {
                     const active = global.MT5API && typeof global.MT5API.getActiveAccount === 'function' ? global.MT5API.getActiveAccount() : null;
                     recordOrderError(/fyers/i.test(msg) ? 'fyers' : 'mt5', active ? active.id : null, msg);
+                } else if (type === 'success' && !isPaperMsg && (!inPaperMode || explicitRealBroker) && /filled|verified open|position opened|closed|order submitted|modified/i.test(msg)) {
+                    const active = global.MT5API && typeof global.MT5API.getActiveAccount === 'function' ? global.MT5API.getActiveAccount() : null;
+                    recordOrderOk(/fyers/i.test(msg) ? 'fyers' : 'mt5', active ? active.id : null);
                 }
             } catch (_) {}
             return orig(arg);

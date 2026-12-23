@@ -6032,6 +6032,9 @@
                 const effHideSl = (hideSl !== null && hideSl !== undefined) ? Boolean(hideSl) : (Boolean(this.globalStealthEnabled) && Number(sl) > 0);
                 const effHideTp = (hideTp !== null && hideTp !== undefined) ? Boolean(hideTp) : (Boolean(this.globalStealthEnabled) && Number(tp) > 0);
 
+                const preSnap = window.TVMt5OrderReconcile?.snapshotTickets?.(this, targetAcc) || null;
+                const fin = (r) => window.TVMt5OrderReconcile?.finalizePlace ? window.TVMt5OrderReconcile.finalizePlace(this, ep, targetAcc, cleanSym, effectiveType, lots, preSnap, r) : r;
+
                 // 1. Try WebSocket RPC first (15s budget matching backend worker execution timeout)
                 try {
                     const wsRes = await this.wsRequest(ep.id, {
@@ -6062,15 +6065,16 @@
                             this.fetchOrders(targetAcc).catch(() => {});
                         }
                         this.fetchPositions(targetAcc).catch(() => {});
-                        return wsRes;
+                        return await fin(wsRes);
                     }
                 } catch (wsErr) {
                     const msg = String((wsErr && wsErr.message) || '');
                     // CRITICAL: If order was already sent over open WS and timed out waiting for broker confirmation,
-                    // do NOT fire a duplicate HTTP order_place that could open a second position.
+                    // do NOT fire a duplicate HTTP order_place that could open a second position. Validate live first!
                     if (msg.includes('timed out')) {
+                        const out = await fin({ success: false, uncertainTimeout: true, error: 'Order timed out waiting for broker confirmation' });
                         this.fetchPositions(targetAcc).catch(() => {});
-                        return { success: false, uncertainTimeout: true, error: 'Order timed out waiting for broker confirmation — verify open positions before retrying.' };
+                        return out;
                     }
                     console.warn('[MT5API] WS placeOrder fallback to HTTP:', msg);
                 }
@@ -6109,7 +6113,7 @@
                     this.fetchOrders(targetAcc).catch(() => {});
                 }
                 this.fetchPositions(targetAcc).catch(() => {});
-                return data;
+                return await fin(data);
             } catch (e) {
                 return { success: false, error: e.message };
             }
@@ -8185,6 +8189,7 @@
                     if (isIntentionalOpen) this._intentionalOpenTickets.delete(ticketKey);
                     if (!this._hasOrderEventFired(accKey, ticketKey, 'opened')) {
                         this._recordOrderEvent(accKey, ticketKey, 'opened');
+                        try { window.TVConnectionHealth?.recordOrderOk?.('mt5', targetId); } catch (_) {}
                         if (!isIntentionalOpen && !isBatchSuppressedOpen) {
                             this.notifyNotificationListeners({ type: 'opened', action: 'Position Opened', ticket: p.ticket, symbol: p.symbol, side: p.type, lots: p.lots != null ? p.lots : p.volume, price: p.open_price != null ? p.open_price : p.price_open, sl: p.sl, tp: p.tp, accountId: targetId, accountName: accName, time: Date.now() });
                         }
