@@ -16691,7 +16691,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (targetBtn) targetBtn.style.opacity = '1';
             if (res && res.success) {
                 this._ticketStealthOverride = null;
-                this.playExecutionSound();
+                this.playExecutionSound(res.ticket ? `${res.ticket}:executed` : '');
                 const brokerName = window.TradingEngine.getActiveAdapter(this.currentSymbol).name;
                 const fillPx = res.price ? this.formatPrice(res.price) : this.formatPrice(targetPrice);
                 let msg = '';
@@ -16880,7 +16880,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (res && res.success) {
                 this._ticketStealthOverride = null;
-                this.playExecutionSound();
+                this.playExecutionSound(res.ticket ? `${res.ticket}:executed` : '');
                 const ordLabel = (res.order_type || `${type}${this.orderType === 'market' ? '' : '_' + this.orderType.toUpperCase()}`).replace('_', ' ');
                 const fillPx = res.price ? this.formatPrice(res.price) : this.formatPrice(price);
                 let msg = `✓ [${brokerName}] ${ordLabel} ${lots} ${this.currentSymbol} ${res.reconciled ? 'verified open ' : ''}@ ${fillPx}${res.ticket ? ` (#${res.ticket})` : ''}`;

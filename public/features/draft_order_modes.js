@@ -4005,17 +4005,28 @@
 
         let lastBeepAt = 0;
         let lastBeepKind = '';
-        const lastToastByKey = new Map();
-        const playOrderBeep = (execKind = 'modified') => {
+        const TICKET_DEDUP_TTL_MS = 60000, MAX_DEDUP_KEYS = 200;
+        const lastToastByKey = new Map(), lastBeepByTicket = new Map();
+        const pruneDedupMap = (map, nowMs) => {
+            if (map.size <= MAX_DEDUP_KEYS) return;
+            for (const [k, ts] of map.entries()) if ((nowMs - ts) > TICKET_DEDUP_TTL_MS) map.delete(k);
+            while (map.size > MAX_DEDUP_KEYS) { const old = map.keys().next().value; if (old === undefined) break; map.delete(old); }
+        };
+        const _rawPlayExec = window.TradeUI?.prototype?.playExecutionSound || null;
+        const canBeep = (execKind, ticketKey, nowMs) => {
+            if (typeof document !== 'undefined' && document.hidden) return false;
+            if (ticketKey && (nowMs - (lastBeepByTicket.get(ticketKey) || 0)) < TICKET_DEDUP_TTL_MS) return false;
+            if (execKind === lastBeepKind && (nowMs - Math.max(lastBeepAt, Number(window.__tvLastExecBeepAt || 0))) < 1000) return false;
+            lastBeepAt = window.__tvLastExecBeepAt = nowMs; lastBeepKind = execKind;
+            if (ticketKey) { lastBeepByTicket.set(ticketKey, nowMs); pruneDedupMap(lastBeepByTicket, nowMs); }
+            return true;
+        };
+        const playOrderBeep = (execKind = 'modified', ticketKey = '') => {
             try {
                 const ui = window.TradeUIInstance;
-                if (ui && ui.settings && ui.settings.soundEnabled === false) return false;
-                const nowMs = Date.now();
-                if (execKind === lastBeepKind && (nowMs - lastBeepAt) < 90) return false;
-                lastBeepAt = nowMs;
-                lastBeepKind = execKind;
-                if (execKind === 'executed' && ui && typeof ui.playExecutionSound === 'function') {
-                    ui.playExecutionSound();
+                if ((ui?.settings?.soundEnabled === false) || !canBeep(execKind, ticketKey, Date.now())) return false;
+                if (execKind === 'executed' && (_rawPlayExec || (ui && typeof ui.playExecutionSound === 'function'))) {
+                    (_rawPlayExec || ui.playExecutionSound).call(ui || window.TradeUIInstance);
                     return true;
                 }
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -4058,7 +4069,7 @@
             const m = String((opts && opts.message) || '').toLowerCase();
             if (!m || /\bexiting\b/.test(m)) return null;
             if (/pending|limit armed|buy_limit|sell_limit|buy_stop|sell_stop|merged order|pending order/i.test(m) && !/filled|executed|opened/i.test(m)) return 'pending';
-            if (/filled|executed|1-click|position opened|opened:|merged execution|mkt trigger/i.test(m)) return 'executed';
+            if (/filled|executed|1-click|position opened|opened:|verified open|merged execution|mkt trigger/i.test(m)) return 'executed';
             if (/\b(closed|exited|cancelled|canceled|reverse)\b/i.test(m) || /slippage cost/i.test(m)) return 'closed';
             if (/\bsl\b|\btp\b|\bmodified\b|dynamic sl|protection updated|target set/i.test(m)) return 'modified';
             return null;
@@ -4077,16 +4088,20 @@
             window.TVNotify.show = function (opts = {}) {
                 const execKind = inferExecKind(opts);
                 const tktM = String(opts.groupKey || opts.message || '').match(/(\d{3,})/);
-                const dedupKey = `${tktM ? tktM[1] : (opts.groupKey || 'any')}:${execKind}`;
-                if (execKind && !opts._fromLogActivity && !opts.batchTitle && !opts.replaceMessage && String(opts.groupKey || '').startsWith('trade:')) {
+                const ticketKey = tktM && execKind ? `${tktM[1]}:${execKind}` : '';
+                const dedupKey = ticketKey || `${opts.groupKey || 'any'}:${execKind}`;
+                const nowMs = Date.now();
+                if (execKind && !opts._fromLogActivity && !opts.batchTitle && (!opts.replaceMessage || (ticketKey && (nowMs - (lastToastByKey.get(ticketKey) || 0)) < TICKET_DEDUP_TTL_MS))) {
                     const prevAt = lastToastByKey.get(dedupKey) || 0;
-                    if ((Date.now() - prevAt) < 650) {
+                    const ttl = ticketKey ? TICKET_DEDUP_TTL_MS : 650;
+                    if (prevAt > 0 && (nowMs - prevAt) < ttl) {
                         return null;
                     }
                 }
                 const key = origShow.apply(this, arguments);
                 if (execKind && key && typeof document !== 'undefined') {
-                    lastToastByKey.set(dedupKey, Date.now());
+                    lastToastByKey.set(dedupKey, nowMs);
+                    pruneDedupMap(lastToastByKey, nowMs);
                     const escId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(key) : key;
                     const bar = document.querySelector(`.tv-nb-bar[data-notice-id="${escId}"]`);
                     if (bar) {
@@ -4102,8 +4117,8 @@
                             else msgWrap.appendChild(badge);
                         }
                     }
-                    if (!opts._skipBeep && (Date.now() - lastBeepAt) > 350) {
-                        playOrderBeep(execKind);
+                    if (!opts._skipBeep) {
+                        playOrderBeep(execKind, ticketKey);
                     }
                 }
                 return key;
@@ -4116,6 +4131,14 @@
         if (!proto && attempt < 40) {
             setTimeout(() => installOrderNotificationUpgrade(attempt + 1), 200);
             return;
+        }
+        if (proto && typeof proto.playExecutionSound === 'function' && !proto._tvExecBeepWrapped) {
+            proto._tvExecBeepWrapped = true;
+            const origPlay = proto.playExecutionSound;
+            proto.playExecutionSound = function (ticketKey = '') {
+                if (!canBeep('executed', ticketKey, Date.now())) return;
+                return origPlay.call(this);
+            };
         }
         if (proto && !proto._tvNotifyLogWrapped) {
             proto._tvNotifyLogWrapped = true;
@@ -4139,20 +4162,22 @@
                 'Orders Cancelled': 'closed',
                 'Reverse Order': 'closed',
             };
+            const DIRECT_TOASTED_TITLES = new Set(['1-Click Fill', 'Exact Limit', 'Order Submitted', 'Pending Order Placed', 'Position Closed', 'Order Cancelled']);
             proto.logActivity = function (title, details, ...rest) {
                 const res = origLog ? origLog.call(this, title, details, ...rest) : undefined;
                 let execKind = ACTION_KIND[title] || null;
                 if (title === 'Exact Limit' && /limit|armed|pending/i.test(String(details || '')) && !/filled/i.test(String(details || ''))) {
                     execKind = 'pending';
                 }
-                if (execKind) {
-                    playOrderBeep(execKind);
-                    const nowMs = Date.now();
+                if (execKind && !DIRECT_TOASTED_TITLES.has(title)) {
                     const tktM = String(details || '').match(/#(\d+)/);
-                    const dedupKey = `${tktM ? tktM[1] : 'any'}:${execKind}`;
+                    const ticketKey = tktM ? `${tktM[1]}:${execKind}` : '';
+                    playOrderBeep(execKind, ticketKey);
+                    const nowMs = Date.now();
+                    const dedupKey = ticketKey || `any:${execKind}`;
                     const prevShownAt = lastToastByKey.get(dedupKey) || 0;
-                    const alreadyToasted = (title === '1-Click Fill' || title === 'Exact Limit' || title === 'Order Submitted' || title === 'Pending Order Placed' || title === 'Position Closed' || title === 'Order Cancelled') && (nowMs - prevShownAt) < 650;
-                    if (!alreadyToasted && window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                    const ttl = ticketKey ? TICKET_DEDUP_TTL_MS : 650;
+                    if (!(prevShownAt > 0 && (nowMs - prevShownAt) < ttl) && window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                         const tType = execKind === 'executed' ? 'success' : (execKind === 'closed' ? 'warning' : 'info');
                         window.FyersAPI.showToast(`${title}: ${details || ''}`.trim(), tType, 4200, {
                             execKind,
