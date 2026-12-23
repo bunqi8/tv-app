@@ -105,6 +105,41 @@
         return `${mins}m`;
     }
 
+    function _offsetLabel(ms, tzId) {
+        if (!tzId) return '';
+        try {
+            const parts = new Intl.DateTimeFormat('en-US', { timeZone: tzId, timeZoneName: 'shortOffset' }).formatToParts(new Date(ms));
+            const raw = (parts.find(p => p.type === 'timeZoneName') || {}).value || '';
+            if (!raw || raw === 'GMT' || raw === 'UTC') return 'UTC';
+            return raw.replace(/^GMT/, 'UTC');
+        } catch (_) {
+            return String(tzId).replace(/^Etc\//, '');
+        }
+    }
+
+    function _resolveSelectedTz(mkt) {
+        try {
+            const tzApi = globalScope.tvWidget?.activeChart?.()?.getTimezoneApi?.();
+            const tzObj = tzApi && typeof tzApi.getTimezone === 'function' ? tzApi.getTimezone() : null;
+            const id = tzObj && tzObj.id ? String(tzObj.id) : '';
+            if (id && id !== 'exchange') return id;
+            if (id === 'exchange' && mkt && mkt.timezone) return String(mkt.timezone);
+        } catch (_) {}
+        return (mkt && mkt.timezone) || undefined;
+    }
+
+    function _fmtHmInTz(ms, tzId) {
+        if (!Number.isFinite(ms)) return '';
+        try {
+            const opts = { hour: '2-digit', minute: '2-digit', hour12: false };
+            if (tzId) opts.timeZone = tzId;
+            const parts = new Intl.DateTimeFormat('en-US', opts).formatToParts(new Date(ms));
+            const hRaw = (parts.find(p => p.type === 'hour') || {}).value || '00';
+            const mRaw = (parts.find(p => p.type === 'minute') || {}).value || '00';
+            return `${hRaw === '24' ? '00' : hRaw}:${mRaw}`;
+        } catch (_) { return ''; }
+    }
+
     function formatLocalOpen(openMs, localTz) {
         if (!Number.isFinite(openMs)) return '';
         try {
@@ -114,16 +149,33 @@
         } catch (_) { return ''; }
     }
 
-    function buildBadgeContent(mkt, nowMs, localTz) {
+    function buildBadgeContent(mkt, nowMs, selectedTz) {
         if (!mkt || mkt.isOpen !== false) return null;
         const spec = parseSessionSpec(mkt.session);
+        const effTz = selectedTz || _resolveSelectedTz(mkt);
         const openMs = computeNextOpenMs(mkt, nowMs);
         const cd = openMs ? formatCountdown(openMs - nowMs) : '';
         const label = cd ? `Closed · ${cd}` : 'Closed';
-        const opensAt = openMs ? formatLocalOpen(openMs, localTz) : '';
+        const tzRefMs = openMs || nowMs;
+        const tzLabel = effTz ? _offsetLabel(tzRefMs, effTz) : '';
+        const opensAtBase = openMs ? formatLocalOpen(openMs, effTz) : '';
+        const opensAt = (opensAtBase && tzLabel) ? `${opensAtBase} ${tzLabel}` : opensAtBase;
         const reason = String(mkt.reason || 'Market Closed').trim();
-        const tzLabel = String(mkt.timezone || 'UTC').replace(/^Etc\//, '');
-        const sessionLabel = spec ? `${spec.sessionRange} ${tzLabel}` : '';
+        let sessionLabel = '';
+        if (spec) {
+            const exchTz = mkt.timezone || 'Etc/UTC';
+            if (openMs) {
+                const durMins = spec.wrapsMidnight
+                    ? (1440 - spec.openMins + spec.closeMins)
+                    : (spec.closeMins - spec.openMins);
+                const closeMs = openMs + Math.max(0, durMins) * 60000;
+                const openHm = _fmtHmInTz(openMs, effTz || exchTz);
+                const closeHm = _fmtHmInTz(closeMs, effTz || exchTz);
+                sessionLabel = (openHm && closeHm) ? `${openHm}–${closeHm}${tzLabel ? ` ${tzLabel}` : ''}` : `${spec.sessionRange} ${exchTz.replace(/^Etc\//, '')}`;
+            } else {
+                sessionLabel = `${spec.sessionRange} ${exchTz.replace(/^Etc\//, '')}`;
+            }
+        }
         const tooltip = opensAt ? `${reason} · Opens ${opensAt}` : reason;
         return { label, shortLabel: label, countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs };
     }
@@ -262,9 +314,10 @@
     }
 
     function _togglePopover(idoc, btn) {
+        if (state.popOpen) { _closePopover(idoc); return; }
+        refresh();
         const info = state.lastInfo;
         if (!idoc || !btn || !info) { _closePopover(idoc); return; }
-        if (state.popOpen) { _closePopover(idoc); return; }
         let pop = idoc.getElementById('tv-mkt-closed-popover');
         if (!pop) {
             pop = idoc.createElement('div');
@@ -378,6 +431,10 @@
                     refresh();
                     setTimeout(refresh, 350);
                 });
+                const tzApi = typeof chart.getTimezoneApi === 'function' ? chart.getTimezoneApi() : null;
+                if (tzApi && typeof tzApi.onTimezoneChanged === 'function') {
+                    tzApi.onTimezoneChanged().subscribe(null, () => refresh());
+                }
             }
         } catch (_) {}
     }
