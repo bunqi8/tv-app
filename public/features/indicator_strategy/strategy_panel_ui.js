@@ -241,6 +241,8 @@
         const lotVal = m.opts._sizingCustom ? Number(m.opts.fixedLots || bd.defaultLots || 0.01) : Number(bd.defaultLots || m.opts.fixedLots || 0.01);
         const commVal = m.opts._sizingCustom ? Number(m.opts.commissionPerLot || 0) : Number(bd.commissionPerLot || m.opts.commissionPerLot || 0);
         const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(bd.spreadPips || m.opts.spreadPips || 0);
+        const slipVal = m.opts._sizingCustom ? Number(m.opts.slippagePips || 0) : Number(bd.slippagePips || m.opts.slippagePips || 0);
+        const swapVal = m.opts._sizingCustom ? Number(m.opts.swapPerLotPerDay || 0) : Number(bd.swapPerLotPerDay || m.opts.swapPerLotPerDay || 0);
         const spreadHint = bd.liveSpreadPips > 0 ? `Spread (live ${bd.liveSpreadPips}p)` : 'Spread (pips)';
         const isCon = m.curMode === 'concurrent';
         const isManSl = String(m.opts?.slMode || 'auto').toLowerCase() === 'manual';
@@ -311,6 +313,8 @@
                             <label class="tvsp-field"><span>${esc(sizeLabel)} (min ${esc(bd.minLot || 0.01)})</span><input id="tvss-lots" type="number" min="${esc(bd.minLot || 0.0001)}" step="${esc(bd.lotStep || 0.01)}" value="${esc(lotVal)}" /></label>
                             <label class="tvsp-field"><span>Comm / Lot (${esc(curSym)})</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${esc(commVal)}" /></label>
                             <label class="tvsp-field"><span title="${esc(spreadHint)}">${esc(spreadHint)}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
+                            <label class="tvsp-field"><span title="Adverse slippage applied on BOTH entry &amp; exit (e.g. 70p on XAUUSD = +0.70 Buy, -0.70 Sell)">Slippage / Side (p)</span><input id="tvss-slip" type="number" min="0" step="0.5" value="${esc(slipVal)}" /></label>
+                            <label class="tvsp-field"><span title="Avg overnight swap per 1.00 lot/day (e.g. $1 per 0.01 lot/day = 100 here; negative = credit)">Swap / Lot / Day (${esc(curSym)})</span><input id="tvss-swap" type="number" step="1" value="${esc(swapVal)}" /></label>
                         </div>
                     </div>
 

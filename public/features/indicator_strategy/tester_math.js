@@ -328,8 +328,17 @@
         const defaultQty = Math.max(0.0001, num(opts.fixedLots, 0.01));
         const commPerLot = Math.max(0, num(opts.commissionPerLot, 0));
         const spreadPips = Math.max(0, num(opts.spreadPips, 0));
+        const slippagePips = Math.max(0, num(opts.slippagePips, 0));
+        const swapPerLotPerDay = num(opts.swapPerLotPerDay, 0);
         const pipUnit = Math.max(1e-8, num(opts.pipUnit, 0.01));
         const halfSpread = spreadPips > 0 ? (spreadPips * pipUnit) / 2 : 0;
+        const slipPts = slippagePips > 0 ? slippagePips * pipUnit : 0;
+        const sideAdverse = halfSpread + slipPts;
+        const calcSwapFee = (openMs, closeMs, qty) => {
+            if (!swapPerLotPerDay || !(qty > 0) || !(closeMs > openMs)) return 0;
+            const days = Math.max(0, Math.floor(closeMs / 86400000) - Math.floor(openMs / 86400000));
+            return days > 0 ? Number((swapPerLotPerDay * qty * days).toFixed(2)) : 0;
+        };
         const allTimes = list.map((s) => s.time);
         const win = resolveDateWindow(opts.rangePreset, opts.startDate, opts.endDate, opts.isLiveEnd, allTimes, opts.barWindow || null);
         const filtered = list.filter((s) => s.time >= win.startMs && s.time <= win.endMs);
@@ -351,10 +360,11 @@
             const exitAction = ch.direction === 'LONG' ? 'SELL' : 'BUY';
             const dir = ch.direction === 'LONG' ? 1 : -1;
             const sym = ch.symbol || sig.symbol || defaultSymbol;
-            const fillExit = Number(sig.price) - dir * halfSpread;
+            const fillExit = Number(sig.price) - dir * sideAdverse;
             const gross = computePositionGross(sym, ch.avgEntryPrice, fillExit, dir, ch.openQty, explicitCs);
-            const fee = commPerLot * ch.openQty * 2;
-            const pnl = Number((gross - fee).toFixed(2));
+            const fee = Number((commPerLot * ch.openQty * 2).toFixed(2));
+            const swapFee = calcSwapFee(num(ch.lastEntryTime, num(ch.startTime, sig.time)), num(sig.time, 0), ch.openQty);
+            const pnl = Number((gross - fee - swapFee).toFixed(2));
             equity = Number((equity + pnl).toFixed(2));
             const exitLeg = {
                 tradeNumber: tradeSeq++,
@@ -364,6 +374,7 @@
                 price: Number(fillExit.toFixed(6)),
                 qty: ch.openQty,
                 pnl,
+                swap: swapFee !== 0 ? Number((-swapFee).toFixed(2)) : 0,
                 cumulativeEquity: equity,
                 tag: reason || sig.tag || 'exit',
             };
@@ -371,6 +382,8 @@
             ch.exits.push(exitLeg);
             ch.legs.push(exitLeg);
             ch.endTime = sig.time;
+            ch.commissionTotal = Number((num(ch.commissionTotal, 0) + fee).toFixed(2));
+            ch.swapTotal = Number((num(ch.swapTotal, 0) + swapFee).toFixed(2));
             ch.netPnL = Number((ch.netPnL + pnl).toFixed(2));
             ch.bars = Math.max(1, ch.bars + 1);
             ch.openQty = 0;
@@ -465,7 +478,7 @@
             }
             const qty = sig.qty > 0 ? sig.qty : defaultQty;
             const entryDir = direction === 'LONG' ? 1 : -1;
-            const fillEntry = Number(sig.price) + entryDir * halfSpread;
+            const fillEntry = Number(sig.price) + entryDir * sideAdverse;
             const entryLeg = {
                 tradeNumber: tradeSeq++,
                 chainId: cid,
@@ -485,6 +498,7 @@
                     chainNumber: chainSeq++,
                     direction,
                     startTime: sig.time,
+                    lastEntryTime: sig.time,
                     endTime: null,
                     bars: 1,
                     entries: [entryLeg],
@@ -494,6 +508,8 @@
                     totalEntryQty: qty,
                     entryNotionalSum: fillEntry * qty,
                     avgEntryPrice: fillEntry,
+                    commissionTotal: 0,
+                    swapTotal: 0,
                     sl: num(sig.sl, 0),
                     tp: num(sig.tp, 0),
                     origTp: num(sig.tp, 0),
@@ -515,6 +531,7 @@
                 ch.totalEntryQty = Number((ch.totalEntryQty + qty).toFixed(6));
                 ch.entryNotionalSum = num(ch.entryNotionalSum, 0) + (fillEntry * qty);
                 ch.openQty = newOpen;
+                ch.lastEntryTime = sig.time;
                 ch.waitingReentry = false;
                 if (num(sig.sl, 0) > 0) ch.sl = num(sig.sl, 0);
                 if (num(sig.tp, 0) > 0) ch.tp = num(sig.tp, 0);
@@ -527,15 +544,17 @@
         const rawMark = num(opts.markPrice, 0);
         const lastSig = filtered.length ? filtered[filtered.length - 1] : null;
         const markPx = rawMark > 0 ? rawMark : (lastSig ? num(lastSig.close, num(lastSig.price, 0)) : 0);
+        const markTimeMs = num(opts.markTimeMs, 0) || (opts.barWindow && num(opts.barWindow.endMs, 0)) || (lastSig ? num(lastSig.time, 0) : 0);
         const openChains = Array.from(openChainsMap.values()).map((ch) => {
             if (ch.openQty > 0 && markPx > 0) {
                 const dir = ch.direction === 'LONG' ? 1 : -1;
                 const sym = ch.symbol || defaultSymbol;
-                const u = Number(computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs).toFixed(2));
+                const openSwap = calcSwapFee(num(ch.lastEntryTime, num(ch.startTime, 0)), markTimeMs, ch.openQty);
+                const u = Number((computePositionGross(sym, ch.avgEntryPrice, markPx, dir, ch.openQty, explicitCs) - openSwap).toFixed(2));
                 const notional = Math.max(1e-9, computePositionNotional(sym, ch.avgEntryPrice, ch.openQty, explicitCs));
-                return { ...ch, markPrice: markPx, waitingReentry: false, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
+                return { ...ch, markPrice: markPx, swap: openSwap !== 0 ? Number((-openSwap).toFixed(2)) : 0, waitingReentry: false, unrealizedPnL: u, unrealizedReturnPct: Number(((u / notional) * 100).toFixed(2)) };
             }
-            return { ...ch, markPrice: markPx, waitingReentry: !(ch.openQty > 0), unrealizedPnL: 0, unrealizedReturnPct: 0 };
+            return { ...ch, markPrice: markPx, swap: 0, waitingReentry: !(ch.openQty > 0), unrealizedPnL: 0, unrealizedReturnPct: 0 };
         });
 
         const config = {
@@ -549,6 +568,8 @@
             fixedLots: defaultQty,
             commissionPerLot: commPerLot,
             spreadPips,
+            slippagePips,
+            swapPerLotPerDay,
             contractSize: explicitCs || inferContractSize(defaultSymbol, 0),
             markPrice: markPx,
             sourceMode: 'sandbox',

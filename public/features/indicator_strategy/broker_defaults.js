@@ -167,6 +167,8 @@
         }
 
         const commissionPerLot = Math.max(0, num((acc && acc.commissionPerLot) ?? (paperSpec && paperSpec.commissionPerLot), 0));
+        const slippagePips = Math.max(0, num((acc && acc.slippagePips) ?? (paperSpec && paperSpec.slippagePips), 0));
+        const swapPerLotPerDay = num((acc && acc.swapPerLotPerDay) ?? (paperSpec && paperSpec.swapPerLotPerDay), 0);
         const bid = num(quote && (quote.bid ?? quote.bp), 0);
         const ask = num(quote && (quote.ask ?? quote.ap), 0);
         const liveSpreadPts = (bid > 0 && ask > bid) ? (ask - bid) : 0;
@@ -202,6 +204,8 @@
             leverage,
             commissionPerLot,
             spreadPips,
+            slippagePips,
+            swapPerLotPerDay,
             spreadPts,
             liveSpreadPips: liveSpreadPts > 0 && pipUnit > 0 ? Number((liveSpreadPts / pipUnit).toFixed(1)) : 0,
             source,

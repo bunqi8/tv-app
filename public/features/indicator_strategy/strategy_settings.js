@@ -562,6 +562,8 @@
             opts.fixedLots = brokerDefaults.defaultLots || 0.01;
             opts.commissionPerLot = brokerDefaults.commissionPerLot || 0;
             opts.spreadPips = brokerDefaults.spreadPips || 0;
+            opts.slippagePips = brokerDefaults.slippagePips || 0;
+            opts.swapPerLotPerDay = brokerDefaults.swapPerLotPerDay || 0;
             bridge.recalculate(name);
             render(body, bridge, name);
             root.FyersAPI?.showToast?.(`Applied broker defaults: ${brokerDefaults.summaryText}`, 'success', 2200);
@@ -592,6 +594,8 @@
             opts.fixedLots = roundedLots;
             opts.commissionPerLot = Math.max(0, Number(body.querySelector('#tvss-comm').value) || 0);
             opts.spreadPips = Math.max(0, Number(body.querySelector('#tvss-spread')?.value) || 0);
+            opts.slippagePips = Math.max(0, Number(body.querySelector('#tvss-slip')?.value) || 0);
+            opts.swapPerLotPerDay = Number(body.querySelector('#tvss-swap')?.value) || 0;
             opts._sizingCustom = true;
             const lotsEl = body.querySelector('#tvss-lots');
             if (lotsEl) lotsEl.value = String(roundedLots);
@@ -646,7 +650,7 @@
                 bridge.recalculate(name);
                 if (stEl) stEl.textContent = inputsChanged && !signalInputsChanged
                     ? 'Updated visual/display settings instantly (0ms recalc).'
-                    : `Applied: ${opts.fixedLots} ${brokerDefaults.lotUnitLabel} · ${brokerDefaults.contractSize}/lot · Comm ${opts.commissionPerLot} · Spread ${opts.spreadPips}p.`;
+                    : `Applied: ${opts.fixedLots} ${brokerDefaults.lotUnitLabel} · ${brokerDefaults.contractSize}/lot · Comm ${opts.commissionPerLot} · Spread ${opts.spreadPips}p · Slip ${opts.slippagePips}p/side · Swap ${brokerDefaults.curSym}${opts.swapPerLotPerDay}/lot/d (${brokerDefaults.curSym}${(opts.swapPerLotPerDay * 0.01).toFixed(2)}/0.01 lot/d).`;
             }
             root.FyersAPI?.showToast?.('Strategy settings applied', 'success', 2000);
         };
@@ -679,6 +683,8 @@
             opts.fixedLots = brokerDefaults.defaultLots || 0.01;
             opts.commissionPerLot = brokerDefaults.commissionPerLot || 0;
             opts.spreadPips = brokerDefaults.spreadPips || 0;
+            opts.slippagePips = brokerDefaults.slippagePips || 0;
+            opts.swapPerLotPerDay = brokerDefaults.swapPerLotPerDay || 0;
             opts.inputs = {};
             opts.rangePreset = 'default';
             opts.isLiveEnd = true;

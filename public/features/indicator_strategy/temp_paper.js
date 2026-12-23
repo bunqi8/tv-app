@@ -102,8 +102,12 @@
         const sym = String(meta.symbol || 'BTCUSD').trim();
         const commPerLot = Math.max(0, Number(simResult.config?.commissionPerLot || 0));
         const spreadPips = Math.max(0, Number(simResult.config?.spreadPips || 0));
+        const slippagePips = Math.max(0, Number(simResult.config?.slippagePips || 0));
+        const swapPerLotPerDay = Number(simResult.config?.swapPerLotPerDay || 0);
         acc.commissionPerLot = commPerLot;
         acc.spreadPips = spreadPips;
+        acc.slippagePips = slippagePips;
+        acc.swapPerLotPerDay = swapPerLotPerDay;
 
         // Build real Paper History rows (newest-first, 1 row per closed trade chain)
         // Avoid allocating 80,000+ `new Date().toISOString()` strings on huge All-Cached runs (use numeric ts, iso only for newest 250)
@@ -125,7 +129,8 @@
             const side = c.direction === 'SHORT' ? 'SELL' : 'BUY';
             const tag = (xLeg && xLeg.tag) || (eLeg && eLeg.tag) || '';
             const netPnl = Number(c.netPnL || 0);
-            const commFee = commPerLot > 0 ? Number((commPerLot * lots * 2).toFixed(2)) : 0;
+            const commFee = c.commissionTotal != null ? Number(c.commissionTotal) : (commPerLot > 0 ? Number((commPerLot * lots * 2).toFixed(2)) : 0);
+            const swapFee = Number(c.swapTotal || 0);
             historyRows.push({
                 id: ticketSeq,
                 ticket: ticketSeq++,
@@ -136,10 +141,10 @@
                 lots,
                 open_price: openPx,
                 close_price: closePx,
-                gross_profit: Number((netPnl + commFee).toFixed(2)),
+                gross_profit: Number((netPnl + commFee + swapFee).toFixed(2)),
                 profit: netPnl,
                 commission: commFee > 0 ? -commFee : 0,
-                swap: 0,
+                swap: swapFee !== 0 ? Number((-swapFee).toFixed(2)) : 0,
                 durationMs: Math.max(0, closeTs - openTs),
                 open_ts: openTs,
                 close_ts: closeTs,
@@ -180,6 +185,7 @@
                 sl: Number(c.sl || 0),
                 tp: Number(c.tp || 0),
                 profit: Number(c.unrealizedPnL || 0),
+                swap: Number(c.swap || 0),
                 margin: posMargin,
                 ts: openTs,
                 open_ts: openTs,
