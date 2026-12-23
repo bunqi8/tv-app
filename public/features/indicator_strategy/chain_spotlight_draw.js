@@ -308,7 +308,27 @@
         return lastLeg;
     }
 
-    const api = { drawSpotlight, drawPointGlyph, drawPointCallout, resolvePillYs };
+    function drawClusterBadge(ctx, cluster, isDark, fontBase, opts = {}) {
+        if (!cluster || !cluster.count) return;
+        const x = cluster.px, y = cluster.py;
+        const hot = Boolean(opts.hot);
+        const dim = Boolean(opts.dim);
+        const label = cluster.count > 99 ? '99+' : String(cluster.count);
+        ctx.save();
+        ctx.globalAlpha = dim ? 0.14 : (hot ? 1 : 0.94);
+        const w = Math.max(17, label.length * 6 + 9);
+        const h = 15;
+        ctx.fillStyle = hot ? '#4338ca' : (isDark ? '#4f46e5' : '#3730a3');
+        roundRect(ctx, x - w * 0.5, y - h * 0.5, w, h, h * 0.5); ctx.fill();
+        ctx.strokeStyle = isDark ? '#0f172a' : '#ffffff'; ctx.lineWidth = hot ? 2 : 1.4;
+        roundRect(ctx, x - w * 0.5, y - h * 0.5, w, h, h * 0.5); ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.font = `800 8.5px ${fontBase}`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, x, y + 0.4);
+        ctx.restore();
+    }
+
+    const api = { drawSpotlight, drawPointGlyph, drawPointCallout, drawClusterBadge, resolvePillYs };
     if (root) root.TVChainSpotlightDraw = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

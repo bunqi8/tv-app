@@ -242,7 +242,45 @@
     }
 
     function formatMarkerLegendText() {
-        return '+ Setup (no trade) · ▲ Long · ▼ Short · ● BE/Exit · ● TP · ✕ SL';
+        return '▲ Long · ▼ Short · ● Leg/BE Exit · ● TP · ✕ SL · # Overlap';
+    }
+
+    const _savedPlotDisplay = new Map();
+    const NATIVE_SHAPE_RE = /^tv_(chain_start|entry_long|entry_short|leg_exit|chain_tp|chain_sl)$/;
+    function syncNativeStudyPlotShapes(strategyName, hideShapes) {
+        try {
+            const ch = root.tvWidget?.activeChart?.();
+            const want = String(strategyName || '').trim().toLowerCase();
+            if (!ch?.getAllStudies || !want) return false;
+            const stObj = (ch.getAllStudies() || []).find((s) => s && String(s.name || '').trim().toLowerCase() === want);
+            if (!stObj?.id) return false;
+            const cw = ch._chartWidget || root.tvWidget?._innerWindow?.()?.chartWidgetCollection?.activeChartWidget?.value?.();
+            const mw = cw?.model?.();
+            const mdl = mw && typeof mw.model === 'function' ? mw.model() : mw;
+            const st = mdl?.getStudyById?.(stObj.id) || (mdl?.dataSources?.() || []).find((d) => d?.id?.() === stObj.id);
+            const styles = st?.properties?.()?.styles?.childs?.();
+            if (!styles) return false;
+            let touched = false;
+            for (const key of Object.keys(styles)) {
+                if (key.startsWith('_')) continue;
+                const sc = styles[key]?.childs?.();
+                const disp = sc?.display;
+                if (!disp || typeof disp.value !== 'function' || typeof disp.setValue !== 'function') continue;
+                const pt = String(sc.plottype?.value?.() || '');
+                if (!NATIVE_SHAPE_RE.test(key) && !pt.startsWith('shape_')) continue;
+                const mapKey = `${stObj.id}|${key}`;
+                if (hideShapes) {
+                    const cur = disp.value();
+                    if (!_savedPlotDisplay.has(mapKey) && cur !== 8 && cur !== 0) _savedPlotDisplay.set(mapKey, cur);
+                    if (cur !== 8) { disp.setValue(8); touched = true; } // DataWindow only: zero noisy native plotshapes
+                } else if (_savedPlotDisplay.has(mapKey)) {
+                    const orig = _savedPlotDisplay.get(mapKey);
+                    _savedPlotDisplay.delete(mapKey);
+                    if (disp.value() !== orig) { disp.setValue(orig); touched = true; }
+                }
+            }
+            return touched;
+        } catch (_) { return false; }
     }
 
     const EXT_PLOT_ID_RE = /^(in_)?(show_?(orig(inal)?|lines?|box(es)?|labels?|table|card|status|visuals?|overlays?|indicator|ha_?data|leg_?labels|drawings?))$/i;
@@ -279,6 +317,7 @@
         mergePolicyIntoHeadlessInputs,
         applyPolicyToChartStudy,
         readNativeChainPlotsFromStudy,
+        syncNativeStudyPlotShapes,
         formatMarkerLegendText,
         isExternalPlotInput,
         applyDefaultExternalPlotOff,

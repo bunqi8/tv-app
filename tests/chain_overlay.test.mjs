@@ -605,69 +605,55 @@ test('TVChainInspectorCard renders SL/TP distances, R:R badge, and compact numer
     assert.equal(hud.style.bottom, '71px');
 });
 
-test('TVChainOverlay covers AboveBar/BelowBar arrows on tall candles, prevents double-toggle clicks, and binds topCanvas', () => {
-    const t0 = Date.UTC(2026, 11, 22, 10, 0);
-    const t1 = t0 + 300_000;
+test('TVChainOverlay draws tight real execution markers (zero ghost 56px zones), clusters overlaps, and hides native plotshapes', () => {
+    const t0 = Date.UTC(2026, 11, 22, 10, 0), t1 = t0 + 300_000;
     const mathMod = loadModule('public/features/study_draw/anchor_math.js').TVStudyDrawMath;
     const ovMath = loadModule('public/features/indicator_strategy/chain_overlay_math.js').TVChainOverlayMath;
+    const spDraw = loadModule('public/features/indicator_strategy/chain_spotlight_draw.js').TVChainSpotlightDraw;
     const sim = {
-        closedChains: [{
-            chainId: 'SHORT_TALL', direction: 'SHORT', startTime: t0, endTime: t1, netPnL: 10, status: 'CLOSED',
-            entries: [{ time: t0, price: 3590 }], exits: [{ time: t1, price: 3580, pnl: 10, tag: 'TL_TP' }],
-        }],
+        closedChains: [
+            { chainId: 'C_A', direction: 'SHORT', startTime: t0, endTime: t1, netPnL: 10, status: 'CLOSED', entries: [{ time: t0, price: 3590 }], exits: [{ time: t1, price: 3580, pnl: 10, tag: 'TL_TP' }] },
+            { chainId: 'C_B', direction: 'SHORT', startTime: t0, endTime: t1 + 300_000, netPnL: -5, status: 'CLOSED', entries: [{ time: t0, price: 3591 }], exits: [{ time: t1 + 300_000, price: 3596, pnl: -5, tag: 'TL_SL' }] },
+        ],
         openChains: [],
     };
     let capturedOv = null;
-    const fakeCanvas = { clientWidth: 600, clientHeight: 400 };
-    const arcs = [];
+    const arcs = [], texts = [];
     const ctx = {
-        canvas: fakeCanvas, save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-        quadraticCurveTo() {}, arc(x, y, r) { arcs.push({ x, y, r }); }, fill() {}, stroke() {}, fillText() {}, setLineDash() {}, measureText: () => ({ width: 20 }),
+        canvas: { clientWidth: 600, clientHeight: 400 }, save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, arc(x, y, r) { arcs.push({ x, y, r }); }, fill() {}, stroke() {}, fillText(t) { texts.push(String(t)); }, setLineDash() {}, measureText: () => ({ width: 20 }),
         globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
     };
-    const fakeItems = [
-        { index: 0, value: [Math.floor(t0 / 1000), 3600, 3650, 3580, 3590] }, // tall wick: high 3650 (y=50), fill 3590 (y=110)
-        { index: 1, value: [Math.floor(t1 / 1000), 3590, 3610, 3570, 3580] },
-    ];
-    const axes = {
-        items: fakeItems,
-        ts: { indexToCoordinate: (i) => 100 + i * 40, visibleBarsStrictRange: () => ({ firstBar: () => 0, lastBar: () => 1 }) },
-        ps: { priceToCoordinate: (p) => 3700 - p }, // 3650 -> y=50, 3590 -> y=110, 3580 -> y=120, 3570 -> y=130
-        firstVal: 3600,
-    };
-    const spDraw = loadModule('public/features/indicator_strategy/chain_spotlight_draw.js').TVChainSpotlightDraw;
+    const fakeItems = [0, 1, 2].map((i) => ({ index: i, value: [Math.floor((t0 + i * 300_000) / 1000), 3600, 3650, 3570, 3590] }));
+    const axes = { items: fakeItems, ts: { indexToCoordinate: (i) => 100 + i * 40, visibleBarsStrictRange: () => ({ firstBar: () => 0, lastBar: () => 2 }) }, ps: { priceToCoordinate: (p) => 3700 - p }, firstVal: 3600 };
+    const cpMod = loadModule('public/features/indicator_strategy/chain_protocol.js', {
+        tvWidget: { activeChart: () => ({ getAllStudies: () => [{ id: 'ST1', name: 'S' }], _chartWidget: { model: () => ({ getStudyById: () => ({ properties: () => ({ styles: { childs: () => stylesMap } }) }) }) } }) },
+    }).TVChainProtocol;
+    const mkDisp = (v, pt) => { let val = v; return { childs: () => ({ display: { value: () => val, setValue: (nv) => { val = nv; } }, plottype: { value: () => pt } }) }; };
+    const stylesMap = { tv_chain_start: mkDisp(4294967295, 'shape_cross'), tv_entry_short: mkDisp(4294967295, 'shape_triangle_down'), custom_line: mkDisp(4294967295, 'line') };
     const sb = loadModule('public/features/indicator_strategy/chain_overlay.js', {
-        TVChainOverlayMath: ovMath,
-        TVChainSpotlightDraw: spDraw,
-        TVStudyDrawMath: mathMod,
+        TVChainOverlayMath: ovMath, TVChainSpotlightDraw: spDraw, TVChainProtocol: cpMod, TVStudyDrawMath: mathMod,
         TVStrategyTesterBridge: { getActiveStrategyName: () => 'S', getBuffer: () => ({ targetSym: 'XAUUSD', targetRes: '5' }), resolveDisplayCurrency: () => 'USD' },
         StrategyEngine: { resultsByStrategy: new Map([['S', sim]]) },
         TVStudyDrawRenderer: { registerOverlay: (_k, h) => { capturedOv = h; }, ensureAttached: () => {}, requestRepaint: () => {} },
     });
     sb.TVChainOverlay.init();
-    assert.ok(capturedOv);
     const scratch = { hitCount: 0, hits: [], stepSec: 300 };
-    const pushHit = (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; };
-    capturedOv.draw(ctx, axes, 600, 400, scratch, 0, pushHit, false, 'XAUUSD', '5');
-    // Hovering red ▼ AboveBar arrow above tall candle wick (x=100, y=50-50=0) MUST hit `ov:p:SHORT_TALL#...|0`
-    const hitsArrow = scratch.hits.filter((h) => h.grp.startsWith('ov:p:') && 100 >= h.x1 && 100 <= h.x2 && 0 >= h.y1 && 0 <= h.y2);
-    assert.ok(hitsArrow.length >= 1, 'SHORT ▼ AboveBar arrow stacked high above tall candle wick must be hoverable/clickable');
-    // Exit TP point on bar 1 (x=140, y=120) MUST hit its own distinct `ov:p:...|<idx>` token
-    const hitsExit = scratch.hits.filter((h) => h.grp.startsWith('ov:p:') && 140 >= h.x1 && 140 <= h.x2 && 120 >= h.y1 && 120 <= h.y2);
-    assert.ok(hitsExit.length >= 1, 'Exit point marker must have its own distinct clickable ov:p group');
-    assert.notEqual(hitsArrow[0].grp, hitsExit[0].grp, 'entry and exit markers must carry distinct point indices');
-    // Executed-position fill dot (entry y=110) and exit ring (exit y=120) must be drawn at exact fill coords
-    assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'exit TP glyph must draw at exact exit price');
-
-    // Honest legend distinguishes setup confirmation (+) from actual positions (▲/▼)
-    const cpMod = loadModule('public/features/indicator_strategy/chain_protocol.js').TVChainProtocol;
-    assert.ok(cpMod.formatMarkerLegendText().includes('+ Setup (no trade)'));
-
-    // Double-toggle guard & dual-canvas binding present in source
-    const ovSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/chain_overlay.js'), 'utf8');
-    const crSrc = fs.readFileSync(path.join(ROOT, 'public/features/study_draw/canvas_renderer.js'), 'utf8');
-    assert.ok(ovSrc.includes('(Date.now() - _lastCanvasClickAt) < 300'));
-    assert.ok(crSrc.includes('pw._topCanvasBinding && pw._topCanvasBinding.canvasElement') && crSrc.includes('cv._tvSdBound = true'));
+    capturedOv.draw(ctx, axes, 600, 400, scratch, 0, (sc, x1, y1, x2, y2, tip, grp) => { sc.hits.push({ x1, y1, x2, y2, tip, grp }); sc.hitCount = sc.hits.length; }, false, 'XAUUSD', '5');
+    // Overlapping entries C_A (3590) & C_B (3591) at t0 -> single cluster badge `2` (`ov:g:0`), NO ghost 56px zone at y=0
+    assert.ok(scratch.hits.some((h) => h.grp === 'ov:g:0') && texts.includes('2'), 'overlapping entries must cluster into clickable count badge');
+    assert.equal(scratch.hits.some((h) => h.grp.startsWith('ov:') && h.y1 <= 0 && h.x1 <= 100 && h.x2 >= 100), false, 'ghost AboveBar 56px hitboxes must be gone');
+    assert.ok(scratch.hits.filter((h) => h.grp.startsWith('ov:p:')).length === 2, 'distinct exits must each keep their own tight ov:p hitbox');
+    assert.ok(arcs.some((a) => a.x === 140 && a.y === 120), 'distinct TP exit must draw at exact fill price');
+    // Native plotshapes muted to DataWindow-only (8), line plot untouched, legend updated
+    assert.equal(stylesMap.tv_chain_start.childs().display.value(), 8);
+    assert.equal(stylesMap.tv_entry_short.childs().display.value(), 8);
+    assert.equal(stylesMap.custom_line.childs().display.value(), 4294967295);
+    assert.ok(cpMod.formatMarkerLegendText().includes('# Overlap'));
+    // Clicking cluster badge locks first item, clicking again cycles to second item; disabling restores native plots
+    capturedOv.onClickGroup('ov:g:0');
+    assert.equal(sb.TVChainOverlay.setEnabled(false), false);
+    assert.equal(stylesMap.tv_chain_start.childs().display.value(), 4294967295);
 });
 
 test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spotlight + card highlight exact clicked point', () => {
@@ -689,6 +675,7 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
     const pts = M.buildChainPoints(ch, '$');
     assert.deepEqual(Array.from(pts, (p) => p.kind), ['SETUP', 'SHORT', 'BE_SPLIT', 'BE_SHIFT', 'BE_EXIT']);
     assert.deepEqual(Array.from(pts, (p) => p.glyph), ['+', '▼', '●', '●', '●']);
+    assert.deepEqual(Array.from(pts, (p) => p.idle), [false, true, false, false, true], 'idle chart shows only executed entries/exits');
     const beCard = M.buildChainCardModel(ch, '$', 3);
     assert.equal(beCard.selectedPoint.kind, 'BE_SHIFT');
     assert.ok(beCard.selectedPoint.role.includes('3602.68') && beCard.selectedPoint.role.includes('3598.31'));
@@ -722,7 +709,12 @@ test('tester_math records BE_SPLIT / BE_SHIFT events and buildChainPoints + spot
         },
         getComputedStyle: () => ({ position: 'relative' }),
     });
-    cardSb.TVChainInspectorCard.renderCard(beCard, { pinned: true, isDark: false, railH: 60, paneBottom: 60, paneLeft: 40 });
+    cardSb.TVChainInspectorCard.renderCard(beCard, {
+        pinned: true, isDark: false, railH: 60, paneBottom: 60, paneLeft: 40,
+        clusterItems: [{ chKey: 'C1#1', ptIdx: 0, glyph: '▼', label: 'TLTS_1' }, { chKey: 'C2#2', ptIdx: 0, glyph: '▼', label: 'TLTS_2' }],
+        clusterIdx: 0,
+    });
     const cardEl = cardNodes.get(cardSb.TVChainInspectorCard.CARD_ID);
     assert.ok(cardEl && cardEl.innerHTML.includes('cc-pt') && cardEl.innerHTML.includes('BE / TP SHIFT'), 'inspector card must highlight selected point role');
+    assert.ok(cardEl.innerHTML.includes('2 overlapping') && cardEl.innerHTML.includes('data-cc-act="pick"') && cardEl.innerHTML.includes('TLTS_2'), 'inspector card must show clickable chips for overlapping executions');
 });

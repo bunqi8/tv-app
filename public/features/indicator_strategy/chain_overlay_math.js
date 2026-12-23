@@ -374,7 +374,7 @@
         if (ch.pivotMs > 0) {
             const firstPx = drawLegs[0] ? Number(drawLegs[0].ep || 0) : 0;
             pts.push({
-                kind: 'SETUP', glyph: '+', color: '#3b82f6', timeMs: ch.pivotMs, price: firstPx,
+                kind: 'SETUP', glyph: '+', color: '#3b82f6', timeMs: ch.pivotMs, price: firstPx, idle: false,
                 title: 'SETUP', role: 'Confirmed setup · no trade entered yet',
                 detail: `+ Setup (${formatShortTs(ch.pivotMs)}) · no position opened`, pnlTxt: '', tag: 'SETUP',
             });
@@ -386,7 +386,7 @@
             const ep = Number(lg.ep || 0);
             pts.push({
                 kind: isShort ? 'SHORT' : 'LONG', glyph: isShort ? '▼' : '▲',
-                color: isShort ? '#ef4444' : '#10b981', timeMs: lg.etMs, price: ep,
+                color: isShort ? '#ef4444' : '#10b981', timeMs: lg.etMs, price: ep, idle: true,
                 title: `${sideWord} ENTRY${legTotal > 1 ? ` E${lg.n}` : ''}`,
                 role: lg.n === 1 ? 'Opened chain position' : `Re-entered leg E${lg.n}`,
                 detail: `${isShort ? '▼' : '▲'} ${sideWord} @ ${ep.toFixed(2)} · ${lg.n === 1 ? 'Opened chain' : `Leg E${lg.n}`}`,
@@ -406,7 +406,7 @@
                     ? `Hit ${Number(ev.beTrigger || evPx).toFixed(2)} → TP moved to entry ${Number(ev.tp || 0).toFixed(2)}`
                     : `Updated TP → ${Number(ev.tp || evPx).toFixed(2)}`);
             pts.push({
-                kind: ev.kind || 'BE_SHIFT', glyph: '●', color: '#f59e0b', timeMs: evMs, price: evPx,
+                kind: ev.kind || 'BE_SHIFT', glyph: '●', color: '#f59e0b', timeMs: evMs, price: evPx, idle: false,
                 title: isSplit ? 'BE TRIGGER SPLIT' : (ev.kind === 'BE_SHIFT' ? 'BE / TP SHIFT' : 'TP UPDATE'),
                 role, detail: `● ${isSplit ? 'BE SPLIT' : 'BE SHIFT'} · ${role}`, pnlTxt: '', tag: String(ev.tag || ev.kind || ''),
             });
@@ -419,31 +419,31 @@
             const pTxt = fmtMoney(lg.pnl, curSym);
             if (!isFinal) {
                 pts.push({
-                    kind: 'LEG_EXIT', glyph: '●', color: '#f59e0b', timeMs: lg.xtMs, price: xp,
+                    kind: 'LEG_EXIT', glyph: '●', color: '#f59e0b', timeMs: lg.xtMs, price: xp, idle: true,
                     title: `LEG EXIT E${lg.n}`, role: `Closed leg (${lg.tag || 'exit'}) · ${pTxt}`,
                     detail: `● LEG EXIT E${lg.n} @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'exit'),
                 });
             } else if (ch.outcome === 'SL') {
                 pts.push({
-                    kind: 'SL', glyph: '✕', color: '#dc2626', timeMs: lg.xtMs, price: xp,
+                    kind: 'SL', glyph: '✕', color: '#dc2626', timeMs: lg.xtMs, price: xp, idle: true,
                     title: 'SL HIT', role: `Stopped out · closed chain (${pTxt})`,
                     detail: `✕ SL HIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'SL'),
                 });
             } else if (ch.outcome === 'BE') {
                 pts.push({
-                    kind: 'BE_EXIT', glyph: '●', color: '#d97706', timeMs: lg.xtMs, price: xp,
+                    kind: 'BE_EXIT', glyph: '●', color: '#d97706', timeMs: lg.xtMs, price: xp, idle: true,
                     title: 'BE / TP EXIT', role: `Exited at breakeven · closed chain (${pTxt})`,
                     detail: `● BE EXIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'BE'),
                 });
             } else if (ch.outcome === 'TP') {
                 pts.push({
-                    kind: 'TP', glyph: '●', color: '#059669', timeMs: lg.xtMs, price: xp,
+                    kind: 'TP', glyph: '●', color: '#059669', timeMs: lg.xtMs, price: xp, idle: true,
                     title: 'TP HIT', role: `Target hit · closed chain (${pTxt})`,
                     detail: `● TP HIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'TP'),
                 });
             } else {
                 pts.push({
-                    kind: 'EXIT', glyph: '●', color: '#64748b', timeMs: lg.xtMs, price: xp,
+                    kind: 'EXIT', glyph: '●', color: '#64748b', timeMs: lg.xtMs, price: xp, idle: true,
                     title: 'EXIT', role: `Closed chain (${pTxt})`,
                     detail: `● EXIT @ ${xp.toFixed(2)} · ${pTxt}`, pnlTxt: pTxt, tag: String(lg.tag || 'exit'),
                 });
@@ -543,6 +543,36 @@
         return lines.join('\n');
     }
 
+    function clusterIdleMarkers(markers, radiusPx = 11) {
+        if (!Array.isArray(markers) || !markers.length) return [];
+        const r = Math.max(4, Number(radiusPx || 11));
+        const clusters = [];
+        for (let i = 0; i < markers.length; i++) {
+            const m = markers[i];
+            if (!m || !Number.isFinite(m.px) || !Number.isFinite(m.py)) continue;
+            let hit = null;
+            for (let c = 0; c < clusters.length; c++) {
+                const cl = clusters[c];
+                if (Math.abs(cl.px - m.px) <= r && Math.abs(cl.py - m.py) <= r) { hit = cl; break; }
+            }
+            if (hit) {
+                const n = hit.items.length;
+                hit.px = (hit.px * n + m.px) / (n + 1);
+                hit.py = (hit.py * n + m.py) / (n + 1);
+                hit.items.push(m);
+            } else {
+                clusters.push({ px: m.px, py: m.py, items: [m] });
+            }
+        }
+        for (let c = 0; c < clusters.length; c++) {
+            const cl = clusters[c];
+            cl.items.sort((a, b) => (a.pt.timeMs - b.pt.timeMs) || (a.chKey < b.chKey ? -1 : 1));
+            cl.count = cl.items.length;
+            cl.primary = cl.items[0];
+        }
+        return clusters;
+    }
+
     const api = {
         LANE_COLORS,
         DEFAULT_MAX_LANES,
@@ -561,6 +591,7 @@
         computeRiskReward,
         sampleVisibleLegs,
         buildChainPoints,
+        clusterIdleMarkers,
         fmtPts,
     };
     if (root) root.TVChainOverlayMath = api;
