@@ -10,10 +10,10 @@
             load('features/hover_price_scale/order_tracer.js?v=20261218ot1'),
             load('features/hover_price_scale/confirm_card_css.js?v=20261218css1'),
             load('features/hover_price_scale/canvas_card_shapes.js?v=20261218ccs1'),
-            load('features/hover_price_scale/order_line_hit.js?v=20261224olh2'),
+            load('features/hover_price_scale/order_line_hit.js?v=20261224olh3'),
             load('features/hover_price_scale/price_scale_zoom.js?v=20261218psz1'),
             load('features/hover_price_scale/universal_pill.js?v=20261224uop2'),
             load('features/hover_price_scale/crosshair_quick_rail.js?v=20261218qr2')
         ]))
-        .then(() => load('features/hover_price_scale.js?v=20261224hps3'));
+        .then(() => load('features/hover_price_scale.js?v=20261224hps4'));
 })(window);

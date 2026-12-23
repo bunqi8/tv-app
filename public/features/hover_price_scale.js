@@ -9622,6 +9622,9 @@
                 ui._forceLineRedraw(ad);
             }
         }
+        if (Array.isArray(ui._tvExecCandleMarkers) && ui._tvExecCandleMarkers.length > 0) {
+            try { window.TVChartBridge?.getModel?.(ui)?.lightUpdate?.(); } catch (_) {}
+        }
     }
 
     function _syncUniversalPillScrollFade(ui) {
@@ -12160,8 +12163,11 @@
                     ? Number(meta.horizontalPixelRatio)
                     : ((canvasEl && canvasEl.clientWidth > 0) ? (canvasEl.width / canvasEl.clientWidth) : (typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1)));
             const adjScale = curScaleX > 0 ? (ratio / curScaleX) : 1;
+            const execAlpha = window.TVOrderLineHit?.resolveExecArrowAlphaForDraw?.(window.TVDraftOrderModes, window) ?? 1;
+            if (execAlpha <= 0.01) return;
 
             ctx.save();
+            if (execAlpha < 1) ctx.globalAlpha *= execAlpha;
             if (Math.abs(adjScale - 1) > 0.02) {
                 ctx.scale(adjScale, adjScale);
             }

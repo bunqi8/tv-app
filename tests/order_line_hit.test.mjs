@@ -324,3 +324,21 @@ test('universal_pill only hides during clean mode on mobile or touch layout', ()
     const src = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/universal_pill.js'), 'utf8');
     assert.match(src, /cleanToolActive\s*&&\s*\(m\.isMobileLayout\s*\|\|\s*m\.isTouchMode\)/);
 });
+
+test('resolveExecArrowAlpha dims execution arrows by device and tool state without fully hiding', () => {
+    const hit = loadOrderLineHit();
+    assert.equal(hit.resolveExecArrowAlpha(null, { isMobile: false }), 1);
+    assert.equal(hit.resolveExecArrowAlpha({ active: false }, { isMobile: true }), 1);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, toolActive: true }, { isMobile: false }), 0.60);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, toolPlacing: true }, { isMobile: false }), 0.35);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, toolEditing: true }, { isMobile: false }), 0.35);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, crosshairHold: true }, { isMobile: false }), 0.35);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, toolActive: true }, { isMobile: true }), 0.40);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, toolPlacing: true }, { isMobile: true }), 0.20);
+    assert.equal(hit.resolveExecArrowAlpha({ active: true, crosshairHold: true }, { isMobile: true }), 0.20);
+
+    const dm = { getCleanChartState: () => ({ active: true, toolActive: true }) };
+    assert.equal(hit.resolveExecArrowAlphaForDraw(dm, { innerWidth: 1440, matchMedia: () => ({ matches: false }) }), 0.60);
+    assert.equal(hit.resolveExecArrowAlphaForDraw(dm, { innerWidth: 390, matchMedia: () => ({ matches: false }) }), 0.40);
+    assert.equal(hit.resolveExecArrowAlphaForDraw(dm, { innerWidth: 1440, matchMedia: () => ({ matches: true }) }), 0.40);
+});

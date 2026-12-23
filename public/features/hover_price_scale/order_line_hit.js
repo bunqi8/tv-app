@@ -364,14 +364,32 @@
         return { mode: 'dim', alpha: activeEdit ? 0.30 : 0.50, interactive: false };
     }
 
-    function resolveCardCleanStateForDraw(laDraw, dmDraw, win = globalScope) {
+    function _readCleanAndViewport(dmDraw, win = globalScope) {
         const cleanState = dmDraw && (typeof dmDraw.getCleanChartState === 'function'
             ? dmDraw.getCleanChartState()
             : { active: Boolean(typeof dmDraw.isCleanChartMode === 'function' && dmDraw.isCleanChartMode()), toolActive: true });
         const innerW = (win && Number(win.innerWidth)) || 1200;
         const isCoarse = Boolean(win && typeof win.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches);
+        return { cleanState, isMobile: innerW <= 720 || isCoarse };
+    }
+
+    function resolveCardCleanStateForDraw(laDraw, dmDraw, win = globalScope) {
+        const { cleanState, isMobile } = _readCleanAndViewport(dmDraw, win);
         const groupOp = (laDraw && Number.isFinite(Number(laDraw._tvGroupOpacity))) ? Number(laDraw._tvGroupOpacity) : 1;
-        return resolveOrderCardCleanMode(cleanState, { isMobile: innerW <= 720 || isCoarse, groupOpacity: groupOp });
+        return resolveOrderCardCleanMode(cleanState, { isMobile, groupOpacity: groupOp });
+    }
+
+    function resolveExecArrowAlpha(cleanState, opts = null) {
+        if (!cleanState || !cleanState.active) return 1;
+        const isMobile = Boolean(opts && opts.isMobile);
+        const activeEdit = Boolean(cleanState.crosshairHold || cleanState.toolPlacing || cleanState.toolEditing);
+        if (activeEdit) return isMobile ? 0.20 : 0.35;
+        return isMobile ? 0.40 : 0.60;
+    }
+
+    function resolveExecArrowAlphaForDraw(dmDraw, win = globalScope) {
+        const { cleanState, isMobile } = _readCleanAndViewport(dmDraw, win);
+        return resolveExecArrowAlpha(cleanState, { isMobile });
     }
 
     function parkCardCacheOffscreen(cache, availW) {
@@ -408,6 +426,8 @@
         isOrderInteractionBlockedByTool,
         resolveOrderCardCleanMode,
         resolveCardCleanStateForDraw,
+        resolveExecArrowAlpha,
+        resolveExecArrowAlphaForDraw,
         parkCardCacheOffscreen,
         classifyBareLineDragIntent,
         replayBareLinePanToCanvas,
