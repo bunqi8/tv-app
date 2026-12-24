@@ -358,54 +358,91 @@
         return true;
     }
 
+    function parseFingerprintSimPolicy(fp) {
+        const out = { allowConcurrentChains: false, maxConcurrentChains: 5, tpMode: 'auto', tpRr: 1, slMode: 'auto', slRr: 1, coverFeesInTp: false, coverSpread: true, coverSlippage: true, coverCommission: true, coverSwap: true, coverBeTp: true };
+        if (!fp) return out;
+        if (fp.chainSig) {
+            const [modeC, maxC] = String(fp.chainSig).split(':');
+            out.allowConcurrentChains = modeC === 'C';
+            if (Number(maxC) > 0) out.maxConcurrentChains = Number(maxC);
+        }
+        if (fp.tpSig) {
+            const parts = String(fp.tpSig).split('|');
+            if (parts[0]) { const [tm, tr] = parts[0].split(':'); out.tpMode = tm === 'manual' ? 'manual' : 'auto'; if (Number(tr) > 0) out.tpRr = Number(tr); }
+            if (parts[1]) { const [sm, sr] = parts[1].split(':'); out.slMode = sm === 'manual' ? 'manual' : 'auto'; if (Number(sr) > 0) out.slRr = Number(sr); }
+            if (parts[2] && parts[2].startsWith('cf:')) {
+                const bits = parts[2].slice(3);
+                out.coverFeesInTp = bits[0] === '1';
+                out.coverSpread = bits[1] !== '0';
+                out.coverSlippage = bits[2] !== '0';
+                out.coverCommission = bits[3] !== '0';
+                out.coverSwap = bits[4] !== '0';
+                out.coverBeTp = bits[5] !== '0';
+            }
+        }
+        return out;
+    }
+
     async function ensureHydratedFromSnapshot(accountId, runMode = 'backtest', signalSource = '') {
         const st = getStore(), tp = getTemp(), pt = root.PaperTrading, M = getM();
         const aid = String(accountId || '').trim();
         if (!st || !tp || !pt || !M || !aid.startsWith('paper_temp_')) return false;
         const rm = st.normRunMode ? st.normRunMode(runMode) : 'bt';
-        if (rm !== 'bt') return false;
-        const hot = pt._hotCache?.[`${aid}::main`];
-        if (hot && !hot._stubOnly) return false;
-        const ledgers = st.getAccountLedgersSync?.(aid, 'backtest') || { hl: null, tv: null };
-        const src = (signalSource === 'tv_chart' && ledgers.tv) ? 'tv_chart' : (ledgers.hl ? 'headless' : (ledgers.tv ? 'tv_chart' : ''));
-        if (!src || _hydrateInFlight.has(`${aid}::${src}`)) return false;
-        _hydrateInFlight.add(`${aid}::${src}`);
+        const fullMode = rm === 'live' ? 'live' : (rm === 'replay' ? 'replay' : 'backtest');
+        const ledgers = st.getAccountLedgersSync?.(aid, fullMode) || { hl: null, tv: null };
+        const src = rm !== 'bt' ? (ledgers.tv ? 'tv_chart' : '') : (signalSource ? (signalSource === 'tv_chart' ? (ledgers.tv ? 'tv_chart' : '') : (ledgers.hl ? 'headless' : '')) : (ledgers.hl ? 'headless' : (ledgers.tv ? 'tv_chart' : '')));
+        if (!src) return false;
+        if (tp.hasLedgerEntry?.(aid, rm, src)) return false;
+        const fKey = `${aid}::${rm}::${src}`;
+        if (_hydrateInFlight.has(fKey)) return false;
+        _hydrateInFlight.add(fKey);
         try {
-            const snap = await st.loadSnapshot(aid, src, 'backtest');
+            const snap = await st.loadSnapshot(aid, src, fullMode);
             if (!snap?.meta || !Array.isArray(snap.signals)) return false;
             const { meta, signals } = snap;
             const pin = meta.fingerprint?.pinnedFees || {};
-            const br = root.TVStrategyTesterBridge;
-            const vo = br?.getViewOpts?.(meta.strategyName) || {};
+            const fpPol = parseFingerprintSimPolicy(meta.fingerprint);
+            const cachedInfo = {
+                ...(meta.info || {}),
+                barsCount: Number(meta.info?.barsCount || meta.barSource?.barsEvaluated || 0),
+                startMs: Number(meta.info?.startMs || meta.barSource?.anchorStartMs || 0),
+                endMs: Number(meta.info?.endMs || meta.barSource?.lastBarMs || 0),
+                sourceNote: meta.barSource?.sourceRes || meta.info?.sourceNote || '',
+                broker: meta.broker || meta.info?.broker || '',
+                fromSnapshot: true, syncState: meta.syncState || 'synced', syncNote: meta.syncNote || '', error: '',
+            };
             const sim = M.simulateSignals(meta.strategyName, signals, {
-                ...vo, symbol: meta.symbol || '', contractSize: Number(pin.contractSize || 0),
-                pipUnit: Number(pin.pipUnit || 0.01), initialCapital: Math.max(10, Number(meta.initialCapital || vo.initialCapital || 100000)),
-                fixedLots: Math.max(0.0001, Number(pin.fixedLots || vo.fixedLots || 0.01)),
-                commissionPerLot: Math.max(0, Number(pin.commissionPerLot ?? vo.commissionPerLot ?? 0)),
-                spreadPips: Math.max(0, Number(pin.spreadPips ?? vo.spreadPips ?? 0)),
-                slippagePips: Math.max(0, Number(pin.slippagePips ?? vo.slippagePips ?? 0)),
-                swapPerLotPerDay: Number(pin.swapPerLotPerDay ?? vo.swapPerLotPerDay ?? 0),
+                ...fpPol,
+                symbol: meta.symbol || '', contractSize: Number(pin.contractSize || 0),
+                pipUnit: Number(pin.pipUnit || 0.01), initialCapital: Math.max(10, Number(meta.initialCapital || 100000)),
+                fixedLots: Math.max(0.0001, Number(pin.fixedLots || 0.01)),
+                commissionPerLot: Math.max(0, Number(pin.commissionPerLot ?? 0)),
+                spreadPips: Math.max(0, Number(pin.spreadPips ?? 0)),
+                slippagePips: Math.max(0, Number(pin.slippagePips ?? 0)),
+                swapPerLotPerDay: Number(pin.swapPerLotPerDay ?? 0),
                 swapTzOffsetSec: Number(pin.swapTzOffsetSec ?? 0),
-                barWindow: meta.barSource?.anchorStartMs > 0 ? { startMs: meta.barSource.anchorStartMs, endMs: meta.barSource.lastBarMs, barsCount: meta.barSource.barsEvaluated } : null,
+                rangePreset: 'default', isLiveEnd: true,
+                barWindow: cachedInfo.startMs > 0 ? { startMs: cachedInfo.startMs, endMs: cachedInfo.endMs, barsCount: cachedInfo.barsCount } : null,
             });
+            const br = root.TVStrategyTesterBridge;
             const buf = br?.getBuffer?.(meta.strategyName);
-            if (buf) {
+            if (buf && (!buf.tempAccountId || buf.tempAccountId === aid)) {
                 buf.tempAccountId = aid;
                 if (!buf.targetSym && meta.symbol) buf.targetSym = meta.symbol;
                 if (!buf.targetRes && meta.res) buf.targetRes = meta.res;
                 if (!buf.targetBroker && meta.broker) buf.targetBroker = meta.broker;
                 if (src === 'tv_chart') buf.chartSignals = signals;
                 else { buf.headlessSignals = signals; buf.headlessActive = true; }
-                buf.signals = signals.slice();
+                if (rm === 'bt' && br.getSignalSource?.(meta.strategyName) === src) { buf.signals = signals.slice(); buf.cachedInfo = cachedInfo; }
             }
-            if (root.StrategyEngine?.resultsByStrategy && sim) root.StrategyEngine.resultsByStrategy.set(meta.strategyName, sim);
             tp.syncSimResult(meta.strategyName, sim, {
-                accountId: aid, runMode: 'backtest', symbol: meta.symbol || 'BTCUSD',
-                currency: meta.currency || 'USD', initialBalance: Math.max(10, Number(meta.initialCapital || 100000)),
+                accountId: aid, runMode: fullMode, signalSource: src, cachedInfo,
+                symbol: meta.symbol || 'BTCUSD', currency: meta.currency || 'USD',
+                initialBalance: Math.max(10, Number(meta.initialCapital || 100000)),
             });
             try { root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: sim })); } catch (_) {}
             return true;
-        } finally { _hydrateInFlight.delete(`${aid}::${src}`); }
+        } finally { _hydrateInFlight.delete(fKey); }
     }
 
     const api = {

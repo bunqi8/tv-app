@@ -351,10 +351,8 @@
     function render(body, bridge, explicitStrategyName) {
         if (!body || !bridge) return;
         const name = explicitStrategyName || bridge.getActiveStrategyName?.() || '';
-        const buf = bridge.getBuffer?.(name);
-        const opts = bridge.getViewOpts?.(name) || { allowConcurrentChains: false, rangePreset: 'default', initialCapital: 100000, fixedLots: 0.01, commissionPerLot: 0, inputs: {} };
-        const allScriptInputs = parseScriptInputs(name);
-        const cp = root.TVChainProtocol;
+        const buf = bridge.getBuffer?.(name), opts = bridge.getViewOpts?.(name) || { allowConcurrentChains: false, rangePreset: 'default', initialCapital: 100000, fixedLots: 0.01, commissionPerLot: 0, inputs: {} };
+        const allScriptInputs = parseScriptInputs(name), cp = root.TVChainProtocol;
         const scriptInputs = allScriptInputs.filter((inp) => inp && !inp.isHidden && !(cp?.isGlobalPolicyInput && cp.isGlobalPolicyInput(inp)));
         const isTemp = bridge.getSelectedAccountId?.(name) === bridge.SANDBOX_ID;
         const locked = Boolean(buf && (buf.locked || buf.standalone));
@@ -362,15 +360,17 @@
         const maxPar = Math.max(1, Math.min(20, Math.round(Number(opts.maxConcurrentChains || cp?.DEFAULT_MAX_PARALLEL || 5))));
         const legendTxt = cp?.formatMarkerLegendText ? cp.formatMarkerLegendText() : '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
 
-        const sim = root.StrategyEngine?.resultsByStrategy?.get?.(name) || null;
+        const accIdEarly = root.TVBrokerPanel?.inspectedPaperAccountId || bridge.getSelectedAccountId?.(name) || '';
+        const sim = accIdEarly.startsWith('paper_temp_') ? (root.TVTempPaper?.getActiveSim?.(accIdEarly) ?? null) : (root.StrategyEngine?.resultsByStrategy?.get?.(name) || null);
         const runMode = (bridge.getRunMode && bridge.getRunMode(name)) || 'backtest';
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
         const ls = root.TVLiveSession;
-        const sess = isLiveOrRep ? (ls?.getSession?.(name) || null) : null;
+        const sess = isLiveOrRep ? (ls?.getSession?.(name, accIdEarly) || null) : null;
         const dr = sim?.dateRange || null;
-        const srcMode = bridge.getSignalSource?.(name) || 'headless';
+        const srcMode = (accIdEarly.startsWith('paper_temp_') && root.TVTempPaper?.getActiveView?.(accIdEarly)?.signalSource) || bridge.getSignalSource?.(name) || 'headless';
         const isTvOnly = isLiveOrRep || srcMode === 'tv_chart';
-        const barCnt = Number(buf?.cachedInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
+        const barInfo = (accIdEarly.startsWith('paper_temp_') && root.TVTempPaper?.getActiveCachedInfo?.(accIdEarly)) || buf?.cachedInfo || null;
+        const barCnt = Number(barInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
         const spanTxt = isLiveOrRep
             ? `TV Chart · ${(buf?.chartSignals || []).length.toLocaleString()} sig`
             : (isTvOnly

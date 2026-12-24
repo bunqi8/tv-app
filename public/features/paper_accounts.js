@@ -2070,6 +2070,7 @@
     };
 
     engine._evaluateScopeTick = function (acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, opts = {}) {
+        if (!acc || String(acc.id || '').startsWith('paper_temp_')) return { dirty: false, pnlDirty: false, fills: 0, closes: 0 };
         let dirty = false;
         let pnlDirty = false;
         let fills = 0;
@@ -2794,6 +2795,8 @@
         }
         if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
         this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: Date.now() };
+        // Strategy accounts (`paper_temp_*`) are driven strictly by strategy simulation — never close/mutate them on live ticks
+        if (String(acc.id || '').startsWith('paper_temp_')) return;
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         const { ts, iso } = this._nowIso(tickTimeMs);
 

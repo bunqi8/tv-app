@@ -19,14 +19,31 @@
     'use strict';
 
     const SS_KEY = 'tv_paper_mode_scopes_v1';
+    const SS_STRAT_VIEW_KEY = 'tv_strat_acc_view_v1';
     const PILL_ID = 'tv-pms-seg';
     const CSS_ID = 'tv-pms-css';
     const VALID_SCOPES = new Set(['main', 'replay', 'backtest']);
     let _memOverrides = Object.create(null); // fallback in non-browser tests
-    const _btSourceByStrat = new Map(); // remembers Backtest's HL/TV preference while Live/Replay runs TV-only
+    let _memStratViews = Object.create(null);
     let _observer = null;
     let _wired = false;
     let _inObs = false;
+
+    function readStratViews() {
+        try { if (typeof sessionStorage !== 'undefined') { const r = sessionStorage.getItem(SS_STRAT_VIEW_KEY); if (r) return JSON.parse(r) || {}; } } catch (_) {}
+        return _memStratViews;
+    }
+    function writeStratView(accId, patch) {
+        if (!accId) return;
+        const map = { ...readStratViews() };
+        map[accId] = { ...(map[accId] || {}), ...patch };
+        _memStratViews = map;
+        try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(SS_STRAT_VIEW_KEY, JSON.stringify(map)); } catch (_) {}
+    }
+    function getSavedStratView(accId) {
+        const v = readStratViews()[String(accId || '').trim()];
+        return (v && typeof v === 'object') ? v : null;
+    }
 
     function normalizePermission(perm) {
         const p = String(perm || '').trim().toLowerCase();
@@ -198,27 +215,46 @@
         return sc;
     }
 
+    async function switchStrategyLedger(stratName, accId, nextSrc) {
+        const br = root.TVStrategyTesterBridge, tp = root.TVTempPaper, sm = root.TVStrategySnapshotManager;
+        const rm = br?.getRunMode?.(stratName) || 'backtest';
+        const src = nextSrc === 'tv_chart' ? 'tv_chart' : 'headless';
+        if (rm === 'backtest') writeStratView(accId, { btSource: src, mode: 'backtest' });
+        if (tp?.switchStrategyView) tp.switchStrategyView(accId, rm, rm === 'backtest' ? src : 'tv_chart');
+        if (br?.setSignalSource) br.setSignalSource(stratName, rm === 'backtest' ? src : 'tv_chart', { skipPersist: rm !== 'backtest' });
+        if (accId && sm?.ensureHydratedFromSnapshot && !tp?.hasLedgerEntry?.(accId, rm, rm === 'backtest' ? src : 'tv_chart')) {
+            await sm.ensureHydratedFromSnapshot(accId, rm, rm === 'backtest' ? src : 'tv_chart');
+        }
+        return src;
+    }
+
     async function switchStrategyMode(stratName, accId, nextMode, opts = {}) {
         const br = root.TVStrategyTesterBridge;
         const tp = root.TVTempPaper;
+        const sm = root.TVStrategySnapshotManager;
+        const st = root.TVStrategySnapshotStore;
         const prevMode = br?.getRunMode?.(stratName) || 'backtest';
         const rm = ['backtest', 'live', 'replay'].includes(String(nextMode || '').toLowerCase()) ? String(nextMode).toLowerCase() : 'backtest';
-        const curSrc = (br?.getSignalSource?.(stratName)) || 'headless';
-        if (prevMode === 'backtest' && rm !== 'backtest') _btSourceByStrat.set(stratName, curSrc);
-        const effSrc = rm === 'backtest' ? (_btSourceByStrat.get(stratName) || curSrc) : 'tv_chart';
+        const saved = getSavedStratView(accId);
+        const curSrc = (tp?.getActiveView?.(accId)?.signalSource) || (br?.getSignalSource?.(stratName)) || 'headless';
+        if (prevMode === 'backtest' && rm !== 'backtest') writeStratView(accId, { btSource: curSrc });
+        const btLedgers = st?.getAccountLedgersSync?.(accId, 'backtest') || null;
+        const fallbackBtSrc = (btLedgers?.hl || !btLedgers?.tv) ? 'headless' : 'tv_chart';
+        const effSrc = rm === 'backtest' ? (saved?.btSource || fallbackBtSrc) : 'tv_chart';
+        writeStratView(accId, { mode: rm, ...(rm === 'backtest' ? { btSource: effSrc } : {}) });
         await br?.setRunMode?.(stratName, rm, accId);
-        // Cancel any in-flight Headless backtest when entering Live/Replay (zero wasted CPU/RAM)
         if (rm !== 'backtest') {
             const bRun = br?.getBuffer?.(stratName);
             if (bRun && bRun.cachedBusy) { bRun.aborted = true; bRun.runSeq = (bRun.runSeq || 0) + 1; bRun.cachedBusy = false; }
-            br?.setSignalSource?.(stratName, 'tv_chart');
-        } else if (curSrc !== effSrc) {
-            br?.setSignalSource?.(stratName, effSrc);
+            br?.setSignalSource?.(stratName, 'tv_chart', { skipPersist: true });
+        } else {
+            br?.setSignalSource?.(stratName, effSrc, { skipPersist: false });
         }
-        // Instantly swap unified Strategy Account's visible ledger to this mode
-        tp?.switchStrategyModeView?.(accId, rm);
+        // Atomically switch BOTH Paper ledger AND Chains simResult (never leaks another mode/ledger!)
+        if (tp?.switchStrategyView) tp.switchStrategyView(accId, rm, effSrc);
+        else tp?.switchStrategyModeView?.(accId, rm);
         if (rm === 'backtest') {
-            root.TVLiveSession?.clearSession?.(stratName);
+            root.TVLiveSession?.clearSession?.(stratName, accId);
             const buf = br?.getBuffer?.(stratName);
             if (buf?.targetSym && effSrc !== 'tv_chart') {
                 root.TVBacktestAutoSync?.register?.(stratName, {
@@ -226,20 +262,16 @@
                     lastBarCount: buf.cachedInfo?.barsCount || 0, lastSpanEndMs: buf.cachedInfo?.endMs || 0,
                 });
             }
-            const hasBtInMem = tp?.hasModeLedgerData?.(accId, 'backtest');
-            if (!hasBtInMem && accId && root.TVStrategySnapshotStore?.loadSnapshot) {
-                const snap = await root.TVStrategySnapshotStore.loadSnapshot(accId, effSrc, 'backtest');
-                if (snap?.signals?.length && buf) {
-                    if (effSrc === 'tv_chart') buf.chartSignals = snap.signals;
-                    else { buf.headlessSignals = snap.signals; buf.headlessActive = true; }
-                    buf.signals = snap.signals.slice();
-                    br?.recalculate?.(stratName);
-                }
+            if (sm?.ensureHydratedFromSnapshot && !tp?.hasLedgerEntry?.(accId, 'backtest', effSrc)) {
+                await sm.ensureHydratedFromSnapshot(accId, 'backtest', effSrc);
             }
             root.TVStrategySnapshotUI?.checkSilentCacheDelta?.(accId);
         } else {
             root.TVBacktestAutoSync?.unregister?.(stratName);
-            const prevSess = root.TVLiveSession?.getSession?.(stratName);
+            if (sm?.ensureHydratedFromSnapshot && !tp?.hasLedgerEntry?.(accId, rm, 'tv_chart')) {
+                await sm.ensureHydratedFromSnapshot(accId, rm, 'tv_chart');
+            }
+            const prevSess = root.TVLiveSession?.getSession?.(stratName, accId);
             if (!prevSess || prevSess.mode !== rm || prevSess.accountId !== accId) {
                 root.TVLiveSession?.startSession?.(stratName, rm, Date.now(), { accountId: accId, signalSource: 'tv_chart' });
             }
@@ -358,7 +390,9 @@
         setScopeOverride,
         clearScopeOverride,
         switchPaperScope,
+        switchStrategyLedger,
         switchStrategyMode,
+        getSavedStratView,
         syncHeaderPill,
         init,
     };

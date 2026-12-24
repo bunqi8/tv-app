@@ -22,6 +22,18 @@
     let _pickerCleanup = null;
     let _onlineWired = false;
     const normKey = (name) => String(name || '').trim().toLowerCase();
+    const sessKey = (name, accountId = '') => (accountId && String(accountId).trim()) ? `${normKey(name)}::${String(accountId).trim()}` : normKey(name);
+    function findSessionKey(strategyName, accountId = '') {
+        const nk = normKey(strategyName);
+        if (!nk) return '';
+        const aid = String(accountId || '').trim();
+        if (aid && _sessions.has(`${nk}::${aid}`)) return `${nk}::${aid}`;
+        if (_sessions.has(nk) && (!aid || String(_sessions.get(nk)?.accountId || '') === aid)) return nk;
+        const insp = String(root.TVBrokerPanel?.inspectedPaperAccountId || '').trim();
+        if (!aid && insp && _sessions.has(`${nk}::${insp}`)) return `${nk}::${insp}`;
+        if (!aid) for (const [k, s] of _sessions.entries()) if (s && normKey(s.strategyName) === nk) return k;
+        return aid ? `${nk}::${aid}` : nk;
+    }
     const normMode = (m) => { const s = String(m || '').trim().toLowerCase(); return (s === 'live' || s === 'replay' || s === 'backtest') ? s : 'backtest'; };
     const normPolicy = (p) => (p === HISTORY_INCLUDE || p === true) ? HISTORY_INCLUDE : HISTORY_FRESH;
     const isSavedManualPaper = (id) => { const s = String(id || '').trim(); return Boolean(s && s.startsWith('paper_') && !s.startsWith('paper_temp_')); };
@@ -124,9 +136,9 @@
         } catch (_) { return null; }
     }
 
-    function getHistoryPolicy(strategyName, mode = '') {
-        const key = normKey(strategyName);
-        if (!key) return HISTORY_FRESH;
+    function getHistoryPolicy(strategyName, mode = '', accountId = '') {
+        const key = findSessionKey(strategyName, accountId);
+        if (!normKey(strategyName)) return HISTORY_FRESH;
         const sess = _sessions.get(key) || null;
         const rm = normMode(mode || sess?.mode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || '');
         if (rm !== 'live' && rm !== 'replay') return HISTORY_FRESH;
@@ -141,11 +153,12 @@
     }
 
     function startSession(strategyName, mode = 'live', startedAtMs = Date.now(), opts = {}) {
-        const key = normKey(strategyName);
-        if (!key) return null;
+        const accId = opts.accountId !== undefined ? String(opts.accountId || '').trim() : '';
+        const key = sessKey(strategyName, accId);
+        if (!normKey(strategyName)) return null;
         const rm = normMode(mode);
-        if (rm === 'backtest') { clearSession(strategyName); return null; }
-        const prev = _sessions.get(key) || {};
+        if (rm === 'backtest') { clearSession(strategyName, accId); return null; }
+        const prev = _sessions.get(key) || _sessions.get(findSessionKey(strategyName, accId)) || {};
         const prevByMode = { live: HISTORY_FRESH, replay: HISTORY_FRESH, ...(prev.historyPolicyByMode || {}) };
         if (!prev.historyPolicyByMode && (prev.mode === 'live' || prev.mode === 'replay')) {
             prevByMode[prev.mode] = (prev.historyPolicy === HISTORY_INCLUDE || prev.showPreStart) ? HISTORY_INCLUDE : HISTORY_FRESH;
@@ -153,11 +166,11 @@
         const rawPol = opts.historyPolicy !== undefined
             ? normPolicy(opts.historyPolicy)
             : (opts.showPreStart !== undefined ? (opts.showPreStart ? HISTORY_INCLUDE : HISTORY_FRESH) : (_policyByModeKey.get(modePolicyKey(strategyName, rm)) || prevByMode[rm] || HISTORY_FRESH));
-        const accId = opts.accountId !== undefined ? String(opts.accountId || '') : String(prev.accountId || '');
+        const effAccId = accId || String(prev.accountId || '');
         const allowSaved = opts.allowSavedHistImport !== undefined
             ? Boolean(opts.allowSavedHistImport)
             : (prev.mode === rm ? Boolean(prev.allowSavedHistImport) : false);
-        const effPol = (rawPol === HISTORY_INCLUDE && isSavedManualPaper(accId) && !allowSaved) ? HISTORY_FRESH : rawPol;
+        const effPol = (rawPol === HISTORY_INCLUDE && isSavedManualPaper(effAccId) && !allowSaved) ? HISTORY_FRESH : rawPol;
         prevByMode[rm] = effPol;
         _policyByModeKey.set(modePolicyKey(strategyName, rm), effPol);
         const awaitingCut = Boolean(opts.awaitingReplayCut && rm === 'replay');
@@ -173,7 +186,7 @@
             allowSavedHistImport: allowSaved,
             showPreStart: effPol === HISTORY_INCLUDE,
             signalSource: 'tv_chart', // Live & Replay run strictly on plotted TV Chart signals (zero Headless work)
-            accountId: accId,
+            accountId: effAccId,
             symbol: opts.symbol || prev.symbol || '',
             res: opts.res || prev.res || '',
             broker: opts.broker || prev.broker || '',
@@ -193,12 +206,12 @@
         return sess;
     }
 
-    function getSession(strategyName) { return _sessions.get(normKey(strategyName)) || null; }
+    function getSession(strategyName, accountId = '') { return _sessions.get(findSessionKey(strategyName, accountId)) || null; }
     function listSessions() { return Array.from(_sessions.values()); }
 
     function setHistoryPolicy(strategyName, policy, opts = {}) {
-        const key = normKey(strategyName);
-        if (!key) return null;
+        const key = findSessionKey(strategyName, opts.accountId || '');
+        if (!normKey(strategyName)) return null;
         const nextPol = normPolicy(policy);
         const s = _sessions.get(key) || null;
         const rm = normMode(opts.mode || s?.mode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || 'live');
@@ -269,9 +282,9 @@
         return setHistoryPolicy(strategyName, show ? HISTORY_INCLUDE : HISTORY_FRESH, { sync: true });
     }
 
-    function scheduleCatchUp(strategyName, delayMs = 250) {
-        const key = normKey(strategyName);
-        if (!key) return;
+    function scheduleCatchUp(strategyName, delayMs = 250, accountId = '') {
+        const key = findSessionKey(strategyName, accountId);
+        if (!normKey(strategyName)) return;
         const prev = _catchUpTimers.get(key);
         if (prev) clearTimeout(prev);
         const tid = setTimeout(() => {
@@ -281,8 +294,8 @@
         _catchUpTimers.set(key, tid);
     }
 
-    function clearSession(strategyName) {
-        const key = normKey(strategyName);
+    function clearSession(strategyName, accountId = '') {
+        const key = findSessionKey(strategyName, accountId);
         const tid = _catchUpTimers.get(key);
         if (tid) { clearTimeout(tid); _catchUpTimers.delete(key); }
         _sessions.delete(key);
@@ -514,10 +527,18 @@
         tp.syncSimResult(sess.strategyName, sim, {
             accountId: accId.startsWith('paper_temp_') ? accId : undefined,
             runMode: sess.mode,
+            signalSource: 'tv_chart',
             symbol: sess.symbol || buf?.targetSym || 'BTCUSD',
             currency: cur,
             initialBalance: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
         });
+        if (liveSigs.length && accId.startsWith('paper_temp_') && root.TVStrategySnapshotManager?.saveRunSnapshot) {
+            root.TVStrategySnapshotManager.saveRunSnapshot({
+                accountId: accId, strategyName: sess.strategyName, signalSource: 'tv_chart', runMode: sess.mode,
+                sym: sess.symbol || buf?.targetSym || '', res: sess.res || buf?.targetRes || '5', broker: sess.server || sess.broker || '',
+                signals: liveSigs, simResult: sim, info: { startMs: liveSigs[0].time, endMs: liveSigs[liveSigs.length - 1].time, barsCount: liveSigs.length },
+            }).catch(() => {});
+        }
         if (root.StrategyEngine?.resultsByStrategy && sim) {
             root.StrategyEngine.resultsByStrategy.set(sess.strategyName, sim);
             try { root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: sim })); } catch (_) {}

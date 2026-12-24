@@ -135,19 +135,18 @@
     const SRC_KEY = 'tv_strat_signal_source_v1';
     const _rSrc = () => { try { return JSON.parse(root.localStorage?.getItem(SRC_KEY) || '{}') || {}; } catch (_) { return {}; } };
     function getSignalSource(s) { const n = s || getActiveStrategyName(), o = getViewOpts(n); if (!o.signalSource) { const sv = _rSrc()[normKey(n)]; if (sv === 'tv_chart' || sv === 'headless') o.signalSource = sv; } return o.signalSource === 'tv_chart' ? 'tv_chart' : 'headless'; }
-    function setSignalSource(strategyName, src) {
+    function setSignalSource(strategyName, src, opt = {}) {
         const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name), opts = getViewOpts(name), M = getMath(), next = src === 'tv_chart' ? 'tv_chart' : 'headless';
-        if (opts.signalSource === next && _rSrc()[normKey(name)] === next) return next;
-        opts.signalSource = next; try { const p = _rSrc(); if (p[normKey(name)] !== next) { p[normKey(name)] = next; root.localStorage?.setItem(SRC_KEY, JSON.stringify(p)); } } catch (_) {}
-        root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, signalSource: next });
+        if (opts.signalSource === next && (opt.skipPersist || _rSrc()[normKey(name)] === next)) return next;
+        opts.signalSource = next; if (!opt.skipPersist) { try { const p = _rSrc(); if (p[normKey(name)] !== next) { p[normKey(name)] = next; root.localStorage?.setItem(SRC_KEY, JSON.stringify(p)); } } catch (_) {} root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, signalSource: next }); }
         if (buf && M) {
             const arr = next === 'tv_chart' ? (buf.chartSignals || []) : (buf.headlessSignals || []);
             let sorted = arr; for (let i = 1; i < arr.length; i++) if (arr[i].time < arr[i - 1].time) { sorted = arr.slice().sort((a, b) => a.time - b.time); break; }
             buf.headlessActive = next !== 'tv_chart' && buf.headlessSignals.length > 0;
             buf.signals = sorted === arr ? arr.slice() : sorted; buf.seen = new Set(buf.signals.map((s) => M.signalDedupKey(s)));
-            if (root.TVStrategySnapshotManager && buf.targetSym) buf.tempAccountId = root.TVStrategySnapshotManager.getAccountId(buf.name, next, { symbol: buf.targetSym, res: buf.targetRes, broker: buf.targetBroker });
-            recalculate(buf.name);
-            if (next === 'headless' && !buf.headlessSignals.length && buf.targetSym) runAllCachedForStrategy(buf.name, { force: false }).catch(() => {});
+            if (root.TVStrategySnapshotManager && buf.targetSym && !buf.tempAccountId) buf.tempAccountId = root.TVStrategySnapshotManager.getAccountId(buf.name, next, { symbol: buf.targetSym, res: buf.targetRes, broker: buf.targetBroker });
+            if (buf.signals.length) recalculate(buf.name); else if (root.StrategyEngine?.resultsByStrategy) root.StrategyEngine.resultsByStrategy.delete(buf.name);
+            if (!opt.skipPersist && next === 'headless' && !buf.headlessSignals.length && buf.targetSym && getRunMode(buf.name) === 'backtest') runAllCachedForStrategy(buf.name, { force: false }).catch(() => {});
         }
         return next;
     }
@@ -589,7 +588,7 @@
         const dstAid = (buf.tempAccountId && root.TVStrategySnapshotStore?.isUnifiedStrategyId?.(buf.tempAccountId) && /_r\d+$/.test(buf.tempAccountId)) ? buf.tempAccountId : (root.TVStrategySnapshotManager?.getAccountId?.(buf.name, srcNow, combo) || buf.tempAccountId);
         if (dstAid) buf.tempAccountId = dstAid;
         if (tp && res && curRm === 'backtest' && !root.TVStratTabSession?.isDismissed?.(buf.name)) {
-            tp.syncSimResult(buf.name, res, { accountId: dstAid, signalSource: srcNow, combo, symbol: simSym || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
+            tp.syncSimResult(buf.name, res, { accountId: dstAid, signalSource: srcNow, cachedInfo: buf.cachedInfo || null, combo, symbol: simSym || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
             if (srcNow === 'tv_chart' && buf.chartSignals.length && root.TVStrategySnapshotManager) root.TVStrategySnapshotManager.saveRunSnapshot({ accountId: dstAid, strategyName: buf.name, signalSource: 'tv_chart', sym: simSym, res: combo.res, broker: combo.broker, viewOpts: opts, signals: buf.chartSignals, simResult: res, info: { startMs: buf.chartSignals[0].time, endMs: buf.chartSignals[buf.chartSignals.length - 1].time, barsCount: buf.chartSignals.length } }).catch(() => {});
         } else if (curRm !== 'backtest') { root.TVLiveSession?.syncLiveCatchUp?.(buf.name); }
         return res;

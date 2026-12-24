@@ -132,8 +132,8 @@
             if (existing) existing.remove();
             return;
         }
-        const br = root.TVStrategyTesterBridge;
-        const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
+        const br = root.TVStrategyTesterBridge, aidPnl = getInspectedAccountId();
+        const sim = aidPnl.startsWith('paper_temp_') ? (root.TVTempPaper?.getActiveSim?.(aidPnl) ?? null) : (root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || null);
         if (!br || !sim) return;
         const pa = root.TVParityAudit;
         const buf = br.getBuffer?.(stratName);
@@ -168,11 +168,9 @@
         const rawOpen = (sim && Array.isArray(sim.openChains)) ? sim.openChains : [];
         const rawClosed = (sim && Array.isArray(sim.closedChains)) ? sim.closedChains : [];
         const runMode = (br.getRunMode && br.getRunMode(stratName)) || 'backtest';
-        const ls = root.TVLiveSession;
-        let sess = ls?.getSession?.(stratName) || null;
-        if (ls && (runMode === 'live' || runMode === 'replay') && (!sess || sess.mode !== runMode)) {
-            sess = ls.startSession(stratName, runMode, Date.now());
-        }
+        const ls = root.TVLiveSession, aidCh = getInspectedAccountId();
+        let sess = ls?.getSession?.(stratName, aidCh) || null;
+        if (ls && (runMode === 'live' || runMode === 'replay') && (!sess || sess.mode !== runMode)) sess = ls.startSession(stratName, runMode, Date.now(), { accountId: aidCh });
         const filtered = (ls && (runMode === 'live' || runMode === 'replay'))
             ? ls.filterChains(stratName, rawOpen, rawClosed)
             : { open: rawOpen, closed: rawClosed, hiddenCount: 0, session: null };
@@ -277,7 +275,12 @@
             });
         }
         pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
-        pane.querySelectorAll('[data-pst-src]').forEach((b) => b.onclick = () => { br.setSignalSource?.(stratName, b.getAttribute('data-pst-src')); renderPane(stratName); });
+        pane.querySelectorAll('[data-pst-src]').forEach((b) => b.onclick = async () => {
+            const nextSrc = b.getAttribute('data-pst-src'), aidNow = getInspectedAccountId();
+            if (root.TVPaperModeScopes?.switchStrategyLedger) await root.TVPaperModeScopes.switchStrategyLedger(stratName, aidNow, nextSrc);
+            else br.setSignalSource?.(stratName, nextSrc);
+            renderPane(stratName);
+        });
         pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => root.TVChunkRecorder?.cancel?.());
         pane.querySelector('[data-pst-act="rec-tv"]')?.addEventListener('click', () => {
             const cr = root.TVChunkRecorder;
@@ -346,14 +349,9 @@
 
     function renderStrategyControls(pane, stratName, br) {
         const mode = (br.getRunMode && br.getRunMode(stratName)) || 'backtest';
-        const isReplayActive = Boolean(root.TVBarReplay && typeof root.TVBarReplay.isActive === 'function' && root.TVBarReplay.isActive());
-        const accId = getInspectedAccountId();
-        const isTemp = accId.startsWith('paper_temp_');
-        const chartStudy = findChartStudy(stratName);
-        const srcMode = (br.getSignalSource && br.getSignalSource(stratName)) || 'headless';
-        const isDarkTheme = Boolean(root.TVStrategyPanelUI?.isDark?.());
-        const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
-        const runner = root.TVIndicatorStrategyRunner;
+        const isReplayActive = Boolean(root.TVBarReplay?.isActive?.()), accId = getInspectedAccountId(), isTemp = accId.startsWith('paper_temp_'), chartStudy = findChartStudy(stratName);
+        const srcMode = mode === 'backtest' ? ((isTemp && root.TVTempPaper?.getActiveView?.(accId)?.signalSource) || br.getSignalSource?.(stratName) || 'headless') : 'tv_chart';
+        const isDarkTheme = Boolean(root.TVStrategyPanelUI?.isDark?.()), cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null, runner = root.TVIndicatorStrategyRunner;
         let curSym = '', curRes = '';
         try { const ch = root.tvWidget?.activeChart?.(); curSym = ch?.symbol?.() || ''; curRes = ch?.resolution?.() || ''; } catch (_) {}
         const feedNow = runner?.getCurrentFeedMeta?.(curSym) || { broker: '', server: '' };
@@ -361,7 +359,7 @@
             ? true
             : runner.checkStrategyCombo(cfgNow, { indicatorName: stratName, symbol: curSym, resolution: curRes, broker: feedNow.broker, server: feedNow.server });
         const boundLbl = [cfgNow?.boundSymbol, cfgNow?.boundRes, cfgNow?.boundServer].filter(Boolean).join(' · ');
-        const spui = root.TVStrategyPanelUI, bufNow = br.getBuffer?.(stratName), ledgers = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(bufNow?.tempAccountId || accId, mode) || { hl: null, tv: null };
+        const spui = root.TVStrategyPanelUI, bufNow = br.getBuffer?.(stratName), ledgers = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(accId.startsWith('paper_temp_') ? accId : (bufNow?.tempAccountId || accId), mode) || { hl: null, tv: null };
         spui?.injectStyles?.();
         const topWrap = document.createElement('div');
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
@@ -389,14 +387,18 @@
         modeBar.querySelectorAll('[data-src]').forEach((b) => {
             b.onclick = (e) => {
                 if (e?.target?.closest?.('[data-lcard-act]')) return;
-                const nextSrc = b.getAttribute('data-src');
-                if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;
+                const nextSrc = b.getAttribute('data-src'), aidNow = accId.startsWith('paper_temp_') ? accId : (bufNow?.tempAccountId || accId);
+                if (nextSrc === srcMode) return;
                 modeBar.querySelectorAll('[data-src]').forEach((el) => el.classList.toggle('is-act', el.getAttribute('data-src') === nextSrc));
                 if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);
-                const bufCur = br.getBuffer?.(stratName);
-                const needGrab = nextSrc === 'tv_chart' && !(bufCur?.chartSignals?.length) && Boolean(findChartStudy(stratName));
+                const needGrab = nextSrc === 'tv_chart' && !ledgers.tv && !(bufNow?.chartSignals?.length) && Boolean(findChartStudy(stratName));
                 root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? (needGrab ? 'Switched to TV Chart ledger — grabbing plotted signals…' : 'Switched to TV Chart ledger') : 'Switched to Headless ledger', 'info', 2200);
-                setTimeout(() => { br.setSignalSource?.(stratName, nextSrc); if (needGrab) triggerChartSignalRescan(stratName); scheduleRenderPane(stratName); }, 0);
+                setTimeout(async () => {
+                    if (root.TVPaperModeScopes?.switchStrategyLedger) await root.TVPaperModeScopes.switchStrategyLedger(stratName, aidNow, nextSrc);
+                    else br.setSignalSource?.(stratName, nextSrc);
+                    if (needGrab) triggerChartSignalRescan(stratName);
+                    scheduleRenderPane(stratName);
+                }, 0);
             };
         });
         modeBar.querySelectorAll('[data-lcard-act]').forEach((btn) => {
@@ -535,8 +537,11 @@
             slot.classList.add('tv-pst-open');
             pane.style.display = 'block';
             syncActiveTabHighlight(slot);
-            // Read cached result ONLY — NEVER call computeResults() here (avoids syncSimResult -> tv_paper_state_updated loop!)
-            const sim = root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || root.StrategyTesterUI?.currentData || null;
+            // Read strictly from this account's isolated active (mode, src) ledger — zero cross-account/ledger leak!
+            const aid = getInspectedAccountId();
+            const sim = aid.startsWith('paper_temp_')
+                ? (root.TVTempPaper?.getActiveSim?.(aid) ?? null)
+                : (root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || null);
             if (_activeSub === 'chains') renderChains(pane, stratName, sim, br);
             else if (_activeSub === 'strategy') renderStrategyControls(pane, stratName, br);
         } finally {
@@ -552,9 +557,9 @@
         let badge = tabsBar.querySelector('#tv-pst-mode-badge');
         const accId = getInspectedAccountId();
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
-        const srcNow = root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless';
+        const srcNow = mode === 'backtest' ? ((accId.startsWith('paper_temp_') && root.TVTempPaper?.getActiveView?.(accId)?.signalSource) || root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless') : 'tv_chart';
         root.TVStrategyChrome?.sync?.(slot, stratName, accId, mode, srcNow);
-        if (stratName && accId.startsWith('paper_temp_') && mode === 'backtest' && root.PaperTrading?._hotCache?.[`${accId}::main`]?._stubOnly) root.TVStrategySnapshotManager?.ensureHydratedFromSnapshot?.(accId, mode, srcNow);
+        if (stratName && accId.startsWith('paper_temp_') && !root.TVTempPaper?.hasLedgerEntry?.(accId, mode, srcNow)) root.TVStrategySnapshotManager?.ensureHydratedFromSnapshot?.(accId, mode, srcNow);
         root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
         root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, srcNow);
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });

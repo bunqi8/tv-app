@@ -14,8 +14,9 @@
     'use strict';
 
     const TEMP_PREFIX = 'paper_temp_';
-    const _modeLedgerCache = new Map(); // `${accId}::${bt|live|replay}` -> { hot, historyRows, ledgerRows, stats }
+    const _modeLedgerCache = new Map(); // `${accId}::${bt|live|replay}::${hl|tv}` -> { hot, historyRows, ledgerRows, stats, simResult, cachedInfo }
     const _activeModeByAccount = new Map(); // accId -> 'bt' | 'live' | 'replay'
+    const _activeSrcByAccount = new Map(); // accId -> 'hl' | 'tv'
 
     function normMode(mode) {
         const m = String(mode || '').trim().toLowerCase();
@@ -23,6 +24,12 @@
         if (m === 'replay' || m === 'rpl') return 'replay';
         return 'bt';
     }
+    function normSrc(src, mode = 'bt') {
+        if (normMode(mode) !== 'bt') return 'tv';
+        const s = String(src || '').trim().toLowerCase();
+        return (s === 'tv_chart' || s === 'tv') ? 'tv' : 'hl';
+    }
+    const ledgerKey = (accId, mode, src) => `${String(accId || '').trim()}::${normMode(mode)}::${normSrc(src, mode)}`;
 
     function slugKey(strategyName) {
         return String(strategyName || 'strategy')
@@ -129,9 +136,13 @@
         if (!acc) return null;
         const accId = acc.id;
         const mode = normMode(meta.runMode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || 'backtest');
+        const src = normSrc(meta.signalSource || (mode === 'bt' ? (root.TVStrategyTesterBridge?.getSignalSource?.(strategyName) || 'headless') : 'tv_chart'), mode);
         const activeMode = _activeModeByAccount.get(accId) || mode;
         if (!_activeModeByAccount.has(accId)) _activeModeByAccount.set(accId, activeMode);
+        if (mode === 'bt' && !_activeSrcByAccount.has(accId)) _activeSrcByAccount.set(accId, src);
+        const activeSrc = activeMode === 'bt' ? (_activeSrcByAccount.get(accId) || (mode === 'bt' ? src : 'hl')) : 'tv';
         acc.activeRunMode = activeMode;
+        acc.activeSignalSource = activeSrc;
         const scope = 'main';
         const scopeKey = `${accId}::${scope}`;
         const sym = String(meta.symbol || 'BTCUSD').trim();
@@ -257,34 +268,44 @@
         }
         ledgerRows.reverse();
         const statsObj = computeStatsFromRows(historyRows);
-        _modeLedgerCache.set(`${accId}::${mode}`, { hot: hotObj, historyRows, ledgerRows, stats: statsObj });
+        _modeLedgerCache.set(ledgerKey(accId, mode, src), {
+            hot: hotObj, historyRows, ledgerRows, stats: statsObj,
+            simResult, cachedInfo: meta.cachedInfo || null,
+        });
 
-        if (mode === activeMode) {
-            projectModeToMain(accId, mode);
+        if (mode === activeMode && src === activeSrc) {
+            projectViewToMain(accId, mode, src);
         }
         return acc;
     }
 
-    function projectModeToMain(accId, mode) {
+    function projectViewToMain(accId, mode, src = '') {
         const pt = getPaper();
         if (!pt) return false;
         const m = normMode(mode);
+        const s = normSrc(src || (m === 'bt' ? (_activeSrcByAccount.get(accId) || 'hl') : 'tv'), m);
         const acc = pt._meta?.accounts?.find?.((a) => a && a.id === accId) || null;
         const initBal = Number(acc?.initialBalance || 100000);
         const scopeKey = `${accId}::main`;
-        const entry = _modeLedgerCache.get(`${accId}::${m}`) || {
-            hot: { scopeKey, accountId: accId, scope: 'main', mode: m, balance: initBal, initialBalance: initBal, positions: [], orders: [], nextTicket: 900001, updatedAt: Date.now() },
+        const entry = _modeLedgerCache.get(ledgerKey(accId, m, s)) || {
+            hot: { scopeKey, accountId: accId, scope: 'main', mode: m, signalSource: s, balance: initBal, initialBalance: initBal, positions: [], orders: [], nextTicket: 900001, updatedAt: Date.now() },
             historyRows: [],
-            ledgerRows: [{ accountId: accId, scope: 'main', ts: Date.now(), time: new Date().toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: `Strategy ${m.toUpperCase()} Ready` }],
+            ledgerRows: [{ accountId: accId, scope: 'main', ts: Date.now(), time: new Date().toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: `Strategy ${m.toUpperCase()} (${s.toUpperCase()}) Ready` }],
             stats: computeStatsFromRows([]),
+            simResult: null,
+            cachedInfo: null,
         };
-        if (acc) acc.activeRunMode = m;
+        if (acc) { acc.activeRunMode = m; acc.activeSignalSource = s; }
         if (!pt._hotCache) pt._hotCache = {};
-        pt._hotCache[scopeKey] = { ...entry.hot, scopeKey, accountId: accId, scope: 'main', mode: m };
+        pt._hotCache[scopeKey] = { ...entry.hot, scopeKey, accountId: accId, scope: 'main', mode: m, signalSource: s, _stubOnly: false };
         if (pt._historyMemCache && typeof pt._historyMemCache.set === 'function') pt._historyMemCache.set(scopeKey, entry.historyRows);
         if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
         pt._tempLedgerMap.set(scopeKey, entry.ledgerRows);
         if (pt._statsCache && typeof pt._statsCache.set === 'function') pt._statsCache.set(scopeKey, entry.stats);
+        if (acc?.strategyName && root.StrategyEngine?.resultsByStrategy) {
+            if (entry.simResult) root.StrategyEngine.resultsByStrategy.set(acc.strategyName, entry.simResult);
+            else root.StrategyEngine.resultsByStrategy.delete(acc.strategyName);
+        }
         if (typeof pt.getTabAccountId === 'function' && pt.getTabAccountId() === accId && typeof pt._syncEngineActiveState === 'function') {
             try { pt._syncEngineActiveState(); } catch (_) {}
         }
@@ -302,30 +323,73 @@
         return true;
     }
 
-    function switchStrategyModeView(accId, nextMode) {
+    function switchStrategyView(accId, nextMode, nextSrc = '') {
         const id = String(accId || '').trim();
         if (!id || !isTempAccountId(id)) return false;
         const m = normMode(nextMode);
+        const s = m === 'bt' ? normSrc(nextSrc || _activeSrcByAccount.get(id) || 'hl', 'bt') : 'tv';
         _activeModeByAccount.set(id, m);
-        return projectModeToMain(id, m);
+        if (m === 'bt') _activeSrcByAccount.set(id, s); // preserve Backtest HL/TV preference across Live/Replay switches
+        return projectViewToMain(id, m, s);
     }
 
-    function resetModeScope(accId, mode) {
+    function switchStrategyModeView(accId, nextMode) {
+        return switchStrategyView(accId, nextMode, '');
+    }
+
+    function resetModeScope(accId, mode, src = '') {
         const id = String(accId || '').trim();
         if (!id || !isTempAccountId(id)) return false;
         const m = normMode(mode);
-        _modeLedgerCache.delete(`${id}::${m}`);
-        if ((_activeModeByAccount.get(id) || 'bt') === m) projectModeToMain(id, m);
+        const srcs = src ? [normSrc(src, m)] : ['hl', 'tv'];
+        for (const s of srcs) _modeLedgerCache.delete(ledgerKey(id, m, s));
+        const curM = _activeModeByAccount.get(id) || 'bt';
+        const curS = _activeSrcByAccount.get(id) || (curM === 'bt' ? 'hl' : 'tv');
+        if (curM === m && srcs.includes(curS)) projectViewToMain(id, curM, curS);
         return true;
     }
 
-    function hasModeLedgerData(accId, mode) {
-        const e = _modeLedgerCache.get(`${String(accId || '').trim()}::${normMode(mode)}`);
-        return Boolean(e && (e.historyRows.length > 0 || (e.hot?.positions?.length || 0) > 0));
+    function hasLedgerEntry(accId, mode, src = '') {
+        const id = String(accId || '').trim();
+        const m = normMode(mode);
+        if (src) return _modeLedgerCache.has(ledgerKey(id, m, src));
+        return _modeLedgerCache.has(ledgerKey(id, m, 'hl')) || _modeLedgerCache.has(ledgerKey(id, m, 'tv'));
     }
 
-    function getModeSummary(accId, mode) {
-        const e = _modeLedgerCache.get(`${String(accId || '').trim()}::${normMode(mode)}`);
+    function getActiveView(accId) {
+        const id = String(accId || '').trim();
+        const mode = _activeModeByAccount.get(id) || 'bt';
+        const src = mode === 'bt' ? (_activeSrcByAccount.get(id) || 'hl') : 'tv';
+        return { mode, src, signalSource: src === 'tv' ? 'tv_chart' : 'headless' };
+    }
+
+    function getActiveSim(accId) {
+        const id = String(accId || '').trim();
+        const v = getActiveView(id);
+        return _modeLedgerCache.get(ledgerKey(id, v.mode, v.src))?.simResult ?? null;
+    }
+
+    function getActiveCachedInfo(accId) {
+        const id = String(accId || '').trim();
+        const v = getActiveView(id);
+        return _modeLedgerCache.get(ledgerKey(id, v.mode, v.src))?.cachedInfo ?? null;
+    }
+
+    function hasModeLedgerData(accId, mode, src = '') {
+        const id = String(accId || '').trim();
+        const m = normMode(mode);
+        const check = (s) => {
+            const e = _modeLedgerCache.get(ledgerKey(id, m, s));
+            return Boolean(e && (e.historyRows.length > 0 || (e.hot?.positions?.length || 0) > 0));
+        };
+        return src ? check(src) : (check('hl') || check('tv'));
+    }
+
+    function getModeSummary(accId, mode, src = '') {
+        const id = String(accId || '').trim();
+        const m = normMode(mode);
+        const s = src ? normSrc(src, m) : (_modeLedgerCache.has(ledgerKey(id, m, 'hl')) ? 'hl' : 'tv');
+        const e = _modeLedgerCache.get(ledgerKey(id, m, s));
         if (!e) return { exists: false, trades: 0, openPos: 0, balance: 0 };
         return { exists: true, trades: e.historyRows.length, openPos: e.hot?.positions?.length || 0, balance: Number(e.hot?.balance || 0) };
     }
@@ -367,8 +431,9 @@
         const id = isTempAccountId(strategyName) ? String(strategyName) : getTempAccountId(strategyName, combo);
         const before = pt._meta.accounts.length;
         pt._meta.accounts = pt._meta.accounts.filter((a) => !a || a.id !== id);
-        for (const mk of ['bt', 'live', 'replay']) _modeLedgerCache.delete(`${id}::${mk}`);
+        for (const mk of ['bt', 'live', 'replay']) { _modeLedgerCache.delete(`${id}::${mk}::hl`); _modeLedgerCache.delete(`${id}::${mk}::tv`); _modeLedgerCache.delete(`${id}::${mk}`); }
         _activeModeByAccount.delete(id);
+        _activeSrcByAccount.delete(id);
         for (const sc of ['main', 'replay', 'backtest']) {
             const sk = `${id}::${sc}`;
             if (pt._hotCache) delete pt._hotCache[sk];
@@ -430,8 +495,13 @@
         isPersistentSandboxId,
         ensureTempAccount,
         syncSimResult,
+        switchStrategyView,
         switchStrategyModeView,
         resetModeScope,
+        hasLedgerEntry,
+        getActiveView,
+        getActiveSim,
+        getActiveCachedInfo,
         hasModeLedgerData,
         getModeSummary,
         computeStats,

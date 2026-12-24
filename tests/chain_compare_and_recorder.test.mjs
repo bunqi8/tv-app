@@ -150,7 +150,7 @@ test('signalSource persists across reloads and paper_strategy_tabs prevents togg
     assert.ok(brSrc.includes('getSignalSource(buf.name) !== \'tv_chart\') runAllCachedForStrategy'), 'target-change auto-run must respect tv_chart');
     assert.ok(ssSrc.includes("bridge.getSignalSource?.(name) !== 'tv_chart'"), 'Apply & Re-run must not run headless in tv_chart mode');
     assert.ok(pstSrc.includes('function syncActiveTabHighlight(') && pstSrc.includes('function scheduleRenderPane('), 'must preserve active tab highlight across subbar re-renders and debounce strategy_performance_updated');
-    assert.ok(pstSrc.includes("if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;"), 'clicking already-active Source button must be a no-op');
+    assert.ok(pstSrc.includes('if (nextSrc === srcMode) return;'), 'clicking already-active Source button must be a no-op');
 });
 
 test('headless_pine createStreamEvaluator matches runScriptOnBarsAsync across chunk boundaries and auto_heal stage1/2 log as warn', async () => {
