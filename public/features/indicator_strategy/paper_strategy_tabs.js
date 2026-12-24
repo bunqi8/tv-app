@@ -780,8 +780,12 @@
             }
             if (!SUB_IDS.includes(sub)) return;
             _activeSub = sub;
+            _lastAccountId = getInspectedAccountId();
             if (allowOpen) root.TVBottomDock?.openTab?.('paper');
-            setTimeout(() => { injectSubTabs(); renderPane(resolveStrategyForAccount(getInspectedAccountId())); }, 60);
+            injectSubTabs();
+            const snNow = resolveStrategyForAccount(_lastAccountId);
+            if (snNow) renderPane(snNow);
+            setTimeout(() => { _lastAccountId = getInspectedAccountId(); if (_activeSub === sub) { injectSubTabs(); renderPane(resolveStrategyForAccount(_lastAccountId)); } }, 60);
         },
         injectPnlDiagnostics,
         resolveStrategyForAccount,

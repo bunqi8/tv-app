@@ -37,6 +37,8 @@
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-new-order,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exec-seg,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-confirm-arm,
+            #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exit-arm,
+            #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exit-busy,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-toolbar > .tv-bp-sep,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-toolbar > [role="group"],
             #tv-dock-slot-paper.${CLS_STRAT} #tv-pst-ledger-hdr-pill,
@@ -119,6 +121,12 @@
                 scrollbar-width: none;
                 padding: 5px 10px;
             }
+            #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab {
+                width: auto !important;
+                max-width: none !important;
+                flex: 0 0 auto !important;
+                white-space: nowrap !important;
+            }
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab[data-pst="strategy"] { order: 1; }
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab[data-pst="chains"] { order: 2; }
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab[data-subtab="positions"] { order: 3; }
@@ -156,51 +164,102 @@
             /* === Mobile Responsive Cockpit (<= 680px) === */
             @media (max-width: 680px) {
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-hdr-bar {
-                    flex-wrap: wrap;
-                    padding: 6px 8px;
-                    gap: 5px 6px;
+                    display: flex !important;
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    overflow-x: visible !important;
+                    padding: 6px 8px !important;
+                    gap: 6px !important;
+                    box-sizing: border-box !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-acc-group {
-                    flex: 1 1 100%;
-                    flex-wrap: wrap;
-                    gap: 5px;
+                    display: flex !important;
+                    flex-wrap: wrap !important;
+                    align-items: center !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    flex-shrink: 1 !important;
+                    gap: 5px 6px !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-select-wrap {
-                    flex: 1 1 160px;
-                    max-width: none;
-                    min-height: 32px;
+                    flex: 1 1 100% !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: 100% !important;
+                    height: 32px !important;
+                    box-sizing: border-box !important;
+                }
+                #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-select {
+                    max-width: 100% !important;
+                    width: 100% !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-toolbar {
-                    flex: 1 1 100%;
-                    margin-left: 0;
-                    justify-content: space-between;
+                    display: flex !important;
+                    flex-wrap: nowrap !important;
+                    align-items: center !important;
+                    justify-content: space-between !important;
+                    width: 100% !important;
+                    margin-left: 0 !important;
+                    flex-shrink: 1 !important;
+                    gap: 6px !important;
+                }
+                #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-mob-kpis-btn {
+                    flex: 1 1 auto !important;
+                    justify-content: flex-start !important;
+                    height: 28px !important;
+                }
+                #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-mob-sub-row {
+                    display: none !important;
+                }
+                #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subbar {
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    padding: 0 !important;
+                    gap: 0 !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtabs {
-                    min-height: 38px;
-                    padding: 5px 8px;
-                    gap: 5px;
+                    display: flex !important;
+                    flex-direction: row !important;
+                    flex-wrap: nowrap !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    box-sizing: border-box !important;
+                    overflow-x: auto !important;
+                    min-height: 38px !important;
+                    padding: 5px 8px !important;
+                    gap: 5px !important;
                     -webkit-overflow-scrolling: touch;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab {
-                    height: 30px !important;
-                    padding: 0 11px !important;
-                    font-size: 11.5px !important;
+                    width: auto !important;
+                    max-width: none !important;
+                    height: 29px !important;
+                    padding: 0 10px !important;
+                    font-size: 11px !important;
                     flex: 0 0 auto !important;
+                    justify-content: center !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtab[data-subtab="all_accounts"] {
-                    margin-left: 0;
+                    margin-left: 0 !important;
+                }
+                #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-subtools {
+                    padding: 5px 8px !important;
+                    box-sizing: border-box !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT} #tv-open-strat-launcher-btn {
-                    height: 30px !important;
-                    padding: 0 11px !important;
-                    font-size: 11.5px !important;
+                    height: 29px !important;
+                    padding: 0 10px !important;
+                    font-size: 11px !important;
                 }
                 #tv-dock-slot-paper.${CLS_STRAT}.tv-pst-open #tv-pst-pane {
                     padding: 8px 8px 16px;
                 }
                 #${CHIP_ID} {
-                    height: 24px;
+                    height: 23px;
                     font-size: 10px;
+                    max-width: 100%;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
             }
         `;
