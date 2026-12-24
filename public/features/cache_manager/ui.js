@@ -151,21 +151,31 @@
 
     async function fetchRangeForSeries(broker, symbol, res, fromSec, toSec, forceRefresh = false) {
         const bc = global.TVBarCache;
-        if (!bc || !(toSec > fromSec)) return { ok: false };
-        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
-        const mt5AccId = isMt5 ? findMt5AccId(broker) : null;
-        if (isMt5 && String(broker || '').includes('@') && !mt5AccId) return { ok: false, error: `MT5 account for ${broker} is not connected` };
-        if (forceRefresh && bc.resetSeriesCoverage) await bc.resetSeriesCoverage(broker, symbol, res, { fromSec, toSec });
+        if (!bc || !(toSec > fromSec)) return { ok: false, error: 'Invalid date range' };
+        const rawBrk = String(broker || '').toUpperCase().trim();
+        const isMt5 = rawBrk.startsWith('MT5');
+        const mt5AccId = isMt5 ? findMt5AccId(rawBrk) : null;
+        if (isMt5 && rawBrk.includes('@') && !mt5AccId) return { ok: false, error: `MT5 account for ${rawBrk} is not connected` };
         if (isMt5) {
             if (!global.MT5API?.fetchBars) return { ok: false, error: 'MT5 API not connected' };
-            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 50000, mt5AccId, { noCacheFallback: forceRefresh });
-            return { ok: Array.isArray(bars), barsCount: bars?.length || 0 };
+            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 50000, mt5AccId, {
+                noCacheFallback: Boolean(forceRefresh),
+                bypassCacheRead: Boolean(forceRefresh),
+                noGapSplit: Boolean(forceRefresh),
+            });
+            const ok = Array.isArray(bars);
+            if (ok && bars.length > 0 && global.TVPartitionStore?.getManifest && global.TVPartitionStore?.saveBars) {
+                const key = bc.makeSeriesKey ? bc.makeSeriesKey(rawBrk, symbol, res) : `${rawBrk}:${symbol}::${res}`;
+                const hasMan = await global.TVPartitionStore.getManifest(key).catch(() => null);
+                if (hasMan) global.TVPartitionStore.saveBars(rawBrk, symbol, res, bars, { complete: true }).catch(() => {});
+            }
+            return { ok, barsCount: ok ? bars.length : 0, error: ok ? '' : 'MT5 returned no response' };
         }
         if (global.FyersAPI?.getDeepHistory) {
             const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec, forceRefresh ? 'force_refresh' : 'manual');
-            return { ok: !r?.hadError, barsCount: r?.data?.length || 0 };
+            return { ok: !r?.hadError, barsCount: r?.data?.length || 0, error: r?.hadError ? String(r.error || 'FYERS error') : '' };
         }
-        return { ok: false };
+        return { ok: false, error: 'Data provider unavailable' };
     }
 
     async function purgeLegacyNonBaseSeries(bc, items) {
@@ -304,14 +314,21 @@
         if (selected) {
             modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Repairing ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res)); });
             document.getElementById('tv-cm-mig-v3')?.addEventListener('click', () => runBusy(`Optimizing ${selected.symbol} (${fmtRes(selected.res)})…`, () => hub.migrateToV3(selected.broker, selected.symbol, selected.res)));
-            document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Re-checking gaps for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res)));
+            document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Re-checking last 30d gaps for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res, { fromSec: nowSec - 30 * 86400, toSec: nowSec })));
             document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => {
                 if (STATE.confirmDelKey !== selected.key) { STATE.confirmDelKey = selected.key; redraw(); return; }
                 STATE.confirmDelKey = '';
                 runBusy(`Deleting ${selected.symbol}…`, () => hub?.deleteSeries ? hub.deleteSeries(selected.broker, selected.symbol, selected.res) : bc.deleteSeries(selected.broker, selected.symbol, selected.res));
             });
             const parseDate = (id, eod) => { const v = document.getElementById(id)?.value; const d = v ? Date.parse(`${v}T${eod ? '23:59:59' : '00:00:00'}+05:30`) : NaN; return Number.isFinite(d) ? Math.floor(d / 1000) : 0; };
-            const doManual = (force) => { const fSec = parseDate('tv-cm-from', false), tSec = Math.min(nowSec, parseDate('tv-cm-to', true) || nowSec); if (tSec > fSec) runBusy(`${force ? 'Re-downloading' : 'Downloading'} ${selected.symbol}…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force)); };
+            const doManual = (force) => {
+                const fSec = parseDate('tv-cm-from', false), tSec = Math.min(nowSec, parseDate('tv-cm-to', true) || nowSec);
+                if (!(tSec > fSec)) return;
+                runBusy(`${force ? 'Re-downloading' : 'Downloading'} ${selected.symbol}…`, async () => {
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force);
+                    global.FyersAPI?.showToast?.(out.ok ? `${force ? 'Re-downloaded' : 'Downloaded'} ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 2800);
+                });
+            };
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
             document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false)); }; });
@@ -321,7 +338,10 @@
                     const bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
                     if (!bounds) return;
                     const fSec = Math.floor(bounds.startMs / 1000), tSec = Math.min(nowSec, Math.floor((bounds.endMs - 1) / 1000));
-                    if (tSec > fSec) runBusy(`Refreshing ${selected.symbol} (${pid})…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, true));
+                    if (tSec > fSec) runBusy(`Refreshing ${selected.symbol} (${pid})…`, async () => {
+                        const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, true);
+                        global.FyersAPI?.showToast?.(out.ok ? `Refreshed ${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Refresh failed'), out.ok ? 'success' : 'warning', 2800);
+                    });
                 };
             });
         }

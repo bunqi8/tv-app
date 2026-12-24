@@ -237,9 +237,13 @@
                 : `<span class="tvrcb-chip warn">No cache for ${esc(M.bareSym(sym) || 'symbol')}</span><button type="button" id="tvrcb-drawer-btn" class="tvrcb-chip acc click">${_drawerOpen ? 'Hide' : 'Download Cache'}</button>`);
         const evalChipHtml = isTvOnly ? '' : (info?.partialRange
             ? `<span class="tvrcb-chip acc">Range Run</span>`
-            : (evalBars <= 0 ? `<span class="tvrcb-chip">Not run</span>` : (tl.hasNewerCache
-                ? `<button type="button" id="tvrcb-catchup-btn" class="tvrcb-chip warn click" title="Newer cached bars exist after the last evaluated bar">+${esc(M.fmtLag(tl.behindMs))} newer · Catch Up</button>`
-                : `<span class="tvrcb-chip ok">Synced</span>`)));
+            : (evalBars <= 0 ? `<span class="tvrcb-chip">Not run</span>` : (info?.syncState === 'deep_warmup'
+                ? `<button type="button" id="tvrcb-catchup-btn" class="tvrcb-chip warn click" data-needs-full="1" title="${esc(info?.syncNote || 'Deep history overlap mismatch — click to run Full Rerun')}">Full Rerun Needed</button>`
+                : (info?.syncState === 'modified'
+                    ? `<button type="button" id="tvrcb-catchup-btn" class="tvrcb-chip warn click" data-needs-full="1" title="${esc(info?.syncNote || 'Settings changed — click to run Full Rerun')}">Settings Changed · Rerun</button>`
+                    : (tl.hasNewerCache
+                        ? `<button type="button" id="tvrcb-catchup-btn" class="tvrcb-chip warn click" title="Newer cached bars exist after the last evaluated bar">+${esc(M.fmtLag(tl.behindMs))} newer · Catch Up</button>`
+                        : `<span class="tvrcb-chip ok">Synced</span>`)))));
         const evalSummary = isTvOnly ? '' : (evalBars > 0 ? `${M.fmtSpanRange(evalStartMs, evalEndMs)} · ${evalBars.toLocaleString()}b` : 'No run yet');
         const presetBtns = ['default', '5y', '1y', '6m', '3m', '1m', 'custom'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : (rp === 'custom' ? 'Custom' : rp.toUpperCase());
@@ -270,7 +274,7 @@
             const optChip = r.hasV3 ? ` <span class="tvrcb-chip ok" style="height:16px;padding:0 5px;" title="Stored as fast partitioned files">${r.v3PartCount > 1 ? `${r.v3PartCount} ${r.policy === 'yearly' ? 'yrs' : 'files'}` : 'Fast'}</span>` : '';
             const brkLbl = r.friendlyBroker || M.brokerShortLabel(r.broker);
             const tfDisp = r.res === '5S' ? '5s' : (r.res === '1S' ? '1s' : (String(r.res).endsWith('T') ? 'Ticks' : (r.res === 'D' ? '1D' : `${r.res}m`)));
-            const ttlClean = String(r.ttlLabel || '').replace(/\(Paper:[^)]*\)/i, '(Pinned)').trim();
+            const ttlClean = r.ttlInfo?.pinnedByPaper || /\(Paper:/i.test(r.ttlLabel || '') ? String(r.ttlLabel || '').replace(/\s*\(Paper:[\s\S]*$/i, ' (Pinned)').trim() : String(r.ttlLabel || '').trim();
             return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(brkLbl)}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(tfDisp)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${optChip}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Unused legacy timeframe — built automatically from 1m / 1D">unused</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num"${barsTip}>${totBars.toLocaleString()}</td><td class="tvrcb-num"${bytesTip}>${esc(M.fmtBytes(totBytes))}</td><td>${healthHtml}${ttlClean ? ` · <span style="color:var(--sp-mut);" title="${esc(r.ttlLabel || '')}">${esc(ttlClean)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
         };
         const sepHtml = (showOther && otherRows.length) ? `<tr class="is-sep"><td colspan="7">Other Cached Servers (Read-Only Here — Start New Run to Test)</td></tr>${otherRows.map((r) => rowHtml(r, true)).join('')}` : '';
@@ -390,11 +394,26 @@
         }
         el.querySelector('#tvrcb-catchup-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true }).then(() => rerun(true));
+            const needsFull = e.currentTarget?.getAttribute('data-needs-full') === '1';
+            root.FyersAPI?.showToast?.(needsFull ? 'Running Full Rerun from bar 0…' : 'Catching up new bars…', 'info', 2200);
+            const p = needsFull
+                ? bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true, forceFull: true, bypassCache: true })
+                : bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true });
+            Promise.resolve(p).then((resInfo) => {
+                if (resInfo?.error) root.FyersAPI?.showToast?.(resInfo.error, 'warning', 3200);
+                else if (resInfo?.syncNote && (resInfo.syncState === 'deep_warmup' || resInfo.syncState === 'modified' || resInfo.syncState === 'offline')) root.FyersAPI?.showToast?.(resInfo.syncNote, 'warning', 3800);
+                else if (resInfo?.syncNote) root.FyersAPI?.showToast?.(resInfo.syncNote, 'success', 2600);
+                rerun(true);
+            });
         });
         el.querySelector('#tvrcb-run-all')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true, bypassCache: true }).then(() => rerun(true));
+            root.FyersAPI?.showToast?.('Starting Full Rerun from bar 0…', 'info', 2200);
+            Promise.resolve(bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true, forceFull: true, bypassCache: true })).then((resInfo) => {
+                if (resInfo?.error) root.FyersAPI?.showToast?.(resInfo.error, 'warning', 3200);
+                else root.FyersAPI?.showToast?.('Full Rerun complete', 'success', 2400);
+                rerun(true);
+            });
         });
         el.querySelector('#tvrcb-tf-sel')?.addEventListener('change', async (e) => {
             e.stopPropagation();

@@ -153,7 +153,7 @@
         }).join('');
         return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--fr-mut);">
             <span>${Number(ws.totalCalls || calls.length)} recent sync${(ws.totalCalls || calls.length) === 1 ? '' : 's'}${ws.duplicateCalls ? ` · ${ws.duplicateCalls} already saved` : ''}</span>
-            <button id="tv-cm-reset-cov" type="button" class="cm-btn cm-btn-sm" title="Keep saved bars and re-check missing spans on next load">Re-check Gaps</button>
+            <button id="tv-cm-reset-cov" type="button" class="cm-btn cm-btn-sm" title="Re-check missing bars in the last 30 days (keeps older history locked)">Re-check 30d</button>
         </div><div class="cm-act-list">${rows}</div>`;
     }
 

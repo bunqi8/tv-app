@@ -110,3 +110,48 @@ test('FyersIndusHistory returns derived 5m bars in memory without persisting the
     assert.equal(recorded.length, 0);
     assert.equal(v3Saved.length, 0);
 });
+
+test('Re-dl avoids destructive resetSeriesCoverage, run_cache falls back to listAllCaches, and sealed v3 fills false prefix gaps', async () => {
+    const rcaSrc = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
+    const rcbSrc = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
+    const uiSrc = fs.readFileSync('public/features/cache_manager/ui.js', 'utf8');
+    assert.ok(!rcaSrc.includes('bc.resetSeriesCoverage('), 'runFetchRange must never pre-wipe meta.ranges');
+    assert.ok(rcaSrc.includes('bypassCacheRead: Boolean(forceRefresh)') && rcaSrc.includes('noGapSplit: Boolean(forceRefresh)'));
+    assert.ok(rcbSrc.includes('Full Rerun Needed') && rcbSrc.includes('Settings Changed · Rerun') && rcbSrc.includes('replace(/\\s*\\(Paper:[\\s\\S]*$/i'));
+    assert.ok(uiSrc.includes('bypassCacheRead: Boolean(forceRefresh)') && uiSrc.includes('fromSec: nowSec - 30 * 86400'));
+
+    const RC = require('../public/features/indicator_strategy/run_cache.js');
+    const qSig = await RC.getQuickCacheSig({
+        listAllCaches: async () => [{ broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', barCount: 7174618, latestMs: 1798137000000 }],
+    }, 'XAUUSD', '5', 'MT5@5ERS');
+    assert.ok(qSig && qSig.barCount === 7174618 && qSig.broker === 'MT5@5ERS');
+
+    globalThis.TVBarCache = {
+        listAllCaches: async () => [{
+            key: 'MT5@5ERS:XAUUSD::1', broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', tier: 'intraday',
+            barCount: 7144783, compressedBytes: 90000000, earliestMs: Date.UTC(2004, 5, 11), latestMs: Date.UTC(2026, 11, 24),
+            ranges: [{ start: Math.floor(Date.UTC(2026, 10, 24) / 1000), end: Math.floor(Date.UTC(2026, 11, 24) / 1000) }],
+            internalGaps: [{ from: Math.floor(Date.UTC(2004, 5, 11) / 1000), to: Math.floor(Date.UTC(2026, 10, 24) / 1000) }],
+            failedSpans: [], updatedAt: 100,
+        }],
+    };
+    globalThis.TVPartitionStore = {
+        listManifests: async () => [{
+            key: 'MT5@5ERS:XAUUSD::1', broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', policy: 'yearly', storage: 'opfs', updatedAt: 200,
+            partitions: {
+                '2004': { bars: 100000, bytes: 1000000, min_ms: Date.UTC(2004, 5, 11), max_ms: Date.UTC(2025, 11, 31, 23, 59), state: 'sealed' },
+                '2026': { bars: 345000, bytes: 5000000, min_ms: Date.UTC(2026, 0, 1), max_ms: Date.UTC(2026, 11, 24), state: 'open' },
+            },
+        }],
+        summarizeManifest: () => ({ partCount: 2, sealedCount: 1, openCount: 1, bars: 445000, bytes: 6000000, minMs: Date.UTC(2004, 5, 11), maxMs: Date.UTC(2026, 11, 24), policy: 'yearly', storage: 'opfs' }),
+    };
+    try {
+        const list = await HUB.listUnifiedSeries();
+        const x = list.find((it) => it.key === 'MT5@5ERS:XAUUSD::1');
+        assert.equal(x.internalGaps.length, 1); // Only uncovered 2026-01-01..2026-11-24 if 2026 is open, NOT 2004..2025!
+        assert.ok(x.internalGaps[0].from >= Math.floor(Date.UTC(2025, 11, 31) / 1000));
+    } finally {
+        delete globalThis.TVBarCache;
+        delete globalThis.TVPartitionStore;
+    }
+});

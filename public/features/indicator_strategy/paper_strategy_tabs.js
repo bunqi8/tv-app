@@ -405,7 +405,7 @@
                 e.stopPropagation();
                 const act = btn.getAttribute('data-lcard-act'), aidNow = accId.startsWith('paper_temp_') ? accId : (bufNow?.tempAccountId || accId), bmAct = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(aidNow) || null;
                 const runTarget = { accountId: aidNow, ...(bmAct?.symbol ? { symbol: bmAct.symbol } : {}), ...(bmAct?.res ? { res: bmAct.res, resolution: bmAct.res } : {}), ...(bmAct?.broker ? { broker: bmAct.broker } : {}) };
-                if (act === 'catch-up') { br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { ...runTarget, force: true }); }
+                if (act === 'catch-up') { br.setSignalSource?.(stratName, 'headless'); const rCu = await br.runAllCachedForStrategy?.(stratName, { ...runTarget, force: true }); if (rCu?.error || rCu?.syncNote) root.FyersAPI?.showToast?.(rCu.error || rCu.syncNote, (rCu.error || /deep_warmup|modified|offline/.test(rCu.syncState || '')) ? 'warning' : 'success', 3400); }
                 else if (act === 'full-rerun') {
                     if (ledgers.hl && root.TVStrategyLifecycle?.confirmModal && !(await root.TVStrategyLifecycle.confirmModal({ title: 'Run Full Rerun (HL)?', body: 'Recomputes all cached bars from scratch and replaces the saved Headless ledger.', confirmLabel: 'Full Rerun' }))) return;
                     br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { ...runTarget, force: true, forceFull: true, bypassCache: true });

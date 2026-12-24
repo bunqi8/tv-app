@@ -96,9 +96,10 @@
     }
 
     async function getQuickCacheSig(bc, sym, res, wantBroker) {
-        if (!bc || typeof bc.getCacheMeta !== 'function') return null;
+        const listFn = bc && (typeof bc.getCacheMeta === 'function' ? bc.getCacheMeta.bind(bc) : (typeof bc.listAllCaches === 'function' ? bc.listAllCaches.bind(bc) : null));
+        if (!listFn) return null;
         try {
-            const all = await bc.getCacheMeta();
+            const all = await listFn();
             const cleanFull = String(sym || '').trim().toUpperCase();
             const cleanBare = cleanFull.split(':').pop().trim();
             const candidates = [];

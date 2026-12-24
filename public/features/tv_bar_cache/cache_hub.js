@@ -61,8 +61,42 @@
             const effStartSec = dataStartCandidates.length ? Math.floor(Math.min(...dataStartCandidates) / 1000) : Number(it.spanStartSec || 0);
             const dataEndMs = Math.max(Number(it.latestMs || 0), Number(sum?.maxMs || 0));
             const effEndSec = dataEndMs > 0 ? Math.ceil(dataEndMs / 1000) : Number(it.spanEndSec || 0);
+            let effRanges = Array.isArray(it.ranges) ? it.ranges.slice() : [];
+            let effGaps = Array.isArray(it.internalGaps) ? it.internalGaps : [];
+            if (hasV3 && man?.partitions && typeof man.partitions === 'object') {
+                const sealedSpans = [];
+                for (const p of Object.values(man.partitions)) {
+                    if (p && p.state === 'sealed' && Number(p.min_ms) > 0 && Number(p.max_ms) > Number(p.min_ms)) {
+                        sealedSpans.push({ start: Math.floor(Number(p.min_ms) / 1000), end: Math.ceil(Number(p.max_ms) / 1000), isEnd: false });
+                    }
+                }
+                if (sealedSpans.length) {
+                    const rawR = effRanges.concat(sealedSpans).filter((r) => r && Number(r.end) > Number(r.start)).sort((a, b) => a.start - b.start);
+                    const mergedR = [];
+                    for (const r of rawR) {
+                        const prev = mergedR[mergedR.length - 1];
+                        if (prev && r.start <= prev.end + 86400 * 3) { prev.end = Math.max(prev.end, r.end); prev.isEnd = Boolean(prev.isEnd || r.isEnd); }
+                        else mergedR.push({ start: Number(r.start), end: Number(r.end), isEnd: Boolean(r.isEnd) });
+                    }
+                    effRanges = mergedR;
+                    if (effEndSec > effStartSec) {
+                        const gOut = [];
+                        let cur = effStartSec;
+                        for (const r of mergedR) {
+                            if (r.end <= cur) continue;
+                            if (r.start > cur + 60) gOut.push({ from: cur, to: Math.min(effEndSec, r.start) });
+                            cur = Math.max(cur, r.end);
+                            if (cur >= effEndSec) break;
+                        }
+                        if (cur < effEndSec - 60) gOut.push({ from: cur, to: effEndSec });
+                        effGaps = gOut;
+                    }
+                }
+            }
             return {
                 ...it,
+                ranges: effRanges,
+                internalGaps: effGaps,
                 friendlyBroker: friendlyBrokerName(it.broker),
                 totalBars,
                 totalBytes,

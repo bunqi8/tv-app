@@ -114,17 +114,24 @@
         }
         const nowSec = Math.floor(Date.now() / 1000);
         const fromSec = Math.max(0, nowSec - Math.max(1, Number(days || 7)) * 86400);
-        const bc = root.TVBarCache;
-        if (forceRefresh && bc?.resetSeriesCoverage) {
-            await bc.resetSeriesCoverage(rawBrk, symbol, res, { fromSec, toSec: nowSec }).catch(() => {});
-        }
         if (isMt5) {
             if (!root.MT5API?.fetchBars) return { ok: false, error: 'MT5 API not connected' };
             const mt5Id = findMt5AccId(rawBrk);
-            const bars = await root.MT5API.fetchBars(symbol, res, fromSec, nowSec, 50000, mt5Id, { noCacheFallback: Boolean(forceRefresh) });
-            const n = Array.isArray(bars) ? bars.length : 0;
+            // Never call resetSeriesCoverage before fetching (destroys existing coverage ranges on partial/failed fetch).
+            const bars = await root.MT5API.fetchBars(symbol, res, fromSec, nowSec, 50000, mt5Id, {
+                noCacheFallback: Boolean(forceRefresh),
+                bypassCacheRead: Boolean(forceRefresh),
+                noGapSplit: Boolean(forceRefresh),
+            });
+            const ok = Array.isArray(bars);
+            if (ok && bars.length > 0 && root.TVPartitionStore?.getManifest && root.TVPartitionStore?.saveBars) {
+                const key = root.TVBarCache?.makeSeriesKey ? root.TVBarCache.makeSeriesKey(rawBrk, symbol, res) : `${rawBrk}:${symbol}::${res}`;
+                const hasMan = await root.TVPartitionStore.getManifest(key).catch(() => null);
+                if (hasMan) root.TVPartitionStore.saveBars(rawBrk, symbol, res, bars, { complete: true }).catch(() => {});
+            }
+            const n = ok ? bars.length : 0;
             onUpdate?.();
-            return { ok: Array.isArray(bars), barsCount: n };
+            return { ok, barsCount: n, error: ok ? '' : 'MT5 returned no response' };
         }
         if (isFyers || !rawBrk) {
             if (!root.FyersAPI?.getDeepHistory) return { ok: false, error: 'FYERS API not ready' };
@@ -383,9 +390,12 @@
             onRefresh?.(false);
             try {
                 const out = await runFetchRange(rawBrk, sym, targetTf, 7, true);
-                setStatus(out.ok ? `Refreshed ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Refresh failed'), out.ok ? 'ok' : 'warn');
+                const msg = out.ok ? `Refreshed ${Number(out.barsCount || 0).toLocaleString()} bars (${targetTf})` : (out.error || 'Refresh failed');
+                setStatus(msg, out.ok ? 'ok' : 'warn');
+                root.FyersAPI?.showToast?.(msg, out.ok ? 'success' : 'warning', 2600);
             } catch (err) {
                 setStatus(String(err?.message || err), 'warn');
+                root.FyersAPI?.showToast?.(String(err?.message || err), 'warning', 2800);
             } finally {
                 _busy = false;
                 root.TVRangeCacheBar?.invalidateCache?.();
@@ -421,9 +431,12 @@
                 onRefresh?.(false);
                 try {
                     const out = await runFetchRange(brk, sy, tf, 30, true);
-                    setStatus(out.ok ? `Re-downloaded ${Number(out.barsCount || 0).toLocaleString()} bars (${tf})` : (out.error || 'Re-download failed'), out.ok ? 'ok' : 'warn');
+                    const msg = out.ok ? `Re-downloaded ${Number(out.barsCount || 0).toLocaleString()} bars (${tf})` : (out.error || 'Re-download failed');
+                    setStatus(msg, out.ok ? 'ok' : 'warn');
+                    root.FyersAPI?.showToast?.(msg, out.ok ? 'success' : 'warning', 2600);
                 } catch (err) {
                     setStatus(String(err?.message || err), 'warn');
+                    root.FyersAPI?.showToast?.(String(err?.message || err), 'warning', 2800);
                 } finally {
                     onSetBusyKey?.('');
                     root.TVRangeCacheBar?.invalidateCache?.();
@@ -447,7 +460,8 @@
                 const tf = b.getAttribute('data-rcb-tf') || '';
                 _confirmDelKey = '';
                 try {
-                    await root.TVBarCache?.deleteSeries?.(brk, sy, tf);
+                    if (root.TVCacheHub?.deleteSeries) await root.TVCacheHub.deleteSeries(brk, sy, tf);
+                    else await root.TVBarCache?.deleteSeries?.(brk, sy, tf);
                     setStatus(`Deleted ${sy} ${tf} (${brk}) cache`, 'ok');
                 } catch (err) {
                     setStatus(`Delete failed: ${err?.message || err}`, 'warn');
