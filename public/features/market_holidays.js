@@ -27,7 +27,7 @@
         if (_getData()) return Promise.resolve(_getData());
         if (_dataLoadPromise) return _dataLoadPromise;
         if (typeof root?.TVLazyLoadFeature === 'function') {
-            _dataLoadPromise = Promise.resolve(root.TVLazyLoadFeature('features/market_holidays_data.js?v=20261225mhd2', { immediate: true }))
+            _dataLoadPromise = Promise.resolve(root.TVLazyLoadFeature('features/market_holidays_data.js?v=20261225mhd3', { immediate: true }))
                 .then(() => {
                     _cache.clear();
                     try { root.dispatchEvent?.(new CustomEvent('tv_market_state_changed', { detail: { source: 'holidays_data' } })); } catch (_) {}
@@ -135,6 +135,15 @@
 
         if (calType === 'NSE_BSE') {
             const yrObj = data?.NSE_BSE?.[year];
+            const spAll = data?.NSE_BSE_SPECIAL || {};
+            for (const [k, sp] of Object.entries(spAll)) {
+                if (!k.startsWith(String(year))) continue;
+                earlyCloses[k] = {
+                    name: sp.name, kind: 'special', closeMs: null,
+                    sessionRange: sp.session || '', note: sp.note || '',
+                    correction: sp.session ? `${sp.session}:${k}` : '',
+                };
+            }
             if (yrObj) return { holidays: { ...yrObj }, earlyCloses, isVerified: true };
             const gf = new Date(computeEasterUtc(year).getTime() - 2 * 86400000);
             addFull(new Date(Date.UTC(year, 0, 26)), 'Republic Day');
@@ -147,6 +156,15 @@
 
         if (calType === 'MCX') {
             const yrObj = data?.MCX?.[year];
+            const spAll = data?.MCX_SPECIAL || {};
+            for (const [k, sp] of Object.entries(spAll)) {
+                if (!k.startsWith(String(year))) continue;
+                earlyCloses[k] = {
+                    name: sp.name, kind: 'special', closeMs: null,
+                    sessionRange: sp.session || '', note: sp.note || '',
+                    correction: sp.session ? `${sp.session}:${k}` : '',
+                };
+            }
             if (yrObj) {
                 Object.assign(holidays, yrObj.full || {});
                 for (const [key, name] of Object.entries(yrObj.mornOnly || {})) {
@@ -226,7 +244,7 @@
             Object.assign(earlyCloses, yd.earlyCloses);
         }
         const holKeys = Object.keys(holidayNames).sort();
-        const corrVals = Object.keys(earlyCloses).sort().map((k) => earlyCloses[k].correction);
+        const corrVals = Object.keys(earlyCloses).sort().map((k) => earlyCloses[k].correction).filter(Boolean);
         const res = {
             calType, verifiedMap, holidaysSet: new Set(holKeys), holidayNames, earlyCloses,
             session_holidays: holKeys.join(','), corrections: corrVals.join(';'),
@@ -280,13 +298,13 @@
         const all = [];
         for (const y of years) {
             const yd = _buildYearData(calType, y, openHm);
-            const pushEntry = (ymd, name, kind, sessionRange, closeMs) => {
+            const pushEntry = (ymd, name, kind, sessionRange, closeMs, note = '') => {
                 const dateMs = _ymdToUtcMs(ymd);
                 const dp = _tzParts(dateMs + 43200000, 'Etc/UTC');
-                all.push({ ymd, dateMs, year: y, dayName: dp.weekday, name, kind, sessionRange: sessionRange || '', closeMs: closeMs || null, isVerified: yd.isVerified });
+                all.push({ ymd, dateMs, year: y, dayName: dp.weekday, name, kind, sessionRange: sessionRange || '', closeMs: closeMs || null, note: note || '', isVerified: yd.isVerified });
             };
             for (const [ymd, name] of Object.entries(yd.holidays)) pushEntry(ymd, name, 'full', '', null);
-            for (const [ymd, ec] of Object.entries(yd.earlyCloses)) pushEntry(ymd, ec.name, ec.kind || 'early_close', ec.sessionRange, ec.closeMs);
+            for (const [ymd, ec] of Object.entries(yd.earlyCloses)) pushEntry(ymd, ec.name, ec.kind || 'early_close', ec.sessionRange, ec.closeMs, ec.note || '');
         }
         all.sort((a, b) => a.ymd.localeCompare(b.ymd));
         const upcoming = all.filter((e) => e.ymd >= todayYmd);
@@ -298,7 +316,7 @@
     function getNextHoliday(rawSym, nowMs = Date.now(), baseSession = '', tz = '', calTypeOverride = '') {
         const list = getHolidaysList(rawSym, { nowMs, baseSession, tz, calType: calTypeOverride || undefined });
         const todayUtc = _ymdToUtcMs(list.todayYmd);
-        const next = list.upcoming.find((e) => e.ymd > list.todayYmd) || null;
+        const next = list.upcoming.find((e) => e.ymd > list.todayYmd && e.kind !== 'special') || null;
         if (!next) return null;
         return { ...next, daysAway: Math.max(1, Math.round((next.dateMs - todayUtc) / 86400000)) };
     }

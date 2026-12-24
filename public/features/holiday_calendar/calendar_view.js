@@ -19,7 +19,7 @@
             const dt = new Date(ms);
             const dow = dt.getUTCDay();
             const k = _ymd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
-            return dow === 0 || dow === 6 || byYmd[k]?.kind === 'full';
+            return (dow === 0 || dow === 6) ? (byYmd[k]?.kind !== 'special') : (byYmd[k]?.kind === 'full');
         };
         if (!isOff(start)) return 0;
         let lo = start, hi = start;
@@ -76,6 +76,7 @@
                     <span class="hcv-leg"><span class="hc-dot" style="background:#ef4444"></span>Closed</span>
                     <span class="hcv-leg"><span class="hc-dot" style="background:#f59e0b"></span>Early</span>
                     <span class="hcv-leg"><span class="hc-dot" style="background:#0ea5e9"></span>Partial</span>
+                    <span class="hcv-leg"><span class="hc-dot" style="background:#10b981"></span>Special</span>
                     <span class="hcv-leg"><span class="hc-dot" style="border:2px solid #2962ff"></span>Today</span>
                 </div>
             </div>
@@ -86,7 +87,7 @@
 
     function renderYearView(ctx) {
         const { year, todayYmd, byYmd, minYear, maxYear } = ctx;
-        let fullCnt = 0, earlyCnt = 0, partCnt = 0;
+        let fullCnt = 0, earlyCnt = 0, partCnt = 0, specCnt = 0;
         let grid = '';
         for (let m = 1; m <= 12; m++) {
             const days = _daysInMonth(year, m);
@@ -104,6 +105,7 @@
                     moCnt++;
                     if (ent.kind === 'full') fullCnt++;
                     else if (ent.kind === 'early_close') earlyCnt++;
+                    else if (ent.kind === 'special') specCnt++;
                     else partCnt++;
                 }
                 if (ymd === todayYmd) cls.push('today');
@@ -122,7 +124,8 @@
                     ${fullCnt ? `<span><strong>${fullCnt}</strong> Closed</span>` : ''}
                     ${earlyCnt ? `<span><strong>${earlyCnt}</strong> Early</span>` : ''}
                     ${partCnt ? `<span><strong>${partCnt}</strong> Partial</span>` : ''}
-                    ${!fullCnt && !earlyCnt && !partCnt ? '<span>Zero scheduled closures</span>' : ''}
+                    ${specCnt ? `<span><strong>${specCnt}</strong> Special</span>` : ''}
+                    ${!fullCnt && !earlyCnt && !partCnt && !specCnt ? '<span>Zero scheduled closures</span>' : ''}
                 </div>
             </div>
             <div class="hcy-grid">${grid}</div>

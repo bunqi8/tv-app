@@ -24,6 +24,8 @@
                 --hc-early-bg: rgba(245,158,11,0.18);
                 --hc-part: #0284c7;
                 --hc-part-bg: rgba(14,165,233,0.16);
+                --hc-spec: #059669;
+                --hc-spec-bg: rgba(16,185,129,0.16);
                 --hc-extra: #7c3aed;
                 --hc-extra-bg: rgba(168,85,247,0.16);
                 --hc-open: #059669;
@@ -120,6 +122,7 @@
             #${MODAL_ID} .hcv-cell.full { background: var(--hc-full-bg); border-color: rgba(239,68,68,0.36); opacity: 1; }
             #${MODAL_ID} .hcv-cell.early_close { background: var(--hc-early-bg); border-color: rgba(245,158,11,0.40); opacity: 1; }
             #${MODAL_ID} .hcv-cell.morn_only, #${MODAL_ID} .hcv-cell.eve_only { background: var(--hc-part-bg); border-color: rgba(14,165,233,0.38); opacity: 1; }
+            #${MODAL_ID} .hcv-cell.special { background: var(--hc-spec-bg); border-color: rgba(16,185,129,0.44); opacity: 1; }
             #${MODAL_ID} .hcv-cell.today { box-shadow: inset 0 0 0 2px var(--hc-accent); }
             #${MODAL_ID} .hcv-cell.sel { box-shadow: 0 0 0 2px var(--hc-accent); }
             #${MODAL_ID} .hcv-day { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
@@ -128,6 +131,7 @@
             #${MODAL_ID} .hcv-cell.full .hcv-tag { color: var(--hc-full); }
             #${MODAL_ID} .hcv-cell.early_close .hcv-tag { color: var(--hc-early); }
             #${MODAL_ID} .hcv-cell.morn_only .hcv-tag, #${MODAL_ID} .hcv-cell.eve_only .hcv-tag { color: var(--hc-part); }
+            #${MODAL_ID} .hcv-cell.special .hcv-tag { color: var(--hc-spec); }
             #${MODAL_ID} .hcv-detail {
                 margin-top: 10px; border: 1px solid var(--hc-line); border-radius: 10px;
                 padding: 10px 12px; background: var(--hc-soft);
@@ -154,6 +158,7 @@
             #${MODAL_ID} .hcy-d.full { background: #ef4444; color: #fff; opacity: 1; font-weight: 700; }
             #${MODAL_ID} .hcy-d.early_close { background: #f59e0b; color: #fff; opacity: 1; font-weight: 700; }
             #${MODAL_ID} .hcy-d.morn_only, #${MODAL_ID} .hcy-d.eve_only { background: #0ea5e9; color: #fff; opacity: 1; font-weight: 700; }
+            #${MODAL_ID} .hcy-d.special { background: #10b981; color: #fff; opacity: 1; font-weight: 700; }
             #${MODAL_ID} .hcy-d.today { outline: 1.5px solid var(--hc-accent); outline-offset: -1px; font-weight: 700; opacity: 1; }
 
             /* Agenda / List Cards (grouped by month) */
@@ -177,6 +182,7 @@
             #${MODAL_ID} .hcl-leaf.full { background: var(--hc-full-bg); border-color: rgba(239,68,68,0.28); color: var(--hc-full); }
             #${MODAL_ID} .hcl-leaf.early_close { background: var(--hc-early-bg); border-color: rgba(245,158,11,0.32); color: var(--hc-early); }
             #${MODAL_ID} .hcl-leaf.morn_only, #${MODAL_ID} .hcl-leaf.eve_only { background: var(--hc-part-bg); border-color: rgba(14,165,233,0.30); color: var(--hc-part); }
+            #${MODAL_ID} .hcl-leaf.special { background: var(--hc-spec-bg); border-color: rgba(16,185,129,0.34); color: var(--hc-spec); }
             #${MODAL_ID} .hcl-leaf.extra { background: var(--hc-extra-bg); border-color: rgba(168,85,247,0.32); color: var(--hc-extra); }
             #${MODAL_ID} .hcl-main { flex: 1; min-width: 0; }
             #${MODAL_ID} .hcl-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -186,6 +192,7 @@
             #${MODAL_ID} .hc-pill.full { background: var(--hc-full-bg); color: var(--hc-full); }
             #${MODAL_ID} .hc-pill.early_close { background: var(--hc-early-bg); color: var(--hc-early); }
             #${MODAL_ID} .hc-pill.morn_only, #${MODAL_ID} .hc-pill.eve_only { background: var(--hc-part-bg); color: var(--hc-part); }
+            #${MODAL_ID} .hc-pill.special { background: var(--hc-spec-bg); color: var(--hc-spec); }
             #${MODAL_ID} .hc-pill.extra { background: var(--hc-extra-bg); color: var(--hc-extra); }
             #${MODAL_ID} .hcl-rel { font-size: 10.5px; opacity: 0.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -218,12 +225,13 @@
                 #${MODAL_ID} .hc-stat-v { font-size: 12.5px; }
                 #${MODAL_ID} .hcv-cell { min-height: 44px; padding: 4px; align-items: center; justify-content: center; }
                 #${MODAL_ID} .hcv-tag { display: none; }
-                #${MODAL_ID} .hcv-cell.full::after, #${MODAL_ID} .hcv-cell.early_close::after, #${MODAL_ID} .hcv-cell.morn_only::after, #${MODAL_ID} .hcv-cell.eve_only::after {
+                #${MODAL_ID} .hcv-cell.full::after, #${MODAL_ID} .hcv-cell.early_close::after, #${MODAL_ID} .hcv-cell.morn_only::after, #${MODAL_ID} .hcv-cell.eve_only::after, #${MODAL_ID} .hcv-cell.special::after {
                     content: ""; width: 5px; height: 5px; border-radius: 50%; margin-top: 2px;
                 }
                 #${MODAL_ID} .hcv-cell.full::after { background: var(--hc-full); }
                 #${MODAL_ID} .hcv-cell.early_close::after { background: var(--hc-early); }
                 #${MODAL_ID} .hcv-cell.morn_only::after, #${MODAL_ID} .hcv-cell.eve_only::after { background: var(--hc-part); }
+                #${MODAL_ID} .hcv-cell.special::after { background: var(--hc-spec); }
                 #${MODAL_ID} .hcy-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
                 #${MODAL_ID} .hcl-right .hcl-rel { display: none; }
                 #${MODAL_ID} .hc-foot-note { display: none; }

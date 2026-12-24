@@ -13,6 +13,7 @@
         early_close: { txt: 'Early Close', cls: 'early_close' },
         morn_only: { txt: 'Eve Closed', cls: 'morn_only' },
         eve_only: { txt: 'Morn Closed', cls: 'eve_only' },
+        special: { txt: 'Special Session', cls: 'special' },
     };
 
     let _partsPromise = null;
@@ -21,9 +22,9 @@
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs3', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv2', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl2', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs4', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }
@@ -47,9 +48,14 @@
             } catch (_) {}
         }
         if (entry.sessionRange) {
-            const m = entry.sessionRange.match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
-            if (m) return isGlobal ? `${m[1]}:${m[2]}–${m[3]}:${m[4]} UTC` : `Open ${m[1]}:${m[2]}–${m[3]}:${m[4]} IST`;
+            const parts = entry.sessionRange.split(',').map((s) => {
+                const m = s.trim().match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
+                return m ? `${m[1]}:${m[2]}–${m[3]}:${m[4]}` : s.trim();
+            });
+            const label = isGlobal ? `${parts.join(', ')} UTC` : `Open ${parts.join(', ')} IST`;
+            return entry.note ? `${label} · ${entry.note}` : label;
         }
+        if (entry.kind === 'special') return entry.note || 'Special live trading session (timings TBD)';
         return KIND_LABELS[entry.kind]?.txt || 'Modified hours';
     }
 
@@ -98,9 +104,14 @@
             for (let t = startMs; t <= endMs; t += 86400000) {
                 const dt = new Date(t);
                 const dow = dt.getUTCDay();
-                if (dow === 0 || dow === 6) continue;
                 const ymd = `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, '0')}${String(dt.getUTCDate()).padStart(2, '0')}`;
-                if (!seenDays.has(ymd)) found.push({ ymd, dayName: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dow], officialName: officialSet[ymd] || '' });
+                const dayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dow];
+                if (dow === 0 || dow === 6) {
+                    // Weekend live bar detected (Union Budget Sat/Sun, DR Sat drill, Muhurat weekend)!
+                    if (seenDays.has(ymd)) found.push({ ymd, dayName, kind: 'special', officialName: officialSet[ymd] || 'Live weekend session (observed in 1D bars)' });
+                    continue;
+                }
+                if (!seenDays.has(ymd)) found.push({ ymd, dayName, kind: officialSet[ymd] ? 'full' : 'extra', officialName: officialSet[ymd] || '' });
             }
             return { ok: true, sourceTag, barCount: bars.length, from: sorted[0], to: endYmd, totalGaps: found.length, gaps: found.reverse().slice(0, 250) };
         } catch (_) { return { ok: false, barCount: 0, gaps: [] }; }
@@ -180,7 +191,7 @@
             const fmtDate = (y) => _fmtDate(y, tz);
             const fmtImpact = (r) => _fmtImpactTime(r, effChartTz, selectedCal);
 
-            const todayDot = list.todayEntry ? (list.todayEntry.kind === 'full' ? '#ef4444' : (list.todayEntry.kind === 'early_close' ? '#f59e0b' : '#0ea5e9')) : (todaySt?.isOpen === false ? '#94a3b8' : '#10b981');
+            const todayDot = list.todayEntry ? (list.todayEntry.kind === 'full' ? '#ef4444' : (list.todayEntry.kind === 'early_close' ? '#f59e0b' : (list.todayEntry.kind === 'special' ? '#10b981' : '#0ea5e9'))) : (todaySt?.isOpen === false ? '#94a3b8' : '#10b981');
             const todayVal = list.todayEntry ? _shortName(list.todayEntry.name) : (todaySt?.isOpen === false ? 'Closed' : 'Trading day');
             const todaySub = list.todayEntry ? fmtImpact(list.todayEntry) : (isHome ? (todaySt?.isOpen ? 'Live session' : (todaySt?.reason || 'Regular close')) : tz.replace(/^Etc\//, ''));
             const todayTzTag = tz === 'Etc/UTC' ? ' · UTC' : ' · IST';

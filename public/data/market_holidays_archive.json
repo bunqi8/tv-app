@@ -32,7 +32,6 @@
         "20210819": "Muharram (Morning closed)",
         "20210910": "Ganesh Chaturthi (Morning closed)",
         "20211015": "Dussehra (Morning closed)",
-        "20211104": "Diwali Laxmi Pujan (Muhurat evening)",
         "20211105": "Diwali-Balipratipada (Morning closed)",
         "20211119": "Guru Nanak Jayanti (Morning closed)"
       },
@@ -53,7 +52,6 @@
         "20220809": "Muharram (Morning closed)",
         "20220831": "Ganesh Chaturthi (Morning closed)",
         "20221005": "Dussehra (Morning closed)",
-        "20221024": "Diwali Laxmi Pujan (Muhurat)",
         "20221026": "Diwali-Balipratipada (Morning closed)",
         "20221108": "Guru Nanak Jayanti (Morning closed)"
       },
@@ -96,7 +94,6 @@
         "20240520": "Lok Sabha Elections (Morning closed)",
         "20240617": "Bakri Id (Morning closed)",
         "20240717": "Muharram (Morning closed)",
-        "20241101": "Diwali Laxmi Pujan (Muhurat evening)",
         "20241115": "Guru Nanak Jayanti (Morning closed)"
       },
       "full": {
@@ -124,7 +121,6 @@
         "20250418": "Good Friday",
         "20250815": "Independence Day",
         "20251002": "Mahatma Gandhi Jayanti / Dussehra",
-        "20251021": "Diwali Laxmi Pujan (Muhurat)",
         "20251225": "Christmas"
       },
       "mornOnly": {
@@ -168,12 +164,58 @@
       },
       "full": {
         "20270126": "Republic Day",
-        "20270326": "Good Friday",
-        "20271029": "Diwali Laxmi Pujan (Muhurat)"
+        "20270326": "Good Friday"
       },
       "mornOnly": {
         "20270101": "New Year's Day (Evening closed)"
       }
+    }
+  },
+  "MCX_SPECIAL": {
+    "20200201": {
+      "name": "Union Budget Day (Saturday Live)",
+      "session": "0900-1700"
+    },
+    "20201114": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1815-1915"
+    },
+    "20211104": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1815-1915"
+    },
+    "20221024": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1815-1915"
+    },
+    "20231112": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1815-1915"
+    },
+    "20241101": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1800-1900"
+    },
+    "20250201": {
+      "name": "Union Budget Day (Saturday Live)",
+      "session": "0900-1700"
+    },
+    "20251021": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1345-1445"
+    },
+    "20260201": {
+      "name": "Union Budget Day (Sunday Live)",
+      "session": "0900-1700"
+    },
+    "20261108": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "session": "1420-1530"
+    },
+    "20271029": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Exact Muhurat timings pending exchange circular",
+      "session": ""
     }
   },
   "NSE_BSE": {
@@ -203,7 +245,6 @@
       "20210819": "Muharram",
       "20210910": "Ganesh Chaturthi",
       "20211015": "Dussehra",
-      "20211104": "Diwali Laxmi Pujan (Muhurat)",
       "20211105": "Diwali-Balipratipada",
       "20211119": "Guru Nanak Jayanti"
     },
@@ -218,7 +259,6 @@
       "20220815": "Independence Day",
       "20220831": "Ganesh Chaturthi",
       "20221005": "Dussehra",
-      "20221024": "Diwali Laxmi Pujan (Muhurat)",
       "20221026": "Diwali-Balipratipada",
       "20221108": "Guru Nanak Jayanti"
     },
@@ -251,7 +291,6 @@
       "20240717": "Muharram",
       "20240815": "Independence Day / Parsi New Year",
       "20241002": "Mahatma Gandhi Jayanti",
-      "20241101": "Diwali Laxmi Pujan (Muhurat)",
       "20241115": "Guru Nanak Jayanti",
       "20241225": "Christmas"
     },
@@ -266,7 +305,6 @@
       "20250815": "Independence Day",
       "20250827": "Ganesh Chaturthi",
       "20251002": "Mahatma Gandhi Jayanti / Dussehra",
-      "20251021": "Diwali Laxmi Pujan (Muhurat)",
       "20251022": "Diwali-Balipratipada",
       "20251105": "Guru Nanak Jayanti",
       "20251225": "Christmas"
@@ -297,8 +335,73 @@
       "20270415": "Shri Ram Navami",
       "20270419": "Shri Mahavir Jayanti",
       "20270517": "Bakri Id",
-      "20270616": "Muharram",
-      "20271029": "Diwali Laxmi Pujan (Muhurat)"
+      "20270616": "Muharram"
+    }
+  },
+  "NSE_BSE_SPECIAL": {
+    "20200201": {
+      "name": "Union Budget Day (Saturday Live)",
+      "session": "0915-1530"
+    },
+    "20201114": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 18:00\u201318:15 IST",
+      "session": "1815-1915"
+    },
+    "20211104": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 18:00\u201318:15 IST",
+      "session": "1815-1915"
+    },
+    "20221024": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 18:00\u201318:15 IST",
+      "session": "1815-1915"
+    },
+    "20231112": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 18:00\u201318:15 IST",
+      "session": "1815-1915"
+    },
+    "20240120": {
+      "name": "Special Live Session \u00b7 DR Site Switch",
+      "session": "0915-1000,1130-1230"
+    },
+    "20240302": {
+      "name": "Special Live Session \u00b7 DR Site Switch",
+      "session": "0915-1000,1130-1230"
+    },
+    "20240518": {
+      "name": "Special Live Session \u00b7 DR Site Switch",
+      "session": "0915-1000,1130-1230"
+    },
+    "20241101": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 17:45\u201318:00 IST",
+      "session": "1800-1900"
+    },
+    "20250201": {
+      "name": "Union Budget Day (Saturday Live)",
+      "session": "0915-1530"
+    },
+    "20251021": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 13:30\u201313:45 IST",
+      "session": "1345-1445"
+    },
+    "20260201": {
+      "name": "Union Budget Day (Sunday Live)",
+      "session": "0915-1530"
+    },
+    "20261108": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Pre-open 14:05\u201314:15 IST",
+      "session": "1420-1540"
+    },
+    "20271029": {
+      "name": "Diwali Laxmi Pujan \u00b7 Muhurat Trading",
+      "note": "Exact Muhurat timings pending exchange circular",
+      "session": ""
     }
   },
   "policy": "append_only_never_delete",

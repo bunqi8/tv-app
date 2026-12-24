@@ -106,12 +106,22 @@ def export_archive_json(data: dict) -> None:
                 c_obj = cur_cal.setdefault(yr, {} if cal == "NSE_BSE" else {"full": {}, "mornOnly": {}, "eveOnly": {}})
                 if cal == "NSE_BSE":
                     for k, v in p_obj.items():
+                        # Never re-import a special live session (Muhurat / Budget) back as a full closure!
+                        if k in data.get("NSE_BSE_SPECIAL", {}):
+                            continue
                         c_obj.setdefault(k, v)
                 else:
                     for sec in ("full", "mornOnly", "eveOnly"):
                         c_sec = c_obj.setdefault(sec, {})
                         for k, v in p_obj.get(sec, {}).items():
+                            if k in data.get("MCX_SPECIAL", {}):
+                                continue
                             c_sec.setdefault(k, v)
+        for sp_key in ("NSE_BSE_SPECIAL", "MCX_SPECIAL"):
+            prev_sp = prev.get(sp_key, {})
+            cur_sp = data.setdefault(sp_key, {})
+            for k, v in prev_sp.items():
+                cur_sp.setdefault(k, v)
     with open(ARCHIVE_JSON, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
         f.write("\n")

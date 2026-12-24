@@ -65,14 +65,14 @@
             ymd: g.ymd,
             dayName: g.dayName,
             name: g.officialName || 'No bar recorded (broker closure or data gap)',
-            kind: g.officialName ? 'full' : 'extra',
+            kind: g.kind || (g.officialName ? 'full' : 'extra'),
             isVerified: true,
         }));
-        const head = `<div style="font-size:11.5px;opacity:.68;margin-bottom:8px">${obs.totalGaps} weekday gaps in <strong>${_esc(obs.sourceTag)}</strong> · ${obs.barCount.toLocaleString()} bars (0 API calls)</div>`;
+        const head = `<div style="font-size:11.5px;opacity:.68;margin-bottom:8px">${obs.totalGaps} closures &amp; weekend sessions in <strong>${_esc(obs.sourceTag)}</strong> · ${obs.barCount.toLocaleString()} bars (0 API calls)</div>`;
         return head + renderGroupedList(rows, {
             todayYmd,
-            fmtImpact: (r) => (r.kind === 'full' ? 'Matches official calendar' : 'Extra closure / gap in local bars'),
-            kindLabels: { full: { txt: 'Official', cls: 'full' }, extra: { txt: 'Broker Extra', cls: 'extra' } },
+            fmtImpact: (r) => (r.kind === 'special' ? 'Weekend bar confirmed open in local 1D cache' : (r.kind === 'full' ? 'Matches official calendar' : 'Extra closure / gap in local bars')),
+            kindLabels: { full: { txt: 'Official', cls: 'full' }, special: { txt: 'Weekend Live', cls: 'special' }, extra: { txt: 'Broker Extra', cls: 'extra' } },
         });
     }
 

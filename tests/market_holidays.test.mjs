@@ -178,3 +178,33 @@ test('append-only archive covers 2020-2027 India, 2004-2027 Global, and supports
     assert.ok(metals.history.some((e) => e.year === 2004));
     assert.ok(metals.history.length >= 250);
 });
+
+test('Diwali Muhurat, Budget weekends, and DR Saturdays are Special Live Sessions (NOT full Closed)', () => {
+    const { mh } = loadStack();
+    const nowMs = Date.UTC(2026, 11, 25, 6, 0, 0);
+    const nsePatch = mh.getTvCalendarPatch('NSE:NIFTY50-INDEX', '0915-1530:23456', 'Asia/Kolkata', nowMs);
+    assert.doesNotMatch(nsePatch.session_holidays, /20251021/);
+    assert.doesNotMatch(nsePatch.session_holidays, /20261108/);
+    assert.doesNotMatch(nsePatch.session_holidays, /20271029/);
+    assert.match(nsePatch.corrections, /1345-1445:20251021/);
+    assert.match(nsePatch.corrections, /0915-1530:20260201/);
+    assert.match(nsePatch.corrections, /1420-1540:20261108/);
+
+    const nseList = mh.getHolidaysList('NSE:NIFTY50-INDEX', { nowMs, tz: 'Asia/Kolkata' });
+    const diw25 = nseList.all.find((e) => e.ymd === '20251021');
+    assert.equal(diw25?.kind, 'special');
+    assert.equal(diw25?.sessionRange, '1345-1445');
+    const bud26 = nseList.all.find((e) => e.ymd === '20260201');
+    assert.equal(bud26?.kind, 'special');
+    assert.equal(bud26?.sessionRange, '0915-1530');
+
+    // Next Holiday skips special sessions to point at an actual closed holiday!
+    const nextNse = mh.getNextHoliday('NSE:NIFTY50-INDEX', Date.UTC(2025, 9, 20, 6, 0, 0), '0915-1530:23456', 'Asia/Kolkata');
+    assert.equal(nextNse?.ymd, '20251022'); // Diwali-Balipratipada (closed), NOT 20251021 Muhurat!
+
+    const mcxPatch = mh.getTvCalendarPatch('MCX:CRUDEOIL', '0900-2355:23456', 'Asia/Kolkata', nowMs);
+    assert.doesNotMatch(mcxPatch.session_holidays, /20251021/);
+    assert.match(mcxPatch.corrections, /1345-1445:20251021/);
+    assert.match(mcxPatch.corrections, /0900-1700:20260201/);
+    assert.match(mcxPatch.corrections, /1420-1530:20261108/);
+});
