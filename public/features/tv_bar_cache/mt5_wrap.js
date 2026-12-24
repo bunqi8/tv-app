@@ -186,8 +186,18 @@
         return Array.from(map.values()).sort((a, b) => Number(a.time) - Number(b.time));
     }
 
+    function isBaseCacheTF(res) {
+        const raw = String(res || '1').trim();
+        const c = (raw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(raw)) ? 'M'
+            : (/^(\d+)\s*m$/.test(raw) ? RegExp.$1
+            : (/^(1D|D1|DAY|DAILY)$/i.test(raw) ? 'D' : (/^(1W|W1|WEEK|WEEKLY)$/i.test(raw) ? 'W' : raw.toUpperCase())));
+        return global.TVGapAutoHeal?.isBaseCacheTF ? global.TVGapAutoHeal.isBaseCacheTF(c) : (c === '1' || c === 'D' || c === '5S' || c === '1S' || c === '1T');
+    }
+
     async function persistFetchOutcome(bc, brokerNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta) {
         if (!bc || typeof bc.saveBars !== 'function') return;
+        // Strict base-TF write gate: never persist derived intraday (2m-4H) or W/M series
+        if (!isBaseCacheTF(resolution)) return;
         const bars = Array.isArray(liveBars) ? liveBars : [];
         const safeCount = Math.max(50, Number(count) || 500);
         const actualFrom = bars.length ? Math.floor(Number(bars[0].time) / 1000) : 0;

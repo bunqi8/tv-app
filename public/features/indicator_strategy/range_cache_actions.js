@@ -135,23 +135,27 @@
         return { ok: false, error: `Unsupported broker feed: ${rawBrk}` };
     }
 
-    function renderToolbarHtml({ accId, sym, res, brokerLabel, activeBroker, otherRowCount = 0, showOther = false, M }) {
+    function isBaseTF(res) {
+        return root.TVGapAutoHeal?.isBaseCacheTF ? root.TVGapAutoHeal.isBaseCacheTF(res) : ['1', 'D', '5S', '1S', '1T'].includes(String(res || '').toUpperCase().trim());
+    }
+
+    function renderToolbarHtml({ accId, sym, res, brokerLabel, activeBroker, otherRowCount = 0, derivedRows = [], showOther = false, M }) {
         const bare = M?.bareSym ? M.bareSym(sym) : String(sym || '').split(':').pop();
         const prefs = getPrefs(accId);
         const tfOpts = [
             { v: '1', l: '1m' },
             { v: 'D', l: '1D' },
             { v: '1,D', l: '1m + 1D' },
-            ...(res && res !== '1' && res !== 'D' ? [{ v: res, l: `${res} (Exact)` }] : []),
         ];
         const selTf = tfOpts.some((t) => t.v === prefs.dlTf) ? prefs.dlTf : DEFAULT_TF;
         const selDepth = DEPTH_OPTS.some((d) => d.days === prefs.dlDepth) ? prefs.dlDepth : DEFAULT_DEPTH;
+        const ahOn = root.TVGapAutoHeal?.isAutoHealEnabled ? root.TVGapAutoHeal.isAutoHealEnabled() : true;
         const statusCls = _statusTone === 'ok' ? 'ok' : (_statusTone === 'warn' ? 'warn' : (_statusTone === 'acc' ? 'acc' : ''));
         return `<div class="tvrcb-dlbar">
             <div class="tvrcb-grp">
                 <span class="tvrcb-k">Cache For</span>
                 <span class="tvrcb-chip acc" title="Locked to this Strategy Account's bound ticker &amp; server — never mixes broker data">🔒 ${esc(bare || '—')}${brokerLabel ? ` · ${esc(brokerLabel)}` : ''}</span>
-                <select id="tvrcb-dl-tf" class="tvrcb-sel" style="max-width:104px;" title="Timeframe to download/extend (remembered)"${_busy ? ' disabled' : ''}>${tfOpts.map((t) => `<option value="${esc(t.v)}"${t.v === selTf ? ' selected' : ''}>${esc(t.l)}</option>`).join('')}</select>
+                <select id="tvrcb-dl-tf" class="tvrcb-sel" style="max-width:96px;" title="Strict base TF only (1m builds 2m–4H, 1D builds W/M)"${_busy ? ' disabled' : ''}>${tfOpts.map((t) => `<option value="${esc(t.v)}"${t.v === selTf ? ' selected' : ''}>${esc(t.l)}</option>`).join('')}</select>
                 <select id="tvrcb-dl-depth" class="tvrcb-sel" style="max-width:74px;" title="History depth (defaults to MAX, overrides remembered)"${_busy ? ' disabled' : ''}>${DEPTH_OPTS.map((d) => `<option value="${d.days}"${d.days === selDepth ? ' selected' : ''}>${d.label}</option>`).join('')}</select>
                 ${_busy
                     ? `<button type="button" id="tvrcb-dl-stop" class="tvsp-rbtn bad">Stop</button>`
@@ -159,6 +163,8 @@
                        <button type="button" id="tvrcb-dl-tail" class="tvsp-rbtn" title="Force re-download the last 7 days on ${esc(activeBroker || 'bound feed')}">↻ 7d</button>`}
             </div>
             <div class="tvrcb-grp">
+                <button type="button" id="tvrcb-ah-toggle" class="tvrcb-chip ${ahOn ? 'ok' : ''} click" title="Auto-heal small gaps (<=14d) in background when visible and server is online">Auto-Heal: ${ahOn ? 'ON' : 'OFF'}</button>
+                ${derivedRows.length > 0 ? `<button type="button" id="tvrcb-clean-derived" class="tvsp-rbtn bad" title="Delete legacy derived TF caches (e.g. 5m/15m/60m) — TradingView &amp; Strategy build them from 1m/1D">Clean Derived (${derivedRows.length})</button>` : ''}
                 ${otherRowCount > 0 ? `<button type="button" id="tvrcb-other-toggle" class="tvsp-rbtn${showOther ? ' active' : ''}" title="Show cached feeds from other servers (read-only here; launch a separate account to test them)">${showOther ? 'Hide' : 'Other'} Servers (${otherRowCount})</button>` : ''}
                 <button type="button" id="tvrcb-cm-open" class="tvsp-rbtn" title="Open full Cache Manager inspector">Cache Manager ↗</button>
             </div>
@@ -184,8 +190,66 @@
         return parts.join(' ');
     }
 
-    function wireDrawerActions(el, { accId, stratName, bridge, sym, broker, res, onRefresh, onSetBusyKey }) {
+    function renderGapDetailRowHtml(r, busyKey) {
+        const gah = root.TVGapAutoHeal;
+        const gaps = Array.isArray(r.gaps) ? r.gaps : [];
+        if (!gaps.length) return '';
+        const items = gaps.slice(0, 12).map((g) => {
+            const info = gah?.formatGapWindow ? gah.formatGapWindow(g) : { fromSec: Math.floor(g.fromMs / 1000), toSec: Math.ceil(g.toMs / 1000), durLabel: `${Math.round((g.toMs - g.fromMs) / 60000)}m`, fromLabel: new Date(g.fromMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z', toLabel: new Date(g.toMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z' };
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 6px;border-radius:5px;background:var(--sp-bg);border:1px solid var(--sp-bd);font-size:10px;font-variant-numeric:tabular-nums;">
+                <span><b>${esc(info.durLabel)}</b> · ${esc(info.fromLabel)} → ${esc(info.toLabel)}</span>
+                <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 7px;" data-rcb-fill-one="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" data-rcb-from="${info.fromSec}" data-rcb-to="${info.toSec}"${busyKey === r.key ? ' disabled' : ''}>Fill</button>
+            </div>`;
+        }).join('');
+        return `<tr class="is-gaprow"><td colspan="7" style="background:rgba(245,158,11,.06);padding:6px 8px;">
+            <div style="display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span style="font-size:10px;font-weight:700;color:var(--sp-warn);">Missing Intervals (${gaps.length}${gaps.length > 12 ? ', showing newest 12' : ''}) — verified full chunk or market-closed 200 OK required to close</span>
+                    <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 8px;" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}"${busyKey === r.key ? ' disabled' : ''}>Fill All</button>
+                </div>
+                ${items}
+            </div>
+        </td></tr>`;
+    }
+
+    function wireDrawerActions(el, { accId, stratName, bridge, sym, broker, res, derivedRows = [], onRefresh, onSetBusyKey }) {
         el.querySelector('#tvrcb-cm-open')?.addEventListener('click', (e) => { e.stopPropagation(); root.TVCacheManagerUI?.open?.(); });
+        el.querySelector('#tvrcb-ah-toggle')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const next = !(root.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true);
+            root.TVGapAutoHeal?.setAutoHealEnabled?.(next);
+            setStatus(`Gap Auto-Heal turned ${next ? 'ON' : 'OFF'}`, next ? 'ok' : '');
+            onRefresh?.(false);
+        });
+        el.querySelector('#tvrcb-clean-derived')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!derivedRows.length || !root.TVBarCache?.deleteSeries) return;
+            _busy = true; setStatus(`Removing ${derivedRows.length} legacy derived cache(s)…`, 'acc'); onRefresh?.(false);
+            let n = 0;
+            try {
+                for (const d of derivedRows) { await root.TVBarCache.deleteSeries(d.broker, d.symbol, d.rawRes); n++; }
+                setStatus(`Removed ${n} legacy derived cache(s) — 1m/1D intact`, 'ok');
+            } catch (err) { setStatus(`Clean error: ${err?.message || err}`, 'warn'); }
+            finally { _busy = false; root.TVRangeCacheBar?.invalidateCache?.(); onRefresh?.(true); }
+        });
+        el.querySelectorAll('[data-rcb-fill-one]').forEach((b) => {
+            b.onclick = async (e) => {
+                e.stopPropagation();
+                const key = b.getAttribute('data-rcb-fill-one') || '';
+                const brk = b.getAttribute('data-rcb-brk') || '';
+                const sy = b.getAttribute('data-rcb-sym') || '';
+                const tf = b.getAttribute('data-rcb-tf') || '';
+                const fSec = Number(b.getAttribute('data-rcb-from') || 0);
+                const tSec = Number(b.getAttribute('data-rcb-to') || 0);
+                if (!root.TVGapAutoHeal?.healGapRange || !(tSec > fSec)) return;
+                onSetBusyKey?.(key); setStatus(`Healing gap ${sy} ${tf}…`, 'acc'); onRefresh?.(false);
+                try {
+                    const out = await root.TVGapAutoHeal.healGapRange(brk, sy, tf, fSec, tSec, { manual: true, onProgress: (p) => { setStatus(`Healing chunk ${p.idx}/${p.total}…`, 'acc'); onRefresh?.(false); } });
+                    setStatus(out.closedTarget ? `Gap healed cleanly (${sy} ${tf})` : (out.error || `Partial heal — ${out.remainingGaps} remaining`), out.closedTarget ? 'ok' : 'warn');
+                } catch (err) { setStatus(`Gap heal error: ${err?.message || err}`, 'warn'); }
+                finally { onSetBusyKey?.(''); root.TVRangeCacheBar?.invalidateCache?.(); onRefresh?.(true); }
+            };
+        });
         el.querySelector('#tvrcb-other-toggle')?.addEventListener('click', (e) => {
             e.stopPropagation();
             const cur = getPrefs(accId).showOtherServers;
@@ -332,7 +396,7 @@
         });
     }
 
-    const api = { PREF_KEY, DEFAULT_DEPTH, DEFAULT_TF, DEPTH_OPTS, getPrefs, savePrefs, findMt5AccId, runFetchRange, renderToolbarHtml, renderRowActionsHtml, wireDrawerActions, setStatus };
+    const api = { PREF_KEY, DEFAULT_DEPTH, DEFAULT_TF, DEPTH_OPTS, isBaseTF, getPrefs, savePrefs, findMt5AccId, runFetchRange, renderToolbarHtml, renderRowActionsHtml, renderGapDetailRowHtml, wireDrawerActions, setStatus };
     if (root) root.TVRangeCacheActions = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

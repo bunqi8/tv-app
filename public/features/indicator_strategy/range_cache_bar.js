@@ -23,6 +23,7 @@
     let _pollTid = null;
     let _wired = false;
     let _fillingKey = '';
+    const _expandedGapKeys = new Set();
 
     function injectStyles() {
         if (typeof document === 'undefined' || document.getElementById(CSS_ID)) return;
@@ -196,8 +197,12 @@
         const rca = root.TVRangeCacheActions;
         const showOther = Boolean(rca?.getPrefs?.(accId)?.showOtherServers);
         const actBrkUp = String(activeFeed?.broker || prefBroker || '').toUpperCase();
-        const boundRows = isBoundAccount && actBrkUp ? allRows.filter((r) => String(r.broker || '').toUpperCase() === actBrkUp) : allRows;
+        const boundRows = (isBoundAccount && actBrkUp ? allRows.filter((r) => String(r.broker || '').toUpperCase() === actBrkUp) : allRows).map((r) => {
+            const fm = feeds.find((f) => f.broker === r.broker)?.rows?.find?.((x) => x.key === r.key);
+            return { ...r, gaps: fm?.gaps || r.gaps || [] };
+        });
         const otherRows = isBoundAccount && actBrkUp ? allRows.filter((r) => String(r.broker || '').toUpperCase() !== actBrkUp) : [];
+        const derivedRows = boundRows.filter((r) => rca?.isBaseTF ? !rca.isBaseTF(r.rawRes || r.res) : !['1', 'D', '5S', '1S', '1T'].includes(String(r.rawRes || r.res || '').toUpperCase()));
         const tvBounds = readTvLiveBounds(buf, sim);
         const evalStartMs = isTvOnly ? tvBounds.startMs : Number(info?.startMs || sim?.dateWindow?.startMs || 0);
         const evalEndMs = isTvOnly ? tvBounds.endMs : Number(info?.endMs || sim?.dateWindow?.endMs || 0);
@@ -247,8 +252,16 @@
             : (isTvOnly
                 ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn" title="Re-scan plotted study signals on currently loaded chart bars">⟳ Re-scan TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn">Rec Chunks</button>'}`
                 : `<button type="button" id="tvrcb-refresh-btn" class="tvsp-rbtn" title="Refresh cache metadata (5ms, no rerun)">↻</button><button type="button" id="tvrcb-run-all" class="tvsp-rbtn accent" title="Full recompute from bar 0 using cached bars (use after script/policy changes or gap fills)">↻ Full Rerun</button>`);
-        const drawerToolbarHtml = rca?.renderToolbarHtml ? rca.renderToolbarHtml({ accId, sym, res, brokerLabel: activeFeed?.label || M.brokerShortLabel(prefBroker), activeBroker: activeFeed?.broker || prefBroker, otherRowCount: otherRows.length, showOther, M }) : '';
-        const rowHtml = (r, isOther = false) => `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}</td><td>${r.gapCount > 0 ? `<span style="color:var(--sp-warn);font-weight:700;">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''}</span>` : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>'}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>`;
+        const drawerToolbarHtml = rca?.renderToolbarHtml ? rca.renderToolbarHtml({ accId, sym, res, brokerLabel: activeFeed?.label || M.brokerShortLabel(prefBroker), activeBroker: activeFeed?.broker || prefBroker, otherRowCount: otherRows.length, derivedRows, showOther, M }) : '';
+        const rowHtml = (r, isOther = false) => {
+            const isDerived = rca?.isBaseTF ? !rca.isBaseTF(r.rawRes || r.res) : !['1', 'D', '5S', '1S', '1T'].includes(String(r.rawRes || r.res || '').toUpperCase());
+            const isExp = !isOther && _expandedGapKeys.has(r.key) && r.gapCount > 0;
+            const healthHtml = r.gapCount > 0
+                ? `<button type="button" class="tvrcb-chip warn click" data-rcb-gap-exp="${esc(r.key)}" title="Click to inspect exact missing timestamps">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''} ${isExp ? '▾' : '▸'}</button>`
+                : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>';
+            const subGap = (isExp && rca?.renderGapDetailRowHtml) ? rca.renderGapDetailRowHtml(r, _fillingKey) : '';
+            return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Legacy derived TF — generated automatically from 1m / 1D">derived</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}</td><td>${healthHtml}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
+        };
         const sepHtml = (showOther && otherRows.length) ? `<tr class="is-sep"><td colspan="7">Other Cached Servers (Read-Only Here — Start New Run to Test)</td></tr>${otherRows.map((r) => rowHtml(r, true)).join('')}` : '';
         const drawerHtml = (!isTvOnly && _drawerOpen)
             ? `<div class="tvrcb-drawer">${drawerToolbarHtml}<table class="tvrcb-tbl"><thead><tr><th>Feed / Broker</th><th>TF</th><th>Cached Span</th><th class="tvrcb-num">Bars</th><th class="tvrcb-num">Size</th><th>Health / TTL</th><th style="text-align:right;">Actions</th></tr></thead><tbody>${boundRows.length ? boundRows.map((r) => rowHtml(r, false)).join('') : '<tr><td colspan="7" style="color:var(--sp-mut);padding:8px;">No cached series for this bound server yet — click ↓ Download above.</td></tr>'}${sepHtml}</tbody></table></div>`
@@ -264,7 +277,7 @@
             <div class="tvrcb-tl" title="${esc(`Cache: ${M.fmtSpanRange(cacheStartMs, cacheEndMs)} · Eval: ${M.fmtSpanRange(evalStartMs, evalEndMs)} · View: ${M.fmtSpanRange(viewWin.startMs, viewWin.endMs)}`)}">
                 ${tl.cache.widthPct > 0 ? `<div class="tvrcb-tl-cache" style="left:${tl.cache.leftPct}%;width:${tl.cache.widthPct}%;"></div>` : ''}
                 ${tl.evaluated.widthPct > 0 ? `<div class="tvrcb-tl-eval${isTvOnly ? ' is-tv' : ''}" style="left:${tl.evaluated.leftPct}%;width:${tl.evaluated.widthPct}%;"></div>` : ''}
-                ${tl.gapSegments.map((g) => `<div class="tvrcb-tl-gap" style="left:${g.leftPct}%;width:${g.widthPct}%;" title="${esc(`Gap: ${M.fmtSpanRange(g.fromMs, g.toMs)}`)}"></div>`).join('')}
+                ${tl.gapSegments.map((g) => `<div class="tvrcb-tl-gap" style="left:${g.leftPct}%;width:${g.widthPct}%;cursor:pointer;" title="${esc(`Gap: ${M.fmtSpanRange(g.fromMs, g.toMs)} — click to inspect & heal`)}" data-rcb-tl-gap="1"></div>`).join('')}
                 ${tl.view.widthPct > 0 && curPreset !== 'default' ? `<div class="tvrcb-tl-view" style="left:${tl.view.leftPct}%;width:${tl.view.widthPct}%;"></div>` : ''}
                 ${tl.startPinPct >= 0 ? `<div class="tvrcb-tl-pin${runMode === 'replay' ? ' is-replay' : ''}" style="left:${tl.startPinPct}%;" title="${esc(`Start: ${M.fmtIsoDate(liveStartMs)}`)}"></div>` : ''}
             </div>
@@ -294,7 +307,26 @@
         const activeBrk = actFeedNow?.broker || prefBroker || '';
         el.querySelector('#tvrcb-drawer-btn')?.addEventListener('click', (e) => { e.stopPropagation(); _drawerOpen = !_drawerOpen; renderInto(el, _lastCtx, true); });
         el.querySelector('#tvrcb-open-cm')?.addEventListener('click', (e) => { e.stopPropagation(); root.TVCacheManagerUI?.open?.(); });
-        el.querySelector('#tvrcb-gap-btn')?.addEventListener('click', (e) => { e.stopPropagation(); _drawerOpen = true; renderInto(el, _lastCtx, true); });
+        el.querySelector('#tvrcb-gap-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation(); _drawerOpen = true;
+            if (actFeedNow?.effective?.key) _expandedGapKeys.add(actFeedNow.effective.key);
+            renderInto(el, _lastCtx, true);
+        });
+        el.querySelectorAll('[data-rcb-tl-gap]').forEach((gEl) => {
+            gEl.onclick = (e) => {
+                e.stopPropagation(); _drawerOpen = true;
+                if (actFeedNow?.effective?.key) _expandedGapKeys.add(actFeedNow.effective.key);
+                renderInto(el, _lastCtx, true);
+            };
+        });
+        el.querySelectorAll('[data-rcb-gap-exp]').forEach((b) => {
+            b.onclick = (e) => {
+                e.stopPropagation();
+                const k = b.getAttribute('data-rcb-gap-exp') || '';
+                if (_expandedGapKeys.has(k)) _expandedGapKeys.delete(k); else _expandedGapKeys.add(k);
+                renderInto(el, _lastCtx, false);
+            };
+        });
         el.querySelector('#tvrcb-refresh-btn')?.addEventListener('click', (e) => { e.stopPropagation(); renderInto(el, _lastCtx, true); });
         el.querySelector('#tvrcb-feed-sel')?.addEventListener('change', (e) => {
             e.stopPropagation();
@@ -319,21 +351,28 @@
                 const brk = b.getAttribute('data-rcb-brk') || '';
                 const sy = b.getAttribute('data-rcb-sym') || '';
                 const tf = b.getAttribute('data-rcb-tf') || '';
-                const fillFn = root.TVCacheManagerUI?.fillSeriesGaps || root.TVPaperHistoryPrefetch?.fillSeriesGaps;
+                const fillFn = root.TVGapAutoHeal?.healSeriesGaps || root.TVCacheManagerUI?.fillSeriesGaps || root.TVPaperHistoryPrefetch?.fillSeriesGaps;
                 if (!fillFn) { root.TVCacheManagerUI?.open?.(); return; }
-                _fillingKey = key; root.TVRangeCacheActions?.setStatus?.(`Filling gaps on ${sy} ${tf} (${brk})…`, 'acc'); renderInto(el, _lastCtx, false);
+                _fillingKey = key; root.TVRangeCacheActions?.setStatus?.(`Healing gaps on ${sy} ${tf} (${brk})…`, 'acc'); renderInto(el, _lastCtx, false);
                 try {
-                    const out = await fillFn(brk, sy, tf);
+                    const out = await fillFn(brk, sy, tf, { manual: true });
                     const errMsg = out?.error || (Array.isArray(out?.errors) && out.errors[0]) || '';
-                    root.TVRangeCacheActions?.setStatus?.(errMsg ? errMsg : `Gap check finished for ${sy} ${tf}`, errMsg ? 'warn' : 'ok');
-                    root.FyersAPI?.showToast?.(errMsg ? errMsg : `Gap check finished for ${sy} ${tf}`, errMsg ? 'warning' : 'success', 2600);
+                    const rem = Number(out?.remainingGaps ?? 0);
+                    root.TVRangeCacheActions?.setStatus?.(errMsg ? errMsg : (rem === 0 ? `All gaps healed on ${sy} ${tf}` : `${rem} gap(s) remaining on ${sy} ${tf}`), errMsg || rem > 0 ? 'warn' : 'ok');
+                    root.FyersAPI?.showToast?.(errMsg ? errMsg : (rem === 0 ? `All gaps healed on ${sy} ${tf}` : `${rem} gap(s) remaining on ${sy} ${tf}`), errMsg || rem > 0 ? 'warning' : 'success', 2800);
                 } catch (err) {
                     root.TVRangeCacheActions?.setStatus?.(`Gap fill error: ${err?.message || err}`, 'warn');
                     root.FyersAPI?.showToast?.(`Gap fill error: ${err?.message || err}`, 'warning', 3000);
                 } finally { _fillingKey = ''; _cacheMemo.ts = 0; rerun(true); }
             };
         });
-        root.TVRangeCacheActions?.wireDrawerActions?.(el, { accId, stratName: name, bridge, sym, broker: activeBrk, res, onRefresh: (f) => rerun(Boolean(f)), onSetBusyKey: (k) => { _fillingKey = k; } });
+        const actBrkUpW = String(activeBrk || '').toUpperCase();
+        const boundForAct = M.matchSymbolCaches(caches, sym, res).allRows.filter((r) => !actBrkUpW || String(r.broker || '').toUpperCase() === actBrkUpW);
+        const derivedForAct = boundForAct.filter((r) => root.TVRangeCacheActions?.isBaseTF ? !root.TVRangeCacheActions.isBaseTF(r.rawRes || r.res) : !['1', 'D', '5S', '1S', '1T'].includes(String(r.rawRes || r.res || '').toUpperCase()));
+        root.TVRangeCacheActions?.wireDrawerActions?.(el, { accId, stratName: name, bridge, sym, broker: activeBrk, res, derivedRows: derivedForAct, onRefresh: (f) => rerun(Boolean(f)), onSetBusyKey: (k) => { _fillingKey = k; } });
+        if (!isTvOnly && root.TVGapAutoHeal?.scheduleAutoHeal && boundForAct.some((r) => r.gapCount > 0)) {
+            root.TVGapAutoHeal.scheduleAutoHeal(boundForAct, { onHealed: () => { _cacheMemo.ts = 0; rerun(true); } });
+        }
         el.querySelector('#tvrcb-catchup-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();
             bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true }).then(() => rerun(true));
@@ -433,6 +472,7 @@
         root.addEventListener('strategy_performance_updated', () => refresh(false));
         root.addEventListener('tv_live_session_changed', () => refresh(false));
         root.addEventListener('tv_snapshot_meta_updated', () => refresh(true));
+        root.addEventListener('tv_bar_cache_updated', () => { _cacheMemo.ts = 0; refresh(true); });
         _pollTid = setInterval(() => {
             const el = document.getElementById(MOUNT_ID);
             if (!el || !el.isConnected || !_lastCtx || document.hidden) return;

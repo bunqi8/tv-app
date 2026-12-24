@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isCE';
+    const VER = '20261224isCF';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -127,6 +127,7 @@
                 root.TVLazyLoadFeature(`${BASE}tester_patches.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_chrome.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`features/tv_bar_cache/gap_auto_heal.js?v=20261224gah1`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}range_cache_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}range_cache_actions.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}range_cache_bar.js?v=${VER}`, { immediate: true }),

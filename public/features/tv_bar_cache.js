@@ -759,7 +759,7 @@
             if (Array.isArray(liveBars) && liveBars.length > 0) {
                 const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000), reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
                 const maybeCap = liveBars.length >= Math.max(50, Number(count) || 500);
-                saveBars(brNs, cleanSym, resolution, liveBars, { fromSec: maybeCap ? Math.floor(liveBars[0].time / 1000) : reqFrom, toSec: maybeCap ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqTo, isEnd: false, verifiedHttp200: !maybeCap, maxBarsInChunk: Math.max(50, Number(count) || 500) }).catch(() => {});
+                const _cRes = canonResolution(resolution); if (_cRes === '1' || _cRes === 'D' || _cRes === '5S' || _cRes === '1S' || _cRes === '1T') saveBars(brNs, cleanSym, resolution, liveBars, { fromSec: maybeCap ? Math.floor(liveBars[0].time / 1000) : reqFrom, toSec: maybeCap ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqTo, isEnd: false, verifiedHttp200: !maybeCap, maxBarsInChunk: Math.max(50, Number(count) || 500) }).catch(() => {});
                 return liveBars;
             }
             if (!(opts && opts.noCacheFallback)) { const nowSec = Math.floor(Date.now() / 1000), cached = await readBars(brNs, cleanSym, resolution, from != null ? Number(from) : nowSec - 90 * 86400, to != null ? Number(to) : nowSec); if (cached.bars.length > 0) return cached.bars; }
