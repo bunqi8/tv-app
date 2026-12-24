@@ -172,7 +172,7 @@
             historyPolicyByMode: prevByMode,
             allowSavedHistImport: allowSaved,
             showPreStart: effPol === HISTORY_INCLUDE,
-            signalSource: effPol === HISTORY_INCLUDE ? 'tv_chart' : (opts.signalSource || prev.signalSource || 'tv_chart'),
+            signalSource: 'tv_chart', // Live & Replay run strictly on plotted TV Chart signals (zero Headless work)
             accountId: accId,
             symbol: opts.symbol || prev.symbol || '',
             res: opts.res || prev.res || '',
@@ -456,10 +456,8 @@
         const wantInclude = sess.historyPolicy === HISTORY_INCLUDE || Boolean(sess.showPreStart);
         const guardBlocked = Boolean(wantInclude && isSavedManualPaper(accId) && !sess.allowSavedHistImport);
         const includeHist = wantInclude && !guardBlocked;
-        // Include-history strictly uses plotted TV Chart signals (never Headless backtest buffer!)
-        const pool = Array.isArray(rawSignals)
-            ? rawSignals
-            : ((includeHist || sess.signalSource !== 'headless') ? (buf?.chartSignals || []) : (buf?.headlessSignals || []));
+        // Live & Replay run strictly on plotted TV Chart signals (zero Headless leakage or recomputation!)
+        const pool = Array.isArray(rawSignals) ? rawSignals : (buf?.chartSignals || []);
         if (sess.mode === 'replay' && sess.awaitingReplayCut) {
             return { signals: 0, closed: 0, open: 0, awaitingReplayCut: true };
         }
@@ -557,13 +555,6 @@
             if (sess.accountId && runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(sess.accountId);
             if (!sess.awaitingReplayCut && sess.startedAtMs > 0) waitAndDrawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
             syncLiveCatchUp(sess.strategyName);
-            // Reopened later: fetch headless cache ONLY when signalSource === 'headless'
-            // (strict 'tv_chart' waits solely for TradingView's plotted study signals!)
-            if (sess.signalSource === 'headless' && br?.runAllCachedForStrategy && sess.symbol) {
-                br.runAllCachedForStrategy(sess.strategyName, { symbol: sess.symbol, resolution: sess.res || 'D', force: true })
-                    .then(() => syncLiveCatchUp(sess.strategyName))
-                    .catch(() => {});
-            }
         }
         wireOnlineCatchUp();
         return _sessions.size;

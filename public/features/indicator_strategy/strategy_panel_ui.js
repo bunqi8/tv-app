@@ -68,6 +68,12 @@
             .tvsp-sess-ctrl { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
             .tvsp-sess-grp { display:inline-flex; align-items:center; gap:5px; }
             .tvsp-sess-lbl { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:var(--sp-mut); white-space:nowrap; }
+            .tvsp-tvfeed {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;
+                margin-top:6px; padding:7px 11px; border-radius:9px; border:1px solid var(--sp-bd); background:var(--sp-card);
+                font-size:11px; color:var(--sp-fg);
+            }
+            .tvsp-tvfeed-info { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
             .tvsp-grp { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
             .tvsp-lbl-inline { font-size:10.5px; font-weight:700; color:var(--sp-mut); letter-spacing:.01em; }
             .tvsp-seg { display:inline-flex; padding:2px; border-radius:7px; background:var(--sp-bg); border:1px solid var(--sp-bd2); gap:2px; }
@@ -259,19 +265,26 @@
     }
 
     function renderTopBarHtml(m) {
-        const warnStudy = (m.isTvOnly && !m.chartStudy)
+        const isLiveOrRep = m.runMode === 'live' || m.runMode === 'replay';
+        const isReplay = m.runMode === 'replay';
+        const warnStudy = (!isLiveOrRep && m.isTvOnly && !m.chartStudy)
             ? '<span class="tvsp-pill warn" title="Plot the study on chart so TradingView emits signals">⚠ Study hidden</span>' : '';
         const warnCombo = (!m.comboOk && m.boundLbl)
             ? `<button type="button" class="tvsp-pill warn" id="tv-pst-jump-bound" title="Switch chart to bound symbol &amp; timeframe">⚠ ${esc(m.boundLbl)} ↗</button>` : '';
         const sui = root.TVStrategySnapshotUI;
         const pPill = sui?.buildParityPill ? sui.buildParityPill(m.parity || null) : { label: 'Compare HL vs TV', tone: '', title: 'Compare Headless vs TV Chart ledgers' };
-        const ledgerCardsHtml = root.TVStrategySnapshotSync?.renderLedgerCardsHtml
-            ? root.TVStrategySnapshotSync.renderLedgerCardsHtml({ hlMeta: m.hlMeta || null, tvMeta: m.tvMeta || null, activeSource: m.srcMode || 'headless', curSym: m.curSym || '$', isRunning: Boolean(m.isRunning) })
-            : '';
-        const modStrip = sui?.renderModifiedStripHtml ? sui.renderModifiedStripHtml(m.srcMode === 'tv_chart' ? m.tvMeta : m.hlMeta) : '';
-        const deltaStrip = sui?.renderLedgerDeltaHtml ? sui.renderLedgerDeltaHtml(m.hlMeta, m.tvMeta, m.parity, m.curSym || '$') : '';
-        const isLiveOrRep = m.runMode === 'live' || m.runMode === 'replay';
-        const isReplay = m.runMode === 'replay';
+        // Live & Replay run strictly on plotted TV Chart signals — hide Headless cards, Compare & Delta noise!
+        const tvSigCnt = Number(m.tvSignalCount || 0);
+        const feedOrLedgersHtml = isLiveOrRep
+            ? `<div class="tvsp-tvfeed" role="status">
+                    <div class="tvsp-tvfeed-info">
+                        <span class="tvsp-pill ${m.chartStudy ? 'ok' : 'warn'}">${m.chartStudy ? '● TV Study Plotted' : '⚠ Study Hidden'}</span>
+                        <b>${isReplay ? 'Replay' : 'Live'} Signal Feed:</b>
+                        <span>TradingView chart candles only (${tvSigCnt.toLocaleString()} signal${tvSigCnt === 1 ? '' : 's'} captured) · Headless skipped</span>
+                    </div>
+                    <span class="tvsp-grp">${m.chartStudy ? '<button type="button" class="tvsp-btn sm" id="tv-pst-grab-tv">⟳ Grab Chart</button>' : ''}</span>
+               </div>`
+            : `${root.TVStrategySnapshotSync?.renderLedgerCardsHtml ? root.TVStrategySnapshotSync.renderLedgerCardsHtml({ hlMeta: m.hlMeta || null, tvMeta: m.tvMeta || null, activeSource: m.srcMode || 'headless', curSym: m.curSym || '$', isRunning: Boolean(m.isRunning) }) : ''}${sui?.renderModifiedStripHtml ? sui.renderModifiedStripHtml(m.srcMode === 'tv_chart' ? m.tvMeta : m.hlMeta) : ''}${sui?.renderLedgerDeltaHtml ? sui.renderLedgerDeltaHtml(m.hlMeta, m.tvMeta, m.parity, m.curSym || '$') : ''}`;
         const isIncHist = m.historyPolicy === 'include_history';
         const anchorTxt = (isReplay && m.awaitingReplayCut)
             ? 'Awaiting Bar Replay cut…'
@@ -316,14 +329,14 @@
                     </div>
                     <div class="tvsp-grp">
                         ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
-                        <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="${esc(pPill.title)}" style="${pPill.tone === 'ok' ? 'color:var(--sp-ok);border-color:rgba(5,150,105,0.35);' : (pPill.tone === 'warn' ? 'color:var(--sp-warn);border-color:rgba(217,119,6,0.4);' : '')}">${esc(pPill.label)}</button>
+                        ${!isLiveOrRep ? `<button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="${esc(pPill.title)}" style="${pPill.tone === 'ok' ? 'color:var(--sp-ok);border-color:rgba(5,150,105,0.35);' : (pPill.tone === 'warn' ? 'color:var(--sp-warn);border-color:rgba(217,119,6,0.4);' : '')}">${esc(pPill.label)}</button>` : ''}
                         <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
                         <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Detach or delete saved strategy account'}">${m.isTemp === false ? 'Detach' : 'Manage'}</button>
                     </div>
                 </div>
                 ${sessionStripHtml}
             </div>
-            ${ledgerCardsHtml}${modStrip}${deltaStrip}
+            ${feedOrLedgersHtml}
         `;
     }
 

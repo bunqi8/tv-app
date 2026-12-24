@@ -207,36 +207,25 @@
             ? (isIncHist ? 'No plotted TV Chart signals yet — scroll left or plot indicator to pull history.' : `Clean ${runMode === 'replay' ? 'Replay' : 'Live'} view — no chains since <b>${esc(ls?.formatStartLabel?.(sess?.startedAtMs) || 'start')}</b>${preCnt ? ` <span style="color:#64748b;">(${preCnt} older TV chart entr${preCnt === 1 ? 'y' : 'ies'} hidden)</span>` : ''}.`)
             : 'No trade chains yet — click <b>⟳ Run All</b>.';
 
-        pane.innerHTML = `
-            <div class="tv-pst-bar">
-                <div class="tv-pst-grp">
-                    <div class="tv-pst-mode-seg">
-                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button>
-                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare</button>
-                        <button type="button" class="tv-pst-mode-btn ${_chainsView === 'csv' ? 'active' : ''}" data-pst-cv="csv" title="Upload any two exported Chain CSV files to diff them side by side">CSV Diff</button>
-                    </div>
-                    <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
-                    <div class="tv-pst-mode-seg" title="Switch internal ledger (Headless vs TV Chart) inside this account"><button type="button" class="tv-pst-mode-btn ${!isTvOnly ? 'active' : ''}" data-pst-src="headless">HL</button><button type="button" class="tv-pst-mode-btn ${isTvOnly ? 'active' : ''}" data-pst-src="tv_chart">TV</button></div>
-                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless', runMode); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
-                    ${isLiveOrRep && sess ? `<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move start line to NOW">↺ Start from Now</button><button type="button" class="tv-pst-btn${isIncHist ? ' active' : ''}" data-pst-act="toggle-pre" title="Toggle pre-start TV Chart signals across Positions, History, Ledger, P&amp;L &amp; Chains">${isIncHist ? 'Warmup Only' : `+Pre-Start (TV)${preCnt ? ` (${preCnt})` : ''}`}</button>` : ''}
-                </div>
-                <div class="tv-pst-grp">
-                    ${runMode === 'backtest' && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot (works even if cache was cleared)">↻ Catch Up</button>' : ''}
-                    ${isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
-                    ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab signals">⟳ Grab Chart</button>' : ''}
-                    ${root.TVChunkRecorder?.isRecording?.()
-                        ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
-                        : (isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap">Record TV Chunks</button>' : '')}
-                    <button type="button" class="tv-pst-btn${root.TVChainOverlay?.isEnabled?.() ? ' active' : ''}" data-pst-act="toggle-ov" title="Toggle zoom-adaptive Trade Chain Overlay">Overlay: ${root.TVChainOverlay?.isEnabled?.() ? 'ON' : 'OFF'}</button>
-                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Compare HL vs TV</button>
-                </div>
-            </div>
-            <div id="tv-pst-chains-body"></div>
-        `;
+        const effView = isLiveOrRep ? 'single' : _chainsView;
+        pane.innerHTML = `<div class="tv-pst-bar"><div class="tv-pst-grp">
+            ${!isLiveOrRep ? `<div class="tv-pst-mode-seg"><button type="button" class="tv-pst-mode-btn ${effView === 'single' ? 'active' : ''}" data-pst-cv="single">Single</button><button type="button" class="tv-pst-mode-btn ${effView === 'compare' ? 'active' : ''}" data-pst-cv="compare" title="Compare TV Chart vs Headless chains side by side">Compare</button><button type="button" class="tv-pst-mode-btn ${effView === 'csv' ? 'active' : ''}" data-pst-cv="csv" title="Upload any two exported Chain CSV files to diff them side by side">CSV Diff</button></div>` : ''}
+            <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
+            ${!isLiveOrRep ? `<div class="tv-pst-mode-seg" title="Switch internal ledger (Headless vs TV Chart) inside this account"><button type="button" class="tv-pst-mode-btn ${!isTvOnly ? 'active' : ''}" data-pst-src="headless">HL</button><button type="button" class="tv-pst-mode-btn ${isTvOnly ? 'active' : ''}" data-pst-src="tv_chart">TV</button></div>` : ''}
+            ${(() => { if (isLiveOrRep) return ''; const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless', runMode); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
+            ${isLiveOrRep && sess ? `<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move start line to NOW">↺ Start from Now</button><button type="button" class="tv-pst-btn${isIncHist ? ' active' : ''}" data-pst-act="toggle-pre" title="Toggle pre-start TV Chart signals across Positions, History, Ledger, P&amp;L &amp; Chains">${isIncHist ? 'Warmup Only' : `+Pre-Start (TV)${preCnt ? ` (${preCnt})` : ''}`}</button>` : ''}
+        </div><div class="tv-pst-grp">
+            ${!isLiveOrRep && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot">↻ Catch Up</button>' : ''}
+            ${(isLiveOrRep || isTvOnly) ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
+            ${((isLiveOrRep || isTvOnly) && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on loaded chart bars">⟳ Grab Chart</button>' : ''}
+            ${!isLiveOrRep && root.TVChunkRecorder?.isRecording?.() ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>` : (!isLiveOrRep && isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap">Record TV Chunks</button>' : '')}
+            <button type="button" class="tv-pst-btn${root.TVChainOverlay?.isEnabled?.() ? ' active' : ''}" data-pst-act="toggle-ov" title="Toggle zoom-adaptive Trade Chain Overlay">Overlay: ${root.TVChainOverlay?.isEnabled?.() ? 'ON' : 'OFF'}</button>
+            ${!isLiveOrRep ? '<button type="button" class="tv-pst-btn" data-pst-act="parity">Compare HL vs TV</button>' : ''}
+        </div></div><div id="tv-pst-chains-body"></div>`;
         const cBody = pane.querySelector('#tv-pst-chains-body');
-        if (_chainsView === 'csv' && root.TVChainsCsvCompare?.renderCsvCompareTool) {
+        if (effView === 'csv' && root.TVChainsCsvCompare?.renderCsvCompareTool) {
             root.TVChainsCsvCompare.renderCsvCompareTool(cBody, { theme, curSym });
-        } else if (_chainsView === 'compare' && root.TVChainCompare?.renderSideBySide) {
+        } else if (effView === 'compare' && root.TVChainCompare?.renderSideBySide) {
             const accIdNow = getInspectedAccountId();
             const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
             const buf = br.getBuffer?.(stratName);
@@ -380,7 +369,7 @@
         const sessNow = root.TVLiveSession?.getSession?.(stratName) || null;
         const sessionStartLabel = (sessNow && sessNow.startedAtMs > 0) ? (root.TVLiveSession?.formatStartLabel?.(sessNow.startedAtMs) || '') : '';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, historyPolicy: root.TVLiveSession?.getHistoryPolicy?.(stratName, mode) || 'fresh', sessionStartLabel, awaitingReplayCut: Boolean(sessNow?.awaitingReplayCut), isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode: mode === 'backtest' ? srcMode : 'tv_chart', tvSignalCount: (bufNow?.chartSignals || []).length, historyPolicy: root.TVLiveSession?.getHistoryPolicy?.(stratName, mode) || 'fresh', sessionStartLabel, awaitingReplayCut: Boolean(sessNow?.awaitingReplayCut), isTvOnly: mode !== 'backtest' || srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -439,6 +428,7 @@
         modeBar.querySelectorAll('[data-hp]').forEach((b) => { b.onclick = async () => { await root.TVLiveSession?.requestHistoryPolicy?.(stratName, b.getAttribute('data-hp'), { accountId: accId, mode }); renderPane(stratName); }; });
         modeBar.querySelector('#tv-pst-pick-start')?.addEventListener('click', () => root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, () => renderPane(stratName)));
         modeBar.querySelector('#tv-pst-reset-start')?.addEventListener('click', () => { root.TVLiveSession?.startSession?.(stratName, mode, Date.now(), { accountId: accId }); root.TVLiveSession?.syncLiveCatchUp?.(stratName); renderPane(stratName); });
+        modeBar.querySelector('#tv-pst-grab-tv')?.addEventListener('click', () => { if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000); });
         modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         const curAccId = () => getInspectedAccountId();
         topWrap.querySelector('#tv-pst-jump-bound')?.addEventListener('click', () => {
@@ -564,6 +554,7 @@
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
         const srcNow = root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless';
         root.TVStrategyChrome?.sync?.(slot, stratName, accId, mode, srcNow);
+        if (stratName && accId.startsWith('paper_temp_') && mode === 'backtest' && root.PaperTrading?._hotCache?.[`${accId}::main`]?._stubOnly) root.TVStrategySnapshotManager?.ensureHydratedFromSnapshot?.(accId, mode, srcNow);
         root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
         root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, srcNow);
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });

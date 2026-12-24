@@ -10,6 +10,7 @@
     'use strict';
 
     const _catchUpInFlight = new Set();
+    const _hydrateInFlight = new Set();
     const _pinnedByAccount = new Map(); // accountId -> fingerprint.pinnedFees
 
     const getStore = () => root.TVStrategySnapshotStore;
@@ -357,11 +358,62 @@
         return true;
     }
 
+    async function ensureHydratedFromSnapshot(accountId, runMode = 'backtest', signalSource = '') {
+        const st = getStore(), tp = getTemp(), pt = root.PaperTrading, M = getM();
+        const aid = String(accountId || '').trim();
+        if (!st || !tp || !pt || !M || !aid.startsWith('paper_temp_')) return false;
+        const rm = st.normRunMode ? st.normRunMode(runMode) : 'bt';
+        if (rm !== 'bt') return false;
+        const hot = pt._hotCache?.[`${aid}::main`];
+        if (hot && !hot._stubOnly) return false;
+        const ledgers = st.getAccountLedgersSync?.(aid, 'backtest') || { hl: null, tv: null };
+        const src = (signalSource === 'tv_chart' && ledgers.tv) ? 'tv_chart' : (ledgers.hl ? 'headless' : (ledgers.tv ? 'tv_chart' : ''));
+        if (!src || _hydrateInFlight.has(`${aid}::${src}`)) return false;
+        _hydrateInFlight.add(`${aid}::${src}`);
+        try {
+            const snap = await st.loadSnapshot(aid, src, 'backtest');
+            if (!snap?.meta || !Array.isArray(snap.signals)) return false;
+            const { meta, signals } = snap;
+            const pin = meta.fingerprint?.pinnedFees || {};
+            const br = root.TVStrategyTesterBridge;
+            const vo = br?.getViewOpts?.(meta.strategyName) || {};
+            const sim = M.simulateSignals(meta.strategyName, signals, {
+                ...vo, symbol: meta.symbol || '', contractSize: Number(pin.contractSize || 0),
+                pipUnit: Number(pin.pipUnit || 0.01), initialCapital: Math.max(10, Number(meta.initialCapital || vo.initialCapital || 100000)),
+                fixedLots: Math.max(0.0001, Number(pin.fixedLots || vo.fixedLots || 0.01)),
+                commissionPerLot: Math.max(0, Number(pin.commissionPerLot ?? vo.commissionPerLot ?? 0)),
+                spreadPips: Math.max(0, Number(pin.spreadPips ?? vo.spreadPips ?? 0)),
+                slippagePips: Math.max(0, Number(pin.slippagePips ?? vo.slippagePips ?? 0)),
+                swapPerLotPerDay: Number(pin.swapPerLotPerDay ?? vo.swapPerLotPerDay ?? 0),
+                swapTzOffsetSec: Number(pin.swapTzOffsetSec ?? 0),
+                barWindow: meta.barSource?.anchorStartMs > 0 ? { startMs: meta.barSource.anchorStartMs, endMs: meta.barSource.lastBarMs, barsCount: meta.barSource.barsEvaluated } : null,
+            });
+            const buf = br?.getBuffer?.(meta.strategyName);
+            if (buf) {
+                buf.tempAccountId = aid;
+                if (!buf.targetSym && meta.symbol) buf.targetSym = meta.symbol;
+                if (!buf.targetRes && meta.res) buf.targetRes = meta.res;
+                if (!buf.targetBroker && meta.broker) buf.targetBroker = meta.broker;
+                if (src === 'tv_chart') buf.chartSignals = signals;
+                else { buf.headlessSignals = signals; buf.headlessActive = true; }
+                buf.signals = signals.slice();
+            }
+            if (root.StrategyEngine?.resultsByStrategy && sim) root.StrategyEngine.resultsByStrategy.set(meta.strategyName, sim);
+            tp.syncSimResult(meta.strategyName, sim, {
+                accountId: aid, runMode: 'backtest', symbol: meta.symbol || 'BTCUSD',
+                currency: meta.currency || 'USD', initialBalance: Math.max(10, Number(meta.initialCapital || 100000)),
+            });
+            try { root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: sim })); } catch (_) {}
+            return true;
+        } finally { _hydrateInFlight.delete(`${aid}::${src}`); }
+    }
+
     const api = {
         getAccountId,
         getPinnedFees,
         buildCurrentSpecAndSizing,
         hydrateSavedAccountsIntoPaper,
+        ensureHydratedFromSnapshot,
         saveRunSnapshot,
         scheduleTvSave,
         catchUpHeadlessSnapshot,

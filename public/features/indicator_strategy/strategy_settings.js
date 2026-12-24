@@ -369,17 +369,17 @@
         const sess = isLiveOrRep ? (ls?.getSession?.(name) || null) : null;
         const dr = sim?.dateRange || null;
         const srcMode = bridge.getSignalSource?.(name) || 'headless';
-        const isTvOnly = srcMode === 'tv_chart';
+        const isTvOnly = isLiveOrRep || srcMode === 'tv_chart';
         const barCnt = Number(buf?.cachedInfo?.barsCount || sim?.dateWindow?.barsCount || 0);
-        const spanTxt = (isLiveOrRep && sess)
-            ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
+        const spanTxt = isLiveOrRep
+            ? `TV Chart · ${(buf?.chartSignals || []).length.toLocaleString()} sig`
             : (isTvOnly
                 ? resolveTvChartSpan(buf, sim)
                 : ((dr && dr.firstBarDateStr)
                     ? `${dr.startDateStr} → ${dr.endDateStr}${barCnt ? ` · ${barCnt.toLocaleString()}b` : ''}`
                     : (sim?.dateWindow?.startMs > 0 ? `${new Date(sim.dateWindow.startMs).toISOString().slice(0, 10)} → ${new Date(sim.dateWindow.endMs).toISOString().slice(0, 10)}` : 'No bars yet')));
         const curRange = String(opts.rangePreset || 'default').toLowerCase();
-        const rangeBtnsHtml = ['default', '1y', '6m', '3m', '1m'].map((rp) => {
+        const rangeBtnsHtml = isLiveOrRep ? '' : ['default', '1y', '6m', '3m', '1m'].map((rp) => {
             const lbl = rp === 'default' ? 'All' : rp.toUpperCase();
             return `<button type="button" class="tvsp-rbtn ${curRange === rp ? 'active' : ''}" data-rp="${rp}">${lbl}</button>`;
         }).join('');
@@ -416,7 +416,7 @@
 
         const isRec = Boolean(root.TVChunkRecorder?.isRecording?.());
         const actionBtnsHtml = isLiveOrRep
-            ? '<button type="button" id="tvss-pick-start" class="tvsp-rbtn ok">Pick Start Bar</button><button type="button" id="tvss-reset-start" class="tvsp-rbtn ok">↺ Now</button>'
+            ? ''
             : (isTvOnly
                 ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent" title="Scroll chart left to load older candles &amp; signals">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn" title="Re-scan plotted study on currently loaded chart bars">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn" title="Record native TV signals chunk-by-chunk from cache">Rec Chunks</button>'}`
                 : '<button type="button" id="tvss-rerun-all" class="tvsp-rbtn accent">⟳ Run All Cached</button>');
@@ -660,11 +660,15 @@
                     bridge.recalculate(name);
                     if (stEl) stEl.textContent = 'Saved inputs; click ⟳ Grab TV or update chart study Settings.';
                 }
-            } else if ((signalInputsChanged || feeTpChanged) && isTemp && bridge.getSignalSource?.(name) !== 'tv_chart') {
+            } else if ((signalInputsChanged || feeTpChanged) && isTemp && runMode === 'backtest' && bridge.getSignalSource?.(name) !== 'tv_chart') {
                 if (stEl) stEl.textContent = 'Re-running All Cached bars with updated parameters…';
                 bridge.runAllCachedForStrategy(name, { force: true, inputs: nextInputs }).then(() => {
                     if (stEl) stEl.textContent = 'Updated & re-run complete.';
                 });
+            } else if (runMode !== 'backtest') {
+                if (inputsChanged) applyInputsToChartStudy(name, nextInputs);
+                root.TVLiveSession?.syncLiveCatchUp?.(name);
+                if (stEl) stEl.textContent = 'Applied sizing to active TV Chart session (Headless skipped).';
             } else {
                 if (inputsChanged) applyInputsToChartStudy(name, nextInputs);
                 bridge.recalculate(name);

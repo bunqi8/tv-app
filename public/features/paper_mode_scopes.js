@@ -23,6 +23,7 @@
     const CSS_ID = 'tv-pms-css';
     const VALID_SCOPES = new Set(['main', 'replay', 'backtest']);
     let _memOverrides = Object.create(null); // fallback in non-browser tests
+    const _btSourceByStrat = new Map(); // remembers Backtest's HL/TV preference while Live/Replay runs TV-only
     let _observer = null;
     let _wired = false;
     let _inObs = false;
@@ -200,15 +201,26 @@
     async function switchStrategyMode(stratName, accId, nextMode, opts = {}) {
         const br = root.TVStrategyTesterBridge;
         const tp = root.TVTempPaper;
+        const prevMode = br?.getRunMode?.(stratName) || 'backtest';
         const rm = ['backtest', 'live', 'replay'].includes(String(nextMode || '').toLowerCase()) ? String(nextMode).toLowerCase() : 'backtest';
-        const srcNow = (br?.getSignalSource?.(stratName)) || 'headless';
+        const curSrc = (br?.getSignalSource?.(stratName)) || 'headless';
+        if (prevMode === 'backtest' && rm !== 'backtest') _btSourceByStrat.set(stratName, curSrc);
+        const effSrc = rm === 'backtest' ? (_btSourceByStrat.get(stratName) || curSrc) : 'tv_chart';
         await br?.setRunMode?.(stratName, rm, accId);
+        // Cancel any in-flight Headless backtest when entering Live/Replay (zero wasted CPU/RAM)
+        if (rm !== 'backtest') {
+            const bRun = br?.getBuffer?.(stratName);
+            if (bRun && bRun.cachedBusy) { bRun.aborted = true; bRun.runSeq = (bRun.runSeq || 0) + 1; bRun.cachedBusy = false; }
+            br?.setSignalSource?.(stratName, 'tv_chart');
+        } else if (curSrc !== effSrc) {
+            br?.setSignalSource?.(stratName, effSrc);
+        }
         // Instantly swap unified Strategy Account's visible ledger to this mode
         tp?.switchStrategyModeView?.(accId, rm);
         if (rm === 'backtest') {
             root.TVLiveSession?.clearSession?.(stratName);
             const buf = br?.getBuffer?.(stratName);
-            if (buf?.targetSym) {
+            if (buf?.targetSym && effSrc !== 'tv_chart') {
                 root.TVBacktestAutoSync?.register?.(stratName, {
                     accountId: accId, symbol: buf.targetSym, res: buf.targetRes || 'D',
                     lastBarCount: buf.cachedInfo?.barsCount || 0, lastSpanEndMs: buf.cachedInfo?.endMs || 0,
@@ -216,9 +228,9 @@
             }
             const hasBtInMem = tp?.hasModeLedgerData?.(accId, 'backtest');
             if (!hasBtInMem && accId && root.TVStrategySnapshotStore?.loadSnapshot) {
-                const snap = await root.TVStrategySnapshotStore.loadSnapshot(accId, srcNow, 'backtest');
+                const snap = await root.TVStrategySnapshotStore.loadSnapshot(accId, effSrc, 'backtest');
                 if (snap?.signals?.length && buf) {
-                    if (srcNow === 'tv_chart') buf.chartSignals = snap.signals;
+                    if (effSrc === 'tv_chart') buf.chartSignals = snap.signals;
                     else { buf.headlessSignals = snap.signals; buf.headlessActive = true; }
                     buf.signals = snap.signals.slice();
                     br?.recalculate?.(stratName);
@@ -229,12 +241,12 @@
             root.TVBacktestAutoSync?.unregister?.(stratName);
             const prevSess = root.TVLiveSession?.getSession?.(stratName);
             if (!prevSess || prevSess.mode !== rm || prevSess.accountId !== accId) {
-                root.TVLiveSession?.startSession?.(stratName, rm, Date.now(), { accountId: accId, signalSource: srcNow });
+                root.TVLiveSession?.startSession?.(stratName, rm, Date.now(), { accountId: accId, signalSource: 'tv_chart' });
             }
             root.TVLiveSession?.syncLiveCatchUp?.(stratName);
         }
         if (!opts.silent) {
-            root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${rm.toUpperCase()} (isolated ledger — no broker orders)`, 'info', 2200);
+            root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${rm.toUpperCase()}${rm !== 'backtest' ? ' (TV Chart only)' : ''} (no broker orders)`, 'info', 2200);
         }
         return rm;
     }

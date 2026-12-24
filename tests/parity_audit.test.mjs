@@ -577,7 +577,7 @@ test('tv_chart mode NEVER falls back to headless in live_session or cache_autosy
     const lsSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/live_session.js'), 'utf8');
     const caSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/cache_autosync.js'), 'utf8');
     assert.ok(!lsSrc.includes('buf?.chartSignals?.length ? buf.chartSignals : buf?.headlessSignals'), 'tv_chart must NEVER fall back to headlessSignals');
-    assert.ok(lsSrc.includes("if (sess.signalSource === 'headless' && br?.runAllCachedForStrategy"), 'reopen headless catch-up must run ONLY when signalSource === headless');
+    assert.ok(!lsSrc.includes('br?.runAllCachedForStrategy') && !lsSrc.includes('buf?.headlessSignals'), 'Live/Replay sessions must NEVER invoke Headless or read headlessSignals');
     assert.ok(caSrc.includes("br.getSignalSource?.(entry.strategyName) === 'tv_chart'"), 'cache_autosync must skip tv_chart strategies cleanly');
 });
 

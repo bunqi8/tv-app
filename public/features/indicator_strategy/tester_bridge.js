@@ -252,7 +252,7 @@
         const name = strategyName || getActiveStrategyName(), buf = getOrCreateBuffer(name);
         const runner = getRunner(), hp = getHeadless(), M = getMath(), rc = root.TVStrategyRunCache;
         if (!buf || !runner || !hp || !M) return null;
-        if (!opts.compareOnly && getSignalSource(buf.name) === 'tv_chart') return buf.cachedInfo;
+        if (!opts.compareOnly && (getSignalSource(buf.name) === 'tv_chart' || getRunMode(buf.name) !== 'backtest')) return buf.cachedInfo;
         const target = resolveChartTarget(), useLocked = Boolean((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes && !opts.symbol && !opts.resolution);
         const sym = String(opts.symbol || (useLocked ? buf.targetSym : target.symbol) || _lastSymbol || '').trim();
         const res = String(opts.resolution || (useLocked ? buf.targetRes : target.resolution) || '5').trim();
@@ -755,7 +755,7 @@
                 for (const buf of _signalBuffers.values()) {
                     if (buf.locked || buf.standalone) continue;
                     if (targetKey(t.symbol, t.resolution) !== targetKey(buf.targetSym, buf.targetRes)) {
-                        if (getSignalSource(buf.name) !== 'tv_chart') runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
+                        if (getRunMode(buf.name) === 'backtest' && getSignalSource(buf.name) !== 'tv_chart') runAllCachedForStrategy(buf.name, { symbol: t.symbol, resolution: t.resolution, force: true }).catch(() => {});
                     }
                 }
             };

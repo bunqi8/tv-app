@@ -429,7 +429,7 @@
                         <div id="tv-sl-tf-slot"></div>
                     </div>
                 </div>
-                <div class="tvsl-lbl">
+                <div class="tvsl-lbl" id="tv-sl-dual-wrap" style="display:${mode === 'backtest' ? 'flex' : 'none'};">
                     <span>Dual Ledgers <em style="font-style:normal;font-weight:400;color:var(--tvsl-mut);">(one account · switch anytime)</em></span>
                     <div class="tvsl-src-grid" aria-label="Included Internal Ledgers">
                         <div class="tvsl-src-btn active" style="cursor:default;pointer-events:none;border-color:rgba(37,99,235,0.4);background:rgba(37,99,235,0.06);">
@@ -441,6 +441,9 @@
                             <span class="ss" id="tv-sl-tv-sub">Fills automatically whenever indicator is plotted on chart</span>
                         </div>
                     </div>
+                </div>
+                <div class="tvsl-lbl" id="tv-sl-live-src-note" style="display:${mode === 'backtest' ? 'none' : 'flex'};padding:8px 10px;border-radius:8px;border:1px solid rgba(5,150,105,0.28);background:rgba(5,150,105,0.06);font-size:11px;color:var(--tvsl-fg);">
+                    <span><b style="color:#047857;">Signal Source: Plotted TV Chart Study</b> · Zero Headless CPU/cache runs in Live &amp; Replay.</span>
                 </div>
                 <div class="tvsl-lbl" id="tv-sl-hist-wrap" style="display:${mode === 'backtest' ? 'none' : 'flex'};">
                     <span>Pre-Start History <em style="font-style:normal;font-weight:400;color:var(--tvsl-mut);">(synced across Strategy, Chains &amp; Ledger)</em></span>
@@ -558,6 +561,9 @@
             if (stWrap) stWrap.style.display = mode === 'live' ? 'flex' : 'none';
             const repBox = ov.querySelector('#tv-sl-replay-box');
             if (repBox) repBox.style.display = mode === 'replay' ? 'flex' : 'none';
+            const dw = ov.querySelector('#tv-sl-dual-wrap'), ln = ov.querySelector('#tv-sl-live-src-note');
+            if (dw) dw.style.display = mode === 'backtest' ? 'flex' : 'none';
+            if (ln) ln.style.display = mode === 'backtest' ? 'none' : 'flex';
             syncHistUI();
             const plotEl = ov.querySelector('#tv-sl-plot');
             if (plotEl) plotEl.checked = meta.defaultPlot;

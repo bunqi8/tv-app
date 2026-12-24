@@ -37,8 +37,11 @@
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-new-order,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exec-seg,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-confirm-arm,
+            #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-pos-edit,
+            #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-pos-rev,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exit-arm,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-exit-busy,
+            #tv-dock-slot-paper.${CLS_STRAT} #tv-open-strat-launcher-btn,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-toolbar > .tv-bp-sep,
             #tv-dock-slot-paper.${CLS_STRAT} .tv-bp-toolbar > [role="group"],
             #tv-dock-slot-paper.${CLS_STRAT} #tv-pst-ledger-hdr-pill,
@@ -281,12 +284,13 @@
         const cur = bm?.currency || br?.resolveDisplayCurrency?.(stratName, accId) || '';
         const m = mode === 'live' ? 'live' : (mode === 'replay' ? 'replay' : 'bt');
         const modeLbl = m === 'live' ? 'LIVE' : (m === 'replay' ? 'REPLAY' : 'BT');
-        const srcLbl = srcMode === 'tv_chart' ? 'TV' : 'HL';
+        const effSrc = m === 'bt' ? (srcMode === 'tv_chart' ? 'tv_chart' : 'headless') : 'tv_chart';
+        const srcLbl = effSrc === 'tv_chart' ? 'TV' : 'HL';
         const parts = [sym, resTxt, srvTxt, cur].filter(Boolean).join(' · ');
         return {
             mode: m,
             modeLbl,
-            srcMode: srcMode === 'tv_chart' ? 'tv_chart' : 'headless',
+            srcMode: effSrc,
             srcLbl,
             targetTxt: parts || 'Paper Strategy',
             isMismatch: Boolean(mm?.isMismatch),
