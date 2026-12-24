@@ -110,6 +110,7 @@
             symbol: String(opts.symbol).trim(),
             baseSym: normBaseSym(opts.symbol),
             res: normRes(opts.res || opts.resolution || 'D'),
+            broker: String(opts.broker || '').trim().toUpperCase(),
             signalSource: 'headless',
             inputsHash: opts.inputs !== undefined ? nextHash : (prev?.inputsHash || ''),
             lastBarCount: inputsChanged ? 0 : Number(opts.lastBarCount || 0),
@@ -137,11 +138,16 @@
 
     function matchCacheMeta(entry, cacheList) {
         if (!entry || !Array.isArray(cacheList)) return null;
+        const wantBrk = String(entry.broker || '').trim().toUpperCase().replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
         let best = null;
         for (const m of cacheList) {
             if (!m || !(m.barCount > 0)) continue;
             if (normBaseSym(m.symbol) !== entry.baseSym) continue;
             if (normRes(m.res) !== entry.res) continue;
+            if (wantBrk) {
+                const mb = String(m.broker || '').toUpperCase().replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
+                if (mb !== wantBrk) continue;
+            }
             if (!best || Number(m.barCount || 0) > Number(best.barCount || 0)) best = m;
         }
         return best;
@@ -178,7 +184,7 @@
                 entry.lastSpanEndMs = Number(meta.spanEndSec || 0) * 1000;
                 entry.lastSyncedAt = Date.now();
                 persistPut(entry);
-                await br.runAllCachedForStrategy(entry.strategyName, { symbol: entry.symbol, resolution: entry.res, force: true });
+                await br.runAllCachedForStrategy(entry.strategyName, { symbol: entry.symbol, resolution: entry.res, broker: entry.broker || '', accountId: entry.accountId || '', force: true });
                 const delta = Math.max(0, entry.lastBarCount - prevCount);
                 if (prevCount > 0 && delta > 0) {
                     root.FyersAPI?.showToast?.(`Backtest updated: +${delta.toLocaleString()} new cached bars (${entry.baseSym} ${entry.res})`, 'info', 2600);

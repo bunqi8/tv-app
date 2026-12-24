@@ -252,9 +252,11 @@
         const runner = getRunner(), hp = getHeadless(), M = getMath(), rc = root.TVStrategyRunCache;
         if (!buf || !runner || !hp || !M) return null;
         if (!opts.compareOnly && (getSignalSource(buf.name) === 'tv_chart' || getRunMode(buf.name) !== 'backtest')) return buf.cachedInfo;
-        const target = resolveChartTarget(), useLocked = Boolean((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes && !opts.symbol && !opts.resolution);
-        const sym = String(opts.symbol || (useLocked ? buf.targetSym : target.symbol) || _lastSymbol || '').trim();
-        const res = String(opts.resolution || (useLocked ? buf.targetRes : target.resolution) || '5').trim();
+        const bmRun = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(opts.accountId || buf.tempAccountId || '') || null;
+        const target = resolveChartTarget(), useLocked = Boolean((buf.locked || buf.standalone || bmRun?.symbol) && !opts.symbol && !opts.resolution);
+        const sym = String(opts.symbol || (useLocked ? (bmRun?.symbol || buf.targetSym) : target.symbol) || target.symbol || _lastSymbol || '').trim();
+        const res = String(opts.resolution || opts.res || (useLocked ? (bmRun?.res || buf.targetRes) : target.resolution) || target.resolution || '5').trim();
+        const wantBroker = String(opts.broker || (bmRun?.broker && (!opts.symbol || targetKey(opts.symbol, res).split('|')[0] === targetKey(bmRun.symbol, res).split('|')[0]) ? bmRun.broker : '') || buf.targetBroker || '').trim();
         if (!sym) return null;
         const runKey = `${normKey(buf.name)}|${targetKey(sym, res)}`;
         if (buf.cachedBusy) {
@@ -276,8 +278,8 @@
             const scriptDefs = hp.parseScriptInputsMeta?.(code) || [], chartInputs = root.TVParityAudit?.readChartStudyInputs?.(buf.name) || {}, baseInputs = { ...chartInputs, ...(opts.inputs || (getViewOpts(buf.name).inputs || {})) };
             if (!opts.compareOnly && !Number(root._tvGetBarsInFlight || 0)) { const mr = root.TVChainProtocol?.applyPolicyToChartStudy?.(buf.name, getViewOpts(buf.name), scriptDefs); if (mr?.changed) { buf.chartSignals = []; buf.chartSeen = new Set(); } }
             const effInputs = (!opts.compareOnly && root.TVChainProtocol?.mergePolicyIntoHeadlessInputs) ? root.TVChainProtocol.mergePolicyIntoHeadlessInputs(scriptDefs, baseInputs, getViewOpts(buf.name)) : baseInputs;
-            const sm = root.TVStrategySnapshotManager, wantBroker = opts.broker || buf.targetBroker || '';
-            const snapAid = sm?.getAccountId?.(buf.name, 'headless', { symbol: sym, res, broker: wantBroker }) || '';
+            const sm = root.TVStrategySnapshotManager;
+            const snapAid = opts.accountId || sm?.getAccountId?.(buf.name, 'headless', { symbol: sym, res, broker: wantBroker }) || '';
             if (!opts.compareOnly && snapAid) buf.tempAccountId = snapAid;
             if (sm && !opts.compareOnly && !opts.bypassCache && !opts.forceFull && !opts.partialRange && snapAid && root.TVStrategySnapshotStore?.getMetaSync?.(snapAid, 'headless')) {
                 const cu = await sm.catchUpHeadlessSnapshot(snapAid, { viewOpts: getViewOpts(buf.name), force: Boolean(opts.force), onStatus: (m) => { if (m?.syncNote) setProgress(65, m.syncNote, { busy: true, sym, res }); } });
@@ -571,8 +573,7 @@
 
         const buf = _signalBuffers.get(key);
         if (!buf || !buf.signals.length || root.TVStratTabSession?.isDismissed?.(buf.name)) return null;
-        const simSym = buf.targetSym || resolveChartTarget().symbol || _lastSymbol || '';
-        const markPx = getMarkPrice(simSym);
+        const bmSim = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(buf.tempAccountId || '') || null, simSym = bmSim?.symbol || buf.targetSym || resolveChartTarget().symbol || _lastSymbol || '', markPx = getMarkPrice(simSym);
         const bd = root.TVBrokerDefaults?.resolveFromWindow?.(simSym, null) || null, srcNow = getSignalSource(buf.name), pin = root.TVStrategySnapshotManager?.getPinnedFees?.(buf.tempAccountId, srcNow) || null;
         const simCs = Number((pin && pin.contractSize) || (bd && bd.contractSize) || getPaper()?.getSymbolSpec?.(simSym)?.contractSize || 0);
         const effLots = opts._sizingCustom ? Math.max(0.0001, Number(opts.fixedLots) || 0.01) : Math.max(0.0001, Number((pin && pin.fixedLots) || (bd && bd.defaultLots) || opts.fixedLots || 0.01));

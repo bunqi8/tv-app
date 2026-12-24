@@ -201,16 +201,56 @@
         return { feeds, allRows: feeds.flatMap((f) => f.rows) };
     }
 
+    function normBrokerKey(raw) {
+        const s = String(raw || '').trim().toUpperCase();
+        if (!s) return '';
+        if (s.startsWith('FYERS')) return 'FYERS';
+        const stripped = s.replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
+        return stripped ? `MT5@${stripped}` : (s.startsWith('MT5') ? 'MT5' : '');
+    }
+
+    function findMt5AccountIdForBroker(accounts, broker) {
+        const list = Array.isArray(accounts) ? accounts : [];
+        const rawB = String(broker || '').trim().toUpperCase();
+        if (!rawB || rawB.startsWith('FYERS')) return null;
+        const wantSrv = rawB.startsWith('MT5@') ? rawB.slice(4).trim() : (rawB === 'MT5' ? '' : rawB);
+        if (!wantSrv) {
+            const conn = list.find((a) => a && a.connected !== false && a.id);
+            return conn ? conn.id : (list[0]?.id || null);
+        }
+        const wantNorm = wantSrv.replace(/[^A-Z0-9]+/g, '');
+        const exact = list.filter((a) => {
+            if (!a || !a.id) return false;
+            const sNorm = String(a.server || a.broker || '').toUpperCase().replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
+            return sNorm && (sNorm === wantNorm || (wantNorm.length >= 4 && sNorm.includes(wantNorm)));
+        });
+        const live = exact.find((a) => a.connected !== false);
+        return (live || exact[0])?.id || null;
+    }
+
     function pickActiveFeed(feeds, preferredBroker = '') {
         const list = Array.isArray(feeds) ? feeds : [];
         if (!list.length) return null;
         const want = String(preferredBroker || '').trim().toUpperCase();
         if (want) {
-            const cleanWant = want.replace(/^MT5@/, '');
-            const exact = list.find((f) => f.broker === want || f.broker === `MT5@${cleanWant}` || f.broker.replace(/^MT5@/, '') === cleanWant);
+            const cleanWant = want.replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
+            const exact = list.find((f) => {
+                const fb = String(f.broker || '').toUpperCase();
+                const cleanFb = fb.replace(/^MT5@/, '').replace(/[^A-Z0-9]+/g, '');
+                return fb === want || (cleanWant && cleanFb === cleanWant);
+            });
             if (exact && exact.compatible) return exact;
         }
         return list.find((f) => f.compatible) || list[0];
+    }
+
+    function markActiveSource(allRows, activeFeed) {
+        const actBrk = String(activeFeed?.broker || '').toUpperCase();
+        const actKey = String(activeFeed?.effective?.key || '');
+        return (Array.isArray(allRows) ? allRows : []).map((r) => ({
+            ...r,
+            isActiveSource: Boolean(actBrk && actKey && String(r.broker || '').toUpperCase() === actBrk && String(r.key || '') === actKey),
+        }));
     }
 
     function resolveViewWindowMs(opts, availStartMs, availEndMs) {
@@ -280,9 +320,9 @@
     }
 
     const api = {
-        DAY_MS, normRes, bareSym, resToSeconds, brokerShortLabel,
+        DAY_MS, normRes, bareSym, resToSeconds, brokerShortLabel, normBrokerKey, findMt5AccountIdForBroker,
         fmtIsoDate, fmtBarsCompact, fmtBytes, fmtLag, fmtSpanRange,
-        pickHigherCoverage, matchSymbolCaches, pickActiveFeed,
+        pickHigherCoverage, matchSymbolCaches, pickActiveFeed, markActiveSource,
         resolveViewWindowMs, computeTimelineModel, computeWarmupStartSec,
     };
     if (root) root.TVRangeCacheMath = api;

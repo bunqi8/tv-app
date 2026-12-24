@@ -49,7 +49,9 @@
         const codeHash = ctx.codeHash || fnv1a(ctx.code || '');
         const inputsHash = ctx.inputsHash || extractInputsSig(ctx.defs, ctx.inputs);
         const tp = ctx.tpPolicy || {};
-        const tpSig = `${String(tp.tpMode || 'auto').toLowerCase()}:${num(tp.tpRr, 1)}|${String(tp.slMode || 'auto').toLowerCase()}:${num(tp.slRr, 1)}|cf:${tp.coverFeesInTp ? 1 : 0}${tp.coverSpread !== false ? 1 : 0}${tp.coverSlippage !== false ? 1 : 0}${tp.coverCommission !== false ? 1 : 0}${tp.coverSwap !== false ? 1 : 0}${tp.coverBeTp !== false ? 1 : 0}`;
+        const tpM = String(tp.tpMode || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto';
+        const slM = tpM === 'manual' ? 'auto' : (String(tp.slMode || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto');
+        const tpSig = `${tpM}:${tpM === 'manual' ? num(tp.tpRr, 1) : 0}|${slM}:${slM === 'manual' ? num(tp.slRr, 1) : 0}|cf:${tp.coverFeesInTp ? 1 : 0}${tp.coverSpread !== false ? 1 : 0}${tp.coverSlippage !== false ? 1 : 0}${tp.coverCommission !== false ? 1 : 0}${tp.coverSwap !== false ? 1 : 0}${tp.coverBeTp !== false ? 1 : 0}`;
         const chPol = ctx.chainPolicy || tp;
         const chainSig = `${chPol.allowConcurrentChains ? 'C' : 'S'}:${num(chPol.maxConcurrentChains, 0)}`;
         const sz = ctx.sizing || {};
@@ -83,13 +85,19 @@
         };
     }
 
+    function normTpSigForDiff(sig) {
+        const parts = String(sig || '').split('|');
+        const nPart = (p) => { const [m, r] = String(p || 'auto:0').split(':'); return m === 'manual' ? `manual:${num(r, 1)}` : 'auto:0'; };
+        return `${nPart(parts[0])}|${nPart(parts[1])}|${parts[2] || 'cf:011111'}`;
+    }
+
     function diffFingerprints(saved, current) {
         if (!saved || !current) return { changed: false, reasons: [] };
         if (saved.fullHash && saved.fullHash === current.fullHash) return { changed: false, reasons: [] };
         const reasons = [];
         if (saved.codeHash !== current.codeHash) reasons.push('code');
         if (saved.inputsHash !== current.inputsHash) reasons.push('inputs');
-        if (saved.tpSig !== current.tpSig) reasons.push('tp_policy');
+        if (normTpSigForDiff(saved.tpSig) !== normTpSigForDiff(current.tpSig)) reasons.push('tp_policy');
         if (saved.chainSig !== current.chainSig) reasons.push('chain_policy');
         if (saved.feeSig !== current.feeSig) reasons.push('fees');
         if (saved.specSig !== current.specSig) reasons.push('broker_spec');
@@ -292,7 +300,12 @@
             try {
                 const cleanSym = sym.split(':').pop().trim();
                 const cnt = Math.min(20000, Math.max(500, estimatedBars + 50));
-                const out = await withTimeout(root.MT5API.fetchBars(cleanSym, res, fromSec, toSec, cnt), timeoutMs);
+                const wantBrk = String(broker || '').trim().toUpperCase();
+                const mt5AccId = wantBrk.startsWith('MT5@')
+                    ? (root.TVRangeCacheMath?.findMt5AccountIdForBroker?.(root.MT5API.accounts, wantBrk) || ((root.MT5API.accounts || []).find((a) => a?.id && String(a.server || '').toUpperCase().replace(/[^A-Z0-9]+/g, '') === wantBrk.slice(4).replace(/[^A-Z0-9]+/g, ''))?.id || null))
+                    : null;
+                if (wantBrk.startsWith('MT5@') && !mt5AccId) return { ok: false, source: 'mt5', bars: [], reason: `server_offline:${wantBrk}` };
+                const out = await withTimeout(root.MT5API.fetchBars(cleanSym, res, fromSec, toSec, cnt, mt5AccId), timeoutMs);
                 const bars = normalizeBarsMs(Array.isArray(out) ? out : (out && out.bars));
                 if (bars.length) return { ok: true, source: 'mt5', bars, reason: '' };
             } catch (e) {

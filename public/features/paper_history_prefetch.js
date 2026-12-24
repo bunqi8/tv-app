@@ -130,18 +130,32 @@
         } catch (_) { return ''; }
     }
 
+    function findMt5AccountForBroker(api, rawBrokerOrServer) {
+        const list = Array.isArray(api?.accounts) ? api.accounts : [];
+        const raw = String(rawBrokerOrServer || '').trim().toUpperCase().replace(/^MT5@/, '');
+        if (!raw || raw === 'MT5') return null;
+        const want = raw.replace(/[^A-Z0-9]+/g, '');
+        const hits = list.filter((a) => a && a.id && String(a.server || a.broker || '').toUpperCase().replace(/[^A-Z0-9]+/g, '') === want);
+        return hits.find((a) => a.connected !== false) || hits[0] || null;
+    }
+
     function resolveMt5BridgeTarget(account) {
         const api = root.MT5API;
         if (!api) return null;
-        const ep = (typeof api.getActiveEndpoint === 'function' ? api.getActiveEndpoint() : null);
+        const isBoundMt5 = String((account && account.boundBrokerKey) || '').toLowerCase().startsWith('mt5');
+        const wantSrv = isBoundMt5 && account && account.boundServer ? String(account.boundServer).trim() : '';
+        const hasAccList = Array.isArray(api.accounts) && api.accounts.length > 0;
+        const matched = (wantSrv && hasAccList) ? findMt5AccountForBroker(api, wantSrv) : null;
+        if (wantSrv && hasAccList && account?.brokerBindMode === 'strict_broker_server' && !matched) return null;
+        const acc = matched || (typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null);
+        const accId = acc && acc.id ? String(acc.id) : null;
+        const ep = (accId && typeof api.getEndpointForAccount === 'function' ? api.getEndpointForAccount(accId) : null)
+            || (typeof api.getActiveEndpoint === 'function' ? api.getActiveEndpoint() : null);
         const base = ep && ep.url ? String(ep.url).replace(/\/+$/, '') : '';
         const key = ep && ep.apiKey ? String(ep.apiKey).trim() : '';
         if (!base || !key) return null;
-        const acc = (typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null);
-        const isBoundMt5 = String((account && account.boundBrokerKey) || '').toLowerCase().startsWith('mt5');
-        const rawSrv = (acc && acc.server) || (isBoundMt5 && account && account.boundServer) || '';
+        const rawSrv = (acc && acc.server) || (matched ? wantSrv : (wantSrv || ''));
         const srv = String(rawSrv).toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
-        const accId = acc && acc.id ? String(acc.id) : null;
         const brokerNs = srv ? `MT5@${srv}` : (accId ? `MT5@ACC_${accId.toUpperCase().replace(/[^A-Z0-9-]+/g, '_')}` : 'MT5');
         return {
             base,
@@ -453,7 +467,10 @@
                 try {
                     if (isMt5) {
                         if (!root.MT5API?.fetchBars) throw new Error('MT5 API not connected');
-                        const bars = await root.MT5API.fetchBars(job.fetchSym, job.res, chunk.from, chunk.to, 50000, null, { noCacheFallback: false });
+                        const hasSrv = job.broker.includes('@');
+                        const accHit = hasSrv ? findMt5AccountForBroker(root.MT5API, job.broker) : null;
+                        if (hasSrv && !accHit) throw new Error(`MT5 account for ${job.broker} is not connected`);
+                        const bars = await root.MT5API.fetchBars(job.fetchSym, job.res, chunk.from, chunk.to, 50000, accHit ? accHit.id : null, { noCacheFallback: Boolean(o.forceRefresh) });
                         const n = Array.isArray(bars) ? bars.length : 0;
                         stats.fetchedBars += n;
                         if (n === 0) emptyStreak++; else emptyStreak = 0;
@@ -583,6 +600,8 @@
             return list.find((m) => m && String(m.broker || '').toUpperCase() === String(broker || '').toUpperCase() && String(m.symbol || '').toUpperCase() === String(symbol || '').toUpperCase() && String(m.res || '').toUpperCase() === String(res || '').toUpperCase()) || null;
         };
         const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        const mt5Acc = isMt5 && String(broker || '').includes('@') ? findMt5AccountForBroker(root.MT5API, broker) : null;
+        if (isMt5 && String(broker || '').includes('@') && !mt5Acc) return { filled: 0, total: 0, remainingGaps: 0, errors: [`MT5 account for ${broker} is not connected`] };
         const meta = await findMeta();
         const gaps = (meta && Array.isArray(meta.internalGaps)) ? meta.internalGaps.filter((g) => g && g.to > g.from) : [];
         if (!gaps.length) return { filled: 0, total: 0, remainingGaps: 0, errors: [] };
@@ -591,7 +610,7 @@
             try {
                 if (isMt5) {
                     if (!root.MT5API?.fetchBars) throw new Error('MT5 API not connected');
-                    const bars = await root.MT5API.fetchBars(symbol, res, g.from, g.to, 50000, null, { noCacheFallback: true });
+                    const bars = await root.MT5API.fetchBars(symbol, res, g.from, g.to, 50000, mt5Acc ? mt5Acc.id : null, { noCacheFallback: true });
                     if (Array.isArray(bars)) filled++;
                 } else {
                     if (!root.FyersAPI?.getDeepHistory) throw new Error('FYERS API not ready');

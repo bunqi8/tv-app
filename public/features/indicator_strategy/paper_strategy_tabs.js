@@ -403,11 +403,12 @@
         modeBar.querySelectorAll('[data-lcard-act]').forEach((btn) => {
             btn.onclick = async (e) => {
                 e.stopPropagation();
-                const act = btn.getAttribute('data-lcard-act'), aidNow = bufNow?.tempAccountId || accId;
-                if (act === 'catch-up') { br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { force: true }); }
+                const act = btn.getAttribute('data-lcard-act'), aidNow = accId.startsWith('paper_temp_') ? accId : (bufNow?.tempAccountId || accId), bmAct = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(aidNow) || null;
+                const runTarget = { accountId: aidNow, ...(bmAct?.symbol ? { symbol: bmAct.symbol } : {}), ...(bmAct?.res ? { res: bmAct.res, resolution: bmAct.res } : {}), ...(bmAct?.broker ? { broker: bmAct.broker } : {}) };
+                if (act === 'catch-up') { br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { ...runTarget, force: true }); }
                 else if (act === 'full-rerun') {
                     if (ledgers.hl && root.TVStrategyLifecycle?.confirmModal && !(await root.TVStrategyLifecycle.confirmModal({ title: 'Run Full Rerun (HL)?', body: 'Recomputes all cached bars from scratch and replaces the saved Headless ledger.', confirmLabel: 'Full Rerun' }))) return;
-                    br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true });
+                    br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { ...runTarget, force: true, forceFull: true, bypassCache: true });
                 } else if (act === 'grab-tv') { br.setSignalSource?.(stratName, 'tv_chart'); triggerChartSignalRescan(stratName); }
                 else if (act === 'clear-hl' || act === 'clear-tv') {
                     const src = act === 'clear-tv' ? 'tv_chart' : 'headless';
@@ -420,9 +421,9 @@
         });
         modeBar.querySelectorAll('[data-mod-act]').forEach((btn) => {
             btn.onclick = async () => {
-                const act = btn.getAttribute('data-mod-act'), aidNow = bufNow?.tempAccountId || accId;
+                const act = btn.getAttribute('data-mod-act'), aidNow = accId.startsWith('paper_temp_') ? accId : (bufNow?.tempAccountId || accId), bmAct = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(aidNow) || null;
                 if (act === 'freeze') { root.TVStrategySnapshotStore?.updateMetaStatus?.(aidNow, { syncState: 'synced', syncNote: 'Kept frozen by user' }, srcMode); }
-                else if (act === 'rerun') { await br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true }); }
+                else if (act === 'rerun') { await br.runAllCachedForStrategy?.(stratName, { accountId: aidNow, ...(bmAct?.symbol ? { symbol: bmAct.symbol } : {}), ...(bmAct?.res ? { res: bmAct.res, resolution: bmAct.res } : {}), ...(bmAct?.broker ? { broker: bmAct.broker } : {}), force: true, forceFull: true, bypassCache: true }); }
                 renderPane(stratName);
             };
         });

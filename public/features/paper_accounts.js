@@ -8364,7 +8364,7 @@
             if (typeof window.TVLazyLoadFeature === 'function') {
                 Promise.all([
                     window.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
-                    window.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261221phpI', { immediate: true }),
+                    window.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261224phpK', { immediate: true }),
                     window.TVLazyLoadFeature('features/paper_account_modal/styles.js?v=20261224pamF', { immediate: true }),
                     window.TVLazyLoadFeature('features/paper_account_modal/strategy_modal.js?v=20261224pamF', { immediate: true }),
                     window.TVLazyLoadFeature('features/paper_account_modal/normal_extras.js?v=20261224pamF', { immediate: true }),

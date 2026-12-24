@@ -134,3 +134,50 @@ test('partialRange contract wired across runner, tester_bridge, panel_ui, and in
     assert.ok(rcb.includes('bm?.symbol || tInfo.stratSym || buf?.targetSym'));
     assert.ok(rcb.includes('isChartMismatch'));
 });
+
+test('markActiveSource highlights exactly one row across multiple brokers', () => {
+    const { feeds, allRows } = M.matchSymbolCaches(sampleCaches, 'DERIV:XAUUSD', '5');
+    const active = M.pickActiveFeed(feeds, 'MT5@DERIV-DEMO');
+    const marked = M.markActiveSource(allRows, active);
+    const activeRows = marked.filter((r) => r.isActiveSource);
+    assert.equal(activeRows.length, 1);
+    assert.equal(activeRows[0].broker, 'MT5@DERIV-DEMO');
+    assert.equal(activeRows[0].res, '1');
+});
+
+test('findMt5AccountIdForBroker strictly matches server and prefers connected account', () => {
+    const accs = [
+        { id: 'acc-5ers', server: 'FivePercentOnline-Real', connected: true },
+        { id: 'acc-deriv-old', server: 'Deriv-Demo', connected: false },
+        { id: 'acc-deriv-live', server: 'Deriv-Demo', connected: true },
+    ];
+    assert.equal(M.findMt5AccountIdForBroker(accs, 'MT5@DERIV-DEMO'), 'acc-deriv-live');
+    assert.equal(M.findMt5AccountIdForBroker(accs, 'MT5@FIVEPERCENTONLINE-REAL'), 'acc-5ers');
+    assert.equal(M.findMt5AccountIdForBroker(accs, 'MT5@EXNESS-REAL'), null);
+    assert.equal(M.findMt5AccountIdForBroker(accs, 'FYERS'), null);
+});
+
+test('snapshot_sync normalizes unused Auto TP/SL ratios while preserving real Manual/fee diffs', () => {
+    const SS = require('../public/features/indicator_strategy/snapshot_sync.js');
+    const saved = { fullHash: 'old', codeHash: 'c1', inputsHash: 'i1', tpSig: 'auto:4|auto:1|cf:011111', chainSig: 'C:20', feeSig: 'f1', specSig: 's1', barSrcSig: 'b1' };
+    const curAuto = SS.buildFingerprint({ code: '', tpPolicy: { tpMode: 'auto', tpRr: 1, slMode: 'auto', slRr: 2, coverFeesInTp: false } });
+    assert.equal(curAuto.tpSig, 'auto:0|auto:0|cf:011111');
+    assert.equal(SS.diffFingerprints(saved, { ...saved, fullHash: 'new', tpSig: curAuto.tpSig }).changed, false);
+    assert.equal(SS.diffFingerprints(saved, { ...saved, fullHash: 'new', tpSig: 'manual:2|auto:0|cf:011111' }).changed, true);
+    assert.equal(SS.diffFingerprints(saved, { ...saved, fullHash: 'new', tpSig: 'auto:0|auto:0|cf:111111' }).changed, true);
+});
+
+test('cache_autosync and cache_manager strictly isolate MT5@server and never leak into FYERS', () => {
+    const CA = require('../public/features/indicator_strategy/cache_autosync.js');
+    const hit = CA.matchCacheMeta({ baseSym: 'XAUUSD', res: '1', broker: 'MT5@DERIV-DEMO' }, sampleCaches);
+    assert.equal(hit.broker, 'MT5@DERIV-DEMO');
+    const miss = CA.matchCacheMeta({ baseSym: 'XAUUSD', res: '1', broker: 'MT5@FTMO-DEMO' }, sampleCaches);
+    assert.equal(miss, null);
+    const cm = fs.readFileSync('public/features/cache_manager/ui.js', 'utf8');
+    assert.ok(!cm.includes("=== 'MT5' && global.MT5API?.fetchBars"));
+    assert.ok(cm.includes("startsWith('MT5')"));
+    const php = fs.readFileSync('public/features/paper_history_prefetch.js', 'utf8');
+    assert.ok(php.includes('findMt5AccountForBroker'));
+    const rca = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
+    assert.ok(rca.includes('tvrcb-dl-go') && rca.includes('tvrcb-dl-tail') && rca.includes('data-rcb-redl') && rca.includes('data-rcb-del'));
+});

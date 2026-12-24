@@ -92,6 +92,17 @@
             || cands[0];
     }
 
+    function findMt5AccId(broker) {
+        const list = Array.isArray(global.MT5API?.accounts) ? global.MT5API.accounts : [];
+        const raw = String(broker || '').toUpperCase().trim();
+        if (!raw.startsWith('MT5')) return null;
+        const want = raw.startsWith('MT5@') ? raw.slice(4).replace(/[^A-Z0-9]+/g, '') : '';
+        if (global.TVRangeCacheMath?.findMt5AccountIdForBroker) return global.TVRangeCacheMath.findMt5AccountIdForBroker(list, raw);
+        if (!want) return list[0]?.id || null;
+        const hits = list.filter((a) => a?.id && String(a.server || a.broker || '').toUpperCase().replace(/[^A-Z0-9]+/g, '') === want);
+        return (hits.find((a) => a.connected !== false) || hits[0])?.id || null;
+    }
+
     async function fillSeriesGaps(broker, symbol, res) {
         const bc = global.TVBarCache;
         if (!bc) return { gapsFound: 0, gapsFilled: 0 };
@@ -103,10 +114,14 @@
             if (prev && g.from <= prev.to) prev.to = Math.max(prev.to, g.to);
             else todos.push({ from: g.from, to: g.to });
         }
+        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        const mt5AccId = isMt5 ? findMt5AccId(broker) : null;
+        if (isMt5 && String(broker || '').includes('@') && !mt5AccId) return { gapsFound: todos.length, gapsFilled: 0, error: `MT5 account for ${broker} is not connected` };
         let filled = 0;
         for (const g of todos.reverse()) {
-            if (String(broker).toUpperCase() === 'MT5' && global.MT5API?.fetchBars) {
-                const bars = await global.MT5API.fetchBars(symbol, res, g.from, g.to, 5000, null, { noCacheFallback: true });
+            if (isMt5) {
+                if (!global.MT5API?.fetchBars) return { gapsFound: todos.length, gapsFilled: filled, error: 'MT5 API not connected' };
+                const bars = await global.MT5API.fetchBars(symbol, res, g.from, g.to, 50000, mt5AccId, { noCacheFallback: true });
                 if (Array.isArray(bars)) filled++;
             } else if (global.FyersAPI?.getDeepHistory) {
                 const r = await global.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, 'gap_fill');
@@ -119,9 +134,13 @@
     async function fetchRangeForSeries(broker, symbol, res, fromSec, toSec, forceRefresh = false) {
         const bc = global.TVBarCache;
         if (!bc || !(toSec > fromSec)) return { ok: false };
+        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
+        const mt5AccId = isMt5 ? findMt5AccId(broker) : null;
+        if (isMt5 && String(broker || '').includes('@') && !mt5AccId) return { ok: false, error: `MT5 account for ${broker} is not connected` };
         if (forceRefresh && bc.resetSeriesCoverage) await bc.resetSeriesCoverage(broker, symbol, res, { fromSec, toSec });
-        if (String(broker).toUpperCase() === 'MT5' && global.MT5API?.fetchBars) {
-            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 5000, null, { noCacheFallback: forceRefresh });
+        if (isMt5) {
+            if (!global.MT5API?.fetchBars) return { ok: false, error: 'MT5 API not connected' };
+            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 50000, mt5AccId, { noCacheFallback: forceRefresh });
             return { ok: Array.isArray(bars), barsCount: bars?.length || 0 };
         }
         if (global.FyersAPI?.getDeepHistory) {
