@@ -1336,13 +1336,11 @@ const Datafeed = {
                     assetType = 'crypto';
                 }
 
-                const desc = info && info.description ? info.description : cleanSym;
-                const rawSess = (info && info.session)
-                    ? info.session
-                    : ((mkt && mkt.session) ? mkt.session : '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6');
-                const offSec = Number((info && info.broker_offset_sec) || 0);
+                const desc = info?.description || cleanSym;
+                const rawSess = info?.session || mkt?.session || '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6';
+                const offSec = Number(info?.broker_offset_sec || 0);
                 const sessionStr = (rawSess === '24x7' && offSec !== 0)
-                    ? (() => { const m = ((Math.round(-offSec / 60) % 1440) + 1440) % 1440, hm = `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`; return `${hm}-${hm}:1234567`; })()
+                    ? ((hm => `${hm}-${hm}:1234567`)((m => `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`)(((Math.round(-offSec / 60) % 1440) + 1440) % 1440)))
                     : rawSess;
                 const tzStr = (info && info.timezone) ? info.timezone : (mkt ? mkt.timezone : 'Etc/UTC');
                 const isExplicitClosed = Boolean((info && info.market_open === false) || (mkt && mkt.isOpen === false));
@@ -1399,6 +1397,10 @@ const Datafeed = {
                     earliest_date: earliestDate
                 };
                 setTimeout(() => onSymbolResolvedCallback(symbolInfo));
+                if (!info?.session) {
+                    const p = [brokerExchange, cleanSym, fullSymbolName, sessionStr, () => _isCut(symbolInfo)];
+                    window.TVMarketState?.scheduleMt5SessionSync ? window.TVMarketState.scheduleMt5SessionSync(...p) : (window._tvPendingSessSync = p);
+                }
             };
 
             if (symInfo && symInfo.session) {
@@ -2219,13 +2221,10 @@ const Datafeed = {
                     if (window.MT5UI && typeof window.MT5UI.hideChartConnectingBanner === 'function') {
                         window.MT5UI.hideChartConnectingBanner();
                     }
-                    // Filter out any invalid bars or future anomalies (allowing 5 min buffer)
-                    const maxAllowedTime = Date.now() + 300000;
-                    const isDwm = String(resolution).toUpperCase().includes('D') || 
-                                  String(resolution).toUpperCase().includes('W') || 
-                                  String(resolution).toUpperCase().includes('M');
+                    const isDwm = /[DWM]/i.test(String(resolution));
                     const validBars = mt5Bars
-                        .filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
+                        .filter(b => b.time && b.time <= (Date.now() + (isDwm ? 54000000 : 300000)) && !isNaN(b.close))
+                        .map(b => isDwm ? { ...b, time: Math.floor((Number(b.time) + 43200000) / 86400000) * 86400000 } : b);
                     validBars.sort((a, b) => a.time - b.time);
 
                     if (validBars.length > 0) {
@@ -2667,7 +2666,7 @@ const Datafeed = {
                           String(resolution).toUpperCase().includes('W') || 
                           String(resolution).toUpperCase().includes('M');
 
-            const alignTime = (t) => t;
+            const alignTime = (t) => isDwm ? Math.floor((Number(t) + 43200000) / 86400000) * 86400000 : t;
 
             // Retrieve or recover authoritative lastBar for this subscription
             if (!window._tvLastBar) window._tvLastBar = {};
@@ -2766,8 +2765,8 @@ const Datafeed = {
                 }
                 let barTime;
                 if (isDwm) {
-                    const _offMs = Number(tick.broker_offset_sec || 0) * 1000;
-                    barTime = Math.floor((tickTime + _offMs) / 86400000) * 86400000 - _offMs;
+                    const _offMs = Number(tick.broker_offset_sec ?? window.MT5API?.getSymbolInfo?.(cleanSym)?.broker_offset_sec ?? 0) * 1000;
+                    barTime = Math.floor((tickTime + _offMs) / 86400000) * 86400000;
                 } else {
                     barTime = Math.floor(tickTime / tfMs) * tfMs;
                 }
@@ -2806,10 +2805,13 @@ const Datafeed = {
                         isNewBar = true;
                         targetBarTime = brokerCandleTime;
                     }
+                } else if (isDwm) {
+                    if (barTime > lastBar.time) {
+                        isNewBar = true;
+                        targetBarTime = barTime;
+                    }
                 } else {
-                    const nextBarTime = isDwm 
-                        ? (lastBar.time + 86400 * 1000) 
-                        : (lastBar.time + tfMs);
+                    const nextBarTime = lastBar.time + tfMs;
                     if (tickTime >= nextBarTime) {
                         isNewBar = true;
                         targetBarTime = barTime >= nextBarTime ? barTime : nextBarTime;

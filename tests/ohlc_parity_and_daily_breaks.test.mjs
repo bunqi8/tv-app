@@ -122,3 +122,25 @@ test('TVMt5BarCache.hasCloseDailyDuplicates detects offset-flipped duplicate dai
         { time: t0 + 24 * 3600000 },
     ]), false);
 });
+
+test('MT5 DWM trading-date alignment satisfies TradingView has_daily spec across broker offsets', () => {
+    const toTvDay = (ms) => Math.floor((Number(ms) + 43200000) / 86400000) * 86400000;
+    const normSess = (rs, os) => (rs === '24x7' && os !== 0)
+        ? (() => { const m = ((Math.round(-os / 60) % 1440) + 1440) % 1440, hm = `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`; return `${hm}-${hm}:1234567`; })()
+        : rs;
+    // 5%ers winter (+7200s): 2026-12-24T22:00Z -> 2026-12-25T00:00Z with session 2200-2200:1234567
+    assert.equal(new Date(toTvDay(Date.UTC(2026, 11, 24, 22, 0))).toISOString(), '2026-12-25T00:00:00.000Z');
+    assert.equal(normSess('24x7', 7200), '2200-2200:1234567');
+    // 5%ers summer DST (+10800s): 2026-06-24T21:00Z -> 2026-06-25T00:00Z with session 2100-2100:1234567
+    assert.equal(new Date(toTvDay(Date.UTC(2026, 5, 24, 21, 0))).toISOString(), '2026-06-25T00:00:00.000Z');
+    assert.equal(normSess('24x7', 10800), '2100-2100:1234567');
+    // Deriv (0s): 2026-12-24T00:00Z stays 2026-12-24T00:00Z with session 24x7
+    assert.equal(new Date(toTvDay(Date.UTC(2026, 11, 24, 0, 0))).toISOString(), '2026-12-24T00:00:00.000Z');
+    assert.equal(normSess('24x7', 0), '24x7');
+    // Idempotent when already shifted to 00:00Z
+    assert.equal(toTvDay(Date.UTC(2026, 11, 25, 0, 0)), Date.UTC(2026, 11, 25, 0, 0));
+    // Live tick rollover at 2026-12-25T22:00:01Z under +7200s creates 2026-12-26T00:00:00Z (> Dec 25 bar)
+    const tickBarTime = Math.floor((Date.UTC(2026, 11, 25, 22, 0, 1) + 7200000) / 86400000) * 86400000;
+    assert.equal(new Date(tickBarTime).toISOString(), '2026-12-26T00:00:00.000Z');
+    assert.ok(tickBarTime > Date.UTC(2026, 11, 25, 0, 0));
+});

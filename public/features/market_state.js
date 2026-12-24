@@ -384,6 +384,41 @@
         };
     }
 
+    function normalizeMt5Session(rawSess, offSec) {
+        const os = Number(offSec || 0);
+        if (rawSess === '24x7' && os !== 0) {
+            const m = ((Math.round(-os / 60) % 1440) + 1440) % 1440;
+            const hm = `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`;
+            return `${hm}-${hm}:1234567`;
+        }
+        return rawSess;
+    }
+
+    const _sessSynced = new Set();
+    function scheduleMt5SessionSync(brokerExchange, cleanSym, fullSymbolName, fallbackSess, isCutFn) {
+        if (!root.MT5API || typeof root.MT5API.fetchSymbolInfo !== 'function') return;
+        const key = `${brokerExchange || 'MT5'}::${cleanSym}`;
+        if (_sessSynced.has(key)) return;
+        let tries = 0;
+        const timer = setInterval(async () => {
+            tries += 1;
+            if (_sessSynced.has(key) || tries > 10) { clearInterval(timer); return; }
+            try {
+                const cur = root.tvWidget?.activeChart?.();
+                if (!cur || cur.symbol?.() !== fullSymbolName || (isCutFn && isCutFn())) return;
+                const f = await root.MT5API.fetchSymbolInfo(cleanSym, null, true).catch(() => null);
+                if (f && f.session) {
+                    clearInterval(timer);
+                    _sessSynced.add(key);
+                    const liveSess = normalizeMt5Session(f.session, f.broker_offset_sec);
+                    if (liveSess && liveSess !== fallbackSess && cur.symbol?.() === fullSymbolName && !(isCutFn && isCutFn())) {
+                        cur.setSymbol(fullSymbolName);
+                    }
+                }
+            } catch (_) {}
+        }, 1500);
+    }
+
     function patchFySymbol(symbolInfo, fallbackClosed = false) {
         const fullSym = symbolInfo?.full_name || `${symbolInfo?.exchange || ''}:${symbolInfo?.name || ''}`;
         const cal = root.TVMarketHolidays?.getTvCalendarPatch?.(fullSym, symbolInfo?.session || '', symbolInfo?.timezone || 'Asia/Kolkata') || {};
@@ -394,10 +429,17 @@
     const api = {
         LIVE_FRESH_MS, EARLY_CLOSE_FREEZE_MS,
         recordMt5State, recordFyersTick, updateFyersExchangeStatus, pollFyersMarketStatus,
-        onMt5Msg, mt5Status, mt5SymbolPatch, patchFySymbol,
+        onMt5Msg, mt5Status, mt5SymbolPatch, normalizeMt5Session, scheduleMt5SessionSync, patchFySymbol,
         resolve, getTvDataStatus, getTvCorrections, fmtTimeInTz,
-        _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersConfirmedClosedExch.clear(); _fyersLastPollAt = 0; },
+        _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersConfirmedClosedExch.clear(); _fyersLastPollAt = 0; _sessSynced.clear(); },
     };
-    if (root) root.TVMarketState = api;
+    if (root) {
+        root.TVMarketState = api;
+        if (Array.isArray(root._tvPendingSessSync)) {
+            const p = root._tvPendingSessSync;
+            root._tvPendingSessSync = null;
+            scheduleMt5SessionSync(...p);
+        }
+    }
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
