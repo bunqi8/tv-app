@@ -292,9 +292,8 @@
         const sess = root.TVLiveSession?.getSession?.(indicatorName) || null;
         const cutoffMs = getLiveCutoffMs(curRes);
         const afterSessionStart = Boolean(sess && sess.mode === 'live' && sess.startedAtMs > 0 && barTimeMs >= sess.startedAtMs);
-        if (!opts.allowHistorical && !inReplay && !afterSessionStart && barTimeMs > 0 && barTimeMs < (Date.now() - cutoffMs)) {
-            return 0;
-        }
+        const allowReplayBar = !inReplay || !root.TVLiveSession?.shouldExecuteReplayBar || root.TVLiveSession.shouldExecuteReplayBar(indicatorName, barTimeMs);
+        if (!opts.allowHistorical && !inReplay && !afterSessionStart && barTimeMs > 0 && barTimeMs < (Date.now() - cutoffMs)) return 0;
         const px = Number((rawIntent && rawIntent.price) || (bar && bar.close) || 0);
         let dispatched = 0;
 
@@ -305,7 +304,7 @@
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
             if (rm === 'live' && inReplay) continue;
-            if (rm === 'replay' && !inReplay) continue;
+            if (rm === 'replay' && (!inReplay || !allowReplayBar)) continue;
             const allowNow = timingMath?.shouldAcceptSignal
                 ? timingMath.shouldAcceptSignal(rawIntent, isClosed, cfg.execTiming)
                 : (isClosed || cfg.execTiming === 'intrabar');
@@ -353,7 +352,7 @@
             const rm = String(cfg.runMode || 'live').toLowerCase();
             if (rm === 'backtest') continue;
             if (rm === 'live' && inReplay) continue;
-            if (rm === 'replay' && !inReplay) continue;
+            if (rm === 'replay' && (!inReplay || (root.TVLiveSession?.shouldExecuteReplayBar && !root.TVLiveSession.shouldExecuteReplayBar(cfg.indicatorName, barTimeMs)))) continue;
             if (activePaperId && String(cfg.accountId) !== String(activePaperId)) continue;
             if (cfg.execTiming === 'bar_close' && !closed) continue;
             const rt = syncRuntimeFromPaper(cfg.accountId, symbol);

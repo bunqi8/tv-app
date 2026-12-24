@@ -138,7 +138,7 @@ test('paper_strategy_tabs merges Analytics into P&L and keeps Chains/Strategy wi
     const dock = fs.readFileSync(path.resolve('public/features/bottom_dock.js'), 'utf8');
     assert.ok(dock.includes('TVPaperStrategyTabs.isUnifiedMode()'), 'bottom_dock must hide separate Strategy tab in unified mode');
     const runner = fs.readFileSync(path.resolve('public/features/indicator_strategy/runner.js'), 'utf8');
-    assert.ok(runner.includes("if (rm === 'backtest') continue;") && runner.includes("if (rm === 'replay' && !inReplay) continue;"));
+    assert.ok(runner.includes("if (rm === 'backtest') continue;") && runner.includes("if (rm === 'replay' && (!inReplay || !allowReplayBar)) continue;"));
     const bp = fs.readFileSync(path.resolve('public/features/broker_panel.js'), 'utf8');
     assert.ok(bp.includes("btn.classList.contains('tv-pst-subtab')"), 'broker_panel pointerdown/click must ignore tv-pst-subtab so clicks never re-render away');
     assert.ok(pst.includes("addEventListener('pointerdown'"), 'tv-pst-subtab must stop pointerdown propagation');
@@ -257,7 +257,7 @@ test('Backtest/Paper Live/Paper Replay are mutually exclusive, Temp Paper config
     const pstSrc = fs.readFileSync(path.join(dir, 'paper_strategy_tabs.js'), 'utf8');
 
     assert.ok(runnerSrc.includes("if (rm === 'live' && inReplay) continue;"), 'live mode must pause during Bar Replay');
-    assert.ok(runnerSrc.includes("if (rm === 'replay' && !inReplay) continue;"), 'replay mode must ignore live non-replay ticks');
+    assert.ok(runnerSrc.includes("if (rm === 'replay' && (!inReplay || !allowReplayBar)) continue;"), 'replay mode must ignore live non-replay ticks and pre-cut warmup bars');
     assert.ok(storeSrc.includes("rec.accountId.startsWith('paper_temp_')"), 'paper_temp_* runtime configs must stay in-memory only');
     const spuiSrc = fs.readFileSync(path.join(dir, 'strategy_panel_ui.js'), 'utf8');
     assert.ok(spuiSrc.includes('grid-template-columns:minmax(275px,1.08fr) minmax(250px,0.96fr) minmax(285px,1.16fr)') && !spuiSrc.includes('max-width:760px'), 'Strategy panel must fill full width with 3 balanced cards');

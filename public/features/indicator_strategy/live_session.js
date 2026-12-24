@@ -122,12 +122,14 @@
         const rm = ['backtest', 'live', 'replay'].includes(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'backtest';
         if (rm === 'backtest') { clearSession(strategyName); return null; }
         const prev = _sessions.get(key) || {};
-        const ts = Number(startedAtMs) > 0 ? Number(startedAtMs) : (prev.startedAtMs || Date.now());
+        const awaitingCut = Boolean(opts.awaitingReplayCut && rm === 'replay');
+        const ts = Number(startedAtMs) > 0 ? Number(startedAtMs) : (awaitingCut ? 0 : (prev.startedAtMs || Date.now()));
         const sess = {
             key,
             strategyName: String(strategyName).trim(),
             mode: rm,
             startedAtMs: ts,
+            awaitingReplayCut: awaitingCut,
             showPreStart: opts.showPreStart !== undefined ? Boolean(opts.showPreStart) : Boolean(prev.showPreStart),
             signalSource: opts.signalSource || prev.signalSource || 'tv_chart',
             accountId: opts.accountId || prev.accountId || '',
@@ -146,7 +148,7 @@
         };
         _sessions.set(key, sess);
         persistPut(sess);
-        if (opts.drawMarker !== false) drawStartMarker(strategyName, ts, rm);
+        if (opts.drawMarker !== false && !awaitingCut && ts > 0) drawStartMarker(strategyName, ts, rm);
         return sess;
     }
 
@@ -169,24 +171,79 @@
         removeStartMarker(strategyName);
     }
 
+    function getReplayWindow(strategyName) {
+        const sess = getSession(strategyName);
+        const br = root.TVBarReplay;
+        const cutSec = Number((br && typeof br.isActive === 'function' && br.isActive() && typeof br.getCutoffSec === 'function') ? br.getCutoffSec() : 0);
+        const cutMs = cutSec > 0 ? cutSec * 1000 : 0;
+        const isReplay = Boolean(sess && sess.mode === 'replay');
+        return {
+            session: sess,
+            isReplay,
+            awaitingCut: Boolean(isReplay && sess.awaitingReplayCut),
+            startMs: (isReplay && sess.awaitingReplayCut) ? 0 : Number(sess?.startedAtMs || 0),
+            cutMs,
+        };
+    }
+
+    function shouldExecuteReplayBar(strategyName, barTimeMs) {
+        const t = Number(barTimeMs || 0);
+        if (!(t > 0)) return false;
+        const rw = getReplayWindow(strategyName);
+        if (!rw.isReplay) return true;
+        if (rw.awaitingCut || !(rw.startMs > 0)) return false;
+        if (t < rw.startMs) return false;
+        if (rw.cutMs > 0 && t > rw.cutMs) return false;
+        return true;
+    }
+
     function filterChains(strategyName, openChains, closedChains) {
         const open = Array.isArray(openChains) ? openChains : [];
         const closed = Array.isArray(closedChains) ? closedChains : [];
         const sess = getSession(strategyName);
-        if (!sess || sess.mode === 'backtest' || sess.showPreStart || !(sess.startedAtMs > 0)) {
+        if (!sess || sess.mode === 'backtest' || sess.showPreStart) {
             return { open, closed, hiddenCount: 0, session: sess };
         }
+        if (sess.mode === 'replay' && sess.awaitingReplayCut) {
+            return { open: [], closed: [], hiddenCount: open.length + closed.length, session: sess };
+        }
+        if (!(sess.startedAtMs > 0)) return { open, closed, hiddenCount: 0, session: sess };
         const cut = sess.startedAtMs;
-        const fOpen = open.filter((c) => Number(c?.startTime || c?.endTime || 0) >= cut);
-        const fClosed = closed.filter((c) => Number(c?.startTime || c?.endTime || 0) >= cut);
+        const rw = getReplayWindow(strategyName);
+        const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
+        const keep = (c) => { const t = Number(c?.startTime || c?.endTime || 0); return t >= cut && t <= maxMs; };
+        const fOpen = open.filter(keep);
+        const fClosed = closed.filter(keep);
         return { open: fOpen, closed: fClosed, hiddenCount: (open.length - fOpen.length) + (closed.length - fClosed.length), session: sess };
+    }
+
+    function filterResultForDisplay(strategyName, simRes) {
+        if (!simRes) return simRes;
+        const sess = getSession(strategyName);
+        if (!sess || sess.mode === 'backtest' || sess.showPreStart) return simRes;
+        const f = filterChains(strategyName, simRes.openChains, simRes.closedChains);
+        const trades = Array.isArray(simRes.executedTrades)
+            ? simRes.executedTrades.filter((tr) => {
+                const t = Number(tr?.time || 0);
+                if (sess.mode === 'replay' && sess.awaitingReplayCut) return false;
+                if (sess.startedAtMs > 0 && t < sess.startedAtMs) return false;
+                const rw = getReplayWindow(strategyName);
+                if (rw.isReplay && rw.cutMs > 0 && t > rw.cutMs) return false;
+                return true;
+            })
+            : simRes.executedTrades;
+        return { ...simRes, openChains: f.open, closedChains: f.closed, executedTrades: trades };
     }
 
     function filterSignals(strategyName, signals) {
         const list = Array.isArray(signals) ? signals : [];
         const sess = getSession(strategyName);
-        if (!sess || sess.mode === 'backtest' || sess.showPreStart || !(sess.startedAtMs > 0)) return list;
-        return list.filter((s) => Number(s?.time || 0) >= sess.startedAtMs);
+        if (!sess || sess.mode === 'backtest' || sess.showPreStart) return list;
+        if (sess.mode === 'replay' && sess.awaitingReplayCut) return [];
+        if (!(sess.startedAtMs > 0)) return list;
+        const rw = getReplayWindow(strategyName);
+        const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
+        return list.filter((s) => { const t = Number(s?.time || 0); return t >= sess.startedAtMs && t <= maxMs; });
     }
 
     function waitAndDrawStartMarker(strategyName, startedAtMs, mode, tries = 10) {
@@ -270,9 +327,14 @@
         const pool = Array.isArray(rawSignals)
             ? rawSignals
             : (sess.signalSource === 'headless' ? (buf?.headlessSignals || []) : (buf?.chartSignals || []));
-        // Strictly ignore unclosed forming bars so repainting intrabar signals never enter Paper ledger
+        if (sess.mode === 'replay' && sess.awaitingReplayCut) {
+            return { signals: 0, closed: 0, open: 0, awaitingReplayCut: true };
+        }
+        const rw = getReplayWindow(sess.strategyName);
+        const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
+        // Strictly ignore unclosed forming bars AND pre-start warmup bars (plus future bars > replayCutMs)
         const liveSigs = pool
-            .filter((s) => s && s.closed !== false && Number(s.time || 0) >= sess.startedAtMs)
+            .filter((s) => { const t = Number(s?.time || 0); return s && s.closed !== false && t >= sess.startedAtMs && t <= maxMs; })
             .slice()
             .sort((a, b) => Number(a.time) - Number(b.time));
         const opts = br?.getViewOpts?.(sess.strategyName) || {};
@@ -341,7 +403,7 @@
                 });
             }
             if (sess.accountId && runner?.activatePaperModeForStrategy) runner.activatePaperModeForStrategy(sess.accountId);
-            waitAndDrawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
+            if (!sess.awaitingReplayCut && sess.startedAtMs > 0) waitAndDrawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
             syncLiveCatchUp(sess.strategyName);
             // Reopened later: fetch headless cache ONLY when signalSource === 'headless'
             // (strict 'tv_chart' waits solely for TradingView's plotted study signals!)
@@ -375,6 +437,42 @@
         return _sessions.size;
     }
 
+    function onReplayCutChanged(detail) {
+        if (!detail || !detail.active || !(Number(detail.cutoffSec) > 0)) return 0;
+        const cutMs = Number(detail.cutoffSec) * 1000;
+        const isRewind = Boolean(detail.isRewind);
+        let updated = 0;
+        for (const sess of _sessions.values()) {
+            if (!sess || sess.mode !== 'replay') continue;
+            const shouldAnchor = Boolean(sess.awaitingReplayCut || isRewind || !(Number(sess.startedAtMs) > 0));
+            if (shouldAnchor) {
+                sess.startedAtMs = cutMs;
+                sess.awaitingReplayCut = false;
+                if (isRewind) {
+                    sess.lastProcessedTimeMs = 0;
+                    sess.keysAtLastMs = [];
+                    sess.processedKeys = [];
+                    const buf = root.TVStrategyTesterBridge?.getBuffer?.(sess.strategyName);
+                    if (buf && Array.isArray(buf.chartSignals)) {
+                        buf.chartSignals = buf.chartSignals.filter((s) => Number(s?.time || 0) <= cutMs);
+                    }
+                    const rt = sess.accountId ? root.TVIndicatorStrategyRunner?.getRuntime?.(sess.accountId) : null;
+                    if (rt) rt.lastExecKey = '';
+                }
+                sess.updatedAt = Date.now();
+                persistPut(sess);
+                drawStartMarker(sess.strategyName, cutMs, 'replay');
+                updated++;
+            }
+            syncLiveCatchUp(sess.strategyName);
+        }
+        if (updated > 0) {
+            try { root.dispatchEvent?.(new CustomEvent('tv_live_session_changed', { detail: { mode: 'replay', cutMs, isRewind } })); } catch (_) {}
+            root.TVPaperStrategyTabs?.injectSubTabs?.();
+        }
+        return updated;
+    }
+
     function wireOnlineCatchUp() {
         if (_onlineWired || typeof window === 'undefined') return;
         _onlineWired = true;
@@ -385,6 +483,9 @@
                 drawStartMarker(sess.strategyName, sess.startedAtMs, sess.mode);
             }
             root.TVPaperStrategyTabs?.injectSubTabs?.();
+        });
+        window.addEventListener('tv_bar_replay_cut_changed', (e) => {
+            onReplayCutChanged(e?.detail);
         });
     }
 
@@ -461,7 +562,8 @@
     const api = {
         formatStartLabel, drawStartMarker, removeStartMarker,
         startSession, getSession, listSessions, setShowPreStart, clearSession,
-        filterChains, filterSignals, syncLiveCatchUp,
+        getReplayWindow, shouldExecuteReplayBar, onReplayCutChanged,
+        filterChains, filterResultForDisplay, filterSignals, syncLiveCatchUp,
         hydrateSessions, restoreSessionsIntoRuntime,
         startSelectBarOnChart, stopSelectBarOnChart,
     };

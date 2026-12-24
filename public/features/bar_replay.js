@@ -2505,6 +2505,7 @@
             this._markProgrammaticChartScroll(650);
             this._resetChartForReplay(chart, preservedVr ? false : scrollRange, '', preservedVr);
             this._notifyTradingStateChanged();
+            try { window.dispatchEvent(new CustomEvent('tv_bar_replay_cut_changed', { detail: { active: true, cutoffSec: cutSec, symbol: this.symbol, resolution: this.chartRes, isRewind } })); } catch (_) {}
 
             const nowMs = Date.now();
             if (!opts?.deferPersist || (nowMs - (this._lastBackPersistAt || 0)) >= 400) {
@@ -2886,6 +2887,7 @@
             this.active = false;
             this.panelOpen = false;
             this.cutoffSec = 0;
+            try { window.dispatchEvent(new CustomEvent('tv_bar_replay_cut_changed', { detail: { active: false, cutoffSec: 0, symbol: this.symbol, resolution: this.chartRes, isRewind: false } })); } catch (_) {}
             if (window.PaperTrading && typeof window.PaperTrading.clearReplayCursor === 'function') {
                 window.PaperTrading.clearReplayCursor(null, null, { preserveQueue: hasQueuedForCatchUp });
             }

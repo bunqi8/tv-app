@@ -119,7 +119,7 @@ test('TVBacktestAutoSync refuses registration and skips persisted entries when s
     const AS = require('../public/features/indicator_strategy/cache_autosync.js');
     const launcherSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/launcher.js'), 'utf8');
     const pstSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
-    assert.ok(launcherSrc.includes("if (chosenSource === 'tv_chart') {\n                    root.TVBacktestAutoSync?.unregister?.(stratName);"), 'launcher must unregister AutoSync on tv_chart');
+    assert.ok(launcherSrc.includes("if (srcVal === 'tv_chart') {\n                    root.TVBacktestAutoSync?.unregister?.(stratName);") || launcherSrc.includes("if (chosenSource === 'tv_chart') {\n                    root.TVBacktestAutoSync?.unregister?.(stratName);"), 'launcher must unregister AutoSync on tv_chart');
     assert.ok(pstSrc.includes("if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);"), 'toggling Source to tv_chart must unregister AutoSync');
 
     const prevBr = globalThis.TVStrategyTesterBridge;

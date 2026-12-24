@@ -311,7 +311,8 @@
         const targetSym = normBaseSym(buf?.targetSym || res?.config?.symbol || '');
         const targetRes = normRes(buf?.targetRes || '');
         const curSym = br?.resolveDisplayCurrency?.(name) === 'INR' ? '₹' : '$';
-        return { name, res, targetSym, targetRes, curSym };
+        const dispRes = root.TVLiveSession?.filterResultForDisplay?.(name, res) || res;
+        return { name, res: dispRes, targetSym, targetRes, curSym };
     }
 
     function getIndex(info, lastBarMs) {
@@ -777,6 +778,8 @@
         root.addEventListener('tv:studyDrawReady', resync);
         root.addEventListener('tv:chartReady', resync);
         root.addEventListener('strategy_performance_updated', () => { _cachedSrcRef = null; resync(); });
+        root.addEventListener('tv_live_session_changed', () => { _cachedSrcRef = null; resync(); });
+        root.addEventListener('tv_bar_replay_cut_changed', () => { _cachedSrcRef = null; resync(); });
         root.addEventListener('strategy_list_updated', () => { register(); watchStudy(); syncPill(); });
         root.addEventListener('tv_strategy_chart_ctx_changed', (ev) => {
             if (ev?.detail?.reason !== 'plot_toggle' || ev?.detail?.plotEnabled === false) {
