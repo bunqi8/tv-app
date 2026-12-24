@@ -22,6 +22,7 @@
     let _activeToast = null; // { key, stage, timeUtcMs, severity, title, subtitle, expiresAt, isTest }
     let _installed = false;
     let _evtBound = false;
+    let _storageBound = false;
 
     function _loadCfg() {
         if (_cfg) return _cfg;
@@ -230,7 +231,7 @@
         const mkt = typeof root.getMarketStatus === 'function' ? root.getMarketStatus(sym) : null;
         if (root.TVHolidayCalendarModal?.open) root.TVHolidayCalendarModal.open(sym, mkt, { tab: 'events' });
         else if (typeof root.TVLazyLoadFeature === 'function') {
-            root.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmb', { immediate: true })
+            root.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true })
                 .then(() => root.TVHolidayCalendarModal?.open?.(sym, mkt, { tab: 'events' }))
                 .catch(() => {});
         }
@@ -302,7 +303,16 @@
         if (!host) { host = document.createElement('div'); host.id = HOST_ID; host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite'); document.body.appendChild(host); }
         const cd = _activeToast.isTest ? 'TEST' : formatCountdownShort(_activeToast.timeUtcMs - now);
         const tag = _activeToast.isTest ? 'Sample · click to open Events' : _activeToast.subtitle;
-        host.innerHTML = `<div class="tvea-card ${_esc(_activeToast.severity)}">
+        // Patch countdown in-place when same alert card is mounted so fade-in animation never replays or flickers.
+        const existing = host.querySelector('.tvea-card');
+        if (existing && existing.dataset.alertKey === String(_activeToast.key)) {
+            const cdEl = existing.querySelector('.tvea-cd');
+            if (cdEl && cdEl.textContent !== cd) cdEl.textContent = cd;
+            const subEl = existing.querySelector('.tvea-sub');
+            if (subEl && subEl.textContent !== tag) subEl.textContent = tag;
+            return;
+        }
+        host.innerHTML = `<div class="tvea-card ${_esc(_activeToast.severity)}" data-alert-key="${_esc(_activeToast.key)}">
             <span class="tvea-dot"></span>
             <div class="tvea-main">
                 <div class="tvea-top"><span class="tvea-title">${_esc(_activeToast.title)}</span><span class="tvea-cd">${_esc(cd)}</span></div>
@@ -397,7 +407,34 @@
         return getConfig();
     }
 
-    function _onEvt() { if (_installed) _tick(); }
+    function _onEvt(e) {
+        if (!_installed) return;
+        // Skip loading/config echoes to avoid redundant badge refreshes.
+        if (e?.detail?.loading || e?.detail?.config) return;
+        _tick();
+    }
+
+    function _onStorage(e) {
+        if (!e || !e.key) return;
+        if (e.key === CFG_KEY) {
+            _cfg = null;
+            _loadCfg();
+            try { root.dispatchEvent?.(new CustomEvent('tv_calendar_events_updated', { detail: { config: getConfig(), fromStorage: true } })); } catch (_) {}
+            if (_installed) root.TVMarketClosedBadge?.refresh?.();
+        } else if (e.key === FIRED_KEY && e.newValue) {
+            try {
+                const arr = JSON.parse(e.newValue);
+                if (Array.isArray(arr)) {
+                    for (const k of arr.slice(-MAX_FIRED)) if (typeof k === 'string') _firedMem.add(k);
+                    while (_firedMem.size > MAX_FIRED) {
+                        const first = _firedMem.values().next().value;
+                        if (first === undefined) break;
+                        _firedMem.delete(first);
+                    }
+                }
+            } catch (_) {}
+        }
+    }
 
     function install() {
         if (_installed) { _tick(); return; }
@@ -406,6 +443,10 @@
         if (!_evtBound && typeof root.addEventListener === 'function') {
             _evtBound = true;
             root.addEventListener('tv_calendar_events_updated', _onEvt);
+        }
+        if (!_storageBound && typeof root.addEventListener === 'function') {
+            _storageBound = true;
+            root.addEventListener('storage', _onStorage);
         }
         _tick();
     }
@@ -416,6 +457,10 @@
         if (_evtBound && typeof root.removeEventListener === 'function') {
             root.removeEventListener('tv_calendar_events_updated', _onEvt);
             _evtBound = false;
+        }
+        if (_storageBound && typeof root.removeEventListener === 'function') {
+            root.removeEventListener('storage', _onStorage);
+            _storageBound = false;
         }
         dismiss();
     }

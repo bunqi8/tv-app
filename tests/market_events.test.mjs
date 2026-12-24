@@ -101,3 +101,15 @@ test('onWsRev deduplicates fetches and writes zero localStorage keys', async () 
     assert.ok(api.getState().checkedAt > 0);
     assert.equal(lsWrites.length, 0);
 });
+
+test('ensureLoaded backs off after errors to stop paint/fetch flicker loops', async () => {
+    let calls = 0;
+    const { api, dispatched } = loadEventsMod({
+        fetchImpl: async () => { calls++; throw new Error('offline'); },
+    });
+    await api.ensureLoaded();
+    await api.ensureLoaded();
+    await api.ensureLoaded();
+    assert.equal(calls, 1);
+    assert.equal(dispatched.length, 2); // loading=true + single final completion notify
+});

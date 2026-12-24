@@ -499,7 +499,8 @@
     }
 
     function _renderPopoverContent(pop, info) {
-        const brokerTag = info.broker ? `<span class="tv-mcp-broker">${_esc(info.broker)}</span>` : '';
+        const diagTitle = info.correction ? `TV correction: ${info.correction}` : info.reason;
+        const brokerTag = info.broker ? `<span class="tv-mcp-broker" title="${_esc(diagTitle || '')}">${_esc(info.broker)}</span>` : '';
         const warnBox = info.mismatchNote ? `<div class="tv-mcp-warn">${_esc(info.mismatchNote)}</div>` : '';
         const heroBox = (info.countdown || info.opensAt)
             ? `<div class="tv-mcp-hero"><div class="tv-mcp-hero-k">${info.countdown ? `Reopens in ${_esc(info.countdown)}` : 'Next open'}</div>${info.opensAt ? `<div class="tv-mcp-hero-v">${_esc(info.opensAt)}</div>` : ''}</div>`
@@ -512,18 +513,21 @@
             ? `<div class="tv-mcp-meta"><span>Next holiday</span><span>${_esc(info.nextHolLabel)}</span></div>` : '';
         const evRow = info.nextEventLabel
             ? `<div class="tv-mcp-meta tv-mcp-ev" title="Click to open Economic Events"><span>Next event</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
-        const diagTitle = info.correction ? `TV correction: ${info.correction}` : info.reason;
-        pop.setAttribute('title', diagTitle || '');
-        pop.innerHTML = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
+        if (pop.hasAttribute('title')) pop.removeAttribute('title');
+        const nextHtml = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
             + `<div class="tv-mcp-subt">${_esc(info.subtitle || info.reason)}</div>`
             + warnBox + heroBox + tickRow + hoursRow + nextRow + evRow
             + `<button type="button" class="tv-mcp-cal-btn">Holiday calendar →</button>`;
+        // Skip DOM rewrite when nothing changed so hover/focus never flickers or jitters.
+        if (pop.dataset.htmlSig === nextHtml) return;
+        pop.dataset.htmlSig = nextHtml;
+        pop.innerHTML = nextHtml;
         const openCalTab = (tabName) => {
             _closePopover(_getIframeDoc());
             const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
             if (globalScope.TVHolidayCalendarModal) openModal();
             else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmc', { immediate: true }).then(openModal).catch(() => {});
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true }).then(openModal).catch(() => {});
             }
         };
         const evEl = pop.querySelector('.tv-mcp-ev');
@@ -538,15 +542,12 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me4')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me5')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
         const info = state.lastInfo;
         if (!info || !idoc || !btn) { _closePopover(idoc); return; }
-        if (globalScope.TVMarketEvents?.ensureLoaded && !globalScope.TVMarketEvents.getState?.().available) {
-            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
-        }
         let pop = idoc.getElementById('tv-mkt-closed-popover');
         if (!pop) {
             pop = idoc.createElement('div');
@@ -654,7 +655,7 @@
                                     const go = () => globalScope.TVHolidayCalendarModal?.open?.(cur.sym, cur.mkt, { tab: 'events' });
                                     if (globalScope.TVHolidayCalendarModal) go();
                                     else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                                        globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmb', { immediate: true }).then(go).catch(() => {});
+                                        globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true }).then(go).catch(() => {});
                                     }
                                 };
                                 btn.appendChild(evEl);
@@ -713,14 +714,14 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me4')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me5')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
         if (globalScope.TVMarketEventAlerts?.install) {
             globalScope.TVMarketEventAlerts.install();
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea1')
+            globalScope.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea2')
                 .then(() => globalScope.TVMarketEventAlerts?.install?.())
                 .catch(() => {});
         }

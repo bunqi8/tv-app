@@ -225,8 +225,10 @@
                 border-radius: 7px; width: 28px; height: 26px; font-size: 14px; cursor: pointer; line-height: 1;
             }
             #${MODAL_ID} .hce-refresh:hover { border-color: var(--hc-accent); color: var(--hc-accent); }
-            #${MODAL_ID} .hce-refresh:disabled { opacity: 0.6; cursor: wait; }
-            #${MODAL_ID} .hce-refresh.spinning { animation: hceSpin 0.8s linear infinite; color: var(--hc-accent); border-color: var(--hc-accent); }
+            #${MODAL_ID} .hce-refresh:disabled { opacity: 0.65; cursor: wait; }
+            #${MODAL_ID} .hce-spin-ico { display: inline-block; transform-origin: center center; line-height: 1; }
+            #${MODAL_ID} .hce-refresh.spinning { color: var(--hc-accent); border-color: var(--hc-accent); }
+            #${MODAL_ID} .hce-refresh.spinning .hce-spin-ico { animation: hceSpin 0.8s linear infinite; }
             @keyframes hceSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
             #${MODAL_ID} .hce-chips { display: flex; gap: 5px; flex-wrap: wrap; }
             #${MODAL_ID} .hce-chip {

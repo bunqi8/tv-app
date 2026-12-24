@@ -6,6 +6,7 @@
 
     const MAX_EVENTS = 2500;
     const MIN_FETCH_GAP_MS = 3000;
+    const ERROR_BACKOFF_MS = 15000;
     const PAST_WINDOW_MS = 7 * 86400000;
     const FX_CODES = new Set(['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'CNH', 'CNY', 'SGD', 'HKD', 'INR', 'SEK', 'NOK', 'MXN', 'ZAR', 'TRY']);
 
@@ -16,6 +17,7 @@
         revSeen: 0,
         fetchedAt: 0,
         checkedAt: 0,
+        lastAttemptAt: 0,
         loading: false,
         lastError: '',
         events: [],
@@ -78,38 +80,45 @@
         const revHint = Number(opts.revHint || 0);
         const now = Date.now();
         if (_state.inFlight) return _state.inFlight;
-        if (!force && _state.fetchedAt > 0) {
-            const needRev = revHint > 0 && revHint !== _state.revSeen;
-            if (!needRev) return Promise.resolve(getState());
-            if ((now - _state.fetchedAt) < MIN_FETCH_GAP_MS) return Promise.resolve(getState());
+        if (!force) {
+            if (_state.lastError && (now - _state.lastAttemptAt) < ERROR_BACKOFF_MS) return Promise.resolve(getState());
+            if (_state.fetchedAt > 0) {
+                const needRev = revHint > 0 && revHint !== _state.revSeen;
+                if (!needRev) return Promise.resolve(getState());
+                if ((now - _state.lastAttemptAt) < MIN_FETCH_GAP_MS) return Promise.resolve(getState());
+            }
         }
         const conn = _resolveMt5(mt5Api);
         if (!conn) {
+            const changed = _state.lastError !== 'No active MT5 bridge endpoint';
             _state.lastError = 'No active MT5 bridge endpoint';
+            _state.lastAttemptAt = now;
+            if (changed) _notify();
             return Promise.resolve(getState());
         }
+        _state.lastAttemptAt = now;
         _state.loading = true;
-        _notify();
+        if (force || !_state.available) _notify();
         const fetchFn = root.fetch || (typeof fetch === 'function' ? fetch : null);
         if (!fetchFn) { _state.loading = false; return Promise.resolve(getState()); }
         const timeoutMs = force ? 12000 : 8000;
         const signal = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(timeoutMs) : undefined;
         const q = force ? '?limit=2000&refresh=1' : '?limit=2000';
+        let applied = false;
         _state.inFlight = Promise.resolve()
             .then(() => fetchFn(`${conn.url}/api/calendar${q}`, { headers: conn.headers, signal }))
             .then(async (res) => {
                 if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
                 const json = await res.json();
-                _applyPayload(json, revHint);
+                applied = _applyPayload(json, revHint);
             })
             .catch((err) => {
                 _state.lastError = String(err?.message || err || 'Network error');
-                _notify();
             })
             .finally(() => {
                 _state.loading = false;
                 _state.inFlight = null;
-                _notify();
+                if (!applied) _notify();
             });
         return _state.inFlight.then(() => getState());
     }
@@ -211,7 +220,7 @@
         _setDataForTests: (p) => _applyPayload(p, Number(p?.updated_utc_ms || 0)),
         _resetForTests: () => {
             _state.available = false; _state.source = ''; _state.updatedUtcMs = 0; _state.revSeen = 0;
-            _state.fetchedAt = 0; _state.checkedAt = 0; _state.loading = false; _state.lastError = ''; _state.events = []; _state.inFlight = null;
+            _state.fetchedAt = 0; _state.checkedAt = 0; _state.lastAttemptAt = 0; _state.loading = false; _state.lastError = ''; _state.events = []; _state.inFlight = null;
         },
     };
     if (root) root.TVMarketEvents = api;

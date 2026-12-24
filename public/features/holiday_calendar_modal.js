@@ -22,12 +22,12 @@
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs7', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs8', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me4', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea1', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce4', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me5', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea2', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce5', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }
@@ -189,6 +189,8 @@
         wrap.id = MODAL_ID; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true');
 
         const paint = () => {
+            const prevBody = wrap.querySelector('.hc-body');
+            const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
             const isHome = selectedCal === homeCalType;
             const calDef = (mh.ALL_CALENDARS || []).find((c) => c.id === selectedCal) || null;
             const targetSym = isHome ? rawSym : (calDef?.sample || rawSym);
@@ -275,7 +277,13 @@
 
             wrap.querySelector('.hc-close').onclick = close;
             wrap.querySelectorAll('.hc-sw').forEach((b) => { b.onclick = () => { selectedCal = b.dataset.cal; yearFilter = 'ALL'; paint(); }; });
-            wrap.querySelectorAll('.hc-tab').forEach((b) => { b.onclick = () => { activeTab = b.dataset.tab; paint(); }; });
+            wrap.querySelectorAll('.hc-tab').forEach((b) => {
+                b.onclick = () => {
+                    activeTab = b.dataset.tab;
+                    paint();
+                    if (activeTab === 'events') root.TVMarketEvents?.ensureLoaded?.(root.MT5API);
+                };
+            });
             wrap.querySelectorAll('[data-cmode]').forEach((b) => { b.onclick = () => { calMode = b.dataset.cmode; paint(); }; });
             wrap.querySelectorAll('[data-mnav]').forEach((b) => {
                 b.onclick = () => {
@@ -305,7 +313,7 @@
             if (yrSel) yrSel.onchange = () => { yearFilter = yrSel.value; paint(); };
             wrap.querySelector('[data-act="export"]').onclick = _exportJson;
             wrap.querySelector('[data-act="gist"]').onclick = (e) => _backupGist(e.currentTarget);
-            wrap.querySelectorAll('[data-ev-scope]').forEach((b) => { b.onclick = () => { evScope = b.dataset.evScope; root.TVMarketEventAlerts?.setConfig?.({ scope: evScope }); paint(); }; });
+            wrap.querySelectorAll('[data-ev-scope]').forEach((b) => { b.onclick = () => { evScope = b.dataset.evScope; root.TVMarketEventAlerts?.setConfig?.({ scope: evScope }); }; });
             wrap.querySelectorAll('[data-ev-win]').forEach((b) => { b.onclick = () => { evWindow = b.dataset.evWin; paint(); }; });
             wrap.querySelectorAll('[data-ev-pri]').forEach((b) => { b.onclick = () => { evPriority = b.dataset.evPri; paint(); }; });
             wrap.querySelectorAll('[data-ev-refresh]').forEach((b) => { b.onclick = () => { root.TVMarketEvents?.ensureLoaded?.(root.MT5API, { force: true }); }; });
@@ -314,22 +322,30 @@
                     const k = b.dataset.alToggle;
                     const cur = root.TVMarketEventAlerts?.getConfig?.() || {};
                     root.TVMarketEventAlerts?.setConfig?.({ [k]: !cur[k] });
-                    paint();
                 };
             });
             wrap.querySelectorAll('[data-al-desk]').forEach((b) => { b.onclick = () => { root.TVMarketEventAlerts?.requestDesktopPermission?.().then(() => paint()); }; });
             wrap.querySelectorAll('[data-al-test]').forEach((b) => { b.onclick = () => { root.TVMarketEventAlerts?.triggerTestAlert?.(); }; });
 
-            if (activeTab === 'events' && root.TVMarketEvents?.ensureLoaded) {
-                root.TVMarketEvents.ensureLoaded(root.MT5API);
-            }
+            const nextBody = wrap.querySelector('.hc-body');
+            if (nextBody && prevScrollTop > 0) nextBody.scrollTop = prevScrollTop;
+
             if (activeTab === 'observed' && !obsByCal[selectedCal]) {
                 const sc = selectedCal;
                 _scanLocalObservedGaps(targetSym, officialByYmd, tz).then((r) => { obsByCal[sc] = r; if (activeTab === 'observed' && selectedCal === sc) paint(); });
             }
         };
 
-        _evEvtHandler = () => { if (activeTab === 'events' && typeof document !== 'undefined' && document.getElementById(MODAL_ID)) paint(); };
+        let _lastEvSig = '';
+        _evEvtHandler = (e) => {
+            if (activeTab !== 'events' || typeof document === 'undefined' || !document.getElementById(MODAL_ID)) return;
+            if (e?.detail?.config && !e?.detail?.fromStorage) { paint(); return; }
+            const s = root.TVMarketEvents?.getState?.();
+            const sig = s ? `${s.loading ? 1 : 0}:${s.available ? 1 : 0}:${s.updatedUtcMs}:${s.count}:${s.lastError}:${e?.detail?.fromStorage ? Date.now() : ''}` : '';
+            if (sig && sig === _lastEvSig) return;
+            _lastEvSig = sig;
+            paint();
+        };
         if (typeof root.addEventListener === 'function') root.addEventListener('tv_calendar_events_updated', _evEvtHandler);
 
         wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
@@ -337,6 +353,7 @@
         document.addEventListener('keydown', onKey);
         paint();
         document.body.appendChild(wrap);
+        if (activeTab === 'events') root.TVMarketEvents?.ensureLoaded?.(root.MT5API);
     }
 
     root.TVHolidayCalendarModal = { open, close };

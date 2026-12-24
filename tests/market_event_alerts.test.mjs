@@ -98,3 +98,28 @@ test('alert config only writes localStorage on explicit setConfig, never on eval
     assert.equal(getLsWrites(), 1);
     assert.equal(api.getConfig().sound, false);
 });
+
+test('storage event syncs cfg and fired keys across open tabs live', () => {
+    const listeners = {};
+    const ls = new Map();
+    const ctx = {
+        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date, RegExp, Intl, Promise,
+        setTimeout: () => 1, clearTimeout: () => {},
+        CustomEvent: class { constructor(t, init) { this.type = t; this.detail = init?.detail; } },
+        dispatchEvent: () => {},
+        addEventListener: (k, fn) => { listeners[k] = fn; },
+        removeEventListener: (k) => { delete listeners[k]; },
+        localStorage: { getItem: (k) => ls.has(k) ? ls.get(k) : null, setItem: (k, v) => ls.set(k, String(v)) },
+        TVMarketEvents: { getState: () => ({ available: false }), getRawEvents: () => [], currenciesForSymbol: () => ['USD'] },
+    };
+    ctx.window = ctx; ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_event_alerts.js'), 'utf8'), ctx, { filename: 'market_event_alerts.js' });
+    const api = ctx.TVMarketEventAlerts;
+    api.install();
+    ls.set('tv_ev_alerts_cfg', JSON.stringify({ enabled: false, sound: false, scope: 'all', stages: [30, 5] }));
+    listeners.storage({ key: 'tv_ev_alerts_cfg', newValue: ls.get('tv_ev_alerts_cfg') });
+    assert.equal(api.getConfig().enabled, false);
+    assert.equal(api.getConfig().scope, 'all');
+    assert.deepEqual(Array.from(api.getConfig().stages), [30, 5]);
+});
