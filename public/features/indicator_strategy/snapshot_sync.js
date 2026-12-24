@@ -142,10 +142,10 @@
         return a === 'UPDATE_SL' || a === 'MODIFY_SL' || a === 'UPDATE_TP' || a === 'MODIFY_TP' || a === 'UPDATE_LEVEL' || a === 'MODIFY' || a === 'CLOSE' || a === 'EXIT' || a === 'CLOSE_LEG' || a === 'EXIT_LEG' || a === 'CLOSE_CHAIN' || a === 'CANCEL_CHAIN';
     }
 
-    function verifyOverlapAndMerge({ savedSignals = [], deltaSignals = [], overlapStartMs = 0, cutoffMs = 0, dedupKeyFn = null, priceTol = 1e-4 } = {}) {
+    function verifyOverlapAndMerge({ savedSignals = [], deltaSignals = [], overlapStartMs = 0, verifyStartMs = 0, cutoffMs = 0, dedupKeyFn = null, priceTol = 1e-4 } = {}) {
         const dkFn = typeof dedupKeyFn === 'function' ? dedupKeyFn : defaultDedupKey;
         const cut = num(cutoffMs, 0);
-        const ovStart = num(overlapStartMs, 0);
+        const ovStart = Math.max(num(overlapStartMs, 0), num(verifyStartMs, 0));
         if (!(cut > 0)) return { ok: false, reason: 'invalid_cutoff', matchedOverlap: 0, mismatchCount: 0, samples: [], merged: savedSignals.slice(), addedCount: 0 };
 
         const savedOv = new Map();
@@ -272,7 +272,8 @@
         try {
             const bc = root.TVBarCache;
             if (bc && typeof bc.readBars === 'function') {
-                const rd = await bc.readBars(broker || (isFyers ? 'FYERS' : ''), sym, readRes, fromSec, toSec, { touch: false });
+                const cacheSym = isFyers ? sym : sym.split(':').pop().trim();
+                const rd = await bc.readBars(broker || (isFyers ? 'FYERS' : ''), cacheSym, readRes, fromSec, toSec, { touch: false });
                 let norm = normalizeBarsMs(rd && rd.bars);
                 if (norm.length && aggArg && root.TVStrategyStreamLoader?.aggregateBars) {
                     norm = root.TVStrategyStreamLoader.aggregateBars(norm, aggArg, { symbol: sym });

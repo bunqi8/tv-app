@@ -360,7 +360,7 @@
         const maxPar = Math.max(1, Math.min(20, Math.round(Number(opts.maxConcurrentChains || cp?.DEFAULT_MAX_PARALLEL || 5))));
         const legendTxt = cp?.formatMarkerLegendText ? cp.formatMarkerLegendText() : '+ Start · ▲ Long · ▼ Short · ● Leg Exit · ● TP · ✕ SL';
 
-        const accIdEarly = root.TVBrokerPanel?.inspectedPaperAccountId || bridge.getSelectedAccountId?.(name) || '';
+        const accIdEarly = String(root.TVBrokerPanel?.inspectedPaperAccountId || root.PaperTrading?.getTabAccountId?.() || buf?.tempAccountId || bridge.getSelectedAccountId?.(name) || '');
         const sim = accIdEarly.startsWith('paper_temp_') ? (root.TVTempPaper?.getActiveSim?.(accIdEarly) ?? null) : (root.StrategyEngine?.resultsByStrategy?.get?.(name) || null);
         const runMode = (bridge.getRunMode && bridge.getRunMode(name)) || 'backtest';
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
@@ -397,7 +397,7 @@
         const chainsKpi = sim ? `${filtered.closed.length}${filtered.open.length ? `+${filtered.open.length}` : ''}` : '—';
         const preNote = (isLiveOrRep && filtered.hiddenCount > 0) ? ` · ${filtered.hiddenCount} pre-start` : '';
 
-        const accId = bridge.getSelectedAccountId?.(name) || '', inspId = root.TVBrokerPanel?.inspectedPaperAccountId || buf?.tempAccountId || accId;
+        const accId = bridge.getSelectedAccountId?.(name) || '', inspId = String(root.TVBrokerPanel?.inspectedPaperAccountId || root.PaperTrading?.getTabAccountId?.() || buf?.tempAccountId || accId || '');
         const bm = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(inspId) || null, cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(inspId || accId) || null;
         const tInfo = getTargetMismatchInfo(name, bridge, inspId || accId);
         let lockSym = tInfo.stratSym || buf?.targetSym || bm?.symbol || cfgNow?.boundSymbol || sess?.symbol || '';

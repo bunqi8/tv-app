@@ -278,10 +278,13 @@
                     const s = M.normalizeSignalEvent({ time: raw.time, open: raw.open, high: raw.high, low: raw.low, close: raw.close }, raw, { symbol: meta.symbol });
                     if (s) deltaSigs.push(s);
                 }
+                const ov0 = Number(fetched.bars[0].time || 0);
+                const warmSkipMs = Math.min(Math.floor(Math.max(0, lastBarMs - ov0) * 0.5), Math.max(Number(warmInfo.recommendedBars || 200), 200) * barMs * 1.5);
                 const merged = sy.verifyOverlapAndMerge({
                     savedSignals,
                     deltaSignals: deltaSigs,
-                    overlapStartMs: fetched.bars[0].time,
+                    overlapStartMs: ov0,
+                    verifyStartMs: ov0 + warmSkipMs,
                     cutoffMs: lastBarMs,
                     dedupKeyFn: (s) => M.signalDedupKey(s),
                 });

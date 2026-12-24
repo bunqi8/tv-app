@@ -133,8 +133,8 @@
         const wr = normRes(wantRes);
         const matchFn = (strict) => list.filter((m) => {
             if (!m || !(Number(m.barCount || 0) > 0)) return false;
+            if (!cleanBare) return false;
             const mb = bareSym(m.symbol);
-            if (!cleanBare) return true;
             if (strict) {
                 if (mb !== cleanBare && !mb.startsWith(cleanBare) && !cleanBare.startsWith(mb)) return false;
                 return isFyers === String(m.broker || '').toUpperCase().startsWith('FYERS');

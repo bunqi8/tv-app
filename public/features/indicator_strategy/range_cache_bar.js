@@ -145,8 +145,10 @@
     function resolveContext(ctx) {
         const M = root.TVRangeCacheMath;
         if (!M || !ctx?.bridge) return null;
-        const { name, bridge, accId } = ctx;
+        const { name, bridge } = ctx;
         const buf = bridge.getBuffer?.(name) || null;
+        const rawAccId = String(ctx.accId || '');
+        const accId = (rawAccId && rawAccId !== '__sandbox__') ? rawAccId : String(root.TVBrokerPanel?.inspectedPaperAccountId || root.PaperTrading?.getTabAccountId?.() || buf?.tempAccountId || rawAccId);
         const opts = bridge.getViewOpts?.(name) || { rangePreset: 'default', isLiveEnd: true };
         const runMode = bridge.getRunMode?.(name) || 'backtest';
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';

@@ -181,3 +181,43 @@ test('cache_autosync and cache_manager strictly isolate MT5@server and never lea
     const rca = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
     assert.ok(rca.includes('tvrcb-dl-go') && rca.includes('tvrcb-dl-tail') && rca.includes('data-rcb-redl') && rca.includes('data-rcb-del'));
 });
+
+test('matchSymbolCaches returns empty on blank symbol and strategy_settings uses getTabAccountId', () => {
+    const empty = M.matchSymbolCaches(sampleCaches, '', '5');
+    assert.equal(empty.feeds.length, 0);
+    assert.equal(empty.allRows.length, 0);
+    const ss = fs.readFileSync('public/features/indicator_strategy/strategy_settings.js', 'utf8');
+    assert.ok(ss.includes('getTabAccountId'));
+    const rcb = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
+    assert.ok(rcb.includes('getTabAccountId'));
+});
+
+test('verifyOverlapAndMerge skips cold warmup prefix via verifyStartMs and fetchDeltaBars strips MT5 prefix', async () => {
+    const SS = require('../public/features/indicator_strategy/snapshot_sync.js');
+    const t0 = Date.parse('2026-09-24T13:10:00Z');
+    const warmEnd = t0 + 4 * 3600000;
+    const saved = [
+        { time: t0 + 3600000, action: 'BUY', price: 3500, chainId: 'C_cold' },
+        { time: warmEnd + 300000, action: 'SELL', price: 3510, chainId: 'C_warm' },
+    ];
+    const delta = [
+        { time: warmEnd + 300000, action: 'SELL', price: 3510, chainId: 'C_warm' },
+        { time: warmEnd + 86400000, action: 'BUY', price: 3520, chainId: 'C_new' },
+    ];
+    const okRes = SS.verifyOverlapAndMerge({ savedSignals: saved, deltaSignals: delta, overlapStartMs: t0, verifyStartMs: warmEnd, cutoffMs: warmEnd + 3600000 });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.matchedOverlap, 1);
+    assert.equal(okRes.addedCount, 1);
+    const badRes = SS.verifyOverlapAndMerge({ savedSignals: saved, deltaSignals: delta.slice(1), overlapStartMs: t0, verifyStartMs: warmEnd, cutoffMs: warmEnd + 3600000 });
+    assert.equal(badRes.ok, false);
+    assert.equal(badRes.mismatchCount, 1);
+    const prevBc = globalThis.TVBarCache;
+    let seenSym = '';
+    globalThis.TVBarCache = { readBars: async (_b, s) => { seenSym = s; return { bars: [] }; } };
+    try {
+        await SS.fetchDeltaBars({ symbol: 'DERIV:XAUUSD', res: '5', sourceRes: '5m from 1m', broker: 'MT5@DERIV-DEMO', fromSec: Math.floor(t0 / 1000), toSec: Math.floor(t0 / 1000) + 600 });
+        assert.equal(seenSym, 'XAUUSD');
+    } finally {
+        globalThis.TVBarCache = prevBc;
+    }
+});
