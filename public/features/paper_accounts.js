@@ -7358,6 +7358,7 @@
             this.notifyListeners();
         }
         if (bc) try { bc.postMessage({ type: 'delete', accountId }); } catch (_) {}
+        window.TVStrategyLifecycle?.cleanupDeletedAccount?.(accountId);
         window.TVPaperCachePin?.invalidate?.();
         if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
         return { success: true };

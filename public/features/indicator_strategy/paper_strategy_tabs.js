@@ -381,7 +381,7 @@
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -461,12 +461,10 @@
         modeBar.querySelector('#tv-pst-save-live')?.addEventListener('click', () => {
             br.saveSandboxAsPaperAccount?.(stratName);
         });
-        modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', () => {
-            _activeSub = '';
-            const aid = curAccId();
-            root.TVStratTabSession?.cleanupTempStrategy?.(stratName, aid);
-            br.closeStrategy?.(stratName);
-            hidePane();
+        modeBar.querySelector('#tv-pst-close-test')?.addEventListener('click', async () => {
+            const aid = curAccId(), slc = root.TVStrategyLifecycle;
+            const out = slc?.removeStrategyFromUi ? await slc.removeStrategyFromUi(stratName, aid) : (root.TVStratTabSession?.cleanupTempStrategy?.(stratName, aid), br.closeStrategy?.(stratName, { skipCleanup: true }), { ok: true });
+            if (out && !out.cancelled) { _activeSub = ''; hidePane(); }
         });
     }
 

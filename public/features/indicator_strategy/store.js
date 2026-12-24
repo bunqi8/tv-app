@@ -143,7 +143,7 @@
                 : null;
             if (localMap && typeof localMap === 'object') {
                 for (const [name, code] of Object.entries(localMap)) {
-                    const hasHook = /signals\s*\(|strategy\.(buy|sell)|emitSignal/.test(String(code || ''));
+                    const hasHook = /this\.signals\s*=|\bsignals\s*(?::\s*(?:function|\([^)]*\)\s*=>)|\()|strategy\.(buy|sell)|emitSignal/.test(String(code || ''));
                     push({ name, source: 'local', id: '', hasHook });
                 }
             }
@@ -154,7 +154,7 @@
                 : [];
             for (const r of remoteList) {
                 const code = String(r && r.code || '');
-                const hasHook = /signals\s*\(|strategy\.(buy|sell)|emitSignal/.test(code);
+                const hasHook = /this\.signals\s*=|\bsignals\s*(?::\s*(?:function|\([^)]*\)\s*=>)|\()|strategy\.(buy|sell)|emitSignal/.test(code);
                 push({ name: r.name || r.description, source: 'remote', id: r.id || '', hasHook });
             }
         } catch (_) {}

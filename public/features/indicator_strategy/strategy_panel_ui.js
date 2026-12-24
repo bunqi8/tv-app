@@ -217,8 +217,8 @@
                 <div class="tvsp-grp">
                     ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
                     <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="Compare TradingView Chart vs Headless signals">Compare</button>
-                    <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle">${m.chartStudy ? 'Hide Chart' : 'Plot Chart'}</button>
-                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test">✕ Close</button>
+                    <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
+                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Remove temp strategy and its temp Paper account'}">${m.isTemp === false ? '✕ Detach' : '✕ Remove'}</button>
                 </div>
             </div>
         `;

@@ -32,13 +32,52 @@
         } catch (_) { return false; }
     }
 
+    function _readState() {
+        const raw = readJson(root.sessionStorage, SS_ACTIVE_KEY);
+        if (!raw || typeof raw !== 'object') return { active: '', items: [] };
+        if (Array.isArray(raw.items)) {
+            const items = raw.items.filter((x) => x && typeof x === 'object' && x.strategyName);
+            return { active: String(raw.active || ''), items };
+        }
+        return raw.strategyName ? { active: normKey(raw.strategyName), items: [raw] } : { active: '', items: [] };
+    }
+
+    function _writeState(st) {
+        if (!st || !Array.isArray(st.items) || !st.items.length) {
+            writeJson(root.sessionStorage, SS_ACTIVE_KEY, null);
+            return false;
+        }
+        const active = st.items.some((x) => normKey(x.strategyName) === normKey(st.active))
+            ? st.active
+            : normKey(st.items[st.items.length - 1].strategyName);
+        return writeJson(root.sessionStorage, SS_ACTIVE_KEY, { active, items: st.items.slice(-12) });
+    }
+
+    function listTabStrategies() {
+        return _readState().items.slice();
+    }
+
     function getTabStrategy() {
-        const rec = readJson(root.sessionStorage, SS_ACTIVE_KEY);
-        return (rec && typeof rec === 'object' && rec.strategyName) ? rec : null;
+        const st = _readState();
+        if (!st.items.length) return null;
+        return st.items.find((x) => normKey(x.strategyName) === normKey(st.active)) || st.items[st.items.length - 1] || null;
+    }
+
+    function setActiveTabStrategy(strategyName) {
+        const st = _readState();
+        const k = normKey(strategyName);
+        if (!k || !st.items.some((x) => normKey(x.strategyName) === k)) return false;
+        st.active = k;
+        return _writeState(st);
     }
 
     function saveTabStrategy(patch = {}) {
-        const prev = getTabStrategy() || {};
+        const st = _readState();
+        const wantKey = normKey(patch.strategyName);
+        const matchIdx = wantKey
+            ? st.items.findIndex((x) => normKey(x.strategyName) === wantKey && (!patch.accountId || !x.accountId || String(x.accountId) === String(patch.accountId)))
+            : st.items.findIndex((x) => normKey(x.strategyName) === normKey(st.active));
+        const prev = matchIdx >= 0 ? st.items[matchIdx] : {};
         const strategyName = String(patch.strategyName || prev.strategyName || '').trim();
         if (!strategyName) return null;
         const next = {
@@ -60,33 +99,51 @@
             dockOpen: patch.dockOpen !== undefined ? Boolean(patch.dockOpen) : (prev.dockOpen !== false),
             updatedAt: Date.now(),
         };
-        writeJson(root.sessionStorage, SS_ACTIVE_KEY, next);
+        if (matchIdx >= 0) st.items[matchIdx] = next;
+        else st.items.push(next);
+        st.active = normKey(strategyName);
+        _writeState(st);
         clearDismissed(strategyName);
         return next;
     }
 
     function patchTabStrategy(patch = {}) {
-        const cur = getTabStrategy();
-        if (!cur) return null;
-        if (patch.strategyName && normKey(patch.strategyName) !== normKey(cur.strategyName)) return cur;
+        const st = _readState();
+        if (!st.items.length) return null;
+        const targetKey = patch.strategyName ? normKey(patch.strategyName) : normKey(st.active);
+        const idx = st.items.findIndex((x) => normKey(x.strategyName) === targetKey);
+        if (idx < 0) return getTabStrategy();
+        const cur = st.items[idx];
         const next = {
             ...cur,
             ...patch,
             strategyName: cur.strategyName,
             updatedAt: Date.now(),
         };
-        writeJson(root.sessionStorage, SS_ACTIVE_KEY, next);
+        st.items[idx] = next;
+        _writeState(st);
         return next;
     }
 
+    function removeTabStrategy(strategyName = '', accountId = '') {
+        if (!strategyName && !accountId) { writeJson(root.sessionStorage, SS_ACTIVE_KEY, null); return true; }
+        const st = _readState();
+        const want = normKey(strategyName);
+        const aid = String(accountId || '').trim();
+        const before = st.items.length;
+        st.items = st.items.filter((x) => {
+            if (!x) return false;
+            const matchName = !want || normKey(x.strategyName) === want;
+            const matchAid = !aid || !x.accountId || String(x.accountId) === aid;
+            return !(matchName && matchAid);
+        });
+        if (st.items.length === before) return false;
+        _writeState(st);
+        return true;
+    }
+
     function clearTabStrategy(strategyName = '') {
-        if (!strategyName) { writeJson(root.sessionStorage, SS_ACTIVE_KEY, null); return true; }
-        const cur = getTabStrategy();
-        if (cur && normKey(cur.strategyName) === normKey(strategyName)) {
-            writeJson(root.sessionStorage, SS_ACTIVE_KEY, null);
-            return true;
-        }
-        return false;
+        return removeTabStrategy(strategyName, '');
     }
 
     function getDismissedSet() {
@@ -144,7 +201,7 @@
         const name = String(strategyName || '').trim();
         const want = normKey(name);
         const aid = String(explicitAccountId || '').trim();
-        const isSavedStratAcc = Boolean(aid && aid.startsWith('paper_') && !aid.startsWith('paper_temp_') && aid !== 'paper_default' && root.TVIndicatorStrategyStore?.getConfigSync?.(aid)?.indicatorName);
+        const isSavedStratAcc = Boolean(aid && aid.startsWith('paper_') && !aid.startsWith('paper_temp_') && root.TVIndicatorStrategyStore?.getConfigSync?.(aid)?.indicatorName);
         const isTempTarget = !isSavedStratAcc;
         if (!want) return { removedAccounts: 0, removedStudies: 0 };
 
@@ -220,8 +277,7 @@
         } catch (_) {}
         return false;
     }
-    async function restoreTabStrategy() {
-        const rec = getTabStrategy();
+    async function _restoreOneEntry(rec, isPrimary, wantOpenDock) {
         if (!rec || !rec.strategyName || isDismissed(rec.strategyName)) return { restored: false };
         const pt = root.PaperTrading;
         const br = root.TVStrategyTesterBridge;
@@ -231,7 +287,7 @@
         const isTemp = !accId || accId.startsWith('paper_temp_') || accId === '__sandbox__';
         if (!isTemp && pt && typeof pt.getAccounts === 'function') {
             const exists = (pt.getAccounts() || []).some((a) => a && String(a.id) === accId);
-            if (!exists) { clearTabStrategy(); return { restored: false, reason: 'account_deleted' }; }
+            if (!exists) { removeTabStrategy(rec.strategyName, accId); return { restored: false, reason: 'account_deleted' }; }
         }
         if (br?.setSignalSource) br.setSignalSource(rec.strategyName, rec.signalSource);
         if (br?.getViewOpts) { const vo = br.getViewOpts(rec.strategyName); if (vo) { if (rec.rangePreset) vo.rangePreset = String(rec.rangePreset).toLowerCase(); const slMan = rec.slMode === 'manual'; vo.slMode = slMan ? 'manual' : 'auto'; vo.tpMode = (!slMan && rec.tpMode === 'manual') ? 'manual' : 'auto'; if (Number(rec.tpRr) > 0) vo.tpRr = Number(rec.tpRr); if (Number(rec.slRr) > 0) vo.slRr = Number(rec.slRr); } }
@@ -251,37 +307,51 @@
                 server: rec.server || '', plotEnabled: Boolean(rec.plotEnabled),
             });
         }
-        // Select & inspect BEFORE opening dock/sub-tab so openSubTab resolves the exact strategy account immediately
-        if (effAccId && pt?.selectTabAccount) pt.selectTabAccount(effAccId, false);
-        if (effAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = effAccId;
-        const wantSub = rec.activeSub || (rec.runMode === 'backtest' ? 'chains' : 'positions');
-        const wantOpenDock = Boolean(rec.dockOpen === true && readSavedDockOpen() === true);
-        if (wantOpenDock) {
-            root.TVBottomDock?.openTab?.('paper');
-            if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub);
-            else {
-                if (root.TVBrokerPanel) root.TVBrokerPanel.subTabs.paper = wantSub;
-                root.TVBrokerPanel?.renderOrPatch?.('paper', true);
-                root.TVPaperStrategyTabs?.injectSubTabs?.();
+        if (isPrimary) {
+            if (effAccId && pt?.selectTabAccount) pt.selectTabAccount(effAccId, false);
+            if (effAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = effAccId;
+            const wantSub = rec.activeSub || (rec.runMode === 'backtest' ? 'chains' : 'positions');
+            if (wantOpenDock) {
+                root.TVBottomDock?.openTab?.('paper');
+                if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub);
+                else {
+                    if (root.TVBrokerPanel) root.TVBrokerPanel.subTabs.paper = wantSub;
+                    root.TVBrokerPanel?.renderOrPatch?.('paper', true);
+                    root.TVPaperStrategyTabs?.injectSubTabs?.();
+                }
+            } else if (wantSub === 'chains' || wantSub === 'strategy') {
+                root.TVPaperStrategyTabs?.openSubTab?.(wantSub, { silent: true });
             }
-        } else {
-            if (wantSub === 'chains' || wantSub === 'strategy') root.TVPaperStrategyTabs?.openSubTab?.(wantSub, { silent: true });
         }
         if (rec.runMode === 'backtest' && br?.openStandaloneTest) {
-            // Fire async backtest without force-opening a closed bottom dock
             Promise.resolve(br.openStandaloneTest(rec.strategyName, rec.symbol, rec.res, {
                 plotted: Boolean(rec.plotEnabled), broker: (rec.broker !== 'fyers' && rec.server) ? `MT5@${rec.server}` : rec.broker,
-                accountId: effAccId, activeSub: wantSub, silentDock: !wantOpenDock,
+                accountId: effAccId, activeSub: rec.activeSub || 'chains', silentDock: !isPrimary || !wantOpenDock,
             })).catch(() => {});
             const rb = br.getBuffer?.(rec.strategyName);
             if (rb && !rec.plotEnabled) rb.plotHidden = true;
         }
-        return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: wantSub };
+        return { restored: true, strategyName: rec.strategyName, accountId: effAccId, activeSub: rec.activeSub || 'chains' };
+    }
+
+    async function restoreTabStrategy() {
+        const items = listTabStrategies().filter((x) => x && x.strategyName && !isDismissed(x.strategyName));
+        if (!items.length) return { restored: false };
+        const active = getTabStrategy();
+        const wantOpenDock = Boolean(active?.dockOpen === true && readSavedDockOpen() === true);
+        let primaryOut = { restored: false }, count = 0;
+        for (const rec of items) {
+            const isPrimary = Boolean(active && normKey(rec.strategyName) === normKey(active.strategyName) && String(rec.accountId || '') === String(active.accountId || ''));
+            const out = await _restoreOneEntry(rec, isPrimary, wantOpenDock);
+            if (out?.restored) count++;
+            if (isPrimary) primaryOut = out;
+        }
+        return count > 0 ? { ...primaryOut, restored: true, count } : primaryOut;
     }
 
     const api = {
         SS_ACTIVE_KEY, SS_DISMISSED_KEY,
-        getTabStrategy, saveTabStrategy, patchTabStrategy, clearTabStrategy,
+        listTabStrategies, getTabStrategy, setActiveTabStrategy, saveTabStrategy, patchTabStrategy, removeTabStrategy, clearTabStrategy,
         isDismissed, markDismissed, clearDismissed,
         removeAllMatchingStudies, forceSaveChartLayout, cleanupTempStrategy, restoreTabStrategy,
     };

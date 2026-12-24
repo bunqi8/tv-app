@@ -227,7 +227,10 @@
                     ` : ''}
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid ${bd};">
-                    <button id="tvis-bt" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:${sub};color:${fg};font-size:12px;font-weight:700;cursor:pointer;">▶ Run Instant Backtest</button>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button id="tvis-bt" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:${sub};color:${fg};font-size:12px;font-weight:700;cursor:pointer;">▶ Run Instant Backtest</button>
+                        ${cfg.indicatorName ? `<button id="tvis-open-tab" type="button" style="height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(37,99,235,0.4);background:rgba(37,99,235,0.08);color:#2563eb;font-size:11.5px;font-weight:700;cursor:pointer;">Open Tab</button><button id="tvis-detach" type="button" style="height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(220,38,38,0.4);background:rgba(220,38,38,0.08);color:#dc2626;font-size:11.5px;font-weight:700;cursor:pointer;">Detach</button>` : ''}
+                    </div>
                     <div style="display:flex;gap:8px;">
                         <button id="tvis-cancel" type="button" style="height:32px;padding:0 12px;border-radius:7px;border:1px solid ${bd};background:transparent;color:${fg};font-size:12px;cursor:pointer;">${hasBack ? '← Back' : 'Close'}</button>
                         <button id="tvis-save" type="button" style="height:32px;padding:0 14px;border-radius:7px;border:none;background:${pri};color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Save &amp; Apply</button>
@@ -325,6 +328,22 @@
                 <span style="color:${mut};">${res.broker ? `${esc(res.broker)} · ` : ''}${res.sourceNote ? `${esc(res.sourceNote)} · ` : ''}${res.barsCount.toLocaleString()} bars${res.isAllCached ? ' (All Cached)' : ''}${spanTxt ? ` · ${spanTxt}` : ''}${res.usedFallbackEma ? ' · EMA(9/21) preview' : (res.strategyName ? ` · ${esc(res.strategyName)}` : '')}</span>
             </div>`;
         };
+        overlay.querySelector('#tvis-open-tab')?.addEventListener('click', () => {
+            if (root.PaperTrading?.selectTabAccount) root.PaperTrading.selectTabAccount(targetId, false);
+            if (root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = targetId;
+            root.TVBottomDock?.openTab?.('paper');
+            root.TVPaperStrategyTabs?.openSubTab?.('strategy');
+            finish(false);
+        });
+        overlay.querySelector('#tvis-detach')?.addEventListener('click', async () => {
+            if (root.TVStrategyLifecycle?.detachSavedAccountStrategy) {
+                await root.TVStrategyLifecycle.detachSavedAccountStrategy(targetId, cfg.indicatorName, { pauseOnly: false });
+            } else {
+                await store.saveConfig(targetId, { ...cfg, enabled: false, indicatorName: '', autoPlot: false });
+                runner.removePlottedIndicator(targetId);
+            }
+            finish(true);
+        });
         overlay.querySelector('#tvis-save').onclick = async () => {
             const next = readForm();
             await store.saveConfig(targetId, next);

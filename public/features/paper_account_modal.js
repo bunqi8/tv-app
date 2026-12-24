@@ -611,7 +611,7 @@
                             });
                         } else if (root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.attachAccountModalButton === 'function') {
                             root.TVIndicatorStrategy.attachAccountModalButton(overlay, acc);
-                            const injected = overlay.querySelector('#tv-pm-strat-btn');
+                            const injected = overlay.querySelector('#tv-pm-strategy');
                             if (injected) injected.click();
                         } else {
                             root.FyersAPI?.showToast?.('Indicator Strategy module is loading — try again in a second.', 'info');

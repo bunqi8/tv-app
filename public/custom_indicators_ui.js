@@ -496,8 +496,8 @@ function setupCustomIndicatorsDialog(widget) {
                     if (isDelete && !btn._st_cleanup_attached) {
                         btn._st_cleanup_attached = true;
                         btn.addEventListener('click', () => {
-                            setTimeout(() => { if (window.StrategyTesterUI) window.StrategyTesterUI.checkStrategyPresence(); }, 150);
-                            setTimeout(() => { if (window.StrategyTesterUI) window.StrategyTesterUI.checkStrategyPresence(); }, 500);
+                            if (window.TVStrategyLifecycle?.onLegendDeleteButtonClick) window.TVStrategyLifecycle.onLegendDeleteButtonClick(btn, iframeDoc, resolveScriptForLegendButton);
+                            else { setTimeout(() => { window.StrategyTesterUI?.checkStrategyPresence?.(); }, 150); }
                         });
                     }
 
@@ -1339,9 +1339,9 @@ function setupCustomIndicatorsDialog(widget) {
                     <svg width="12" height="12" viewBox="5 3.5 17 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 17l-5 5M15 17l5 5M9 11.5h7M17.5 8a2.5 2.5 0 0 0-5 0v11a2.5 2.5 0 0 1-5 0"/></svg>
                     <span>+ Indicator</span>
                 </button>
-                <button type="button" class="tv-btn-action tv-btn-strat" id="tv-action-add-strat" title="Create new custom Strategy script">
+                <button type="button" class="tv-btn-action tv-btn-strat" id="tv-action-add-strat" title="Create new custom Strategy script code">
                     <svg width="12" height="12" viewBox="0 0 18 18" fill="currentColor"><path d="M7 1H6v2H4l2.5 3L9 3H7V1ZM11 17v-2H9l2.5-3 2.5 3h-2v2h-1ZM12.3 10.15l2.7-2.4-.67-.75-2.69 2.4a1 1 0 0 1-1.3.04L8.29 7.78a2 2 0 0 0-2.58.07L3 10.25l.67.75 2.7-2.4a1 1 0 0 1 1.29-.04l2.06 1.66a2 2 0 0 0 2.59-.07Z"/></svg>
-                    <span>+ Strategy</span>
+                    <span>+ New Script</span>
                 </button>
             </div>
             <div class="tv-actions-group-right">
@@ -1572,48 +1572,18 @@ function setupCustomIndicatorsDialog(widget) {
         }
 
         if (bulkDeleteBtn) {
-            bulkDeleteBtn.onclick = (e) => {
+            bulkDeleteBtn.onclick = async (e) => {
                 e.stopPropagation();
-                const count = selectedScripts.size;
-                if (count === 0) return;
-                const names = Array.from(selectedScripts);
-                const preview = names.slice(0, 5).map(n => `• ${n}`).join('\n');
-                const more = count > 5 ? `\n• ...and ${count - 5} more` : '';
-                const msg = count === 1
-                    ? `Delete local script "${names[0]}"?\n\nAny active instances on the chart will also be removed cleanly.`
-                    : `Are you sure you want to delete ${count} selected scripts?\n\n${preview}${more}\n\nAny active instances on the chart will also be cleanly removed.`;
-
-                if (confirm(msg)) {
-                    let chartRemovedTotal = 0;
-                    names.forEach(scriptName => {
-                        const it = (currentRenderedItems || []).find(x => x.name === scriptName);
-                        const disp = it ? it.displayName : scriptName;
-                        const r = removeScriptFromChartIfAttached(scriptName, disp);
-                        chartRemovedTotal += r;
-
-                        if (window.TVLocalStore) {
-                            window.TVLocalStore.deleteIndicator(scriptName);
-                        } else {
-                            delete storedLocal[scriptName];
-                            const r = JSON.stringify(storedLocal);
-                            window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r);
-                        }
-
-                        let fs = getFavorites();
-                        if (fs.includes(scriptName)) {
-                            localStorage.setItem('tv_favorite_indicators', JSON.stringify(fs.filter(f => f !== scriptName)));
-                        }
-                    });
-
-                    selectedScripts.clear();
-                    isSelectMode = false;
-                    if (selectBtn) selectBtn.classList.remove('active');
-                    if (selectText) selectText.textContent = 'Select';
-                    updateBulkDeleteUI();
-
-                    showToast(`Deleted ${count} script(s)${chartRemovedTotal > 0 ? ` and removed ${chartRemovedTotal} study instance(s) from chart.` : '.'}`);
-                    renderList(searchInput.value);
-                }
+                if (!selectedScripts.size) return;
+                const list = Array.from(selectedScripts).map((n) => ({ name: n, displayName: (currentRenderedItems || []).find((x) => x.name === n)?.displayName || n }));
+                const rmLocal = (nm) => { if (window.TVLocalStore) window.TVLocalStore.deleteIndicator(nm); else { delete storedLocal[nm]; const r = JSON.stringify(storedLocal); window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r); } const fs = getFavorites(); if (fs.includes(nm)) localStorage.setItem('tv_favorite_indicators', JSON.stringify(fs.filter((f) => f !== nm))); };
+                const res = window.TVStrategyLifecycle?.confirmDeleteLocalScripts
+                    ? await window.TVStrategyLifecycle.confirmDeleteLocalScripts(list, { removeFromChart: removeScriptFromChartIfAttached, deleteLocal: rmLocal })
+                    : (confirm(`Delete ${list.length} selected scripts?`) ? { deleted: list.length, chartRemoved: list.reduce((a, it) => a + removeScriptFromChartIfAttached(it.name, it.displayName) + (rmLocal(it.name), 0), 0) } : { deleted: 0 });
+                if (!res.deleted) return;
+                selectedScripts.clear(); isSelectMode = false;
+                if (selectBtn) selectBtn.classList.remove('active'); if (selectText) selectText.textContent = 'Select';
+                updateBulkDeleteUI(); showToast(`Deleted ${res.deleted} script(s)${res.chartRemoved > 0 ? ` and removed ${res.chartRemoved} study instance(s) from chart.` : '.'}`); renderList(searchInput.value);
             };
         }
 
@@ -2534,25 +2504,14 @@ function setupCustomIndicatorsDialog(widget) {
                     delBtn.className = 'tv-item-action-btn tv-del-btn';
                     delBtn.title = 'Delete Local Script';
                     delBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-                    delBtn.onclick = (e) => { 
-                        e.stopPropagation(); 
-                        if (confirm(`Delete local script "${item.displayName || item.name}"?\n\nAny active instances on the chart will also be removed cleanly.`)) {
-                            const r = removeScriptFromChartIfAttached(item.name, item.displayName);
-                            if (window.TVLocalStore) {
-                                window.TVLocalStore.deleteIndicator(item.name);
-                            } else {
-                                delete storedLocal[item.name];
-                                const r = JSON.stringify(storedLocal);
-                                window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', r, 'indicator') : localStorage.setItem('tv_local_indicators', r);
-                            }
-                            let fs = getFavorites();
-                            if (fs.includes(item.name)) {
-                                localStorage.setItem('tv_favorite_indicators', JSON.stringify(fs.filter(f => f !== item.name)));
-                            }
-                            selectedScripts.delete(item.name);
-                            showToast(`Deleted "${item.displayName}"${r > 0 ? ' and removed from chart.' : '.'}`);
-                            renderList(searchInput.value);
-                        }
+                    delBtn.onclick = async (e) => {
+                        e.stopPropagation();
+                        const rmLocal = (nm) => { if (window.TVLocalStore) window.TVLocalStore.deleteIndicator(nm); else { delete storedLocal[nm]; const rj = JSON.stringify(storedLocal); window.__tvSafeSet ? window.__tvSafeSet('tv_local_indicators', rj, 'indicator') : localStorage.setItem('tv_local_indicators', rj); } const fs = getFavorites(); if (fs.includes(nm)) localStorage.setItem('tv_favorite_indicators', JSON.stringify(fs.filter((f) => f !== nm))); };
+                        const res = window.TVStrategyLifecycle?.confirmDeleteLocalScripts
+                            ? await window.TVStrategyLifecycle.confirmDeleteLocalScripts([{ name: item.name, displayName: item.displayName }], { removeFromChart: removeScriptFromChartIfAttached, deleteLocal: rmLocal })
+                            : (confirm(`Delete "${item.displayName || item.name}"?`) ? { deleted: 1, chartRemoved: (rmLocal(item.name), removeScriptFromChartIfAttached(item.name, item.displayName)) } : { deleted: 0 });
+                        if (!res.deleted) return;
+                        selectedScripts.delete(item.name); showToast(`Deleted "${item.displayName}"${res.chartRemoved > 0 ? ' and removed from chart.' : '.'}`); renderList(searchInput.value);
                     };
 
                     actions.appendChild(editBtn);
@@ -2598,18 +2557,19 @@ function setupCustomIndicatorsDialog(widget) {
                         return;
                     }
 
-                    // Check if already on chart
+                    // Check if already on chart — route strategies into unified launcher!
                     if (item.isStrat) {
+                        window.TVStratTabSession?.clearDismissed?.(item.name);
+                        if (window.TVStrategyLauncher?.openModal) {
+                            closeModal();
+                            window.TVStrategyLauncher.openModal('backtest', { preselectScript: item.name });
+                            return;
+                        }
                         if (item._isAlreadyOnChart) {
                             showToast(`Strategy "${item.displayName}" is already active on the chart.`);
-                            if (window.StrategyEngine) {
-                                window.StrategyEngine.setActiveStrategy(item.name);
-                            }
-                            if (window.StrategyTesterUI) {
-                                window.StrategyTesterUI.show();
-                            }
-                            closeModal();
-                            return;
+                            if (window.StrategyEngine) window.StrategyEngine.setActiveStrategy(item.name);
+                            window.TVBottomDock?.openTab?.('paper'); window.TVPaperStrategyTabs?.openSubTab?.('strategy');
+                            closeModal(); return;
                         }
                     } else if (item._isAlreadyOnChart) {
                         const confirmDup = confirm(`"${item.displayName}" is already added to the chart.\n\nDo you really want to add another copy of this indicator?`);

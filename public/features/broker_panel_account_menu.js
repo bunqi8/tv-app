@@ -115,6 +115,11 @@
             .tv-bam-req { font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
             .tv-bam-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: ${mut}; padding-left: 13px; }
             .tv-bam-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+            .tv-bam-acts { display:inline-flex; align-items:center; gap:3px; margin-left:4px; }
+            .tv-bam-qa { height:18px; padding:0 5px; border-radius:4px; border:1px solid ${bd}; background:${bg}; color:${mut}; font-size:9.5px; font-weight:700; cursor:pointer; line-height:1; }
+            .tv-bam-qa:hover { color:${fg}; border-color:${pri}; }
+            .tv-bam-qa.dan:hover { color:#dc2626; border-color:rgba(220,38,38,0.5); }
+            .tv-bam-ft { padding:6px 8px; border-top:1px solid ${bd}; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-shrink:0; background:${sub}; }
             .tv-bam-empty { padding: 18px 8px; text-align: center; font-size: 11px; color: ${mut}; }
             .tv-bp-hdr-bar { flex-wrap: nowrap !important; gap: 8px !important; align-items: center !important; overflow-x: auto !important; scrollbar-width: none !important; }
             .tv-bp-hdr-bar::-webkit-scrollbar { display: none !important; }
@@ -193,14 +198,19 @@
             const stratCfg = (brokerKey === 'paper' && root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.getConfigSync === 'function')
                 ? root.TVIndicatorStrategy.getConfigSync(id)
                 : null;
-            const hasStrategy = Boolean(stratCfg && stratCfg.enabled && stratCfg.indicatorName);
+            const stratName = brokerKey === 'paper'
+                ? String((root.TVPaperStrategyTabs?.resolveStrategyForAccount?.(id)) || (stratCfg && stratCfg.indicatorName) || a.strategyName || '').trim()
+                : '';
+            const hasStrategy = Boolean(stratName);
+            const plotEntry = hasStrategy ? (root.TVStrategyPlotController?.getEntry?.(id) || null) : null;
+            const isTempAcc = Boolean(a.ephemeral || id.startsWith('paper_temp_'));
             const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
-            const searchBlob = `${rawName} ${subParts.join(' ')} ${id}`.toLowerCase();
+            const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${id}`.toLowerCase();
             return {
                 id, name: rawName, sub: subParts.join(' · ') || brokerKey.toUpperCase(),
                 eq, eqText: fmtMoney(eq, sym), posCnt, ordCnt,
                 isActive, isSelected, locked, lockReason: paperElig.reason || '',
-                online, hasStrategy, stratName: hasStrategy ? stratCfg.indicatorName : '',
+                online, hasStrategy, stratName, isTempAcc, isPlotted: Boolean(plotEntry?.plotEnabled),
                 dotColor, searchBlob,
             };
         });
@@ -278,6 +288,7 @@
                 </div>` : ''}
             </div>
             <div class="tv-bam-list"></div>
+            ${brokerKey === 'paper' ? `<div class="tv-bam-ft"><span style="font-size:10px;color:var(--tv-bam-mut,#64748b);">Paper Simulator</span><button type="button" class="tv-bam-qa tv-bam-launch" style="height:22px;padding:0 8px;color:#2563eb;border-color:rgba(37,99,235,0.4);">+ Test Strategy</button></div>` : ''}
         `;
         document.body.appendChild(pop);
         _activePop = pop;
@@ -312,10 +323,20 @@
                         <span class="tv-bam-badges">
                             ${it.posCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-pos">${it.posCnt} pos</span>` : ''}
                             ${it.ordCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-ord">${it.ordCnt} ord</span>` : ''}
+                            ${it.hasStrategy ? `<span class="tv-bam-acts"><button type="button" class="tv-bam-qa" data-qa="plot" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPlotted ? 'Unplot from chart (keeps data)' : 'Plot on chart'}">${it.isPlotted ? 'Unplot' : 'Plot'}</button><button type="button" class="tv-bam-qa dan" data-qa="remove" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isTempAcc ? 'Remove temp strategy' : 'Pause or detach strategy'}">✕</button></span>` : ''}
                         </span>
                     </div>
                 </div>
             `).join('');
+            listEl.querySelectorAll('[data-qa]').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const act = btn.getAttribute('data-qa'), aid = btn.getAttribute('data-id'), sn = btn.getAttribute('data-strat');
+                    closePopover();
+                    if (act === 'plot') await root.TVStrategyPlotController?.toggleStudyPlot?.({ strategyName: sn, accountId: aid });
+                    else if (act === 'remove') await root.TVStrategyLifecycle?.removeStrategyFromUi?.(sn, aid);
+                };
+            });
             listEl.querySelectorAll('.tv-bam-row').forEach((row) => {
                 row.onclick = () => {
                     const nextId = row.getAttribute('data-id');
@@ -329,6 +350,7 @@
         };
 
         renderRows();
+        pop.querySelector('.tv-bam-launch')?.addEventListener('click', (e) => { e.stopPropagation(); closePopover(); root.TVStrategyLauncher?.openModal?.('backtest'); });
         pop.querySelectorAll('.tv-bam-tab').forEach((tb) => {
             tb.onclick = () => {
                 _activeFilter = tb.getAttribute('data-f') || 'all';

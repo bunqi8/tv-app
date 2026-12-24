@@ -92,27 +92,41 @@
         document.head.appendChild(st);
     }
 
+    function isStratCode(src) {
+        return /this\.signals\s*=|\bsignals\s*(?::\s*(?:function|\([^)]*\)\s*=>)|\()|strategy\.(buy|sell)|emitSignal/.test(String(src || ''));
+    }
+
     function listLocalStrategies() {
-        const out = new Map();
-        const addIfStrategy = (name, code) => {
+        return listStrategyEntries().map((x) => x.name);
+    }
+
+    function listStrategyEntries() {
+        const meta = new Map();
+        const put = (name, code, source) => {
             const nm = String(name || '').trim();
-            const src = String(code || '');
-            if (!nm || !src || !/this\.signals\s*=/.test(src)) return;
-            if (!out.has(nm.toLowerCase())) out.set(nm.toLowerCase(), nm);
+            if (!nm || (code != null && !isStratCode(code))) return;
+            const k = nm.toLowerCase();
+            if (!meta.has(k)) meta.set(k, { name: nm, source });
         };
         try {
             const inds = root.TVLocalStore?.getIndicators?.() || null;
-            if (inds && typeof inds === 'object') {
-                Object.entries(inds).forEach(([k, v]) => addIfStrategy((v && v.name) || k, typeof v === 'string' ? v : (v && v.code)));
-            }
+            if (inds && typeof inds === 'object') Object.entries(inds).forEach(([k, v]) => put((v && v.name) || k, typeof v === 'string' ? v : (v && v.code), 'local'));
         } catch (_) {}
         try {
             const raw = root.localStorage?.getItem('tv_local_indicators');
             const parsed = raw ? JSON.parse(raw) : null;
             const arr = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? Object.values(parsed) : []);
-            arr.forEach((item) => { if (item && typeof item === 'object') addIfStrategy(item.name || item.description, item.code || item.source); });
+            arr.forEach((item) => { if (item && typeof item === 'object') put(item.name || item.description, item.code || item.source, 'local'); });
         } catch (_) {}
-        return Array.from(out.values()).sort((a, b) => a.localeCompare(b));
+        try {
+            const rem = root.ScriptRepoManager?.remoteIndicators;
+            if (Array.isArray(rem)) rem.forEach((r) => { if (r && isStratCode(r.code)) put(r.name || r.description, r.code, 'remote'); });
+        } catch (_) {}
+        try {
+            const reg = root.TVIndicatorStrategies;
+            if (reg && typeof reg === 'object') Object.values(reg).forEach((s) => { if (s && s.name) put(s.name, null, 'default'); });
+        } catch (_) {}
+        return Array.from(meta.values()).sort((a, b) => a.name.localeCompare(b.name));
     }
 
     function listPaperAccounts() {
@@ -276,12 +290,19 @@
         } catch (_) { return false; }
     }
 
-    async function openModal(defaultMode = 'backtest') {
+    async function openModal(defaultMode = 'backtest', opts = {}) {
         if (typeof document === 'undefined') return null;
         document.getElementById(MODAL_ID)?.remove();
         injectStyles();
 
-        const scripts = listLocalStrategies();
+        const scriptEntries = listStrategyEntries();
+        const preName = String(opts?.preselectScript || '').trim();
+        if (preName && !scriptEntries.some((x) => x.name.toLowerCase() === preName.toLowerCase())) {
+            scriptEntries.unshift({ name: preName, source: 'chart' });
+        }
+        const scripts = scriptEntries.map((x) => x.name);
+        const byScriptName = new Map(scriptEntries.map((x) => [x.name.toLowerCase(), x]));
+        const selectedScriptInit = preName ? (scriptEntries.find((x) => x.name.toLowerCase() === preName.toLowerCase())?.name || preName) : (scripts[0] || '');
         const rawCaches = await listCachedTargets();
         const savedPaper = listPaperAccounts();
         const curChart = (() => {
@@ -322,9 +343,9 @@
             return g ? { symbol: g.symbol, broker: g.broker || '', resolution: res } : null;
         };
 
-        const scriptOpts = scripts.length
-            ? scripts.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('')
-            : '<option value="">No local scripts with this.signals()</option>';
+        const scriptOpts = scriptEntries.length
+            ? scriptEntries.map((s) => `<option value="${esc(s.name)}"${s.name === selectedScriptInit ? ' selected' : ''}>${esc(s.name)}${s.source !== 'local' ? ` (${esc(s.source)})` : ''}</option>`).join('')
+            : '<option value="">No strategy scripts found</option>';
         const accOpts = `<option value="__temp__">Temp Paper (ephemeral · auto-clean on close)</option>`
             + savedPaper.map((a) => `<option value="${esc(a.id)}">${esc(a.name || a.id)} (${esc(a.currency || 'USD')})</option>`).join('');
 
@@ -424,6 +445,15 @@
             const prevTf = tfEl?.value || '';
             if (tfEl) tfEl.innerHTML = buildTfOptsHtml(byGroupKey.get(e.target.value) || null, prevTf);
         });
+        ov.querySelector('#tv-sl-script')?.addEventListener('change', (e) => {
+            const meta = byScriptName.get(String(e.target.value || '').toLowerCase());
+            if (meta && meta.source !== 'local') {
+                const srcEl = ov.querySelector('#tv-sl-source');
+                const plotEl = ov.querySelector('#tv-sl-plot');
+                if (srcEl) srcEl.value = 'tv_chart';
+                if (plotEl) plotEl.checked = true;
+            }
+        });
         ov.querySelector('#tv-sl-source')?.addEventListener('change', (e) => {
             if (e.target.value === 'tv_chart') {
                 const plotEl = ov.querySelector('#tv-sl-plot');
@@ -467,10 +497,20 @@
                 paperAccId = accPick;
             } else if (tp?.ensureTempAccount) {
                 const combo = { symbol: baseSym, res: nRes, broker: feed.server || feed.broker };
+                const existingTempId = tp.getTempAccountId?.(stratName, combo) || '';
+                if (chosenMode !== 'backtest' && existingTempId && root.TVStrategyLifecycle?.hasActiveLiveOrReplayTrades?.(stratName, existingTempId)) {
+                    const okReplace = await root.TVStrategyLifecycle.confirmModal({
+                        title: `Replace running "${stratName}"?`,
+                        body: `An existing Temp ${chosenMode === 'replay' ? 'Replay' : 'Live'} session already exists for ${baseSym} ${nRes}. Starting fresh will clear its simulated trades.`,
+                        confirmLabel: 'Start Fresh',
+                        danger: true,
+                    });
+                    if (!okReplace) return;
+                }
                 if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName, combo);
                 const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
                 const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000, combo });
-                paperAccId = acc?.id || tp.getTempAccountId?.(stratName, combo) || '';
+                paperAccId = acc?.id || existingTempId || '';
             }
             if (br?.setSignalSource) br.setSignalSource(stratName, chosenSource);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);
@@ -573,7 +613,7 @@
         setTimeout(() => { watchPaperSlot(); injectPaperLauncherButton(); }, 1500);
     }
 
-    const api = { MODE_META, listLocalStrategies, listPaperAccounts, listCachedTargets, groupCachedSymbols, buildTimeframeOptions, formatBrokerLabel, openModal, injectPaperLauncherButton, init };
+    const api = { MODE_META, listLocalStrategies, listStrategyEntries, listPaperAccounts, listCachedTargets, groupCachedSymbols, buildTimeframeOptions, formatBrokerLabel, openModal, injectPaperLauncherButton, init };
     if (root) root.TVStrategyLauncher = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

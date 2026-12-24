@@ -453,19 +453,16 @@
         return purged;
     }
 
-    function closeStrategy(strategyName) {
+    function closeStrategy(strategyName, opts = {}) {
         const nm = strategyName || getActiveStrategyName(), k = normKey(nm), buf = _signalBuffers.get(k);
         const aid = _accountModeByStrat.get(k) || buf?.tempAccountId || '';
-        root.TVStratTabSession?.cleanupTempStrategy?.(nm, aid === SANDBOX_ID ? (buf?.tempAccountId || '') : aid);
+        if (!opts?.skipCleanup) root.TVStratTabSession?.cleanupTempStrategy?.(nm, aid === SANDBOX_ID ? (buf?.tempAccountId || '') : aid);
         if (!buf) return false;
         removeBufferInternal(k, buf, false);
         const next = _signalBuffers.values().next().value;
         _lastActiveStrat = next ? next.name : '';
         if (next) switchStrategy(next.name);
-        else {
-            try { root.localStorage?.removeItem('tv_active_strategy'); } catch (_) {}
-            root.StrategyTesterUI?.destroyAll?.();
-        }
+        else { try { if (!opts?.skipCleanup) root.localStorage?.removeItem('tv_active_strategy'); } catch (_) {} root.StrategyTesterUI?.destroyAll?.(); }
         return true;
     }
 

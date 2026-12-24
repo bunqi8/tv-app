@@ -258,9 +258,22 @@
         _entries.delete(key);
         persist();
         if (removeFromChart && e.studyId) {
-            try { getActiveChart()?.removeEntity?.(e.studyId); } catch (_) {}
+            const sharedStudy = Array.from(_entries.values()).some((o) => o && o.studyId === e.studyId);
+            if (!sharedStudy) {
+                try { getActiveChart()?.removeEntity?.(e.studyId); } catch (_) {}
+            }
         }
         scheduleSync(40);
+        return true;
+    }
+
+    function onExternalStudyRemoved(accountId) {
+        const key = String(accountId || '').trim();
+        const e = _entries.get(key);
+        if (!e) return false;
+        e.plotEnabled = false;
+        e.studyId = '';
+        persist();
         return true;
     }
 
@@ -405,7 +418,8 @@
                     }
                 }
                 root.TVStratTabSession?.patchTabStrategy?.({ strategyName: stratName, plotEnabled: false });
-                try { root.StrategyEngine?.clearTradeShapesOnChart?.(); } catch (_) {}
+                const otherPlotted = Array.from(_entries.values()).some((o) => o && o.plotEnabled && o.strategyName.toLowerCase() !== lockKey);
+                if (!otherPlotted) { try { root.StrategyEngine?.clearTradeShapesOnChart?.(); } catch (_) {} }
                 root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName, plotEnabled: false, reason: 'plot_toggle' } }));
                 return { ok: true, plotted: false, removedCount: matching.length };
             }
@@ -492,7 +506,7 @@
     const api = {
         normRes, normBaseSym, parseBrokerHint, buildIntervalsVisibilities, matchesCombo,
         resolveStudyInputs, shouldKeepBuffer, toggleStudyPlot,
-        register, setPlotEnabled, unregister, getEntry, listEntries,
+        register, setPlotEnabled, onExternalStudyRemoved, unregister, getEntry, listEntries,
         syncActiveChart, scheduleSync, jumpToTarget, hydrate, init
     };
     if (root) root.TVStrategyPlotController = api;
