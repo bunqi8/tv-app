@@ -79,7 +79,22 @@
             ['holiday', 'Holidays'],
         ].map(([k, lbl]) => `<button type="button" class="hce-chip${priority === k ? ' active' : ''}" data-ev-pri="${k}">${lbl}</button>`).join('');
 
+        const alApi = root.TVMarketEventAlerts;
+        const aCfg = alApi?.getConfig?.() || { enabled: true, sound: true, scope: 'ticker' };
+        const notifPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+        const deskLbl = notifPerm === 'granted' ? 'Desktop ✓' : (notifPerm === 'denied' ? 'Desktop off' : 'Desktop');
+        const alertBar = `<div class="hce-alert-bar" title="Non-disruptive pre-event alerts at 15m, 5m & 1m before High-impact releases">
+            <span class="hce-ab-lbl">High Alerts · 15m / 5m / 1m</span>
+            <div class="hce-ab-btns">
+                <button type="button" class="hce-chip${aCfg.enabled ? ' on' : ''}" data-al-toggle="enabled">${aCfg.enabled ? 'ON' : 'OFF'}</button>
+                <button type="button" class="hce-chip${aCfg.sound ? ' on' : ''}" data-al-toggle="sound">${aCfg.sound ? 'Sound' : 'Muted'}</button>
+                ${notifPerm !== 'unsupported' ? `<button type="button" class="hce-chip${notifPerm === 'granted' ? ' on' : ''}" data-al-desk="1">${deskLbl}</button>` : ''}
+                <button type="button" class="hce-chip" data-al-test="1">Test</button>
+            </div>
+        </div>`;
+
         const ctrlHtml = `<div class="hce-controls">
+            ${alertBar}
             <div class="hce-row">
                 <div class="hc-seg">
                     <button type="button" data-ev-scope="ticker"${scope === 'ticker' ? ' class="active"' : ''}>This Ticker (${_esc(curTag)})</button>

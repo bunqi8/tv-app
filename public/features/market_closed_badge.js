@@ -293,6 +293,7 @@
         const nextEv = globalScope.TVMarketEvents?.getNextHighEvent?.(sym, nowMs, 48 * 3600000) || null;
         const nextEvCd = nextEv ? formatCountdown(Math.max(0, Number(nextEv.time_utc_ms) - nowMs)) : '';
         const nextEventLabel = nextEv ? `${nextEv.currency || ''} ${String(nextEv.name || '').slice(0, 26)}${nextEvCd ? ` · ${nextEvCd}` : ''}`.trim() : '';
+        const evChip = globalScope.TVMarketEventAlerts?.getFooterChip?.(sym, nowMs) || null;
 
         let cd = '', opensAt = '', openMs = null;
         if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
@@ -354,7 +355,7 @@
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
             dotColor, label, shortLabel: label, title, subtitle,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel, evChip,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -423,6 +424,14 @@
                 background: #f59e0b;
                 flex-shrink: 0;
             }
+            #tv-mkt-closed-status-pill .tv-mc-ev {
+                display: none; align-items: center; gap: 3px;
+                font-size: 10.5px; font-weight: 700; line-height: 1;
+                padding: 2px 6px; border-radius: 999px; margin-left: 2px;
+                background: rgba(245, 158, 11, 0.18); color: #b45309; cursor: pointer;
+            }
+            #tv-mkt-closed-status-pill .tv-mc-ev[data-sev="warn"] { background: rgba(234, 88, 12, 0.18); color: #c2410c; }
+            #tv-mkt-closed-status-pill .tv-mc-ev[data-sev="crit"] { background: rgba(220, 38, 38, 0.18); color: #dc2626; }
             #tv-mkt-closed-popover {
                 position: fixed;
                 z-index: 9999;
@@ -514,7 +523,7 @@
             const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
             if (globalScope.TVHolidayCalendarModal) openModal();
             else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcma', { immediate: true }).then(openModal).catch(() => {});
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmb', { immediate: true }).then(openModal).catch(() => {});
             }
         };
         const evEl = pop.querySelector('.tv-mcp-ev');
@@ -529,7 +538,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me3')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
@@ -634,6 +643,29 @@
                         if (dot && dot.style.background !== info.dotColor) dot.style.background = info.dotColor;
                         const lbl = btn.querySelector('.tv-mc-lbl');
                         if (lbl && lbl.textContent !== info.label) lbl.textContent = info.label;
+                        let evEl = btn.querySelector('.tv-mc-ev');
+                        if (info.evChip) {
+                            if (!evEl) {
+                                evEl = idoc.createElement('span');
+                                evEl.className = 'tv-mc-ev';
+                                evEl.onclick = (e) => {
+                                    e.preventDefault(); e.stopPropagation(); _closePopover(idoc);
+                                    const cur = state.lastInfo || info;
+                                    const go = () => globalScope.TVHolidayCalendarModal?.open?.(cur.sym, cur.mkt, { tab: 'events' });
+                                    if (globalScope.TVHolidayCalendarModal) go();
+                                    else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+                                        globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmb', { immediate: true }).then(go).catch(() => {});
+                                    }
+                                };
+                                btn.appendChild(evEl);
+                            }
+                            if (evEl.textContent !== info.evChip.text) evEl.textContent = info.evChip.text;
+                            evEl.dataset.sev = info.evChip.severity;
+                            evEl.title = info.evChip.tooltip;
+                            evEl.style.display = 'inline-flex';
+                        } else if (evEl) {
+                            evEl.style.display = 'none';
+                        }
                         if (btn.getAttribute('title') !== info.tooltip) btn.setAttribute('title', info.tooltip);
                         if (state.popOpen) {
                             const pop = idoc.getElementById('tv-mkt-closed-popover');
@@ -656,13 +688,6 @@
                 chart.onSymbolChanged().subscribe(null, () => {
                     _closePopover(_getIframeDoc());
                     refresh();
-        if (globalScope.TVMarketEvents?.ensureLoaded) {
-            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
-        } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
-                .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
-                .catch(() => {});
-        }
                     setTimeout(refresh, 350);
                 });
                 const tzApi = typeof chart.getTimezoneApi === 'function' ? chart.getTimezoneApi() : null;
@@ -688,8 +713,15 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me3')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
+                .catch(() => {});
+        }
+        if (globalScope.TVMarketEventAlerts?.install) {
+            globalScope.TVMarketEventAlerts.install();
+        } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+            globalScope.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea1')
+                .then(() => globalScope.TVMarketEventAlerts?.install?.())
                 .catch(() => {});
         }
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

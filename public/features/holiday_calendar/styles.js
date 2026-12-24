@@ -212,6 +212,13 @@
 
             /* Economic Events Tab (MT5 Native Calendar) */
             #${MODAL_ID} .hce-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+            #${MODAL_ID} .hce-alert-bar {
+                display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+                padding: 6px 9px; border-radius: 9px; background: var(--hc-soft); border: 1px solid var(--hc-line);
+            }
+            #${MODAL_ID} .hce-ab-lbl { font-size: 11px; font-weight: 700; opacity: 0.78; white-space: nowrap; }
+            #${MODAL_ID} .hce-ab-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+            #${MODAL_ID} .hce-chip.on { background: rgba(16,185,129,0.14); color: var(--hc-spec); border-color: rgba(16,185,129,0.38); opacity: 1; }
             #${MODAL_ID} .hce-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             #${MODAL_ID} .hce-refresh {
                 margin-left: auto; border: 1px solid var(--hc-line); background: var(--hc-bg); color: inherit;

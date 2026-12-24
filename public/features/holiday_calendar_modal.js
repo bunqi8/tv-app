@@ -18,15 +18,16 @@
 
     let _partsPromise = null;
     function _ensureParts() {
-        if (root.TVHolidayCalStyles && root.TVHolidayCalView && root.TVHolidayCalList && root.TVHolidayCalEvents && root.TVMarketEvents) return Promise.resolve();
+        if (root.TVHolidayCalStyles && root.TVHolidayCalView && root.TVHolidayCalList && root.TVHolidayCalEvents && root.TVMarketEvents && root.TVMarketEventAlerts) return Promise.resolve();
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs5', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs6', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me2', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce2', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me3', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea1', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce3', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }
@@ -304,10 +305,20 @@
             if (yrSel) yrSel.onchange = () => { yearFilter = yrSel.value; paint(); };
             wrap.querySelector('[data-act="export"]').onclick = _exportJson;
             wrap.querySelector('[data-act="gist"]').onclick = (e) => _backupGist(e.currentTarget);
-            wrap.querySelectorAll('[data-ev-scope]').forEach((b) => { b.onclick = () => { evScope = b.dataset.evScope; paint(); }; });
+            wrap.querySelectorAll('[data-ev-scope]').forEach((b) => { b.onclick = () => { evScope = b.dataset.evScope; root.TVMarketEventAlerts?.setConfig?.({ scope: evScope }); paint(); }; });
             wrap.querySelectorAll('[data-ev-win]').forEach((b) => { b.onclick = () => { evWindow = b.dataset.evWin; paint(); }; });
             wrap.querySelectorAll('[data-ev-pri]').forEach((b) => { b.onclick = () => { evPriority = b.dataset.evPri; paint(); }; });
             wrap.querySelectorAll('[data-ev-refresh]').forEach((b) => { b.onclick = () => { root.TVMarketEvents?.ensureLoaded?.(root.MT5API, { force: true }); }; });
+            wrap.querySelectorAll('[data-al-toggle]').forEach((b) => {
+                b.onclick = () => {
+                    const k = b.dataset.alToggle;
+                    const cur = root.TVMarketEventAlerts?.getConfig?.() || {};
+                    root.TVMarketEventAlerts?.setConfig?.({ [k]: !cur[k] });
+                    paint();
+                };
+            });
+            wrap.querySelectorAll('[data-al-desk]').forEach((b) => { b.onclick = () => { root.TVMarketEventAlerts?.requestDesktopPermission?.().then(() => paint()); }; });
+            wrap.querySelectorAll('[data-al-test]').forEach((b) => { b.onclick = () => { root.TVMarketEventAlerts?.triggerTestAlert?.(); }; });
 
             if (activeTab === 'events' && root.TVMarketEvents?.ensureLoaded) {
                 root.TVMarketEvents.ensureLoaded(root.MT5API);

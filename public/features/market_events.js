@@ -202,6 +202,7 @@
     const api = {
         currenciesForSymbol, ensureLoaded, onWsRev, getState,
         getEventsForSymbol, getNextHighEvent, formatVal, formatCountdown,
+        getRawEvents: () => _state.events,
         _setDataForTests: (p) => _applyPayload(p, Number(p?.updated_utc_ms || 0)),
         _resetForTests: () => {
             _state.available = false; _state.source = ''; _state.updatedUtcMs = 0; _state.revSeen = 0;
