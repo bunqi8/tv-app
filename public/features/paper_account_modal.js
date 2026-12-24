@@ -13,65 +13,28 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    function isStrategyAccount(acc) {
+        if (!acc || !acc.id) return false;
+        const id = String(acc.id);
+        return Boolean(id.startsWith('paper_temp_') || acc.persistentSandbox || root.TVStrategySnapshotStore?.isPersistentSandboxId?.(id));
+    }
+
     function injectStyles() {
+        if (root.TVPaperAccountModalStyles?.inject) { root.TVPaperAccountModalStyles.inject(MODAL_ID); return; }
         if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
         const st = document.createElement('style');
         st.id = STYLE_ID;
-        st.textContent = `
-            #${MODAL_ID} *{box-sizing:border-box;}
-            #${MODAL_ID}{position:fixed;inset:0;z-index:100095;background:rgba(10,12,18,.62);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:10px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;}
-            #${MODAL_ID} .pm-card{width:620px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 18px);display:flex;flex-direction:column;overflow:hidden;background:var(--pm-bg);color:var(--pm-fg);border:1px solid var(--pm-bd);border-radius:12px;box-shadow:0 22px 54px rgba(0,0,0,.42);}
-            #${MODAL_ID} .pm-hdr{padding:12px 16px;border-bottom:1px solid var(--pm-bd);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;}
-            #${MODAL_ID} .pm-badge{background:rgba(124,58,237,.16);color:#8b5cf6;border:1px solid rgba(124,58,237,.35);font-size:10px;font-weight:800;padding:2px 7px;border-radius:5px;letter-spacing:.03em;}
-            #${MODAL_ID} .pm-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:8px 16px;background:var(--pm-sub);border-bottom:1px solid var(--pm-bd);flex-shrink:0;}
-            #${MODAL_ID} .pm-kpi{display:flex;flex-direction:column;gap:1px;min-width:0;}
-            #${MODAL_ID} .pm-kpi span{font-size:10px;color:var(--pm-mut);font-weight:600;white-space:nowrap;}
-            #${MODAL_ID} .pm-kpi strong{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-            #${MODAL_ID} .pm-tabs{display:flex;gap:4px;padding:8px 16px 0;border-bottom:1px solid var(--pm-bd);background:var(--pm-bg);overflow-x:auto;flex-shrink:0;}
-            #${MODAL_ID} .pm-tab{all:unset;box-sizing:border-box;cursor:pointer;padding:7px 11px 9px;font-size:12px;font-weight:600;color:var(--pm-mut);border-bottom:2px solid transparent;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:color .12s,border-color .12s;}
-            #${MODAL_ID} .pm-tab:hover{color:var(--pm-fg);}
-            #${MODAL_ID} .pm-tab.active{color:#2962ff;border-bottom-color:#2962ff;}
-            #${MODAL_ID} .pm-body{padding:14px 16px;overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;display:flex;flex-direction:column;gap:12px;}
-            #${MODAL_ID} .pm-sec{background:var(--pm-sub);border:1px solid var(--pm-bd);border-radius:9px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;}
-            #${MODAL_ID} .pm-sec-t{font-size:11px;font-weight:700;color:var(--pm-mut);text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;justify-content:space-between;gap:8px;}
-            #${MODAL_ID} .pm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
-            #${MODAL_ID} .pm-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
-            #${MODAL_ID} .pm-lbl{display:block;font-size:11px;font-weight:600;color:var(--pm-mut);margin-bottom:4px;}
-            #${MODAL_ID} .pm-in{width:100%;height:33px;padding:0 10px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);color:var(--pm-fg);font-size:12.5px;font-family:inherit;outline:none;}
-            #${MODAL_ID} .pm-in:focus{border-color:#2962ff;box-shadow:0 0 0 2px rgba(41,98,255,.18);}
-            #${MODAL_ID} .pm-seg{display:flex;gap:4px;flex-wrap:wrap;}
-            #${MODAL_ID} .pm-chip{all:unset;box-sizing:border-box;cursor:pointer;height:27px;padding:0 10px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);color:var(--pm-fg);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:all .1s;}
-            #${MODAL_ID} .pm-chip:hover{background:var(--pm-hov);}
-            #${MODAL_ID} .pm-chip.active{background:rgba(41,98,255,.13);border-color:#2962ff;color:#2962ff;}
-            #${MODAL_ID} .pm-chip.purple.active{background:rgba(124,58,237,.14);border-color:#7c3aed;color:#7c3aed;}
-            #${MODAL_ID} .pm-rcard{all:unset;box-sizing:border-box;cursor:pointer;padding:9px 10px;border-radius:8px;border:1px solid var(--pm-bd);background:var(--pm-bg);display:flex;flex-direction:column;gap:2px;transition:all .1s;text-align:left;}
-            #${MODAL_ID} .pm-rcard:hover{border-color:#5b82f6;background:var(--pm-hov);}
-            #${MODAL_ID} .pm-rcard.active{border-color:#2962ff;background:rgba(41,98,255,.10);box-shadow:inset 0 0 0 1px rgba(41,98,255,.25);}
-            #${MODAL_ID} .pm-rcard strong{font-size:12px;color:var(--pm-fg);}
-            #${MODAL_ID} .pm-rcard small{font-size:10.5px;color:var(--pm-mut);line-height:1.3;}
-            #${MODAL_ID} .pm-btn{height:31px;padding:0 12px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);color:var(--pm-fg);font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;transition:all .1s;}
-            #${MODAL_ID} .pm-btn:hover:not(:disabled){background:var(--pm-hov);}
-            #${MODAL_ID} .pm-btn:disabled{opacity:.48;cursor:not-allowed;}
-            #${MODAL_ID} .pm-btn.pri{background:#2962ff;border-color:#2962ff;color:#fff;}
-            #${MODAL_ID} .pm-btn.pri:hover:not(:disabled){background:#1e53e5;}
-            #${MODAL_ID} .pm-btn.ok{border-color:rgba(8,153,129,.45);color:#089981;background:rgba(8,153,129,.08);}
-            #${MODAL_ID} .pm-btn.warn{border-color:rgba(245,158,11,.48);color:#d97706;background:rgba(245,158,11,.08);}
-            #${MODAL_ID} .pm-btn.danger{border-color:rgba(242,54,69,.45);color:#f23645;background:rgba(242,54,69,.08);}
-            #${MODAL_ID} .pm-btn.danger-solid{background:#f23645;border-color:#f23645;color:#fff;}
-            #${MODAL_ID} .pm-btn.strat{border-color:rgba(124,58,237,.45);color:#7c3aed;background:rgba(124,58,237,.08);}
-            #${MODAL_ID} .pm-ico{all:unset;box-sizing:border-box;width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--pm-mut);}
-            #${MODAL_ID} .pm-ico:hover{background:var(--pm-hov);color:var(--pm-fg);}
-            #${MODAL_ID} .pm-note{padding:8px 10px;border-radius:7px;font-size:11.5px;line-height:1.4;}
-            #${MODAL_ID} .pm-note.ok{background:rgba(8,153,129,.10);border:1px solid rgba(8,153,129,.30);color:var(--pm-fg);}
-            #${MODAL_ID} .pm-note.warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#d97706;}
-            #${MODAL_ID} .pm-note.info{background:rgba(41,98,255,.08);border:1px solid rgba(41,98,255,.25);color:var(--pm-fg);}
-            #${MODAL_ID} .pm-pin-list{display:flex;flex-direction:column;gap:5px;max-height:185px;overflow-y:auto;}
-            #${MODAL_ID} .pm-pin-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:6px;border:1px solid var(--pm-bd);background:var(--pm-bg);font-size:11.5px;}
-            #${MODAL_ID} .pm-pill{font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;white-space:nowrap;}
-            #${MODAL_ID} .pm-ftr{padding:10px 16px;border-top:1px solid var(--pm-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--pm-bg);flex-shrink:0;}
-            @media(max-width:560px){#${MODAL_ID} .pm-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}#${MODAL_ID} .pm-grid2,#${MODAL_ID} .pm-grid3{grid-template-columns:1fr;}}
-        `;
+        st.textContent = `#${MODAL_ID}{position:fixed;inset:0;z-index:100095;background:rgba(10,12,18,.58);display:flex;align-items:center;justify-content:center;padding:10px;}`;
         document.head.appendChild(st);
+    }
+
+    function ensureSubmodules() {
+        if (typeof root.TVLazyLoadFeature !== 'function') return Promise.resolve();
+        const tasks = [];
+        if (!root.TVPaperAccountModalStyles) tasks.push(root.TVLazyLoadFeature('features/paper_account_modal/styles.js?v=20261224pamE', { immediate: true }));
+        if (!root.TVPaperAccountModalStrategy) tasks.push(root.TVLazyLoadFeature('features/paper_account_modal/strategy_modal.js?v=20261224pamE', { immediate: true }));
+        if (!root.TVPaperAccountModalNormalExtras) tasks.push(root.TVLazyLoadFeature('features/paper_account_modal/normal_extras.js?v=20261224pamE', { immediate: true }));
+        return Promise.all(tasks).catch(() => {});
     }
 
     function curPresets(cur) {
@@ -93,14 +56,30 @@
         const fmtMoney = (deps && deps.fmtMoney) || ((n, c) => `${c === 'INR' ? '₹' : '$'}${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
         if (!engine || typeof document === 'undefined') return;
 
-        injectStyles();
-        const existing = document.getElementById(MODAL_ID);
-        if (existing) existing.remove();
-
         const options = opts && typeof opts === 'object' ? opts : {};
         const isEdit = Boolean(accountId);
         const acc = isEdit ? engine.getAccountById(accountId) : null;
         if (isEdit && !acc) return;
+
+        if (!options._subLoaded && (!root.TVPaperAccountModalStyles || !root.TVPaperAccountModalStrategy || !root.TVPaperAccountModalNormalExtras)) {
+            ensureSubmodules().then(() => {
+                const nextOpts = { ...options, _subLoaded: true };
+                if (isEdit && isStrategyAccount(acc) && root.TVPaperAccountModalStrategy?.open) {
+                    root.TVPaperAccountModalStrategy.open(acc, nextOpts, { engine, dbStore, fmtMoney });
+                } else {
+                    open(accountId, nextOpts, deps);
+                }
+            });
+            return;
+        }
+        // Dedicated clean Strategy Account popup — zero irrelevant manual-trading controls!
+        if (isEdit && isStrategyAccount(acc) && root.TVPaperAccountModalStrategy?.open) {
+            return root.TVPaperAccountModalStrategy.open(acc, options, { engine, dbStore, fmtMoney });
+        }
+
+        injectStyles();
+        const existing = document.getElementById(MODAL_ID);
+        if (existing) existing.remove();
 
         const theme = (root.TradeUIInstance && root.TradeUIInstance.getTheme) ? root.TradeUIInstance.getTheme() : { isDark: true };
         const isDark = Boolean(theme && theme.isDark);
@@ -142,9 +121,9 @@
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
-        overlay.style.cssText = isDark
-            ? '--pm-bg:#131722;--pm-sub:#1b202e;--pm-bd:#2a2e39;--pm-fg:#e5e7eb;--pm-mut:#9ca3af;--pm-hov:#262b38;'
-            : '--pm-bg:#ffffff;--pm-sub:#f6f8fb;--pm-bd:#d5d9e2;--pm-fg:#131722;--pm-mut:#64748b;--pm-hov:#eef2f7;';
+        overlay.style.cssText = root.TVPaperAccountModalStyles?.getThemeVars
+            ? root.TVPaperAccountModalStyles.getThemeVars(isDark)
+            : (isDark ? '--pm-bg:#131722;--pm-sub:#1b202e;--pm-bd:#2a2e39;--pm-fg:#e5e7eb;--pm-mut:#9ca3af;--pm-hov:#262b38;' : '--pm-bg:#ffffff;--pm-sub:#f6f8fb;--pm-bd:#d5d9e2;--pm-fg:#131722;--pm-mut:#64748b;--pm-hov:#eef2f7;');
 
         const onKey = (e) => {
             if (overlay.style.display === 'none') return;
@@ -390,7 +369,9 @@
                     <span style="display:flex;gap:6px;justify-content:flex-end;"><button type="button" class="pm-btn" data-pm-conf="cancel">Cancel</button><button type="button" class="pm-btn danger-solid" data-pm-conf="archive">Archive Account</button></span>
                    </div>`
                 : '';
+            const ledgersSec = root.TVPaperAccountModalNormalExtras?.renderLedgersSectionHtml ? root.TVPaperAccountModalNormalExtras.renderLedgersSectionHtml(acc, engine, fmtMoney) : '';
             return `
+                ${ledgersSec}
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Quick Actions</span></div>
                     <div class="pm-seg">
@@ -411,8 +392,8 @@
                         <button type="button" class="pm-btn" id="tv-pm-setbal">Set Exact</button>
                     </div>
                 </div>
-                <div class="pm-sec">
-                    <div class="pm-sec-t"><span>Maintenance &amp; Danger Zone</span></div>
+                <div class="pm-sec danger">
+                    <div class="pm-sec-t"><span style="color:#dc2626;">Maintenance &amp; Danger Zone</span></div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button type="button" class="pm-btn" id="tv-pm-reset">↺ Reset Balance</button>
                         <button type="button" class="pm-btn warn" id="tv-pm-wipe">Clean Wipe History</button>
@@ -713,6 +694,7 @@
             }
 
             if (activeTab === 'actions' && isEdit) {
+                root.TVPaperAccountModalNormalExtras?.bindLedgersSection?.(overlay, acc, engine, closeModal, render);
                 const getAmt = () => Number(overlay.querySelector('#tv-pm-amt')?.value || 0);
                 overlay.querySelectorAll('[data-pm-delta]').forEach((b) => {
                     b.onclick = () => {
@@ -791,7 +773,7 @@
         }
     }
 
-    const api = { open, curPresets, getBalanceDeltas };
+    const api = { open, isStrategyAccount, curPresets, getBalanceDeltas };
     if (root) root.TVPaperAccountModal = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

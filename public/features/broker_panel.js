@@ -4666,7 +4666,7 @@
                     ${scopeBtnHtml}
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
                     <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-paper-new">${BP_SVG.plus}<span>New</span></button>
-                    <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-paper-edit">${BP_SVG.sliders}<span>Rules</span></button>
+                    <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-paper-edit" title="${String(targetId || '').startsWith('paper_temp_') ? 'View strategy ledgers, snapshots & actions' : 'Account rules, ledgers, scope & funds'}">${BP_SVG.sliders}<span>${String(targetId || '').startsWith('paper_temp_') ? 'Account' : 'Rules'}</span></button>
                     <div class="tv-bp-fund-grp" role="group" aria-label="Paper Funds">
                         <input class="tv-bp-paper-dep-in" type="number" step="100" placeholder="Amount" style="color:${theme.text};">
                         <button type="button" class="tv-bp-btn tv-bp-fund-btn tv-bp-fund-add tv-bp-paper-dep" title="Add funds">${BP_SVG.plus}<span>Add</span></button>
@@ -7241,7 +7241,7 @@
                                                 return `
                                                     <button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" data-scope="main" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Inspect</button>
                                                     ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(aid)}" ${!accElig.ok ? `disabled title="${escHtml(accElig.reason)}" style="opacity:0.5;cursor:not-allowed;background:${theme.pillBg};color:${theme.muted};border-color:${theme.border};"` : 'style="background:#7c3aed;color:#fff;"'}>${!accElig.ok ? '🔒 Locked' : 'Use on Tab'}</button>` : ''}
-                                                    <button type="button" class="tv-bp-btn tv-bp-paper-edit-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Rules</button>
+                                                    <button type="button" class="tv-bp-btn tv-bp-paper-edit-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">${String(aid || '').startsWith('paper_temp_') ? 'Account' : 'Rules'}</button>
                                                 `;
                                             })()}
                                         </td>

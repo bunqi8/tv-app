@@ -1110,10 +1110,10 @@ const _tvAppBootOnLoad = function() {
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
             window.TVLazyLoadFeature('features/bid_ask_quotes.js?v=20261220ba3', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261224pa19', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261224pa20', { immediate: true }),
             window.TVLazyLoadFeature('features/paper_mode_scopes.js?v=20261224pms2', { immediate: true }).then(() => window.TVPaperModeScopes?.init?.()),
             window.TVLazyLoadFeature('features/account_switcher_ui.js?v=20261219asw1', { immediate: true }),
-            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261224bamG', { immediate: true }),
+            window.TVLazyLoadFeature('features/broker_panel_account_menu.js?v=20261224bamH', { immediate: true }),
             window.TVLazyLoadFeature('features/indicator_strategy/index.js?v=20261224isBS'),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
@@ -1147,7 +1147,7 @@ const _tvAppBootOnLoad = function() {
                     window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss7', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_ui_specs.js?v=20261219fui2', { immediate: true })),
                     window.TVLazyLoadFeature('features/ws_leader_bus.js?v=20261223wlb1', { immediate: true }).then(() => window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261223fyers31', { immediate: true }))
                 ]))
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261224p35')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261224p36')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
