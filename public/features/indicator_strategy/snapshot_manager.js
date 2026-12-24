@@ -26,11 +26,14 @@
         return getTemp()?.getTempAccountId?.(strategyName, combo) || '';
     }
 
-    function getPinnedFees(accountId, signalSource = 'headless') {
+    function getPinnedFees(accountId, signalSource = 'headless', runMode = 'backtest') {
         if (!accountId) return null;
         const st = getStore();
-        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(accountId, signalSource) : `${accountId}::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
-        return _pinnedByAccount.get(lKey) || st?.getMetaSync?.(accountId, signalSource)?.fingerprint?.pinnedFees || null;
+        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(accountId, signalSource, runMode) : `${accountId}::bt::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
+        return _pinnedByAccount.get(lKey)
+            || st?.getMetaSync?.(accountId, signalSource, runMode)?.fingerprint?.pinnedFees
+            || st?.getMetaSync?.(accountId, signalSource, 'backtest')?.fingerprint?.pinnedFees
+            || null;
     }
 
     function buildCurrentSpecAndSizing(sym, viewOpts = {}, explicitAccount = null) {
@@ -64,8 +67,13 @@
         let added = 0;
         for (const g of groups) {
             if (!g || !g.accountId) continue;
-            if (g.hl?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::hl`, g.hl.fingerprint.pinnedFees);
-            if (g.tv?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::tv`, g.tv.fingerprint.pinnedFees);
+            if (g.hl?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::bt::hl`, g.hl.fingerprint.pinnedFees);
+            if (g.tv?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::bt::tv`, g.tv.fingerprint.pinnedFees);
+            for (const mk of ['bt', 'live', 'replay']) {
+                const gm = g.modes?.[mk];
+                if (gm?.hl?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::${mk}::hl`, gm.hl.fingerprint.pinnedFees);
+                if (gm?.tv?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::${mk}::tv`, gm.tv.fingerprint.pinnedFees);
+            }
             const activeMeta = g.hl || g.tv;
             const acc = tp.ensureTempAccount(g.strategyName || 'Strategy', {
                 accountId: g.accountId,
@@ -109,7 +117,8 @@
         const accountId = (opts.accountId && st.isUnifiedStrategyId?.(opts.accountId))
             ? opts.accountId
             : st.makeCanonicalAccountId(opts.strategyName, combo);
-        const lKey = st.makeLedgerKey(accountId, src);
+        const runMode = st.normRunMode ? st.normRunMode(opts.runMode || 'backtest') : 'bt';
+        const lKey = st.makeLedgerKey(accountId, src, runMode);
         const signals = Array.isArray(opts.signals) ? opts.signals : [];
         const code = opts.code || getHp()?.findLocalScriptSource?.(opts.strategyName) || '';
         const defs = opts.defs || (code ? (getHp()?.parseScriptInputsMeta?.(code) || []) : []);
@@ -143,6 +152,7 @@
         const meta = {
             accountId,
             strategyName: String(opts.strategyName).trim(),
+            runMode,
             signalSource: src,
             symbol: sym,
             res,
@@ -157,18 +167,19 @@
             syncNote: opts.syncNote || `Saved ${src === 'tv_chart' ? 'TV Chart' : 'Headless'} ledger (${signals.length.toLocaleString()} signals)`,
             lastCatchUpAt: Date.now(),
         };
-        await st.saveSnapshot(accountId, meta, signals, src);
-        const ledgers = st.getAccountLedgersSync?.(accountId) || { hl: null, tv: null };
+        await st.saveSnapshot(accountId, meta, signals, src, runMode);
+        const ledgers = st.getAccountLedgersSync?.(accountId, 'backtest') || { hl: null, tv: null };
+        const mSum = st.getAccountModesSummarySync?.(accountId) || null;
         const tp = getTemp();
         const acc = tp?.ensureTempAccount?.(meta.strategyName, { accountId, combo, currency: meta.currency, initialBalance: meta.initialCapital });
         if (acc) {
             acc.persistentSandbox = true;
-            acc.hasHlLedger = Boolean(ledgers.hl);
-            acc.hasTvLedger = Boolean(ledgers.tv);
-            acc.snapshotSizeBytes = Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0);
+            acc.hasHlLedger = Boolean(ledgers.hl || mSum?.live?.hl || mSum?.replay?.hl);
+            acc.hasTvLedger = Boolean(ledgers.tv || mSum?.live?.tv || mSum?.replay?.tv);
+            acc.snapshotSizeBytes = Number(st.listAccountsSync?.()?.find?.((x) => x.accountId === accountId)?.sizeBytes || (Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0)));
             acc.snapshotSyncState = meta.syncState;
         }
-        return st.getMetaSync(accountId, src) || meta;
+        return st.getMetaSync(accountId, src, runMode) || meta;
     }
 
     async function catchUpHeadlessSnapshot(accountId, opts = {}) {
@@ -177,7 +188,7 @@
         const hp = getHp();
         const M = getM();
         if (!st || !sy || !hp || !M) return { ok: false, reason: 'deps_missing' };
-        const lKey = st.makeLedgerKey ? st.makeLedgerKey(accountId, 'headless') : `${accountId}::hl`;
+        const lKey = st.makeLedgerKey ? st.makeLedgerKey(accountId, 'headless', 'backtest') : `${accountId}::bt::hl`;
         if (_catchUpInFlight.has(lKey)) return { ok: false, reason: 'busy' };
         _catchUpInFlight.add(lKey);
         try {
@@ -295,18 +306,18 @@
         }
     }
 
-    async function deleteLedger(accountId, signalSource = 'headless') {
+    async function deleteLedger(accountId, signalSource = 'headless', runMode = 'backtest') {
         const st = getStore();
         const aid = st?.parseAccountIdFromLedgerKey ? st.parseAccountIdFromLedgerKey(accountId) : String(accountId || '');
-        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(aid, signalSource) : `${aid}::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
+        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(aid, signalSource, runMode) : `${aid}::bt::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
         _pinnedByAccount.delete(lKey);
-        await st?.deleteLedger?.(aid, signalSource);
-        const ledgers = st?.getAccountLedgersSync?.(aid) || { hl: null, tv: null };
+        await st?.deleteLedger?.(aid, signalSource, runMode);
+        const ledgers = st?.getAccountLedgersSync?.(aid, 'backtest') || { hl: null, tv: null };
         const acc = root.PaperTrading?._meta?.accounts?.find?.((a) => a && a.id === aid);
         if (acc) {
             acc.hasHlLedger = Boolean(ledgers.hl);
             acc.hasTvLedger = Boolean(ledgers.tv);
-            acc.snapshotSizeBytes = Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0);
+            acc.snapshotSizeBytes = Number(st?.listAccountsSync?.()?.find?.((x) => x.accountId === aid)?.sizeBytes || 0);
         }
         return true;
     }
@@ -314,9 +325,9 @@
     async function deleteStrategyAccount(accountId) {
         const aid = String(accountId || '').trim();
         if (!aid) return false;
-        _pinnedByAccount.delete(`${aid}::hl`);
-        _pinnedByAccount.delete(`${aid}::tv`);
-        _pinnedByAccount.delete(aid);
+        for (const k of [`${aid}::bt::hl`, `${aid}::bt::tv`, `${aid}::live::hl`, `${aid}::live::tv`, `${aid}::replay::hl`, `${aid}::replay::tv`, `${aid}::hl`, `${aid}::tv`, aid]) {
+            _pinnedByAccount.delete(k);
+        }
         await getStore()?.deleteSnapshot?.(aid);
         getTemp()?.removeTempAccount?.(aid);
         return true;
@@ -331,13 +342,15 @@
         if (!sym) return false;
         const aid = getAccountId(buf.name, 'tv_chart', { symbol: sym, res, broker });
         if (!aid) return false;
-        if (_tvSaveTimers.has(aid)) clearTimeout(_tvSaveTimers.get(aid));
-        _tvSaveTimers.set(aid, setTimeout(() => {
-            _tvSaveTimers.delete(aid);
+        const runMode = root.TVStrategyTesterBridge?.getRunMode?.(buf.name) || 'backtest';
+        const tKey = `${aid}::${runMode}`;
+        if (_tvSaveTimers.has(tKey)) clearTimeout(_tvSaveTimers.get(tKey));
+        _tvSaveTimers.set(tKey, setTimeout(() => {
+            _tvSaveTimers.delete(tKey);
             const sigs = buf.chartSignals || [];
             if (!sigs.length) return;
             saveRunSnapshot({
-                accountId: aid, strategyName: buf.name, signalSource: 'tv_chart', sym, res, broker,
+                accountId: aid, strategyName: buf.name, signalSource: 'tv_chart', runMode, sym, res, broker,
                 signals: sigs, info: { startMs: sigs[0].time, endMs: sigs[sigs.length - 1].time, barsCount: sigs.length },
             }).catch(() => {});
         }, 2500));

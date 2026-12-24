@@ -14,6 +14,15 @@
     'use strict';
 
     const TEMP_PREFIX = 'paper_temp_';
+    const _modeLedgerCache = new Map(); // `${accId}::${bt|live|replay}` -> { hot, historyRows, ledgerRows, stats }
+    const _activeModeByAccount = new Map(); // accId -> 'bt' | 'live' | 'replay'
+
+    function normMode(mode) {
+        const m = String(mode || '').trim().toLowerCase();
+        if (m === 'live' || m === 'main') return 'live';
+        if (m === 'replay' || m === 'rpl') return 'replay';
+        return 'bt';
+    }
 
     function slugKey(strategyName) {
         return String(strategyName || 'strategy')
@@ -84,7 +93,7 @@
                 feeMode: 'custom_lot',
                 executionMode: 'mt5', // Hedge mode: matches independent LONG/SHORT strategy chains (Hybrid 1-Way would block mixed sides)
                 spreadPips: 0,
-                replayPermission: 'forward_only',
+                replayPermission: 'all_isolated',
                 tickerMode: 'all',
                 allowedTickers: [],
                 brokerBindMode: 'any_broker',
@@ -115,6 +124,10 @@
         const acc = ensureTempAccount(strategyName, { accountId: meta.accountId, combo: meta.combo, currency: meta.currency || 'USD', initialBalance: initBal });
         if (!acc) return null;
         const accId = acc.id;
+        const mode = normMode(meta.runMode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || 'backtest');
+        const activeMode = _activeModeByAccount.get(accId) || mode;
+        if (!_activeModeByAccount.has(accId)) _activeModeByAccount.set(accId, activeMode);
+        acc.activeRunMode = activeMode;
         const scope = 'main';
         const scopeKey = `${accId}::${scope}`;
         const sym = String(meta.symbol || 'BTCUSD').trim();
@@ -212,12 +225,12 @@
             });
         }
 
-        // Write into PaperTrading in-memory hot cache & history cache (ZERO IDB writes!)
-        if (!pt._hotCache) pt._hotCache = {};
-        pt._hotCache[scopeKey] = {
+        // Store isolated mode ledger inside `_modeLedgerCache`; project onto `${accId}::main` only if active!
+        const hotObj = {
             scopeKey,
             accountId: accId,
             scope,
+            mode,
             balance: endBal,
             initialBalance: initBal,
             positions: openPositions,
@@ -225,17 +238,12 @@
             nextTicket: ticketSeq,
             updatedAt: Date.now(),
         };
-        if (pt._historyMemCache && typeof pt._historyMemCache.set === 'function') {
-            pt._historyMemCache.set(scopeKey, historyRows);
-        }
-        // Build in-memory ledger (deposit + newest 1,000 realized P&L entries so 40k+ chains stay instant)
-        if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
         const ledgerRows = [];
         let runBal = initBal;
         const asc = historyRows.slice().reverse();
         const capStart = Math.max(0, asc.length - 1000);
         const startTs = asc.length ? Math.max(0, Number(asc[0].open_ts || Date.now()) - 1000) : Date.now();
-        ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: 'Strategy Account Starting Balance' });
+        ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: `Strategy ${mode.toUpperCase()} Starting Balance` });
         for (let i = 0; i < asc.length; i++) {
             const r = asc[i];
             runBal = Number((runBal + Number(r.profit || 0)).toFixed(2));
@@ -244,11 +252,35 @@
             }
         }
         ledgerRows.reverse();
-        pt._tempLedgerMap.set(scopeKey, ledgerRows);
-        if (pt._statsCache && typeof pt._statsCache.set === 'function') {
-            pt._statsCache.set(scopeKey, computeStats(accId, scope));
-        }
+        const statsObj = computeStatsFromRows(historyRows);
+        _modeLedgerCache.set(`${accId}::${mode}`, { hot: hotObj, historyRows, ledgerRows, stats: statsObj });
 
+        if (mode === activeMode) {
+            projectModeToMain(accId, mode);
+        }
+        return acc;
+    }
+
+    function projectModeToMain(accId, mode) {
+        const pt = getPaper();
+        if (!pt) return false;
+        const m = normMode(mode);
+        const acc = pt._meta?.accounts?.find?.((a) => a && a.id === accId) || null;
+        const initBal = Number(acc?.initialBalance || 100000);
+        const scopeKey = `${accId}::main`;
+        const entry = _modeLedgerCache.get(`${accId}::${m}`) || {
+            hot: { scopeKey, accountId: accId, scope: 'main', mode: m, balance: initBal, initialBalance: initBal, positions: [], orders: [], nextTicket: 900001, updatedAt: Date.now() },
+            historyRows: [],
+            ledgerRows: [{ accountId: accId, scope: 'main', ts: Date.now(), time: new Date().toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: `Strategy ${m.toUpperCase()} Ready` }],
+            stats: computeStatsFromRows([]),
+        };
+        if (acc) acc.activeRunMode = m;
+        if (!pt._hotCache) pt._hotCache = {};
+        pt._hotCache[scopeKey] = { ...entry.hot, scopeKey, accountId: accId, scope: 'main', mode: m };
+        if (pt._historyMemCache && typeof pt._historyMemCache.set === 'function') pt._historyMemCache.set(scopeKey, entry.historyRows);
+        if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
+        pt._tempLedgerMap.set(scopeKey, entry.ledgerRows);
+        if (pt._statsCache && typeof pt._statsCache.set === 'function') pt._statsCache.set(scopeKey, entry.stats);
         if (typeof pt.getTabAccountId === 'function' && pt.getTabAccountId() === accId && typeof pt._syncEngineActiveState === 'function') {
             try { pt._syncEngineActiveState(); } catch (_) {}
         }
@@ -263,14 +295,40 @@
                 if (root.TVBottomDock?.activeTabId === 'paper' || bp.inspectedPaperAccountId === accId) bp.renderOrPatch?.('paper', true);
             }
         } catch (_) {}
-        return acc;
+        return true;
     }
 
-    function computeStats(accountId, scope = 'main') {
-        const pt = getPaper();
-        const rows = (pt && pt._historyMemCache && pt._historyMemCache.get(`${accountId}::${scope}`)) || [];
+    function switchStrategyModeView(accId, nextMode) {
+        const id = String(accId || '').trim();
+        if (!id || !isTempAccountId(id)) return false;
+        const m = normMode(nextMode);
+        _activeModeByAccount.set(id, m);
+        return projectModeToMain(id, m);
+    }
+
+    function resetModeScope(accId, mode) {
+        const id = String(accId || '').trim();
+        if (!id || !isTempAccountId(id)) return false;
+        const m = normMode(mode);
+        _modeLedgerCache.delete(`${id}::${m}`);
+        if ((_activeModeByAccount.get(id) || 'bt') === m) projectModeToMain(id, m);
+        return true;
+    }
+
+    function hasModeLedgerData(accId, mode) {
+        const e = _modeLedgerCache.get(`${String(accId || '').trim()}::${normMode(mode)}`);
+        return Boolean(e && (e.historyRows.length > 0 || (e.hot?.positions?.length || 0) > 0));
+    }
+
+    function getModeSummary(accId, mode) {
+        const e = _modeLedgerCache.get(`${String(accId || '').trim()}::${normMode(mode)}`);
+        if (!e) return { exists: false, trades: 0, openPos: 0, balance: 0 };
+        return { exists: true, trades: e.historyRows.length, openPos: e.hot?.positions?.length || 0, balance: Number(e.hot?.balance || 0) };
+    }
+
+    function computeStatsFromRows(rows) {
         let wins = 0, losses = 0, grossProfit = 0, grossLoss = 0, netProfit = 0, running = 0, peak = 0, maxDrawdown = 0;
-        const asc = rows.slice().reverse();
+        const asc = (Array.isArray(rows) ? rows : []).slice().reverse();
         for (const r of asc) {
             const p = Number(r && r.profit || 0);
             netProfit += p;
@@ -281,11 +339,9 @@
             const dd = peak - running;
             if (dd > maxDrawdown) maxDrawdown = dd;
         }
-        const totalTrades = rows.length;
+        const totalTrades = asc.length;
         return {
-            totalTrades,
-            wins,
-            losses,
+            totalTrades, wins, losses,
             netProfit: Number(netProfit.toFixed(2)),
             grossProfit: Number(grossProfit.toFixed(2)),
             grossLoss: Number(grossLoss.toFixed(2)),
@@ -295,13 +351,21 @@
         };
     }
 
+    function computeStats(accountId, scope = 'main') {
+        const pt = getPaper();
+        const rows = (pt && pt._historyMemCache && pt._historyMemCache.get(`${accountId}::${scope}`)) || [];
+        return computeStatsFromRows(rows);
+    }
+
     function removeTempAccount(strategyName, combo = null) {
         const pt = getPaper();
         if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return false;
         const id = isTempAccountId(strategyName) ? String(strategyName) : getTempAccountId(strategyName, combo);
         const before = pt._meta.accounts.length;
         pt._meta.accounts = pt._meta.accounts.filter((a) => !a || a.id !== id);
-        for (const sc of ['main', 'replay']) {
+        for (const mk of ['bt', 'live', 'replay']) _modeLedgerCache.delete(`${id}::${mk}`);
+        _activeModeByAccount.delete(id);
+        for (const sc of ['main', 'replay', 'backtest']) {
             const sk = `${id}::${sc}`;
             if (pt._hotCache) delete pt._hotCache[sk];
             pt._historyMemCache?.delete?.(sk);
@@ -362,6 +426,10 @@
         isPersistentSandboxId,
         ensureTempAccount,
         syncSimResult,
+        switchStrategyModeView,
+        resetModeScope,
+        hasModeLedgerData,
+        getModeSummary,
         computeStats,
         removeTempAccount,
         removeAllTempAccounts,

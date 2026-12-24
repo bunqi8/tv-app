@@ -60,6 +60,18 @@
         return normSource(src) === 'tv_chart' ? 'tv' : 'hl';
     }
 
+    function normRunMode(mode) {
+        const m = String(mode || '').trim().toLowerCase();
+        if (m === 'live' || m === 'main') return 'live';
+        if (m === 'replay' || m === 'rpl') return 'replay';
+        return 'bt';
+    }
+
+    function fullRunMode(mode) {
+        const s = normRunMode(mode);
+        return s === 'live' ? 'live' : (s === 'replay' ? 'replay' : 'backtest');
+    }
+
     function normBrokerSlug(raw) {
         const s = String(raw || '').trim().toUpperCase().replace(/^MT5@/, '');
         if (!s || s === 'CHART') return '';
@@ -95,7 +107,9 @@
 
     function findMatchingAccountId(strategyName, sym, res, broker = '') {
         const exact = makeCanonicalAccountId(strategyName, { symbol: sym, res, broker });
-        if (_metaCache.has(`${exact}::hl`) || _metaCache.has(`${exact}::tv`)) return exact;
+        for (const k of [`${exact}::bt::hl`, `${exact}::bt::tv`, `${exact}::live::hl`, `${exact}::live::tv`, `${exact}::replay::hl`, `${exact}::replay::tv`, `${exact}::hl`, `${exact}::tv`]) {
+            if (_metaCache.has(k)) return exact;
+        }
         const brkSlug = normBrokerSlug(broker);
         const wantStrat = slugKey(strategyName, 16);
         const wantSym = normSymSlug(sym);
@@ -121,9 +135,16 @@
         return idx > 0 ? s.slice(0, idx) : s;
     }
 
-    function makeLedgerKey(accountId, signalSource = 'headless') {
+    function makeLedgerKey(accountId, signalSource = 'headless', runMode = 'backtest') {
         const aid = parseAccountIdFromLedgerKey(accountId);
-        return `${aid}::${srcShort(signalSource)}`;
+        return `${aid}::${normRunMode(runMode)}::${srcShort(signalSource)}`;
+    }
+
+    function parseModeFromLedgerKey(key) {
+        const s = String(key || '').toLowerCase();
+        if (s.includes('::live::')) return 'live';
+        if (s.includes('::replay::')) return 'replay';
+        return 'backtest';
     }
 
     function isLegacySplitId(accountId) {
@@ -141,9 +162,9 @@
     }
 
     function parseSourceFromAccountId(accountId) {
-        const s = String(accountId || '');
-        if (s.endsWith('::tv') || s.startsWith(PREFIX_TV_LEGACY)) return 'tv_chart';
-        if (s.endsWith('::hl') || s.startsWith(PREFIX_HL_LEGACY)) return 'headless';
+        const s = String(accountId || '').toLowerCase();
+        if (s.endsWith('::tv') || s.includes('::tv::') || s.startsWith(PREFIX_TV_LEGACY)) return 'tv_chart';
+        if (s.endsWith('::hl') || s.includes('::hl::') || s.startsWith(PREFIX_HL_LEGACY)) return 'headless';
         return '';
     }
 
@@ -278,26 +299,49 @@
         _metaCache.clear();
         for (const r of rows) {
             if (!r || !r.accountId) continue;
-            const k = r.ledgerKey || makeLedgerKey(r.accountId, r.signalSource || 'headless');
+            const rawKey = String(r.ledgerKey || r.accountId || '');
+            const src = normSource(r.signalSource || parseSourceFromAccountId(rawKey) || 'headless');
+            const mode = r.runMode ? fullRunMode(r.runMode) : parseModeFromLedgerKey(rawKey);
             const baseId = r.baseAccountId || parseAccountIdFromLedgerKey(r.accountId);
-            _metaCache.set(k, { ...r, accountId: baseId, baseAccountId: baseId, ledgerKey: k });
+            // Transparently map legacy `${aid}::hl`/`::tv` to `${aid}::bt::hl`/`::bt::tv` without moving 12MB chunks!
+            const k = makeLedgerKey(baseId, src, mode);
+            const prev = _metaCache.get(k);
+            if (!prev || pickBetterMeta(prev, r) === r) {
+                _metaCache.set(k, { ...r, accountId: baseId, baseAccountId: baseId, ledgerKey: k, rawDbKey: rawKey, signalSource: src, runMode: normRunMode(mode) });
+            }
         }
         return listMetasSync();
     }
 
-    function getMetaSync(accountId, signalSource = '') {
+    function getMetaSync(accountId, signalSource = '', runMode = 'backtest') {
         const s = String(accountId || '');
         if (!s) return null;
-        if (signalSource) return _metaCache.get(makeLedgerKey(s, signalSource)) || null;
-        return _metaCache.get(s) || _metaCache.get(makeLedgerKey(s, 'headless')) || _metaCache.get(makeLedgerKey(s, 'tv_chart')) || null;
+        if (signalSource) return _metaCache.get(makeLedgerKey(s, signalSource, runMode)) || null;
+        const m = normRunMode(runMode);
+        return _metaCache.get(s) || _metaCache.get(makeLedgerKey(s, 'headless', m)) || _metaCache.get(makeLedgerKey(s, 'tv_chart', m)) || _metaCache.get(makeLedgerKey(s, 'headless', 'backtest')) || _metaCache.get(makeLedgerKey(s, 'tv_chart', 'backtest')) || null;
     }
 
-    function getAccountLedgersSync(accountId) {
+    function getAccountLedgersSync(accountId, runMode = 'backtest') {
         const aid = parseAccountIdFromLedgerKey(accountId);
+        const m = normRunMode(runMode);
         return {
-            hl: _metaCache.get(`${aid}::hl`) || null,
-            tv: _metaCache.get(`${aid}::tv`) || null,
+            hl: _metaCache.get(`${aid}::${m}::hl`) || null,
+            tv: _metaCache.get(`${aid}::${m}::tv`) || null,
         };
+    }
+
+    function getAccountModesSummarySync(accountId) {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        const modes = {
+            bt: { hl: _metaCache.get(`${aid}::bt::hl`) || null, tv: _metaCache.get(`${aid}::bt::tv`) || null },
+            live: { hl: _metaCache.get(`${aid}::live::hl`) || null, tv: _metaCache.get(`${aid}::live::tv`) || null },
+            replay: { hl: _metaCache.get(`${aid}::replay::hl`) || null, tv: _metaCache.get(`${aid}::replay::tv`) || null },
+        };
+        const activeModes = [];
+        if (modes.bt.hl || modes.bt.tv) activeModes.push('bt');
+        if (modes.live.hl || modes.live.tv) activeModes.push('live');
+        if (modes.replay.hl || modes.replay.tv) activeModes.push('replay');
+        return { ...modes, activeModes };
     }
 
     function listAccountsSync() {
@@ -305,9 +349,12 @@
         for (const m of _metaCache.values()) {
             if (!m || !m.accountId) continue;
             const aid = parseAccountIdFromLedgerKey(m.accountId);
-            if (!map.has(aid)) map.set(aid, { accountId: aid, strategyName: m.strategyName, symbol: m.symbol, res: m.res, broker: m.broker, currency: m.currency || 'USD', initialCapital: Number(m.initialCapital || 100000), hl: null, tv: null, sizeBytes: 0, updatedAt: 0 });
+            if (!map.has(aid)) map.set(aid, { accountId: aid, strategyName: m.strategyName, symbol: m.symbol, res: m.res, broker: m.broker, currency: m.currency || 'USD', initialCapital: Number(m.initialCapital || 100000), hl: null, tv: null, modes: { bt: { hl: null, tv: null }, live: { hl: null, tv: null }, replay: { hl: null, tv: null } }, sizeBytes: 0, updatedAt: 0 });
             const g = map.get(aid);
-            if (normSource(m.signalSource) === 'tv_chart') g.tv = m; else g.hl = m;
+            const mk = normRunMode(m.runMode || parseModeFromLedgerKey(m.ledgerKey));
+            const sk = normSource(m.signalSource) === 'tv_chart' ? 'tv' : 'hl';
+            g.modes[mk][sk] = m;
+            if (mk === 'bt' || !g[sk]) g[sk] = m;
             g.sizeBytes += Number(m.sizeBytes || 0);
             g.updatedAt = Math.max(g.updatedAt, Number(m.updatedAt || 0));
         }
@@ -352,11 +399,12 @@
         });
     }
 
-    async function saveSnapshot(accountId, meta = {}, signals = null, signalSource = '') {
+    async function saveSnapshot(accountId, meta = {}, signals = null, signalSource = '', runMode = '') {
         const aid = parseAccountIdFromLedgerKey(accountId);
         if (!aid || !isPersistentSandboxId(aid)) return false;
         const src = normSource(signalSource || meta.signalSource || parseSourceFromAccountId(accountId));
-        const lKey = makeLedgerKey(aid, src);
+        const mode = normRunMode(runMode || meta.runMode || parseModeFromLedgerKey(accountId));
+        const lKey = makeLedgerKey(aid, src, mode);
         const prev = _metaCache.get(lKey) || {};
         const hasSigs = Array.isArray(signals);
         const compactRows = hasSigs ? signals.map(compactSignal) : null;
@@ -367,6 +415,8 @@
             ...meta,
             accountId: aid,
             ledgerKey: lKey,
+            rawDbKey: lKey,
+            runMode: mode,
             signalSource: src,
             persistentSandbox: true,
             signalCount,
@@ -437,26 +487,61 @@
         return { meta: normMeta, signals };
     }
 
-    async function loadSnapshot(accountId, signalSource = '') {
+    async function loadSnapshot(accountId, signalSource = '', runMode = 'backtest') {
         const db = await openDb();
         if (!db) return null;
-        const lKey = signalSource ? makeLedgerKey(accountId, signalSource) : (String(accountId || '').includes('::') ? String(accountId) : makeLedgerKey(accountId, 'headless'));
-        const res = await loadSnapshotRaw(db, lKey);
-        if (res && res.meta) _metaCache.set(lKey, res.meta);
-        return res;
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        const mode = normRunMode(runMode || parseModeFromLedgerKey(accountId));
+        const src = normSource(signalSource || parseSourceFromAccountId(accountId) || 'headless');
+        const lKey = makeLedgerKey(aid, src, mode);
+        const cached = _metaCache.get(lKey);
+        const tryKeys = [];
+        if (cached?.rawDbKey) tryKeys.push(cached.rawDbKey);
+        if (!tryKeys.includes(lKey)) tryKeys.push(lKey);
+        // Zero-loss fallback for pre-3-mode `${aid}::hl`/`::tv` entries (mapped strictly to Backtest!)
+        if (mode === 'bt') {
+            const legacyKey = `${aid}::${srcShort(src)}`;
+            if (!tryKeys.includes(legacyKey)) tryKeys.push(legacyKey);
+        }
+        for (const rawKey of tryKeys) {
+            const res = await loadSnapshotRaw(db, rawKey);
+            if (res && res.meta) {
+                res.meta.ledgerKey = lKey;
+                res.meta.rawDbKey = rawKey;
+                res.meta.runMode = mode;
+                res.meta.signalSource = src;
+                _metaCache.set(lKey, res.meta);
+                return res;
+            }
+        }
+        return null;
     }
 
-    async function deleteLedger(accountId, signalSource = 'headless') {
-        const lKey = makeLedgerKey(accountId, signalSource);
+    async function deleteLedger(accountId, signalSource = 'headless', runMode = 'backtest') {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        const mode = normRunMode(runMode);
+        const src = normSource(signalSource);
+        const lKey = makeLedgerKey(aid, src, mode);
+        const keys = [lKey];
+        if (mode === 'bt') keys.push(`${aid}::${srcShort(src)}`);
+        const cached = _metaCache.get(lKey);
+        if (cached?.rawDbKey && !keys.includes(cached.rawDbKey)) keys.push(cached.rawDbKey);
         _metaCache.delete(lKey);
         const db = await openDb();
-        return db ? deleteRawKey(db, lKey) : true;
+        if (!db) return true;
+        for (const k of keys) await deleteRawKey(db, k);
+        return true;
     }
 
     async function deleteSnapshot(accountId) {
         const aid = parseAccountIdFromLedgerKey(accountId);
         if (!aid) return false;
-        const keys = [`${aid}::hl`, `${aid}::tv`, aid];
+        const keys = [
+            `${aid}::bt::hl`, `${aid}::bt::tv`,
+            `${aid}::live::hl`, `${aid}::live::tv`,
+            `${aid}::replay::hl`, `${aid}::replay::tv`,
+            `${aid}::hl`, `${aid}::tv`, aid,
+        ];
         for (const k of keys) _metaCache.delete(k);
         const db = await openDb();
         if (!db) return true;
@@ -464,13 +549,16 @@
         return true;
     }
 
-    function updateMetaStatus(accountId, patch = {}, signalSource = '') {
-        const lKey = signalSource ? makeLedgerKey(accountId, signalSource) : (String(accountId || '').includes('::') ? String(accountId) : makeLedgerKey(accountId, 'headless'));
+    function updateMetaStatus(accountId, patch = {}, signalSource = '', runMode = 'backtest') {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        const src = normSource(signalSource || parseSourceFromAccountId(accountId) || 'headless');
+        const mode = normRunMode(runMode || parseModeFromLedgerKey(accountId));
+        const lKey = makeLedgerKey(aid, src, mode);
         const cur = _metaCache.get(lKey);
         if (!cur) return null;
-        const next = { ...cur, ...patch, updatedAt: Date.now() };
+        const next = { ...cur, ...patch, runMode: mode, updatedAt: Date.now() };
         _metaCache.set(lKey, next);
-        saveSnapshot(parseAccountIdFromLedgerKey(lKey), next, null, next.signalSource).catch(() => {});
+        saveSnapshot(aid, next, null, next.signalSource, mode).catch(() => {});
         return next;
     }
 
@@ -482,10 +570,13 @@
         PREFIX_TV: PREFIX_STRAT,
         normBrokerSlug,
         shortBrokerDisplay,
+        normRunMode,
+        fullRunMode,
         makeCanonicalAccountId,
         findMatchingAccountId,
         makeAccountId,
         makeLedgerKey,
+        parseModeFromLedgerKey,
         parseAccountIdFromLedgerKey,
         parseSourceFromAccountId,
         isLegacySplitId,
@@ -497,6 +588,7 @@
         hydrateMetas,
         getMetaSync,
         getAccountLedgersSync,
+        getAccountModesSummarySync,
         listAccountsSync,
         listMetasSync,
         getTotalSizeBytes,

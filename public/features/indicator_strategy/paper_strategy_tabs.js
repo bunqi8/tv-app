@@ -213,7 +213,7 @@
                     </div>
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
                     <div class="tv-pst-mode-seg" title="Switch internal ledger (Headless vs TV Chart) inside this account"><button type="button" class="tv-pst-mode-btn ${!isTvOnly ? 'active' : ''}" data-pst-src="headless">HL</button><button type="button" class="tv-pst-mode-btn ${isTvOnly ? 'active' : ''}" data-pst-src="tv_chart">TV</button></div>
-                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless'); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
+                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless', runMode); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
                     ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
@@ -369,7 +369,7 @@
             ? true
             : runner.checkStrategyCombo(cfgNow, { indicatorName: stratName, symbol: curSym, resolution: curRes, broker: feedNow.broker, server: feedNow.server });
         const boundLbl = [cfgNow?.boundSymbol, cfgNow?.boundRes, cfgNow?.boundServer].filter(Boolean).join(' · ');
-        const spui = root.TVStrategyPanelUI, bufNow = br.getBuffer?.(stratName), ledgers = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(bufNow?.tempAccountId || accId) || { hl: null, tv: null };
+        const spui = root.TVStrategyPanelUI, bufNow = br.getBuffer?.(stratName), ledgers = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(bufNow?.tempAccountId || accId, mode) || { hl: null, tv: null };
         spui?.injectStyles?.();
         const topWrap = document.createElement('div');
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
@@ -385,20 +385,11 @@
 
         const modeBar = topWrap;
         modeBar.querySelectorAll('[data-rm]').forEach((b) => {
-            b.onclick = () => {
+            b.onclick = async () => {
                 const next = b.getAttribute('data-rm');
-                br.setRunMode?.(stratName, next);
-                if (next === 'backtest') {
-                    root.TVLiveSession?.clearSession?.(stratName);
-                    const buf = br.getBuffer?.(stratName);
-                    if (buf?.targetSym) root.TVBacktestAutoSync?.register?.(stratName, { accountId: getInspectedAccountId(), symbol: buf.targetSym, res: buf.targetRes || 'D', lastBarCount: buf.cachedInfo?.barsCount || 0, lastSpanEndMs: buf.cachedInfo?.endMs || 0 });
-                } else {
-                    root.TVBacktestAutoSync?.unregister?.(stratName);
-                    root.TVLiveSession?.startSession?.(stratName, next, Date.now());
-                }
-                syncModeBadge(stratName);
-                root.FyersAPI?.showToast?.(`Strategy mode: PAPER ${next.toUpperCase()} (simulated only — no broker orders)`, 'info', 2200);
-                renderPane(stratName);
+                if (root.TVPaperModeScopes?.switchStrategyMode) await root.TVPaperModeScopes.switchStrategyMode(stratName, bufNow?.tempAccountId || accId, next);
+                else { await br.setRunMode?.(stratName, next); root.TVTempPaper?.switchStrategyModeView?.(bufNow?.tempAccountId || accId, next); }
+                syncModeBadge(stratName); renderPane(stratName);
             };
         });
         modeBar.querySelectorAll('[data-src]').forEach((b) => {

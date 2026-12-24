@@ -368,6 +368,7 @@
         const cur = br?.resolveDisplayCurrency?.(sess.strategyName) || 'USD';
         tp.syncSimResult(sess.strategyName, sim, {
             accountId: accId.startsWith('paper_temp_') ? accId : undefined,
+            runMode: sess.mode,
             symbol: sess.symbol || buf?.targetSym || 'BTCUSD',
             currency: cur,
             initialBalance: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),

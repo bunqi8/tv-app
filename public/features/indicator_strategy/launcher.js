@@ -619,19 +619,22 @@
             } else if (tp?.ensureTempAccount) {
                 const combo = { symbol: baseSym, res: nRes, broker: feed.server || feed.broker };
                 const existingTempId = tp.getTempAccountId?.(stratName, combo) || '';
-                if (chosenMode !== 'backtest' && existingTempId && root.TVStrategyLifecycle?.hasActiveLiveOrReplayTrades?.(stratName, existingTempId)) {
+                const ms = chosenMode !== 'backtest' && existingTempId ? tp.getModeSummary?.(existingTempId, chosenMode) : null;
+                const hasModeTrades = Boolean(ms ? (ms.trades > 0 || ms.openPos > 0) : (existingTempId && root.TVStrategyLifecycle?.hasActiveLiveOrReplayTrades?.(stratName, existingTempId)));
+                if (chosenMode !== 'backtest' && hasModeTrades) {
                     const okReplace = await root.TVStrategyLifecycle.confirmModal({
-                        title: `Replace running "${stratName}"?`,
-                        body: `An existing ${chosenMode === 'replay' ? 'Replay' : 'Live'} session already exists for ${baseSym} ${nRes}. Starting fresh will clear its simulated trades.`,
+                        title: `Reset ${chosenMode === 'replay' ? 'Replay' : 'Live'} ledger for "${stratName}"?`,
+                        body: `Only the ${chosenMode === 'replay' ? 'Replay' : 'Live'} scope for ${baseSym} ${nRes} will start fresh. Your saved Backtest ledger stays untouched.`,
                         confirmLabel: 'Start Fresh',
                         danger: true,
                     });
                     if (!okReplace) return;
                 }
-                if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName, combo);
                 const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
                 const acc = tp.ensureTempAccount(stratName, { accountId: existingTempId || undefined, currency: cur, initialBalance: 100000, combo });
                 paperAccId = acc?.id || existingTempId || '';
+                if (chosenMode !== 'backtest' && paperAccId && tp.resetModeScope) tp.resetModeScope(paperAccId, chosenMode);
+                if (paperAccId && tp.switchStrategyModeView) tp.switchStrategyModeView(paperAccId, chosenMode);
             }
             if (br?.setSignalSource) br.setSignalSource(stratName, srcVal);
             if (br?.setRunMode) await br.setRunMode(stratName, chosenMode, paperAccId || undefined);

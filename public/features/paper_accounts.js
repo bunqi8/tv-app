@@ -408,14 +408,17 @@
             await Promise.all([
                 this.deleteScopeRows('history', accountId, 'main'),
                 this.deleteScopeRows('history', accountId, 'replay'),
+                this.deleteScopeRows('history', accountId, 'backtest'),
                 this.deleteScopeRows('ledger', accountId, 'main'),
                 this.deleteScopeRows('ledger', accountId, 'replay'),
+                this.deleteScopeRows('ledger', accountId, 'backtest'),
                 new Promise((resolve) => {
                     try {
                         const tx = db.transaction('open_state', 'readwrite');
                         const st = tx.objectStore('open_state');
                         st.delete(`${accountId}::main`);
                         st.delete(`${accountId}::replay`);
+                        st.delete(`${accountId}::backtest`);
                         tx.oncomplete = () => resolve(true);
                         tx.onerror = () => resolve(false);
                     } catch (_) { resolve(false); }
@@ -490,7 +493,7 @@
             feeMode: 'custom_lot', // 'custom_lot' | 'fyers_standard' | 'fyers_prime'
             executionMode: 'hybrid',  // 'mt5' (hedging) | 'fyers' (netting) | 'hybrid' (one-way hedging)
             spreadPips: 0,
-            replayPermission: 'forward_only', // 'forward_only' | 'replay_dedicated' | 'both_isolated'
+            replayPermission: 'all_isolated', // 'all_isolated' | 'both_isolated' | 'forward_only' | 'replay_dedicated'
             tickerMode: 'all', // 'all' | 'whitelist'
             allowedTickers: [],
             brokerBindMode: 'any_broker', // 'any_broker' | 'strict_broker_server'
@@ -509,6 +512,15 @@
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
+                    if (!parsed._vAllIsolatedDefault) {
+                        for (const a of parsed.accounts) {
+                            if (a && !a.ephemeral && !String(a.id || '').startsWith('paper_temp_') && (a.replayPermission === 'forward_only' || a.replayPermission === 'live_only' || !a.replayPermission)) {
+                                a.replayPermission = 'all_isolated';
+                            }
+                        }
+                        parsed._vAllIsolatedDefault = true;
+                        try { localStorage.setItem(META_KEY, JSON.stringify(parsed)); } catch (_) {}
+                    }
                     return parsed;
                 }
             }
@@ -674,11 +686,16 @@
     engine.getActiveScope = function (accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return 'main';
+        const ov = window.TVPaperModeScopes?.getScopeOverride?.(acc.id);
+        if (ov && (ov === 'main' || ov === 'replay' || ov === 'backtest')) {
+            const p = String(acc.replayPermission || 'all_isolated');
+            if (p === 'all_isolated' || ov === 'main' || (ov === 'replay' && (p === 'both_isolated' || p === 'replay_dedicated'))) return ov;
+        }
         const isReplay = Boolean(
             (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive())
             || this.hasPendingTabReplayRestore()
         );
-        if (isReplay && acc.replayPermission === 'both_isolated') {
+        if (isReplay && (acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated')) {
             return 'replay';
         }
         return 'main';
@@ -1154,7 +1171,7 @@
             || this.hasPendingTabReplayRestore(targetClean)
         );
         const mainInfo = this._getScopeChartSummary(acc.id, 'main', targetClean);
-        const repInfo = acc.replayPermission === 'both_isolated' ? this._getScopeChartSummary(acc.id, 'replay', targetClean) : null;
+        const repInfo = (acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') ? this._getScopeChartSummary(acc.id, 'replay', targetClean) : null;
         const others = this._readTabPresences(false);
         const otherSameAccSym = others.filter(p => p.paperMode && p.accountId === acc.id && p.cleanSymbol === targetClean);
 
@@ -1188,12 +1205,13 @@
 
         // 2. Saved un-exited Replay pending state for this chart symbol (e.g. opened in a new/other tab while NOT in Replay for this chart)
         if (!thisTabInReplay) {
-            const repSrc = acc.replayPermission === 'both_isolated'
+            const isIsoBoth = acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated';
+            const repSrc = isIsoBoth
                 ? repInfo
                 : (acc.replayPermission === 'replay_dedicated' ? mainInfo : null);
             const hasSavedPendingOrPos = Boolean(
                 repSrc && (
-                    (acc.replayPermission === 'both_isolated' && (repSrc.ordersOnSym > 0 || repSrc.posOnSym > 0 || repSrc.cursorMatches))
+                    (isIsoBoth && (repSrc.ordersOnSym > 0 || repSrc.posOnSym > 0 || repSrc.cursorMatches))
                     || (acc.replayPermission === 'replay_dedicated' && repSrc.replayCursorSec > 0 && (repSrc.ordersOnSym > 0 || repSrc.posOnSym > 0 || repSrc.cursorMatches))
                 )
             );
@@ -1413,7 +1431,7 @@
             if (mAcc && Number(mAcc.leverage) > 0) defLeverage = Math.max(1, Math.min(2000, Number(mAcc.leverage)));
             else defLeverage = defCurrency === 'INR' ? 5 : 100;
         }
-        const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'forward_only');
+        const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'all_isolated');
         const defFeeMode = opts.defaultFeeMode || ((curFeed.brokerKey === 'fyers' || defCurrency === 'INR') ? 'fyers_standard' : 'custom_lot');
         const defExecMode = opts.defaultExecutionMode || 'hybrid';
         return {
@@ -1622,7 +1640,7 @@
     engine.canTradeReplay = function (accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return { ok: false, reason: 'No paper account selected' };
-        if (acc.replayPermission === 'replay_dedicated' || acc.replayPermission === 'both_isolated') {
+        if (acc.replayPermission === 'replay_dedicated' || acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') {
             return { ok: true, mode: acc.replayPermission };
         }
         return {
@@ -1843,7 +1861,7 @@
         const tasks = [];
         for (const a of accs) {
             if (!a || !a.id) continue;
-            const scopes = a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+            const scopes = a.replayPermission === 'all_isolated' ? ['main', 'replay', 'backtest'] : (a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main']);
             for (const sc of scopes) {
                 const key = `${a.id}::${sc}`;
                 if (this._hydratedScopes.has(key)) continue;
@@ -1902,7 +1920,11 @@
             const accName = String(a.name || aid);
             const replayKey = `${aid}::replay`;
             const hasReplayHot = Boolean(this._hotCache[replayKey] && (((this._hotCache[replayKey].positions || []).length > 0) || ((this._hotCache[replayKey].orders || []).length > 0)));
-            const scopes = (a.replayPermission === 'both_isolated' || hasReplayHot) ? ['main', 'replay'] : ['main'];
+            const btKey = `${aid}::backtest`;
+            const hasBtHot = Boolean(this._hotCache[btKey] && (((this._hotCache[btKey].positions || []).length > 0) || ((this._hotCache[btKey].orders || []).length > 0)));
+            const scopes = a.replayPermission === 'all_isolated'
+                ? ['main', 'replay', 'backtest']
+                : ((a.replayPermission === 'both_isolated' || hasReplayHot) ? (hasBtHot ? ['main', 'replay', 'backtest'] : ['main', 'replay']) : (hasBtHot ? ['main', 'backtest'] : ['main']));
             const perScope = {};
             let accPos = 0;
             let accOrd = 0;
@@ -1959,7 +1981,7 @@
                         accountId: aid,
                         accountName: accName,
                         scope: sc,
-                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (sc === 'backtest' ? 'Backtest Ledger' : ((a.replayPermission === 'both_isolated' || a.replayPermission === 'all_isolated') ? 'Live Ledger' : 'Main')),
                         isCurrentTarget: isCurrent,
                         executionMode: execMode,
                         currency: cur,
@@ -1985,7 +2007,7 @@
                         accountId: aid,
                         accountName: accName,
                         scope: sc,
-                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (sc === 'backtest' ? 'Backtest Ledger' : ((a.replayPermission === 'both_isolated' || a.replayPermission === 'all_isolated') ? 'Live Ledger' : 'Main')),
                         isCurrentTarget: isCurrent,
                         executionMode: execMode,
                         currency: cur,
@@ -2015,6 +2037,7 @@
                 executionMode: execMode,
                 main: perScope.main || { scope: 'main', posCount: 0, ordCount: 0, positions: [], orders: [], balance: a.initialBalance || 100000, equity: a.initialBalance || 100000, floatingPnl: 0 },
                 replay: perScope.replay || null,
+                backtest: perScope.backtest || null,
                 totalPos: accPos,
                 totalOrd: accOrd,
                 totalPnl: Math.round(accPnl * 100) / 100
@@ -2298,8 +2321,8 @@
     engine.getReplayCatchUpTargets = function () {
         const out = [];
         for (const acc of (this._meta?.accounts || [])) {
-            if (!acc || acc.replayPermission === 'forward_only') continue;
-            const sc = acc.replayPermission === 'both_isolated' ? 'replay' : 'main';
+            if (!acc || acc.replayPermission === 'forward_only' || acc.replayPermission === 'live_only') continue;
+            const sc = (acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') ? 'replay' : 'main';
             const hot = this._ensureScopeHot(acc.id, sc);
             const symSet = new Set();
             for (const p of (hot.positions || [])) { if (p && p.symbol) symSet.add(p.symbol); }
@@ -2627,7 +2650,7 @@
             const tasks = [];
             for (const acc of accList) {
                 if (!acc) continue;
-                const scopes = acc.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+                const scopes = (acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') ? ['main', 'replay'] : ['main'];
                 for (const sc of scopes) {
                     const key = `${acc.id}::${sc}`;
                     if (!this._hydratedScopes.has(key) && !opts.skipHydrate) {
@@ -2803,7 +2826,7 @@
                 this._scheduleTickPersist(hot.scopeKey);
             }
         }
-        if (!isReplay && acc.replayPermission === 'both_isolated' && !ownedByOtherReplayTab) {
+        if (!isReplay && (acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') && !ownedByOtherReplayTab) {
             const repHot = this._ensureScopeHot(acc.id, 'replay');
             const repSavedUnexited = Number(repHot.replayCursorSec || 0) > 0 && (!repHot.replaySymbol || cleanSym(repHot.replaySymbol) === cSym);
             if (hasActiveOnScope(repHot) && !repSavedUnexited) {
@@ -7036,7 +7059,7 @@
             feeMode: opts.feeMode || chartCtx.feeMode || 'custom_lot',
             executionMode: opts.executionMode || chartCtx.executionMode || 'hybrid',
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
-            replayPermission: opts.replayPermission || chartCtx.replayPermission || 'forward_only',
+            replayPermission: opts.replayPermission || chartCtx.replayPermission || 'all_isolated',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
             allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
             brokerBindMode: bindMode,
@@ -7048,12 +7071,12 @@
         writeMetaRegistry(this._meta);
 
         const now = Date.now();
-        for (const sc of ['main', 'replay']) {
+        for (const sc of ['main', 'replay', 'backtest']) {
             const hot = this._ensureScopeHot(acc.id, sc);
             hot.balance = acc.initialBalance;
             hot.initialBalance = acc.initialBalance;
             await dbStore.putOpenState({ ...hot });
-            if (sc === 'main' || acc.replayPermission === 'both_isolated') {
+            if (sc === 'main' || acc.replayPermission === 'all_isolated' || (sc === 'replay' && acc.replayPermission === 'both_isolated')) {
                 await dbStore.addLedger({
                     accountId: acc.id,
                     scope: sc,
@@ -7221,7 +7244,7 @@
     engine.cleanWipeAccount = async function (accountId = null, scope = 'all') {
         const acc = this.getAccountById(accountId);
         if (!acc) return { success: false };
-        const scopes = scope === 'all' ? ['main', 'replay'] : [scope];
+        const scopes = scope === 'all' ? ['main', 'replay', 'backtest'] : [scope];
         const now = Date.now();
         for (const sc of scopes) {
             const key = `${acc.id}::${sc}`;
@@ -7254,7 +7277,7 @@
             this._historyMemCache.set(key, []);
             this._statsCache.set(key, { totalTrades: 0, wins: 0, losses: 0, netProfit: 0, grossProfit: 0, grossLoss: 0, maxDrawdown: 0 });
             await dbStore.putOpenState(cleanHot);
-            if (sc === 'main' || acc.replayPermission === 'both_isolated') {
+            if (sc === 'main' || acc.replayPermission === 'all_isolated' || (sc === 'replay' && acc.replayPermission === 'both_isolated')) {
                 await dbStore.addLedger({
                     accountId: acc.id,
                     scope: sc,
@@ -8154,7 +8177,7 @@
         const preserveQueue = Boolean(opts && opts.preserveQueue);
         const list = accountId ? [this.getAccountById(accountId)].filter(Boolean) : this.getAccounts();
         for (const acc of list) {
-            const scopes = scope ? [scope] : (acc.replayPermission === 'both_isolated' ? ['replay', 'main'] : ['main']);
+            const scopes = scope ? [scope] : ((acc.replayPermission === 'both_isolated' || acc.replayPermission === 'all_isolated') ? ['replay', 'main'] : ['main']);
             for (const sc of scopes) {
                 const key = `${acc.id}::${sc}`;
                 const hot = this._hotCache[key];
@@ -8200,9 +8223,11 @@
                 const repOk = elig.modeOk;
                 const permBadge = acc.replayPermission === 'replay_dedicated'
                     ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(139,92,246,0.18);color:#a78bfa;font-size:9px;font-weight:700;">REPLAY</span>'
-                    : (acc.replayPermission === 'both_isolated'
-                        ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(14,165,233,0.18);color:#38bdf8;font-size:9px;font-weight:700;">FWD+RPL</span>'
-                        : '');
+                    : (acc.replayPermission === 'all_isolated'
+                        ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(5,150,105,0.16);color:#059669;font-size:9px;font-weight:700;">3 LEDGERS</span>'
+                        : (acc.replayPermission === 'both_isolated'
+                            ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(14,165,233,0.18);color:#38bdf8;font-size:9px;font-weight:700;">FWD+RPL</span>'
+                            : ''));
                 const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`
                     : '';

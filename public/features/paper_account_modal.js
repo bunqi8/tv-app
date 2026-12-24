@@ -119,7 +119,7 @@
             feeMode: (acc && acc.feeMode) ? acc.feeMode : (chartCtx && chartCtx.feeMode ? chartCtx.feeMode : 'custom_lot'),
             executionMode: (acc && acc.executionMode) ? acc.executionMode : (chartCtx && chartCtx.executionMode ? chartCtx.executionMode : 'mt5'),
             spreadPips: acc ? Number(acc.spreadPips || 0) : 0,
-            replayPermission: acc ? acc.replayPermission : (options.defaultReplayPermission || (isReplayCreate ? 'replay_dedicated' : (chartCtx.replayPermission || 'live_only'))),
+            replayPermission: acc ? acc.replayPermission : (options.defaultReplayPermission || (isReplayCreate ? 'replay_dedicated' : (chartCtx.replayPermission || 'all_isolated'))),
             tickerMode: acc ? acc.tickerMode : (options.defaultTickerMode || (hasChartSym ? 'whitelist' : 'all')),
             allowedTickers: acc && Array.isArray(acc.allowedTickers) ? acc.allowedTickers.join(', ') : (options.defaultAllowedTickers || (chartCtx && chartCtx.symbol) || ''),
             brokerBindMode: acc ? (acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker') : (options.defaultBrokerBindMode || (hasFeedBind ? 'strict_broker_server' : 'any_broker')),
@@ -258,9 +258,10 @@
         const renderScopeTab = () => {
             const curChartSym = (curFeed && (curFeed.symbol || curFeed.rawSymbol)) || (chartCtx && chartCtx.symbol) || '';
             const repCards = [
+                { id: 'all_isolated', t: 'All 3 Ledgers', s: 'Isolated Live, Replay & Backtest' },
+                { id: 'both_isolated', t: 'Live + Replay', s: 'Separate main & replay ledgers' },
                 { id: 'live_only', t: 'Forward Live Only', s: 'Replay trading blocked' },
-                { id: 'replay_dedicated', t: 'Replay Backtest Only', s: 'Live orders blocked' },
-                { id: 'both_isolated', t: 'Both (Isolated)', s: 'Separate main & replay ledgers' }
+                { id: 'replay_dedicated', t: 'Replay Backtest Only', s: 'Live orders blocked' }
             ];
             let eligHtml = '';
             if (isEdit && typeof engine.isAccountEligibleForChart === 'function') {
@@ -273,7 +274,7 @@
                 ${eligHtml}
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Bar Replay Trading Permission</span></div>
-                    <div class="pm-grid3">
+                    <div class="pm-grid2">
                         ${repCards.map((c) => `<button type="button" class="pm-rcard ${vals.replayPermission === c.id ? 'active' : ''}" data-pm-rep="${c.id}"><strong>${c.t}</strong><small>${c.s}</small></button>`).join('')}
                     </div>
                 </div>

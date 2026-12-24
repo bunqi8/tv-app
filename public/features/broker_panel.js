@@ -2773,7 +2773,7 @@
                 ? this.inspectedPaperAccountId
                 : tabActiveId;
             const targetMeta = accountsRaw.find(a => a.id === targetId) || accountsRaw[0];
-            const effectiveScope = (this.inspectedPaperScope === 'main' || this.inspectedPaperScope === 'replay')
+            const effectiveScope = (this.inspectedPaperScope === 'main' || this.inspectedPaperScope === 'replay' || this.inspectedPaperScope === 'backtest')
                 ? this.inspectedPaperScope
                 : ((pt && typeof pt.getActiveScope === 'function') ? pt.getActiveScope(targetId) : 'main');
             const summary = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(targetId, effectiveScope) : {
@@ -2827,6 +2827,7 @@
                 const ovAcc = ovByAcc.get(aid) || null;
                 const mainScope = ovAcc && ovAcc.main ? ovAcc.main : null;
                 const replayScope = ovAcc && ovAcc.replay ? ovAcc.replay : null;
+                const backtestScope = ovAcc && ovAcc.backtest ? ovAcc.backtest : null;
                 return {
                     ...a,
                     nickname: a.name || a.id,
@@ -2836,8 +2837,9 @@
                     orders: (pt && typeof pt.getOrders === 'function') ? pt.getOrders(aid, accInspectScope) : [],
                     mainScope,
                     replayScope,
-                    totalAllPos: ovAcc ? ovAcc.totalPos : ((mainScope ? mainScope.posCount : 0) + (replayScope ? replayScope.posCount : 0)),
-                    totalAllOrd: ovAcc ? ovAcc.totalOrd : ((mainScope ? mainScope.ordCount : 0) + (replayScope ? replayScope.ordCount : 0)),
+                    backtestScope,
+                    totalAllPos: ovAcc ? ovAcc.totalPos : ((mainScope ? mainScope.posCount : 0) + (replayScope ? replayScope.posCount : 0) + (backtestScope ? backtestScope.posCount : 0)),
+                    totalAllOrd: ovAcc ? ovAcc.totalOrd : ((mainScope ? mainScope.ordCount : 0) + (replayScope ? replayScope.ordCount : 0) + (backtestScope ? backtestScope.ordCount : 0)),
                     connected: true
                 };
             });
@@ -4629,7 +4631,7 @@
                 const paperMode = (window.TradingEngine && window.TradingEngine.normalizeExecutionMode)
                     ? window.TradingEngine.normalizeExecutionMode(snap.executionMode, 'hybrid')
                     : (snap.executionMode || 'hybrid');
-                const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
+                const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated' && !window.TVPaperModeScopes)
                     ? `<button type="button" class="tv-bp-btn ${snap.paperScope === 'replay' ? 'tv-bp-btn-soft-accent' : 'tv-bp-btn-ghost'} tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger"><span>${snap.paperScope === 'replay' ? 'Replay Ledger' : 'Live Ledger'}</span></button>`
                     : '';
                 const pConf = snap.chartPendingConflict;
@@ -7214,8 +7216,12 @@
                                 const mScope = a.mainScope || { posCount: Array.isArray(a.positions) ? a.positions.length : 0, ordCount: Array.isArray(a.orders) ? a.orders.length : 0 };
                                 const rScope = a.replayScope || null;
                                 const mainCntHtml = `${mScope.posCount} pos / ${mScope.ordCount} ord`;
-                                const repCntHtml = (rScope && (rScope.posCount > 0 || rScope.ordCount > 0 || a.replayPermission === 'both_isolated'))
+                                const repCntHtml = (rScope && (rScope.posCount > 0 || rScope.ordCount > 0 || a.replayPermission === 'both_isolated' || a.replayPermission === 'all_isolated'))
                                     ? `<div style="margin-top:2px;"><button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" data-scope="replay" data-subtab="${rScope.ordCount > 0 && rScope.posCount === 0 ? 'orders' : 'positions'}" style="height:18px;padding:0 6px;font-size:10px;background:${(rScope.posCount + rScope.ordCount) > 0 ? 'rgba(245,158,11,0.14)' : 'rgba(124,58,237,0.10)'};color:${(rScope.posCount + rScope.ordCount) > 0 ? '#d97706' : '#7c3aed'};border-color:${(rScope.posCount + rScope.ordCount) > 0 ? 'rgba(245,158,11,0.4)' : 'rgba(124,58,237,0.28)'};">Replay: ${rScope.posCount}P / ${rScope.ordCount}O</button></div>`
+                                    : '';
+                                const bScope = a.backtestScope || null;
+                                const btCntHtml = (bScope && (bScope.posCount > 0 || bScope.ordCount > 0 || a.replayPermission === 'all_isolated'))
+                                    ? `<div style="margin-top:2px;"><button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" data-scope="backtest" data-subtab="positions" style="height:18px;padding:0 6px;font-size:10px;background:rgba(37,99,235,0.10);color:#2563eb;border-color:rgba(37,99,235,0.28);">BT: ${bScope.posCount}P / ${bScope.ordCount}O</button></div>`
                                     : '';
                                 return `
                                     <tr style="background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)') : 'transparent'};">
@@ -7226,7 +7232,7 @@
                                         <td data-col="bal" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${curSym}${fmtNum(bal)}</td>
                                         <td data-col="eq" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${curSym}${fmtNum(eq)}</strong></td>
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${pnlCol};font-variant-numeric:tabular-nums;">${fmtSignedMoney(fPnl, curSym)}</td>
-                                        <td data-col="cnt" style="border-bottom:1px solid ${theme.border};">${mainCntHtml}${repCntHtml}</td>
+                                        <td data-col="cnt" style="border-bottom:1px solid ${theme.border};">${mainCntHtml}${repCntHtml}${btCntHtml}</td>
                                         <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                             ${(() => {
                                                 const accElig = (pt && typeof pt.isAccountEligibleForChart === 'function')
@@ -8481,6 +8487,7 @@
                         }
                     } else if (brokerKey === 'paper') {
                         this.inspectedPaperAccountId = id;
+                        this.inspectedPaperScope = 'auto';
                         this.paperHistoryPage = 0;
                         this.paperLedgerPage = 0;
                         this.paperPagedHistory = null;
@@ -9271,8 +9278,9 @@
                     const sc = btn.getAttribute('data-scope');
                     const sub = btn.getAttribute('data-subtab');
                     this.inspectedPaperAccountId = aid;
-                    if (sc === 'main' || sc === 'replay') {
+                    if (sc === 'main' || sc === 'replay' || sc === 'backtest') {
                         this.inspectedPaperScope = sc;
+                        window.TVPaperModeScopes?.setScopeOverride?.(aid, sc);
                     } else {
                         this.inspectedPaperScope = null;
                     }

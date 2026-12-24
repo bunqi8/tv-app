@@ -186,7 +186,8 @@
             if (brokerKey === 'paper') {
                 if (a.currency) subParts.push(String(a.currency).toUpperCase());
                 if (a.boundServer) subParts.push(String(a.boundServer));
-                if (a.replayPermission === 'replay_only') subParts.push('Replay Only');
+                if (a.replayPermission === 'replay_dedicated' || a.replayPermission === 'replay_only') subParts.push('Replay Only');
+                else if (a.replayPermission === 'all_isolated') subParts.push('3 Ledgers');
                 else if (a.replayPermission === 'both_isolated') subParts.push('FWD+RPL');
             } else if (brokerKey === 'mt5') {
                 if (a.server) subParts.push(a.server);
@@ -340,12 +341,22 @@
                 const showStratHdr = brokerKey === 'paper' && it.isPersistentStrat && (i === 0 || !vis[i - 1].isPersistentStrat);
                 const hdr = showStratHdr ? `<div style="padding:5px 8px 3px;font-size:9.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:${isDarkTheme() ? '#94a3b8' : '#64748b'};opacity:.85;">Strategy Accounts (Saved)</div>` : '';
                 const srcBadge = it.isPersistentStrat && it.srcKind ? `<span class="tv-bam-pill" style="${it.srcKind === 'tv_chart' ? 'background:rgba(8,153,129,0.14);color:#047857;' : (it.srcKind === 'hl_tv' ? 'background:rgba(99,102,241,0.14);color:#4338ca;' : 'background:rgba(37,99,235,0.14);color:#1d4ed8;')}">${it.srcKind === 'hl_tv' ? 'HL·TV' : (it.srcKind === 'tv_chart' ? 'TV' : 'HL')}</span>` : '';
+                const modeTag = it.isPersistentStrat ? (() => {
+                    const stS = root.TVStrategySnapshotStore;
+                    const mSum = stS?.getAccountModesSummarySync?.(it.id);
+                    const tp = root.TVTempPaper;
+                    const activeM = [];
+                    if (mSum?.bt?.hl || mSum?.bt?.tv || tp?.hasModeLedgerData?.(it.id, 'backtest')) activeM.push('BT');
+                    if (mSum?.live?.hl || mSum?.live?.tv || tp?.hasModeLedgerData?.(it.id, 'live')) activeM.push('LIVE');
+                    if (mSum?.replay?.hl || mSum?.replay?.tv || tp?.hasModeLedgerData?.(it.id, 'replay')) activeM.push('RPL');
+                    return activeM.length > 1 ? `<span class="tv-bam-pill" style="background:rgba(15,23,42,0.08);color:#475569;" title="Isolated scopes with saved data">${activeM.join('·')}</span>` : '';
+                })() : '';
                 return `${hdr}<div class="tv-bam-row${it.isSelected ? ' is-sel' : ''}${it.locked ? ' is-lock' : ''}${i === kbdIdx ? ' is-kbd' : ''}" data-id="${esc(it.id)}" role="option" aria-selected="${it.isSelected ? 'true' : 'false'}" title="${esc(it.locked ? it.lockReason : it.name)}">
                     <div class="tv-bam-top">
                         <div class="tv-bam-left">
                             <span class="tv-bam-dot" style="background:${it.dotColor};"></span>
                             <span class="tv-bam-rn">${esc(it.name)}</span>
-                            ${srcBadge}
+                            ${srcBadge}${modeTag}
                             ${it.isActive ? (isChartMatch ? '<span class="tv-bam-pill tv-bam-pill-act">ACTIVE</span>' : '<span class="tv-bam-pill tv-bam-pill-lock">DEFAULT</span>') : ''}
                             ${it.hasStrategy ? `<span class="tv-bam-pill tv-bam-pill-strat" title="Indicator Strategy: ${esc(it.stratName)}">⚡</span>` : ''}
                             ${it.locked ? '<span class="tv-bam-pill tv-bam-pill-lock">🔒 Locked</span>' : ''}
@@ -584,7 +595,7 @@
             _pcpLoading = Promise.all([
                 root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261221phpI', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261219pamB', { immediate: true })
+                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamC', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);
             }).catch(() => { _pcpLoading = null; });

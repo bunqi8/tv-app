@@ -27,8 +27,10 @@ test('unified canonical account ID normalizes broker/server aliases while separa
     assert.equal(store.makeAccountId('Trendline Touch Retest', 'tv_chart', combo2), id1);
     const hlKey = store.makeLedgerKey(id1, 'headless');
     const tvKey = store.makeLedgerKey(id1, 'tv_chart');
-    assert.equal(hlKey, `${id1}::hl`);
-    assert.equal(tvKey, `${id1}::tv`);
+    assert.equal(hlKey, `${id1}::bt::hl`);
+    assert.equal(tvKey, `${id1}::bt::tv`);
+    assert.equal(store.makeLedgerKey(id1, 'headless', 'live'), `${id1}::live::hl`);
+    assert.equal(store.makeLedgerKey(id1, 'tv_chart', 'replay'), `${id1}::replay::tv`);
     assert.equal(store.parseSourceFromAccountId(hlKey), 'headless');
     assert.equal(store.parseSourceFromAccountId(tvKey), 'tv_chart');
     assert.equal(store.isUnifiedStrategyId(id1), true);

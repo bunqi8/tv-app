@@ -164,7 +164,7 @@ test('headless_pine uses bounded ring buffer and runScriptOnBarsAsync yields wit
     assert.ok(!idxSrc.includes('}, 1800);'), 'index.js must not delay submodule init by 1800ms');
     // temp_paper must seed _statsCache so History (N) badge is never stuck at 0
     const tpSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/temp_paper.js'), 'utf8');
-    assert.ok(tpSrc.includes('pt._statsCache.set(scopeKey, computeStats(accId, scope))'));
+    assert.ok(tpSrc.includes('pt._statsCache.set(scopeKey, entry.stats)'));
 });
 
 test('signalDedupKey keeps deterministic parallel chainIds and omits shifting legacy counters', () => {
