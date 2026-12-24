@@ -48,7 +48,7 @@
         try { root.dispatchEvent?.(new CustomEvent('tv_calendar_events_updated', { detail: { available: _state.available, updatedUtcMs: _state.updatedUtcMs, count: _state.events.length } })); } catch (_) {}
     }
 
-    function _applyPayload(data, revHint = 0) {
+    function _applyPayload(data, revHint = 0, silent = false) {
         if (!data || typeof data !== 'object') return false;
         const evs = Array.isArray(data.events) ? data.events.filter((e) => e && Number(e.time_utc_ms) > 0) : [];
         evs.sort((a, b) => Number(a.time_utc_ms) - Number(b.time_utc_ms));
@@ -61,7 +61,7 @@
         _state.fetchedAt = Date.now();
         _state.checkedAt = _state.fetchedAt;
         _state.lastError = '';
-        _notify();
+        if (!silent) _notify();
         return true;
     }
 
@@ -104,13 +104,13 @@
         const timeoutMs = force ? 12000 : 8000;
         const signal = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(timeoutMs) : undefined;
         const q = force ? '?limit=2000&refresh=1' : '?limit=2000';
-        let applied = false;
         _state.inFlight = Promise.resolve()
             .then(() => fetchFn(`${conn.url}/api/calendar${q}`, { headers: conn.headers, signal }))
             .then(async (res) => {
                 if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
                 const json = await res.json();
-                applied = _applyPayload(json, revHint);
+                // Silent apply so listeners only see the update AFTER loading flips to false in finally().
+                _applyPayload(json, revHint, true);
             })
             .catch((err) => {
                 _state.lastError = String(err?.message || err || 'Network error');
@@ -118,7 +118,7 @@
             .finally(() => {
                 _state.loading = false;
                 _state.inFlight = null;
-                if (!applied) _notify();
+                _notify();
             });
         return _state.inFlight.then(() => getState());
     }

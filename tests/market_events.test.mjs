@@ -113,3 +113,22 @@ test('ensureLoaded backs off after errors to stop paint/fetch flicker loops', as
     assert.equal(calls, 1);
     assert.equal(dispatched.length, 2); // loading=true + single final completion notify
 });
+
+test('force refresh emits final notification with loading=false so spinner always stops', async () => {
+    const seen = [];
+    const ctx = {
+        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date, RegExp, Intl, Promise,
+        CustomEvent: class { constructor(t, init) { this.type = t; this.detail = init?.detail; } },
+        dispatchEvent: () => seen.push({ loading: ctx.TVMarketEvents.getState().loading, avail: ctx.TVMarketEvents.getState().available }),
+        fetch: async () => ({ ok: true, json: async () => ({ available: true, updated_utc_ms: 5000, events: [{ id: '1', time_utc_ms: 6000, currency: 'USD', name: 'CPI', type: 'indicator', importance: 'high' }] }) }),
+        MT5API: { getActiveEndpoint: () => ({ url: 'https://example-bridge.test/' }), getReqHeaders: () => ({}) },
+    };
+    ctx.window = ctx; ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_events.js'), 'utf8'), ctx, { filename: 'market_events.js' });
+    await ctx.TVMarketEvents.ensureLoaded(null, { force: true });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].loading, true);
+    assert.equal(seen[1].loading, false);
+    assert.equal(seen[1].avail, true);
+});
