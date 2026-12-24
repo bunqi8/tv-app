@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isBT';
+    const VER = '20261224isBU';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -126,6 +126,7 @@
                 root.TVLazyLoadFeature(`${BASE}trade_mark_nav.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tester_patches.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}strategy_chrome.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_panel_ui.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_settings.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}live_session.js?v=${VER}`, { immediate: true }),

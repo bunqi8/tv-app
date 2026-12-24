@@ -377,8 +377,10 @@
         const topWrap = document.createElement('div');
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
+        const sessNow = root.TVLiveSession?.getSession?.(stratName) || null;
+        const sessionStartLabel = (sessNow && sessNow.startedAtMs > 0) ? (root.TVLiveSession?.formatStartLabel?.(sessNow.startedAtMs) || '') : '';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, historyPolicy: root.TVLiveSession?.getHistoryPolicy?.(stratName, mode) || 'fresh', isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, historyPolicy: root.TVLiveSession?.getHistoryPolicy?.(stratName, mode) || 'fresh', sessionStartLabel, awaitingReplayCut: Boolean(sessNow?.awaitingReplayCut), isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -559,11 +561,13 @@
         if (!tabsBar) return;
         let badge = tabsBar.querySelector('#tv-pst-mode-badge');
         const accId = getInspectedAccountId();
+        const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
+        const srcNow = root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless';
+        root.TVStrategyChrome?.sync?.(slot, stratName, accId, mode, srcNow);
         root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
-        root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless');
+        root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, srcNow);
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });
         if (!stratName) { badge?.remove(); tabsBar.querySelector('#tv-pst-lock-badge')?.remove(); return; }
-        const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
         if (!badge) {
             badge = document.createElement('span');
             badge.id = 'tv-pst-mode-badge';

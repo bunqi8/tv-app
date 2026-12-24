@@ -45,10 +45,29 @@
                 --sp-ok-bg:rgba(16,185,129,0.15); --sp-warn:#fbbf24; --sp-warn-bg:rgba(245,158,11,0.16);
                 --sp-bad:#f87171; --sp-bad-bg:rgba(239,68,68,0.16);
             }
-            .tvsp-topbar {
-                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px;
-                padding:6px 10px; border:1px solid var(--sp-bd); border-radius:8px; background:var(--sp-card);
+            .tvsp-deck {
+                display:flex; flex-direction:column; border:1px solid var(--sp-bd); border-radius:10px;
+                background:var(--sp-card); overflow:hidden;
             }
+            .tvsp-topbar {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px;
+                padding:8px 11px; border:0; border-radius:0; background:transparent;
+            }
+            .tvsp-session {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px;
+                padding:7px 11px; border-top:1px solid rgba(5,150,105,0.22); background:rgba(5,150,105,0.065);
+                font-size:11px;
+            }
+            .tvsp-session.is-replay { border-top-color:rgba(217,119,6,0.26); background:rgba(245,158,11,0.08); }
+            .tvsp-root.is-dark .tvsp-session { border-top-color:rgba(16,185,129,0.28); background:rgba(16,185,129,0.10); }
+            .tvsp-root.is-dark .tvsp-session.is-replay { border-top-color:rgba(251,191,36,0.32); background:rgba(245,158,11,0.12); }
+            .tvsp-sess-anchor { display:inline-flex; align-items:center; gap:6px; min-width:0; font-weight:650; color:var(--sp-fg); }
+            .tvsp-sess-dot { width:7px; height:7px; border-radius:50%; background:#059669; flex-shrink:0; }
+            .tvsp-session.is-replay .tvsp-sess-dot { background:#d97706; }
+            .tvsp-sess-sub { font-size:10.5px; color:var(--sp-mut); font-weight:500; }
+            .tvsp-sess-ctrl { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+            .tvsp-sess-grp { display:inline-flex; align-items:center; gap:5px; }
+            .tvsp-sess-lbl { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:var(--sp-mut); white-space:nowrap; }
             .tvsp-grp { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
             .tvsp-lbl-inline { font-size:10.5px; font-weight:700; color:var(--sp-mut); letter-spacing:.01em; }
             .tvsp-seg { display:inline-flex; padding:2px; border-radius:7px; background:var(--sp-bg); border:1px solid var(--sp-bd2); gap:2px; }
@@ -190,7 +209,26 @@
             .tvsp-spec-src.ok { background:var(--sp-ok-bg); color:var(--sp-ok); }
             .tvsp-spec-src.warn { background:var(--sp-warn-bg); color:var(--sp-warn); }
             @media (max-width:960px) { .tvsp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-            @media (max-width:640px) { .tvsp-grid, .tvsp-lgrid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
+            @media (max-width:680px) {
+                .tvsp-grid, .tvsp-lgrid { grid-template-columns:1fr; }
+                .tvsp-kpis { grid-template-columns:repeat(2,1fr); }
+                .tvsp-topbar { padding:8px; gap:8px; }
+                .tvsp-topbar .tvsp-grp { width:100%; justify-content:space-between; }
+                .tvsp-topbar .tvsp-seg { flex:1 1 100%; display:grid; grid-template-columns:repeat(3,1fr); }
+                .tvsp-topbar .tvsp-seg button { height:32px; font-size:11.5px; }
+                .tvsp-topbar .tvsp-btn.sm { flex:1 1 0; height:32px; justify-content:center; font-size:11px; }
+                .tvsp-session { padding:8px; flex-direction:column; align-items:stretch; gap:8px; }
+                .tvsp-sess-ctrl { flex-direction:column; align-items:stretch; gap:7px; }
+                .tvsp-sess-grp { width:100%; justify-content:space-between; }
+                .tvsp-sess-grp .tvsp-seg { flex:1 1 auto; display:grid; grid-template-columns:1fr 1fr; }
+                .tvsp-sess-grp .tvsp-seg button, .tvsp-sess-grp .tvsp-btn.sm { height:32px; justify-content:center; font-size:11px; }
+                .tvsp-sess-grp .tvsp-btn.sm { flex:1 1 0; }
+                .tvsp-field input, .tvsp-field select { height:34px; font-size:13px; }
+                .tvsp-footer { padding:8px; flex-direction:column; align-items:stretch; }
+                .tvsp-footer .tvsp-grp { width:100%; display:grid; grid-template-columns:repeat(2,1fr); gap:6px; }
+                .tvsp-footer .tvsp-btn { height:34px; justify-content:center; }
+                .tvsp-hide-mob { display:none !important; }
+            }
         `;
         document.head.appendChild(st);
     }
@@ -233,31 +271,57 @@
         const modStrip = sui?.renderModifiedStripHtml ? sui.renderModifiedStripHtml(m.srcMode === 'tv_chart' ? m.tvMeta : m.hlMeta) : '';
         const deltaStrip = sui?.renderLedgerDeltaHtml ? sui.renderLedgerDeltaHtml(m.hlMeta, m.tvMeta, m.parity, m.curSym || '$') : '';
         const isLiveOrRep = m.runMode === 'live' || m.runMode === 'replay';
+        const isReplay = m.runMode === 'replay';
         const isIncHist = m.historyPolicy === 'include_history';
-        const hpToggleHtml = isLiveOrRep
-            ? `<div class="tvsp-seg" title="Choose whether plotted TV Chart signals before the start bar count in Positions, History, Ledger, P&amp;L &amp; Chains"><button type="button" data-hp="fresh" class="${!isIncHist ? 'active live' : ''}">Warmup Only</button><button type="button" data-hp="include_history" class="${isIncHist ? 'active' : ''}">+Pre-Start (TV)</button></div>
-               <button type="button" class="tvsp-btn sm" id="tv-pst-pick-start" title="Click any candle on chart to set ${m.runMode === 'replay' ? 'REPLAY' : 'LIVE'} START">Pick Start</button>
-               <button type="button" class="tvsp-btn sm" id="tv-pst-reset-start" title="Move start line to now">↺ Now</button>`
-            : '';
-        return `
-            <div class="tvsp-topbar">
-                <div class="tvsp-grp">
-                    <span class="tvsp-lbl-inline">Run</span>
-                    <div class="tvsp-seg">
-                        <button type="button" class="${m.runMode === 'backtest' ? 'active' : ''}" data-rm="backtest">Backtest</button>
-                        <button type="button" class="live ${m.runMode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
-                        <button type="button" class="replay ${m.runMode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
+        const anchorTxt = (isReplay && m.awaitingReplayCut)
+            ? 'Awaiting Bar Replay cut…'
+            : (m.sessionStartLabel ? (isReplay ? `Cut ${m.sessionStartLabel}` : `Since ${m.sessionStartLabel}`) : (isReplay ? 'Pick a Bar Replay cut bar' : 'Tracking from start bar'));
+        const hpHint = isIncHist
+            ? (isReplay ? 'Plotted TV signals ≤ cut included · scroll left adds older' : 'Plotted TV signals included · scroll left adds older')
+            : 'Trade #0 at start bar · older bars warm up only';
+        const sessionStripHtml = isLiveOrRep ? `
+            <div class="tvsp-session${isReplay ? ' is-replay' : ''}" role="region" aria-label="Live and Replay Session Controls">
+                <div class="tvsp-sess-anchor">
+                    <span class="tvsp-sess-dot" aria-hidden="true"></span>
+                    <span>${isReplay ? 'REPLAY' : 'LIVE'}</span>
+                    <span class="tvsp-sess-sub">${esc(anchorTxt)}</span>
+                </div>
+                <div class="tvsp-sess-ctrl">
+                    <div class="tvsp-sess-grp">
+                        <span class="tvsp-sess-lbl tvsp-hide-mob">Start</span>
+                        <button type="button" class="tvsp-btn sm" id="tv-pst-pick-start" title="Click any candle on chart to set ${isReplay ? 'REPLAY' : 'LIVE'} START">Pick Start</button>
+                        <button type="button" class="tvsp-btn sm" id="tv-pst-reset-start" title="Move start line to now">↺ Now</button>
                     </div>
-                    ${hpToggleHtml}
-                    <span class="tvsp-pill ok" title="Strategies execute strictly in Paper accounts only — real MT5/Fyers orders are blocked">Paper Only</span>
-                    ${warnStudy}${warnCombo}
+                    <div class="tvsp-sess-grp">
+                        <span class="tvsp-sess-lbl tvsp-hide-mob">History</span>
+                        <div class="tvsp-seg" title="${esc(hpHint)}">
+                            <button type="button" data-hp="fresh" class="${!isIncHist ? 'active live' : ''}">Warmup Only</button>
+                            <button type="button" data-hp="include_history" class="${isIncHist ? 'active' : ''}">+Pre-Start (TV)</button>
+                        </div>
+                    </div>
                 </div>
-                <div class="tvsp-grp">
-                    ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
-                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="${esc(pPill.title)}" style="${pPill.tone === 'ok' ? 'color:var(--sp-ok);border-color:rgba(5,150,105,0.35);' : (pPill.tone === 'warn' ? 'color:var(--sp-warn);border-color:rgba(217,119,6,0.4);' : '')}">${esc(pPill.label)}</button>
-                    <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
-                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Detach or delete saved strategy account'}">${m.isTemp === false ? '✕ Detach' : '✕ Manage'}</button>
+            </div>` : '';
+        return `
+            <div class="tvsp-deck">
+                <div class="tvsp-topbar">
+                    <div class="tvsp-grp">
+                        <span class="tvsp-lbl-inline tvsp-hide-mob">Run</span>
+                        <div class="tvsp-seg" role="tablist" aria-label="Strategy Run Mode">
+                            <button type="button" class="${m.runMode === 'backtest' ? 'active' : ''}" data-rm="backtest">Backtest</button>
+                            <button type="button" class="live ${m.runMode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
+                            <button type="button" class="replay ${m.runMode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
+                        </div>
+                        <span class="tvsp-pill ok tvsp-hide-mob" title="Strategies execute strictly in Paper accounts only — real MT5/Fyers orders are blocked">Paper Only</span>
+                        ${warnStudy}${warnCombo}
+                    </div>
+                    <div class="tvsp-grp">
+                        ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
+                        <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="${esc(pPill.title)}" style="${pPill.tone === 'ok' ? 'color:var(--sp-ok);border-color:rgba(5,150,105,0.35);' : (pPill.tone === 'warn' ? 'color:var(--sp-warn);border-color:rgba(217,119,6,0.4);' : '')}">${esc(pPill.label)}</button>
+                        <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
+                        <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Detach or delete saved strategy account'}">${m.isTemp === false ? 'Detach' : 'Manage'}</button>
+                    </div>
                 </div>
+                ${sessionStripHtml}
             </div>
             ${ledgerCardsHtml}${modStrip}${deltaStrip}
         `;
