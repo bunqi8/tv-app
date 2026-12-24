@@ -228,7 +228,7 @@
                 pill.style.background = isOff ? 'rgba(242,54,69,0.92)' : 'rgba(217,119,6,0.92)';
                 pill.style.color = '#ffffff';
                 pill.title = h.tooltip || h.label;
-                pill.textContent = isOff ? `● ${h.label} · Auto-healing…` : `▲ ${h.label} · Auto-healing…`;
+                pill.textContent = (isOff || h.label === 'REST Only') ? `${isOff ? '●' : '▲'} ${h.label} · Auto-healing…` : `▲ ${h.label}`;
             }
         }
         if (chartEl) {

@@ -17,6 +17,8 @@
     };
 
     const _orderIssues = new Map();
+    const _bootAtMs = Date.now();
+    const FYERS_WS_BOOT_GRACE_MS = 6000;
 
     function keyFor(broker, accId) {
         return `${String(broker || '').toLowerCase()}:${String(accId || 'default')}`;
@@ -116,6 +118,9 @@
         if (!wsOpen && snap.orderWsStandby) {
             return { state: 'standby', color: COLORS.paused, label: 'Standby', shortBadge: 'IDLE', tooltip: 'FYERS API v3 ready · WS parked on non-FYERS tab (resumes live when viewing FYERS)', wsOpen: false, standby: true, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
         }
+        if (!wsOpen && snap.orderWsConnecting) {
+            return { state: 'connecting', color: COLORS.paused, label: 'Connecting…', shortBadge: '…', tooltip: 'FYERS Order WebSocket connecting…', wsOpen: false, connecting: true, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
+        }
         if (!wsOpen) {
             return { state: 'degraded', color: COLORS.degraded, label: 'REST Only', shortBadge: 'REST', tooltip: 'FYERS API v3 active · Order WebSocket disconnected (REST fallback)', wsOpen: false, hasApiToken, hasWebuiToken: hasWebui, orderIssue };
         }
@@ -161,7 +166,10 @@
             return { state: 'online', color: '#2962ff', label: 'Paper Sandbox', shortBadge: 'SIM', tooltip: 'Local Paper Trading Sandbox (always online)', broker: 'paper' };
         }
         if (key === 'fyers') {
-            const snap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
+            const rawSnap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
+            const nowMs = Number(opts.nowMs || Date.now());
+            const inBootGrace = Boolean(global.FyersAPI?.token && (!rawSnap || (!rawSnap.orderWsConnected && !rawSnap.orderWsStandby && !rawSnap.lastError && !rawSnap.lastWsMessageMs)) && (nowMs - _bootAtMs) < FYERS_WS_BOOT_GRACE_MS);
+            const snap = inBootGrace ? { ...(rawSnap || {}), connected: true, hasApiToken: true, orderWsConnecting: true } : rawSnap;
             return { ...evaluateFyersHealth(global.FyersAPI, snap, opts), broker: 'fyers' };
         }
         const chartAcc = resolveOpenChartMt5Account(global.MT5API);

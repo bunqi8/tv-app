@@ -144,3 +144,50 @@ test('MT5 DWM trading-date alignment satisfies TradingView has_daily spec across
     assert.equal(new Date(tickBarTime).toISOString(), '2026-12-26T00:00:00.000Z');
     assert.ok(tickBarTime > Date.UTC(2026, 11, 25, 0, 0));
 });
+
+test('TVMt5BarCache heals close daily duplicates even when cached.covered is false and purges OPFS partition', async () => {
+    const deleted = [];
+    const deletedParts = [];
+    const t0 = Date.UTC(2026, 11, 23, 0, 0, 0);
+    const t1 = Date.UTC(2026, 11, 23, 22, 0, 0);
+    const cleanBars = [
+        { time: Date.UTC(2026, 11, 22, 22, 0, 0), open: 1, high: 2, low: 1, close: 2, volume: 10 },
+        { time: t1, open: 2, high: 3, low: 2, close: 3, volume: 11 },
+    ];
+    const bc = {
+        canonResolution: (r) => String(r || '1').toUpperCase(),
+        readBars: async () => ({
+            covered: false, readFailed: false, ranges: [{ start: 1797000000, end: 1798000000 }],
+            bars: [
+                { time: Date.UTC(2026, 11, 22, 22, 0, 0), open: 1, high: 2, low: 1, close: 2, volume: 10 },
+                { time: t0, open: 2, high: 3, low: 2, close: 3, volume: 11 }, // 2h after 22T22:00Z!
+                { time: t1, open: 2, high: 3, low: 2, close: 3, volume: 11 },
+            ],
+        }),
+        getMeta: async () => ({ earliestMs: Date.UTC(2026, 11, 22, 22, 0, 0) }),
+        deleteSeries: async (ns, sym, res) => { deleted.push(`${ns}:${sym}::${res}`); },
+        saveBars: async () => ({ confirmedDb: true }),
+        recordCallAttempt: async () => {},
+    };
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Error, Promise, setTimeout, clearTimeout,
+        TVBarCache: bc,
+        TVPartitionStore: { deleteSeries: async (k) => { deletedParts.push(k); } },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/tv_bar_cache/mt5_wrap.js', sandbox);
+    const mt5Api = {
+        accounts: [{ id: '1', server: 'FivePercentOnline-Real' }],
+        getActiveAccount: () => ({ id: '1', server: 'FivePercentOnline-Real' }),
+        fetchBars: async () => {
+            sandbox.TVMt5BarCache.recordMeta({ id: '1', server: 'FivePercentOnline-Real' }, 'BTCUSD', 'D', { status: 'ok', complete: true, broker_offset_verified: true, server: 'FivePercentOnline-Real' }, 'ws', '1');
+            return cleanBars;
+        },
+    };
+    sandbox.TVMt5BarCache.wrapMt5Api(mt5Api);
+    const out = await mt5Api.fetchBars('BTCUSD', 'D', Math.floor(t0 / 1000) - 86400, Math.floor(t1 / 1000) + 86400, 100, '1');
+    assert.deepEqual(deleted, ['MT5@FIVEPERCENTONLINE-REAL:BTCUSD::D']);
+    assert.deepEqual(deletedParts, ['MT5@FIVEPERCENTONLINE-REAL:BTCUSD::D']);
+    assert.equal(out.length, 2);
+});

@@ -414,24 +414,26 @@
                         endpoint: 'idb_parquet', error: cached.readError || 'Parquet read failed', completeness: 'failed'
                     }).catch(() => {});
                 }
-                if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) {
-                    const isDailyRes = (bc.canonResolution ? bc.canonResolution(resolution) : String(resolution || '').toUpperCase()) === 'D';
-                    const healKey = `${brokerNs}:${cleanSym}::D`;
-                    if (isDailyRes && !_selfHealedDailyKeys.has(healKey) && hasCloseDailyDuplicates(cached.bars) && !(opts && opts.skipPersist)) {
-                        _selfHealedDailyKeys.add(healKey);
-                        const prevM = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, 'D').catch(() => null) : null;
-                        const hFrom = prevM?.earliestMs ? Math.max(0, Math.floor(prevM.earliestMs / 1000) - 86400) : Math.max(0, Number(from) - 86400);
-                        const hTo = Math.ceil(Date.now() / 1000) + 86400;
-                        const hT0 = Date.now();
-                        const cleanAll = await origFetchBars(symbol, 'D', hFrom, hTo, 10000, accountId, { ...opts, bypassCacheRead: true });
-                        const hMeta = consumeMeta(brokerNs, cleanSym, 'D', hT0);
-                        if (Array.isArray(cleanAll) && cleanAll.length > 0 && hMeta?.brokerOffsetVerified !== false && !hasCloseDailyDuplicates(cleanAll) && typeof bc.deleteSeries === 'function') {
-                            await bc.deleteSeries(brokerNs, cleanSym, 'D').catch(() => {});
-                            await persistFetchOutcome(bc, hMeta?.brokerNs || brokerNs, cleanSym, 'D', hFrom, hTo, 10000, cleanAll, hMeta);
-                            const fMs = Number(from) * 1000, tMs = Number(to) * 1000;
-                            return cleanAll.filter((b) => b && b.time >= fMs && b.time <= tMs);
-                        }
+                const isDailyRes = (bc.canonResolution ? bc.canonResolution(resolution) : String(resolution || '').toUpperCase()) === 'D';
+                const healKey = `${brokerNs}:${cleanSym}::D`;
+                if (isDailyRes && !cached?.readFailed && Array.isArray(cached?.bars) && cached.bars.length > 1 && !_selfHealedDailyKeys.has(healKey) && hasCloseDailyDuplicates(cached.bars) && !(opts && opts.skipPersist)) {
+                    _selfHealedDailyKeys.add(healKey);
+                    const prevM = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, 'D').catch(() => null) : null;
+                    const firstCachedSec = Math.floor(Number(cached.bars[0].time || 0) / 1000);
+                    const hFrom = Math.max(0, Math.min(prevM?.earliestMs ? Math.floor(prevM.earliestMs / 1000) : firstCachedSec, firstCachedSec || Number(from)) - 86400);
+                    const hTo = Math.ceil(Date.now() / 1000) + 86400;
+                    const hT0 = Date.now();
+                    const cleanAll = await origFetchBars(symbol, 'D', hFrom, hTo, 10000, accountId, { ...opts, bypassCacheRead: true });
+                    const hMeta = consumeMeta(brokerNs, cleanSym, 'D', hT0);
+                    if (Array.isArray(cleanAll) && cleanAll.length > 0 && hMeta?.brokerOffsetVerified !== false && !hasCloseDailyDuplicates(cleanAll) && typeof bc.deleteSeries === 'function') {
+                        await bc.deleteSeries(brokerNs, cleanSym, 'D').catch(() => {});
+                        await global.TVPartitionStore?.deleteSeries?.(healKey).catch?.(() => {});
+                        await persistFetchOutcome(bc, hMeta?.brokerNs || brokerNs, cleanSym, 'D', hFrom, hTo, 10000, cleanAll, hMeta);
+                        const fMs = Number(from) * 1000, tMs = Number(to) * 1000;
+                        return cleanAll.filter((b) => b && b.time >= fMs && b.time <= tMs);
                     }
+                }
+                if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) {
                     return cached.bars;
                 }
 

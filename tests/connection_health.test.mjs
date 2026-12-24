@@ -82,6 +82,9 @@ test('FYERS health clearly distinguishes Live WS, REST Only, WebUI Only, and Off
     assert.equal(viaLeader.state, 'online');
     assert.equal(viaLeader.shortBadge, 'WS');
     assert.ok(viaLeader.tooltip.includes('BroadcastChannel'));
+    const conn = ch.evaluateFyersHealth({}, { connected: true, hasApiToken: true, orderWsConnected: false, orderWsConnecting: true });
+    assert.equal(conn.state, 'connecting');
+    assert.equal(conn.label, 'Connecting…');
     const webui = ch.evaluateFyersHealth({}, { connected: false, hasApiToken: false, hasWebuiToken: true });
     assert.equal(webui.state, 'degraded');
     assert.equal(webui.label, 'WebUI Only');
