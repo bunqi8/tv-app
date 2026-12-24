@@ -223,3 +223,64 @@ test('verifyOverlapAndMerge skips cold warmup prefix via verifyStartMs and fetch
         globalThis.TVBarCache = prevBc;
     }
 });
+
+test('range_cache_actions defaults depth to MAX and remembers user overrides per account', () => {
+    const RCA = require('../public/features/indicator_strategy/range_cache_actions.js');
+    assert.equal(RCA.DEFAULT_DEPTH, 7300);
+    const def = RCA.getPrefs('paper_temp_test_a');
+    assert.equal(def.dlDepth, 7300);
+    assert.equal(def.dlTf, '1');
+    assert.equal(def.showOtherServers, false);
+    RCA.savePrefs('paper_temp_test_a', { dlDepth: 1825, dlTf: '1,D', rangePreset: '1y', showOtherServers: true }, true);
+    const savedA = RCA.getPrefs('paper_temp_test_a');
+    assert.equal(savedA.dlDepth, 1825);
+    assert.equal(savedA.dlTf, '1,D');
+    assert.equal(savedA.rangePreset, '1y');
+    assert.equal(savedA.showOtherServers, true);
+    const savedB = RCA.getPrefs('paper_temp_test_b');
+    assert.equal(savedB.dlDepth, 1825);
+    assert.equal(savedB.rangePreset, '');
+    const rcb = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
+    assert.ok(rcb.includes('isBoundAccount') && rcb.includes('Manage Cache'));
+    const rcaSrc = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
+    assert.ok(rcaSrc.includes('data-rcb-new-srv') && !rcaSrc.includes('data-rcb-use-brk'));
+});
+
+test('paper_mode_scopes remembers BT::TV and BT::HL across Live, Replay, Backtest, and reload restore', async () => {
+    const PMS = require('../public/features/paper_mode_scopes.js');
+    let curMode = 'backtest';
+    let curSrc = 'headless';
+    const switched = [];
+    globalThis.TVStrategyTesterBridge = {
+        getRunMode: () => curMode,
+        setRunMode: async (_s, m) => { curMode = m; },
+        getSignalSource: () => curSrc,
+        setSignalSource: (_s, src) => { curSrc = src; },
+        getBuffer: () => null,
+    };
+    globalThis.TVTempPaper = {
+        getActiveView: () => ({ signalSource: curSrc }),
+        switchStrategyView: (_id, m, s) => { switched.push(`${m}:${s}`); },
+        hasLedgerEntry: () => true,
+    };
+    const aid = 'paper_temp_strat_demo_deriv_xauusd_5';
+    await PMS.switchStrategyLedger('Demo', aid, 'tv_chart');
+    assert.equal(curSrc, 'tv_chart');
+    await PMS.switchStrategyMode('Demo', aid, 'live', { silent: true });
+    assert.equal(curMode, 'live');
+    assert.equal(curSrc, 'tv_chart');
+    await PMS.switchStrategyMode('Demo', aid, 'replay', { silent: true });
+    assert.equal(curMode, 'replay');
+    await PMS.switchStrategyMode('Demo', aid, 'backtest', { silent: true });
+    assert.equal(curMode, 'backtest');
+    assert.equal(curSrc, 'tv_chart');
+    // Simulate reload resetting runtime variables to defaults
+    curMode = 'backtest';
+    curSrc = 'headless';
+    const restored = await PMS.restoreSavedStratView('Demo', aid);
+    assert.deepEqual(restored, { mode: 'backtest', btSource: 'tv_chart' });
+    assert.equal(curSrc, 'tv_chart');
+    assert.ok(switched.includes('live:tv_chart') && switched.includes('replay:tv_chart'));
+    delete globalThis.TVStrategyTesterBridge;
+    delete globalThis.TVTempPaper;
+});

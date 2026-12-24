@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isCD';
+    const VER = '20261224isCE';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;

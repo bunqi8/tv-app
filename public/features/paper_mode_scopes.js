@@ -215,6 +215,24 @@
         return sc;
     }
 
+    const _restoredViewAccounts = new Set();
+    async function restoreSavedStratView(stratName, accId) {
+        const aid = String(accId || '').trim();
+        if (!stratName || !aid.startsWith('paper_temp_') || _restoredViewAccounts.has(aid)) return null;
+        _restoredViewAccounts.add(aid);
+        const saved = getSavedStratView(aid);
+        if (!saved) return null;
+        const rm = ['backtest', 'live', 'replay'].includes(saved.mode) ? saved.mode : 'backtest';
+        const src = saved.btSource === 'tv_chart' ? 'tv_chart' : 'headless';
+        if (rm === 'backtest') {
+            await switchStrategyLedger(stratName, aid, src);
+        } else {
+            await switchStrategyMode(stratName, aid, rm, { silent: true });
+        }
+        try { root.dispatchEvent?.(new CustomEvent('tv_strategy_chart_ctx_changed', { detail: { strategyName: stratName } })); } catch (_) {}
+        return { mode: rm, btSource: src };
+    }
+
     async function switchStrategyLedger(stratName, accId, nextSrc) {
         const br = root.TVStrategyTesterBridge, tp = root.TVTempPaper, sm = root.TVStrategySnapshotManager;
         const rm = br?.getRunMode?.(stratName) || 'backtest';
@@ -392,6 +410,7 @@
         switchPaperScope,
         switchStrategyLedger,
         switchStrategyMode,
+        restoreSavedStratView,
         getSavedStratView,
         syncHeaderPill,
         init,

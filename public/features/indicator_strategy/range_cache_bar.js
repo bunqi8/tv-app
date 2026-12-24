@@ -80,13 +80,22 @@
                 background:var(--sp-inp); color:var(--sp-fg); font-size:10.5px; font-variant-numeric:tabular-nums;
             }
             .tvrcb-drawer {
-                border:1px solid var(--sp-bd); border-radius:7px; background:var(--sp-bg);
-                overflow-x:auto; max-height:195px; overflow-y:auto;
+                border:1px solid var(--sp-bd); border-radius:8px; background:var(--sp-bg);
+                overflow-x:auto; max-height:220px; overflow-y:auto; margin-top:2px;
             }
+            .tvrcb-dlbar {
+                display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+                gap:6px 10px; padding:7px 9px; border-bottom:1px solid var(--sp-bd); background:var(--sp-card);
+            }
+            .tvrcb-dlstat { width:100%; display:flex; align-items:center; gap:6px; padding-top:2px; }
             .tvrcb-tbl { width:100%; border-collapse:collapse; font-size:10.5px; font-variant-numeric:tabular-nums; }
-            .tvrcb-tbl th { text-align:left; font-size:9.5px; font-weight:700; color:var(--sp-mut); text-transform:uppercase; padding:5px 7px; border-bottom:1px solid var(--sp-bd); position:sticky; top:0; background:var(--sp-bg); white-space:nowrap; }
-            .tvrcb-tbl td { padding:4px 7px; border-bottom:1px solid var(--sp-bd); white-space:nowrap; }
+            .tvrcb-tbl th { text-align:left; font-size:9.5px; font-weight:700; color:var(--sp-mut); text-transform:uppercase; padding:5px 8px; border-bottom:1px solid var(--sp-bd); position:sticky; top:0; background:var(--sp-bg); white-space:nowrap; }
+            .tvrcb-tbl td { padding:5px 8px; border-bottom:1px solid var(--sp-bd); white-space:nowrap; vertical-align:middle; }
             .tvrcb-tbl tr.is-sel { background:var(--sp-acc-bg); }
+            .tvrcb-tbl tr.is-other td { opacity:.84; }
+            .tvrcb-tbl tr.is-sep td { background:var(--sp-card); font-size:9.5px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; color:var(--sp-mut); padding:4px 8px; }
+            .tvrcb-tbl td.tvrcb-acts { text-align:right; width:1%; }
+            .tvrcb-acts-in { display:inline-flex; gap:4px; align-items:center; justify-content:flex-end; }
             .tvrcb-tbl tr:last-child td { border-bottom:0; }
             .tvrcb-num { text-align:right; }
             @media (max-width:720px) {
@@ -160,18 +169,35 @@
         const tInfo = root.TVStrategySettings?.getTargetMismatchInfo?.(name, bridge, accId) || {};
         const sym = bm?.symbol || tInfo.stratSym || buf?.targetSym || tInfo.chartSym || '';
         const res = M.normRes(bm?.res || tInfo.stratRes || buf?.targetRes || tInfo.chartRes || '5');
-        const prefBroker = (buf?.targetBroker && M.bareSym(buf?.targetSym) === M.bareSym(sym) ? buf.targetBroker : '') || bm?.broker || (bm?.server ? `MT5@${bm.server}` : '') || info?.broker || (tInfo.stratServer ? `MT5@${tInfo.stratServer}` : '');
+        const isBoundAccount = Boolean(accId?.startsWith('paper_temp_') && (bm?.broker || bm?.server));
+        const prefBroker = isBoundAccount
+            ? (bm?.broker || (bm?.server ? `MT5@${bm.server}` : ''))
+            : ((buf?.targetBroker && M.bareSym(buf?.targetSym) === M.bareSym(sym) ? buf.targetBroker : '') || info?.broker || (tInfo.stratServer ? `MT5@${tInfo.stratServer}` : ''));
         const chartSym = tInfo.chartSym || '';
         const isChartMismatch = Boolean(chartSym && sym && M.bareSym(chartSym) !== M.bareSym(sym));
         const sess = isLiveOrRep ? (root.TVLiveSession?.getSession?.(name, accId) || null) : null;
-        return { M, name, bridge, accId, buf, opts, runMode, isLiveOrRep, isTvOnly, sim, info, sym, res, prefBroker, chartSym, isChartMismatch, sess };
+        // Restore persisted per-account View Filter override once if still at default
+        const savedPrefs = root.TVRangeCacheActions?.getPrefs?.(accId);
+        if (savedPrefs?.rangePreset && !opts._rcbRangeRestored) {
+            opts._rcbRangeRestored = true;
+            opts.rangePreset = savedPrefs.rangePreset;
+            if (savedPrefs.startDate) opts.startDate = savedPrefs.startDate;
+            if (savedPrefs.endDate) opts.endDate = savedPrefs.endDate;
+            opts.isLiveEnd = savedPrefs.isLiveEnd !== false;
+        }
+        return { M, name, bridge, accId, buf, opts, runMode, isLiveOrRep, isTvOnly, sim, info, sym, res, isBoundAccount, prefBroker, chartSym, isChartMismatch, sess };
     }
 
     function renderHtml(c, caches) {
-        const { M, name, opts, runMode, isLiveOrRep, isTvOnly, sim, info, sym, res, prefBroker, sess, buf } = c;
+        const { M, name, accId, opts, runMode, isLiveOrRep, isTvOnly, sim, info, sym, res, isBoundAccount, prefBroker, sess, buf } = c;
         const { feeds, allRows: rawAllRows } = M.matchSymbolCaches(caches, sym, res);
         const activeFeed = M.pickActiveFeed(feeds, prefBroker);
         const allRows = M.markActiveSource ? M.markActiveSource(rawAllRows, activeFeed) : rawAllRows;
+        const rca = root.TVRangeCacheActions;
+        const showOther = Boolean(rca?.getPrefs?.(accId)?.showOtherServers);
+        const actBrkUp = String(activeFeed?.broker || prefBroker || '').toUpperCase();
+        const boundRows = isBoundAccount && actBrkUp ? allRows.filter((r) => String(r.broker || '').toUpperCase() === actBrkUp) : allRows;
+        const otherRows = isBoundAccount && actBrkUp ? allRows.filter((r) => String(r.broker || '').toUpperCase() !== actBrkUp) : [];
         const tvBounds = readTvLiveBounds(buf, sim);
         const evalStartMs = isTvOnly ? tvBounds.startMs : Number(info?.startMs || sim?.dateWindow?.startMs || 0);
         const evalEndMs = isTvOnly ? tvBounds.endMs : Number(info?.endMs || sim?.dateWindow?.endMs || 0);
@@ -192,14 +218,16 @@
         const defEnd = opts.endDate || M.fmtIsoDate(viewWin.endMs || cacheEndMs);
         const isLiveEnd = opts.isLiveEnd !== false;
 
-        const feedSelectHtml = !isTvOnly && feeds.length
-            ? `<select id="tvrcb-feed-sel" class="tvrcb-sel" title="Choose cached broker/server feed for this strategy">${feeds.map((f) => `<option value="${esc(f.broker)}"${activeFeed && f.broker === activeFeed.broker ? ' selected' : ''}>${esc(f.label)} · ${esc(f.sourceNote)} · ${esc(M.fmtBarsCompact(f.estBarCount))}</option>`).join('')}</select>`
+        const feedSelectHtml = !isTvOnly && activeFeed
+            ? (isBoundAccount
+                ? `<span class="tvrcb-chip acc" title="Bound strictly to this Strategy Account's server — use Manage Cache → Other Servers to launch a separate run on another server">🔒 ${esc(activeFeed.label)} · ${esc(activeFeed.sourceNote)} · ${esc(M.fmtBarsCompact(activeFeed.estBarCount))}</span>`
+                : `<select id="tvrcb-feed-sel" class="tvrcb-sel" title="Choose cached broker/server feed for this strategy">${feeds.map((f) => `<option value="${esc(f.broker)}"${f.broker === activeFeed.broker ? ' selected' : ''}>${esc(f.label)} · ${esc(f.sourceNote)} · ${esc(M.fmtBarsCompact(f.estBarCount))}</option>`).join('')}</select>`)
             : '';
         const cacheChipHtml = isTvOnly
             ? `<span class="tvrcb-val">${esc(M.fmtSpanRange(tvBounds.startMs, tvBounds.endMs))} · ${tvBounds.barsCnt.toLocaleString()}b</span><span class="tvrcb-chip ${tvBounds.barsCnt > 0 ? 'ok' : ''}">${tvBounds.sigCount.toLocaleString()} sig</span>${c.isChartMismatch ? `<span class="tvrcb-chip warn" title="Active chart shows a different symbol than this strategy account">Chart: ${esc(M.bareSym(c.chartSym))} ≠ ${esc(M.bareSym(sym))}</span>` : ''}${liveStartMs > 0 ? `<span class="tvrcb-chip ${runMode === 'replay' ? 'warn' : 'ok'}">${runMode === 'replay' ? 'Replay' : 'Live'} Start ${esc(M.fmtIsoDate(liveStartMs))}</span>` : ''}`
             : (activeFeed
-                ? `<span class="tvrcb-val">${esc(M.fmtSpanRange(activeFeed.startMs, activeFeed.endMs))}</span>${activeFeed.gapCount > 0 ? `<button type="button" id="tvrcb-gap-btn" class="tvrcb-chip warn click" title="Click to fill gaps or inspect cache">${activeFeed.gapCount} gap${activeFeed.gapCount > 1 ? 's' : ''}</button>` : '<span class="tvrcb-chip ok">0 gaps</span>'}<button type="button" id="tvrcb-drawer-btn" class="tvrcb-chip acc click">${_drawerOpen ? 'Hide' : 'Feeds'} (${allRows.length})</button>`
-                : `<span class="tvrcb-chip warn">No cache for ${esc(M.bareSym(sym) || 'symbol')}</span><button type="button" id="tvrcb-open-cm" class="tvrcb-chip click">Open Cache</button>`);
+                ? `<span class="tvrcb-val">${esc(M.fmtSpanRange(activeFeed.startMs, activeFeed.endMs))}</span>${activeFeed.gapCount > 0 ? `<button type="button" id="tvrcb-gap-btn" class="tvrcb-chip warn click" title="Click to fill gaps or inspect cache">${activeFeed.gapCount} gap${activeFeed.gapCount > 1 ? 's' : ''}</button>` : '<span class="tvrcb-chip ok">0 gaps</span>'}<button type="button" id="tvrcb-drawer-btn" class="tvrcb-chip acc click">${_drawerOpen ? 'Hide Cache' : `Manage Cache (${boundRows.length})`}</button>`
+                : `<span class="tvrcb-chip warn">No cache for ${esc(M.bareSym(sym) || 'symbol')}</span><button type="button" id="tvrcb-drawer-btn" class="tvrcb-chip acc click">${_drawerOpen ? 'Hide' : 'Download Cache'}</button>`);
         const evalChipHtml = isTvOnly ? '' : (info?.partialRange
             ? `<span class="tvrcb-chip acc">Range Run</span>`
             : (evalBars <= 0 ? `<span class="tvrcb-chip">Not run</span>` : (tl.hasNewerCache
@@ -217,12 +245,13 @@
         const actionHtml = isLiveOrRep
             ? `<button type="button" id="tvrcb-refresh-btn" class="tvsp-rbtn" title="Refresh live TV bounds">↻ Live</button>`
             : (isTvOnly
-                ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn">⟳ Grab TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn">Rec Chunks</button>'}`
-                : `<button type="button" id="tvrcb-refresh-btn" class="tvsp-rbtn" title="Refresh cache metadata">↻</button><button type="button" id="tvrcb-run-all" class="tvsp-rbtn accent">⟳ Run All Cached</button>`);
-        const rca = root.TVRangeCacheActions;
-        const drawerToolbarHtml = rca?.renderToolbarHtml ? rca.renderToolbarHtml({ sym, res, brokerLabel: activeFeed?.label || M.brokerShortLabel(prefBroker), activeBroker: activeFeed?.broker || prefBroker, M }) : '';
+                ? `<button type="button" id="tvss-load-older" class="tvsp-rbtn accent">« Load Older</button><button type="button" id="tvss-grab-tv" class="tvsp-rbtn" title="Re-scan plotted study signals on currently loaded chart bars">⟳ Re-scan TV</button>${isRec ? '<button type="button" id="tvss-rec-stop" class="tvsp-rbtn bad">Stop Rec</button>' : '<button type="button" id="tvss-rec-tv" class="tvsp-rbtn">Rec Chunks</button>'}`
+                : `<button type="button" id="tvrcb-refresh-btn" class="tvsp-rbtn" title="Refresh cache metadata (5ms, no rerun)">↻</button><button type="button" id="tvrcb-run-all" class="tvsp-rbtn accent" title="Full recompute from bar 0 using cached bars (use after script/policy changes or gap fills)">↻ Full Rerun</button>`);
+        const drawerToolbarHtml = rca?.renderToolbarHtml ? rca.renderToolbarHtml({ accId, sym, res, brokerLabel: activeFeed?.label || M.brokerShortLabel(prefBroker), activeBroker: activeFeed?.broker || prefBroker, otherRowCount: otherRows.length, showOther, M }) : '';
+        const rowHtml = (r, isOther = false) => `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}</td><td>${r.gapCount > 0 ? `<span style="color:var(--sp-warn);font-weight:700;">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''}</span>` : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>'}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>`;
+        const sepHtml = (showOther && otherRows.length) ? `<tr class="is-sep"><td colspan="7">Other Cached Servers (Read-Only Here — Start New Run to Test)</td></tr>${otherRows.map((r) => rowHtml(r, true)).join('')}` : '';
         const drawerHtml = (!isTvOnly && _drawerOpen)
-            ? `<div class="tvrcb-drawer">${drawerToolbarHtml}<table class="tvrcb-tbl"><thead><tr><th>Feed / Broker</th><th>TF</th><th>Cached Span</th><th class="tvrcb-num">Bars</th><th class="tvrcb-num">Size</th><th>Health / TTL</th><th></th></tr></thead><tbody>${allRows.length ? allRows.map((r) => `<tr class="${r.isActiveSource ? 'is-sel' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}</td><td>${r.gapCount > 0 ? `<span style="color:var(--sp-warn);font-weight:700;">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''}</span>` : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>'}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td style="display:flex;gap:4px;align-items:center;">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey) : (r.gapCount > 0 ? `<button type="button" class="tvsp-rbtn" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}"${_fillingKey === r.key ? ' disabled' : ''}>${_fillingKey === r.key ? 'Filling…' : 'Fill Gaps'}</button>` : '')}</td></tr>`).join('') : '<tr><td colspan="7" style="color:var(--sp-mut);padding:8px;">No cached series found for this ticker yet.</td></tr>'}</tbody></table></div>`
+            ? `<div class="tvrcb-drawer">${drawerToolbarHtml}<table class="tvrcb-tbl"><thead><tr><th>Feed / Broker</th><th>TF</th><th>Cached Span</th><th class="tvrcb-num">Bars</th><th class="tvrcb-num">Size</th><th>Health / TTL</th><th style="text-align:right;">Actions</th></tr></thead><tbody>${boundRows.length ? boundRows.map((r) => rowHtml(r, false)).join('') : '<tr><td colspan="7" style="color:var(--sp-mut);padding:8px;">No cached series for this bound server yet — click ↓ Download above.</td></tr>'}${sepHtml}</tbody></table></div>`
             : '';
         const customHtml = showCustom
             ? `<div class="tvrcb-custom"><label>From <input id="tvrcb-from" type="date" value="${esc(defStart)}" /></label><label>To <input id="tvrcb-to" type="date" value="${esc(defEnd)}"${isLiveEnd ? ' disabled' : ''} /></label><label class="tvsp-chk"><input id="tvrcb-live-end" type="checkbox"${isLiveEnd ? ' checked' : ''} /><span>Live End</span></label><button type="button" id="tvrcb-apply-filter" class="tvsp-rbtn accent" title="Instant 0ms slice over already-computed signals">Apply Filter (0ms)</button>${!isTvOnly ? '<button type="button" id="tvrcb-run-range" class="tvsp-rbtn ok" title="Compute only this date range with automatic warmup padding (preserves full snapshot)">Run Range Only</button>' : ''}</div>`
@@ -304,7 +333,7 @@
                 } finally { _fillingKey = ''; _cacheMemo.ts = 0; rerun(true); }
             };
         });
-        root.TVRangeCacheActions?.wireDrawerActions?.(el, { sym, broker: activeBrk, res, onRefresh: (f) => rerun(Boolean(f)), onSetBusyKey: (k) => { _fillingKey = k; } });
+        root.TVRangeCacheActions?.wireDrawerActions?.(el, { accId, stratName: name, bridge, sym, broker: activeBrk, res, onRefresh: (f) => rerun(Boolean(f)), onSetBusyKey: (k) => { _fillingKey = k; } });
         el.querySelector('#tvrcb-catchup-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();
             bridge.runAllCachedForStrategy?.(name, { ...boundRunOpts, broker: activeBrk, force: true }).then(() => rerun(true));
@@ -327,6 +356,7 @@
                 if (rp === 'custom') { _customOpen = !_customOpen; renderInto(el, _lastCtx, false); return; }
                 _customOpen = false;
                 opts.rangePreset = rp; opts.isLiveEnd = true;
+                root.TVRangeCacheActions?.savePrefs?.(accId, { rangePreset: rp, isLiveEnd: true }, false);
                 root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, rangePreset: rp });
                 bridge.recalculate?.(name);
                 renderInto(el, _lastCtx, false);
@@ -340,6 +370,7 @@
             opts.startDate = el.querySelector('#tvrcb-from')?.value || '';
             opts.endDate = el.querySelector('#tvrcb-to')?.value || '';
             opts.isLiveEnd = Boolean(liveChk?.checked);
+            root.TVRangeCacheActions?.savePrefs?.(accId, { rangePreset: 'custom', startDate: opts.startDate, endDate: opts.endDate, isLiveEnd: opts.isLiveEnd }, false);
             root.TVStratTabSession?.patchTabStrategy?.({ strategyName: name, rangePreset: 'custom' });
             bridge.recalculate?.(name);
             renderInto(el, _lastCtx, false);

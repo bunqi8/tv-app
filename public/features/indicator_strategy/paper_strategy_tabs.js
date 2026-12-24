@@ -559,7 +559,10 @@
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
         const srcNow = mode === 'backtest' ? ((accId.startsWith('paper_temp_') && root.TVTempPaper?.getActiveView?.(accId)?.signalSource) || root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless') : 'tv_chart';
         root.TVStrategyChrome?.sync?.(slot, stratName, accId, mode, srcNow);
-        if (stratName && accId.startsWith('paper_temp_') && !root.TVTempPaper?.hasLedgerEntry?.(accId, mode, srcNow)) root.TVStrategySnapshotManager?.ensureHydratedFromSnapshot?.(accId, mode, srcNow);
+        if (stratName && accId.startsWith('paper_temp_')) {
+            if (root.TVPaperModeScopes?.getSavedStratView?.(accId)) root.TVPaperModeScopes?.restoreSavedStratView?.(stratName, accId);
+            else if (!root.TVTempPaper?.hasLedgerEntry?.(accId, mode, srcNow)) root.TVStrategySnapshotManager?.ensureHydratedFromSnapshot?.(accId, mode, srcNow);
+        }
         root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
         root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, srcNow);
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });
