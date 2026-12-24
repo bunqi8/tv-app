@@ -307,15 +307,16 @@
         const activeBrk = actFeedNow?.broker || prefBroker || '';
         el.querySelector('#tvrcb-drawer-btn')?.addEventListener('click', (e) => { e.stopPropagation(); _drawerOpen = !_drawerOpen; renderInto(el, _lastCtx, true); });
         el.querySelector('#tvrcb-open-cm')?.addEventListener('click', (e) => { e.stopPropagation(); root.TVCacheManagerUI?.open?.(); });
+        const effGapKey = actFeedNow?.effective?.key || actFeedNow?.rows?.find?.((x) => x.isSelectedSource)?.key || '';
         el.querySelector('#tvrcb-gap-btn')?.addEventListener('click', (e) => {
             e.stopPropagation(); _drawerOpen = true;
-            if (actFeedNow?.effective?.key) _expandedGapKeys.add(actFeedNow.effective.key);
+            if (effGapKey) _expandedGapKeys.add(effGapKey);
             renderInto(el, _lastCtx, true);
         });
         el.querySelectorAll('[data-rcb-tl-gap]').forEach((gEl) => {
             gEl.onclick = (e) => {
                 e.stopPropagation(); _drawerOpen = true;
-                if (actFeedNow?.effective?.key) _expandedGapKeys.add(actFeedNow.effective.key);
+                if (effGapKey) _expandedGapKeys.add(effGapKey);
                 renderInto(el, _lastCtx, true);
             };
         });

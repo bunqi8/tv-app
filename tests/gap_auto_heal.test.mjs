@@ -79,3 +79,28 @@ test('strict base-TF write gate and drawer gap/derived controls are wired', () =
     assert.ok(rca.includes('tvrcb-clean-derived') && rca.includes('tvrcb-ah-toggle') && rca.includes('renderGapDetailRowHtml'));
     assert.ok(rcb.includes('data-rcb-gap-exp') && rcb.includes('scheduleAutoHeal') && rcb.includes('tv_bar_cache_updated'));
 });
+
+test('matchSymbolCaches preserves gaps on every row so expandable gap inspector renders UTC/IST details', () => {
+    const M = require('../public/features/indicator_strategy/range_cache_math.js');
+    const RCA = require('../public/features/indicator_strategy/range_cache_actions.js');
+    const prevGah = globalThis.TVGapAutoHeal;
+    globalThis.TVGapAutoHeal = GAH;
+    try {
+        const f = Date.parse('2026-12-23T13:18:55Z') / 1000;
+        const t = Date.parse('2026-12-23T21:49:00Z') / 1000;
+        const caches = [
+            { key: 'MT5@FIVEPERCENTONLINE-REAL:XAUUSD::1', broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD', res: '1', barCount: 1000, earliestMs: f * 1000 - 86400000, latestMs: t * 1000 + 86400000, internalGaps: [{ from: f, to: t }], ttlInfo: { label: 'Forever' } },
+            { key: 'MT5@FIVEPERCENTONLINE-REAL:XAUUSD::5', broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD', res: '5', barCount: 100, earliestMs: f * 1000 - 86400000, latestMs: t * 1000 + 86400000, internalGaps: [{ from: f, to: t }], ttlInfo: { label: '6d left' } },
+        ];
+        const { allRows } = M.matchSymbolCaches(caches, 'XAUUSD', '5');
+        assert.equal(allRows.length, 2);
+        for (const row of allRows) {
+            assert.equal(row.gaps.length, 1, `missing gaps array on ${row.key}`);
+            const html = RCA.renderGapDetailRowHtml(row, '');
+            assert.ok(html.includes('is-gaprow') && html.includes('8h 30m') && html.includes('2026-12-23 13:18Z') && html.includes('18:48 IST'), `gap detail html missing for ${row.key}`);
+        }
+        assert.equal(allRows.find((r) => r.rawRes === '5').ttlLabel, '6d left');
+    } finally {
+        globalThis.TVGapAutoHeal = prevGah;
+    }
+});

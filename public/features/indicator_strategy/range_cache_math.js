@@ -191,6 +191,7 @@
                         barCount: Number(m.barCount || 0),
                         compressedBytes: Number(m.compressedBytes || 0),
                         gapCount: gArr.length,
+                        gaps: gArr,
                         isSelectedSource: Boolean(effective && m.key === effective.key),
                         ttlLabel: String(m.ttlInfo?.label || ''),
                     };
