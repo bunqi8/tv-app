@@ -34,9 +34,18 @@
     }
 
     function getEffectiveStripHeight(baseH = 34) {
-        if (!isTouchCompact()) return 36;
+        if (!isTouchCompact()) return 32;
         const safe = _safeInsetPx || measureSafeBottomPx();
-        return 56 + Math.max(12, safe + 8);
+        return 43 + Math.max(6, safe);
+    }
+
+    function compactMobileTitle(rawTitle, id) {
+        const s = String(rawTitle || '').trim();
+        if (id === 'paper' && /^paper\s+simulator/i.test(s)) return 'Paper';
+        if (/^5ers\s*bootcamp/i.test(s)) return '5ers';
+        if (/^metaquotes-demo/i.test(s)) return 'MQ-Demo';
+        if (/^deriv-demo/i.test(s)) return 'Deriv';
+        return s.replace(/Simulator$/i, '').replace(/BootCamp$/i, '').trim() || (id === 'paper' ? 'Paper' : id.toUpperCase());
     }
 
     function ensureSwipeHandle(dock) {
@@ -101,10 +110,19 @@
         btn.insertBefore(otherChip, refs.subEl || null);
         refs._deOther = otherChip;
 
-        const mobLive = document.createElement('span');
-        mobLive.className = 'tv-de-mob-live';
-        btn.appendChild(mobLive);
-        refs._deMobLive = mobLive;
+        const mobView = document.createElement('span');
+        mobView.className = 'tv-de-mob-view';
+        mobView.innerHTML = `<span class="tv-de-m1"><span class="tv-de-mdot"></span><span class="tv-de-mico"></span><span class="tv-de-mttl"></span></span><span class="tv-de-m2"><span class="tv-de-mbal"></span><span class="tv-de-mbdg" style="display:none;"></span></span>`;
+        btn.appendChild(mobView);
+        refs._deMobView = mobView;
+        refs._deMDot = mobView.querySelector('.tv-de-mdot');
+        refs._deMIco = mobView.querySelector('.tv-de-mico');
+        refs._deMTtl = mobView.querySelector('.tv-de-mttl');
+        refs._deMBal = mobView.querySelector('.tv-de-mbal');
+        refs._deMBdg = mobView.querySelector('.tv-de-mbdg');
+        const origIcon = Array.from(btn.children).find((el) => el.tagName === 'SPAN' && el.querySelector && el.querySelector('svg, img'));
+        if (origIcon && refs._deMIco) refs._deMIco.innerHTML = origIcon.innerHTML;
+        else if (refs._deMIco && dock?.tabs?.get?.(id)?.icon) refs._deMIco.innerHTML = dock.tabs.get(id).icon;
 
         if (['mt5', 'fyers', 'paper'].includes(id)) {
             const peekBtn = document.createElement('button');
@@ -167,8 +185,13 @@
                 refs._deOther.style.display = 'none';
             }
         }
-        if (refs._deMobLive) {
-            const rawMain = String(refs.liveMainEl?.textContent || '').trim();
+        if (refs._deMobView) {
+            const dotCls = refs._deDot ? refs._deDot.className.replace('tv-de-dot', 'tv-de-mdot') : 'tv-de-mdot';
+            if (refs._deMDot && refs._deMDot.className !== dotCls) refs._deMDot.className = dotCls;
+            const mTitle = compactMobileTitle(tab.title || refs.titleEl?.textContent || '', id);
+            if (refs._deMTtl && refs._deMTtl.textContent !== mTitle) refs._deMTtl.textContent = mTitle;
+            const rawSrc = String(tab.openLiveText || tab.liveText || tab.closedLiveText || refs.liveMainEl?.textContent || '').trim();
+            const rawMain = rawSrc.includes(' (') ? rawSrc.slice(0, rawSrc.indexOf(' (')) : rawSrc;
             const pk = root.TVDockPeek;
             let mobTxt = rawMain;
             if (rawMain && pk?.formatCompactMoney) {
@@ -180,11 +203,16 @@
                     if (Number.isFinite(val)) mobTxt = pk.formatCompactMoney(val, sym, false);
                 }
             }
-            if (refs._deMobLive.textContent !== mobTxt) refs._deMobLive.textContent = mobTxt;
-            const mobCol = refs.liveDeltaEl?.style?.display !== 'none' && refs.liveDeltaEl?.style?.color
-                ? refs.liveDeltaEl.style.color
-                : (refs.liveMainEl?.style?.color || '');
-            if (mobCol && refs._deMobLive.style.color !== mobCol) refs._deMobLive.style.color = mobCol;
+            if (refs._deMBal && refs._deMBal.textContent !== mobTxt) refs._deMBal.textContent = mobTxt;
+            const mobCol = tab.liveColor && tab.liveColor !== '' ? tab.liveColor : '';
+            if (refs._deMBal && mobCol && refs._deMBal.style.color !== mobCol) refs._deMBal.style.color = mobCol;
+            const bdg = String(tab.badge || '').trim();
+            if (refs._deMBdg) {
+                if (bdg) {
+                    if (refs._deMBdg.textContent !== bdg) refs._deMBdg.textContent = bdg;
+                    refs._deMBdg.style.display = 'inline-block';
+                } else refs._deMBdg.style.display = 'none';
+            }
         }
     }
 
@@ -244,7 +272,7 @@
         });
     }
 
-    const api = { init: loadDepsAndInit, enhanceTab, renderContextBar, getEffectiveStripHeight, measureSafeBottomPx, isTouchCompact };
+    const api = { init: loadDepsAndInit, enhanceTab, renderContextBar, getEffectiveStripHeight, measureSafeBottomPx, compactMobileTitle, isTouchCompact };
     root.TVDockEnhance = api;
     if (root.TVBottomDock) loadDepsAndInit(root.TVBottomDock);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -71,18 +71,20 @@ test('TVDockPeek.buildPeekRows & buildExposureSummary keep USD and INR strictly 
     assert.equal(exp.inrPnl, 250);
 });
 
-test('dock_styles.js provides left-grouped desktop tabs, violet Paper SIM, explicit +N chip, and gesture-safe mobile lift', () => {
+test('dock_styles.js provides left-grouped desktop tabs, violet Paper SIM, explicit +N chip, and compact gesture-safe mobile dock', () => {
     const css = read('public/features/bottom_dock/dock_styles.js');
     assert.ok(css.includes('env(safe-area-inset-bottom'), 'must reserve OS gesture navigation safe area');
-    assert.match(css, /height:\s*(4[4-9]|[5-9]\d)px\s*!important/, 'mobile tap targets must stay >= 44px');
+    assert.ok(css.includes('height: 36px !important'), 'compact mobile strip tabs must keep crisp 2-line 36px height');
     assert.ok(css.includes('margin-left: 0 !important'), 'desktop tabs must group cleanly on the left');
     assert.ok(css.includes('.tv-de-sim-tag'), 'Paper tab must keep explicit SIM visual tag');
     assert.ok(css.includes('.tv-de-other-chip'), 'other-account count must use explicit +N chip');
-    assert.ok(css.includes('flex-flow: row wrap !important'), 'mobile tabs must stack Line 1 (dot+icon+label) over Line 2 (balance)');
+    assert.ok(css.includes('.tv-de-mob-view') && css.includes('.tv-de-mbdg'), 'mobile tabs must use dedicated non-overlapping 2-line view with inline badge');
     assert.ok(css.includes('#tv-de-swipe-handle'), 'closed mobile dock must show swipe-up grabber handle');
     assert.ok(css.includes('z-index: 100085'), 'Quick-Peek sheet must sit above crosshair quick rail (10045)');
-    assert.ok(css.includes('#tv-bottom-dock:not(.dock-open) #tv-dock-status-slot'), 'mobile closed dock must reclaim status-pill width for equal tabs');
-    assert.ok(css.includes('.tv-de-mob-live'), 'mobile tabs must render compact 2nd-line balance');
+    assert.ok(css.includes('#tv-bottom-dock #tv-dock-status-slot'), 'mobile dock must hide status pills both closed and open so tabs never squish');
+    assert.ok(css.includes('.tv-bp-mob-kpis-btn > span:first-child { display: none !important; }'), 'open mobile broker header must deduplicate Eq so Hedge fits unclipped');
+    const mcb = read('public/features/market_closed_badge.js');
+    assert.ok(mcb.includes('@media (max-width: 560px)') && mcb.includes('.tv-mc-lbl { display: none; }'), 'mobile market status badge must collapse to dot so it never overlaps 5y/1y/6m');
 });
 
 test('bottom_dock.js lazily wires TVDockEnhance and stays under gesture-safe dock height math', () => {

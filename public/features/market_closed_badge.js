@@ -442,6 +442,10 @@
                 background: #f59e0b;
                 flex-shrink: 0;
             }
+            @media (max-width: 560px) {
+                #tv-mkt-closed-status-pill { padding: 0 5px; gap: 3px; height: 30px; }
+                #tv-mkt-closed-status-pill .tv-mc-lbl { display: none; }
+            }
             #tv-mkt-closed-status-pill .tv-mc-ev {
                 display: none; align-items: center; gap: 3px;
                 font-size: 10.5px; font-weight: 700; line-height: 1;

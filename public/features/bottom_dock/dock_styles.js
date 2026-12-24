@@ -20,12 +20,14 @@
                 .tv-dock-tab-group[data-dock-group="paper"] { order: 30 !important; }
                 .tv-dock-tab-group[data-dock-group="strategy"] { order: 40 !important; }
                 .tv-dock-tab-group.is-before-paper::after { display: block !important; }
-                #tv-dock-strip { height: 36px; min-height: 36px; max-height: 36px; flex: 0 0 36px; }
+                #tv-dock-strip { height: 32px; min-height: 32px; max-height: 32px; flex: 0 0 32px; }
+                .tv-dock-tab-group.has-next-visible-tab { margin-right: 12px !important; }
+                .tv-dock-tab-group.has-next-visible-tab::after { right: -6px !important; top: 7px !important; bottom: 7px !important; }
                 .tv-dock-tab-btn {
                     gap: 6px;
-                    padding: 0 8px 0 9px;
-                    height: 28px;
-                    border-radius: 7px;
+                    padding: 0 8px 0 8px;
+                    height: 25px;
+                    border-radius: 6px;
                     font-variant-numeric: tabular-nums;
                     transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
                 }
@@ -160,12 +162,12 @@
             .tv-de-pos { color: #089981; }
             .tv-de-neg { color: #f23645; }
 
-            /* Mobile & Gesture-Safe Touch Layout */
-            #tv-de-swipe-handle { display: none; }
+            /* Mobile & Gesture-Safe Compact Touch Layout */
+            #tv-de-swipe-handle, .tv-de-mob-view { display: none; }
             @media (max-width: 720px), (pointer: coarse) {
                 #tv-bottom-dock {
                     background: var(--tv-dock-strip-bg, var(--tv-dock-panel-bg, #f1f4f9));
-                    padding-bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+                    padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
                     box-sizing: border-box;
                     overscroll-behavior: contain;
                 }
@@ -178,32 +180,35 @@
                 #tv-bottom-dock:not(.dock-open) #tv-de-swipe-handle {
                     display: block;
                     position: absolute;
-                    top: 3px;
+                    top: 2px;
                     left: 50%;
                     transform: translateX(-50%);
-                    width: 34px;
-                    height: 3.5px;
+                    width: 28px;
+                    height: 2.5px;
                     border-radius: 999px;
-                    background: rgba(100, 116, 139, 0.42);
+                    background: rgba(100, 116, 139, 0.38);
                     pointer-events: none;
                     z-index: 30;
                 }
-                #tv-bottom-dock:not(.dock-open) #tv-dock-status-slot {
+                /* Keep developer status pills & detach hidden on mobile so tabs never squish */
+                #tv-bottom-dock #tv-dock-status-slot,
+                #tv-bottom-dock #tv-dock-btn-detach,
+                #tv-bottom-dock:not(.dock-open) #tv-dock-btn-maximize {
                     display: none !important;
                 }
                 #tv-dock-strip {
                     flex: 0 0 auto !important;
                     height: auto !important;
-                    min-height: 52px !important;
+                    min-height: 40px !important;
                     max-height: none !important;
-                    padding: 8px 6px 2px 6px !important;
+                    padding: 5px 5px 2px 5px !important;
                     gap: 4px !important;
                     touch-action: pan-y;
                 }
                 #tv-dock-tabs {
                     display: flex !important;
                     align-items: stretch !important;
-                    gap: 5px !important;
+                    gap: 4px !important;
                     overflow-x: hidden !important;
                     padding-right: 0 !important;
                     touch-action: pan-y;
@@ -218,17 +223,12 @@
                 .tv-dock-tab-btn {
                     width: 100% !important;
                     min-width: 0 !important;
-                    height: 48px !important;
-                    padding: 5px 5px 4px 5px !important;
-                    border-radius: 10px !important;
+                    height: 36px !important;
+                    padding: 2px 5px !important;
+                    border-radius: 8px !important;
                     display: flex !important;
-                    flex-flow: row wrap !important;
                     align-items: center !important;
-                    align-content: center !important;
                     justify-content: center !important;
-                    column-gap: 4px !important;
-                    row-gap: 3px !important;
-                    line-height: 1.1 !important;
                     position: relative !important;
                     touch-action: manipulation;
                     overflow: hidden !important;
@@ -236,78 +236,72 @@
                 }
                 .tv-dock-tab-btn.is-selected-closed,
                 .tv-dock-tab-btn.is-selected-open {
-                    height: 48px !important;
+                    height: 36px !important;
                     box-shadow: inset 0 -2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)) !important;
                 }
-                .tv-dock-tab-btn .tv-de-dot {
-                    position: absolute !important;
-                    top: 5px !important;
-                    left: 6px !important;
-                    margin: 0 !important;
-                    box-shadow: none !important;
-                }
-                .tv-dock-tab-btn > span:not(.tv-dock-tab-live):not(.tv-dock-tab-badge):not(.tv-dock-tab-sub):not(.tv-de-dot):not(.tv-de-sim-tag):not(.tv-de-mob-live) {
-                    flex: 0 1 auto;
-                    max-width: calc(100% - 36px);
+                .tv-dock-tab-btn > :not(.tv-de-mob-view) { display: none !important; }
+                .tv-de-mob-view {
+                    display: flex !important;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 1px;
+                    width: 100%;
+                    height: 100%;
+                    min-width: 0;
                     overflow: hidden;
-                    text-overflow: ellipsis;
+                }
+                .tv-de-m1, .tv-de-m2 {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    max-width: 100%;
+                    min-width: 0;
+                    line-height: 1.1;
                     white-space: nowrap;
-                    font-size: 11px;
-                    font-weight: 700;
                 }
-                .tv-dock-tab-btn > span:has(> svg),
-                .tv-dock-tab-btn > span:has(> img) {
-                    flex: 0 0 auto !important;
-                    max-width: 16px !important;
+                .tv-de-m1 { gap: 3px; font-size: 10.5px; font-weight: 700; }
+                .tv-de-m2 { gap: 3.5px; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+                .tv-de-mdot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; background: #787b86; }
+                .tv-de-mdot.is-online { background: #089981; }
+                .tv-de-mdot.is-degraded { background: #d97706; }
+                .tv-de-mdot.is-offline { background: #f23645; }
+                .tv-de-mdot.is-paper { background: #8b5cf6; }
+                .tv-de-mico { display: inline-flex; align-items: center; flex-shrink: 0; }
+                .tv-de-mico svg, .tv-de-mico img { width: 12px !important; height: 12px !important; }
+                .tv-de-mttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+                .tv-de-mbal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                .tv-de-mbdg {
+                    font-size: 8.5px;
+                    font-weight: 800;
+                    padding: 0.5px 4px;
+                    border-radius: 999px;
+                    background: #131722;
+                    color: #ffffff;
+                    line-height: 1.25;
+                    flex-shrink: 0;
                 }
-                .tv-dock-tab-btn .tv-dock-tab-live {
-                    display: none !important;
-                }
-                .tv-dock-tab-btn .tv-de-mob-live {
-                    flex: 0 0 100% !important;
-                    display: inline-flex !important;
-                    justify-content: center !important;
-                    font-size: 10px !important;
-                    font-weight: 700 !important;
-                    font-variant-numeric: tabular-nums !important;
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    max-width: 100% !important;
-                }
-                .tv-dock-tab-btn .tv-dock-live-main,
-                .tv-dock-tab-btn .tv-dock-live-delta {
-                    min-width: 0 !important;
-                }
-                .tv-dock-tab-badge {
-                    position: absolute !important;
-                    top: 4px !important;
-                    right: 5px !important;
-                    font-size: 9px !important;
-                    min-width: 14px !important;
-                    padding: 1px 4px !important;
-                    line-height: 1.15 !important;
-                }
-                .tv-de-other-chip,
-                .tv-de-peek-btn,
-                .tv-de-sim-tag,
-                .tv-dock-tab-sub { display: none !important; }
+                .tv-dock-tab-btn.is-selected-open .tv-de-mbdg,
+                .tv-dock-tab-btn.is-selected-closed .tv-de-mbdg { background: #2962ff; }
+                .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-open .tv-de-mbdg,
+                .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-closed .tv-de-mbdg { background: #7c3aed; }
+                .tv-de-peek-btn { display: none !important; }
                 .tv-dock-tab-btn[data-dock-tab="paper"] {
                     background: rgba(124, 58, 237, 0.08) !important;
                     border-color: rgba(124, 58, 237, 0.34) !important;
                 }
                 #tv-dock-right {
-                    padding-left: 2px !important;
+                    padding-left: 1px !important;
                     border-left: none !important;
-                    gap: 2px !important;
+                    gap: 1px !important;
                     align-items: center;
                 }
-                .tv-dock-win-btn { width: 28px !important; height: 42px !important; border-radius: 8px !important; }
+                .tv-dock-win-btn { width: 24px !important; height: 34px !important; border-radius: 6px !important; }
                 #tv-de-context-bar { display: none !important; }
+                /* Deduplicate equity in open mobile broker header so Hedge/controls fit unclipped */
+                .tv-bp-mob-kpis-btn > span:first-child { display: none !important; }
+                .tv-bp-hdr-bar { gap: 4px !important; overflow-x: auto !important; scrollbar-width: none !important; }
             }
-
-            /* Hide mobile-only compact balance line on desktop */
-            .tv-de-mob-live { display: none; }
 
             /* Quick-Peek Floating Popover (Desktop) & Bottom Sheet (Mobile) */
             #tv-de-peek-backdrop {
