@@ -104,16 +104,21 @@
                     if (out?.bars?.length) { bars = out.bars; sourceTag = `OPFS v3 (${hit.broker})`; }
                 }
             }
-            // 2. Legacy TVBarCache (IDB) fallback
+            // 2. Legacy TVBarCache (IDB) fallback (returns { bars } and expects epoch seconds!)
             const bc = root.TVBarCache;
             if (!bars.length && bc?.listAllCaches && bc?.readBars) {
                 const all = await bc.listAllCaches();
                 const match = (all || []).find((m) => m && String(m.symbol || '').toUpperCase() === bare && String(m.res || '').toUpperCase() === 'D');
-                if (match) { bars = await bc.readBars(match.broker, match.symbol, 'D', 0, Date.now()); sourceTag = `IDB cache (${match.broker})`; }
+                if (match) {
+                    const out = await bc.readBars(match.broker, match.symbol, 'D', 0, Math.floor(Date.now() / 1000) + 86400);
+                    const arr = Array.isArray(out) ? out : (out?.allBars?.length ? out.allBars : (out?.bars || []));
+                    if (arr.length) { bars = arr; sourceTag = `IDB cache (${match.broker})`; }
+                }
             }
             // 3. In-memory chart buffer fallback
             if (!bars.length && root._barsCache) {
-                const k = Object.keys(root._barsCache).find((key) => key.toUpperCase().includes(bare) && /[_:]D$/.test(key.toUpperCase()));
+                const bareKey = bare.replace(/[^A-Z0-9]/g, '');
+                const k = Object.keys(root._barsCache).find((key) => key.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(bareKey) && /[_:]1?D$/.test(key.toUpperCase()));
                 if (k && root._barsCache[k]?.length) { bars = root._barsCache[k]; sourceTag = 'chart memory'; }
             }
             if (!Array.isArray(bars) || bars.length < 5) return { ok: false, barCount: 0, gaps: [] };
