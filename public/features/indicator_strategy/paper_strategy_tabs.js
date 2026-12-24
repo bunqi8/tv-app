@@ -256,7 +256,7 @@
                 onPageChange: (next) => { if (next.pageSize) _cmpPageSize = next.pageSize; if (next.page) _cmpPage = next.page; renderPane(stratName); },
                 onToggleOverlap: (v) => { _cmpOverlapOnly = v; _cmpPage = 1; renderPane(stratName); },
                 onRunHeadless: async () => {
-                    root.FyersAPI?.showToast?.('Running Headless snapshot for comparison (TV Chart Only stays active)…', 'info', 2600);
+                    root.FyersAPI?.showToast?.('Refreshing Headless ledger for comparison (TV ledger stays active)…', 'info', 2600);
                     await br.runAllCachedForStrategy?.(stratName, { symbol: symNow, resolution: resNow, force: true, compareOnly: true });
                     renderPane(stratName);
                 },

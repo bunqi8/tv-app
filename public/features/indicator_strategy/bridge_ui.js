@@ -270,9 +270,9 @@
         bar.id = 'st-paper-bridge-bar';
         bar.innerHTML = `
             <div class="stb-grp">
-                <select id="st-paper-mode-select" title="Ephemeral Temp Paper (auto-deletes on removal) or saved Paper Account"
+                <select id="st-paper-mode-select" title="Auto-saved Strategy Account (HL + TV ledgers) or saved Paper Account"
                     style="height:24px;padding:0 6px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:10.5px;font-weight:600;cursor:pointer;">
-                    <option value="__sandbox__">\u{1F9EA} Temp Paper</option>
+                    <option value="__sandbox__">Strategy Account (HL + TV)</option>
                 </select>
                 <button type="button" id="st-target-lock-btn" class="stb-btn" title="Toggle target lock (pinned symbol/TF vs follow active chart)">\u{1F512} —</button>
                 <button type="button" id="st-paper-open-btn" class="stb-btn" title="Open in Paper tab (Positions, History, P&amp;L, Ledger)">Paper ↗</button>
@@ -358,7 +358,7 @@
         const sig = `${curSel}|${accounts.map((a) => `${a.id}:${a.name}`).join(',')}`;
         if (selEl.getAttribute('data-sig') !== sig) {
             selEl.setAttribute('data-sig', sig);
-            selEl.innerHTML = `<option value="__sandbox__" ${curSel === '__sandbox__' ? 'selected' : ''}>\u{1F9EA} Temp Paper</option>` +
+            selEl.innerHTML = `<option value="__sandbox__" ${curSel === '__sandbox__' ? 'selected' : ''}>Strategy Account (HL + TV)</option>` +
                 accounts.map((a) => `<option value="${esc(a.id)}" ${curSel === String(a.id) ? 'selected' : ''}>Paper: ${esc(a.name)}</option>`).join('');
         }
         selEl.value = curSel;

@@ -414,7 +414,7 @@
                 buf.timerId = null;
                 if (buf._tailDirty) { buf._tailDirty = false; recalculate(buf.name); return; }
                 const pa = root.TVParityAudit; if (pa) buf.lastParity = pa.compareSignals(buf.chartSignals, buf.headlessSignals, { resolution: target.resolution });
-                syncControlsUI(buf.name);
+                root.TVStrategySnapshotManager?.scheduleTvSave?.(buf, target); syncControlsUI(buf.name);
             }, 400);
             return true;
         }

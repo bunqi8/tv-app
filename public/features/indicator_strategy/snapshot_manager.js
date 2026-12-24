@@ -322,12 +322,35 @@
         return true;
     }
 
+    const _tvSaveTimers = new Map();
+    function scheduleTvSave(buf, target = null) {
+        if (!buf || !Array.isArray(buf.chartSignals) || !buf.chartSignals.length) return false;
+        const sym = String(buf.targetSym || target?.symbol || '').trim();
+        const res = String(buf.targetRes || target?.resolution || '5').trim();
+        const broker = String(buf.targetBroker || buf.cachedInfo?.broker || '').trim();
+        if (!sym) return false;
+        const aid = getAccountId(buf.name, 'tv_chart', { symbol: sym, res, broker });
+        if (!aid) return false;
+        if (_tvSaveTimers.has(aid)) clearTimeout(_tvSaveTimers.get(aid));
+        _tvSaveTimers.set(aid, setTimeout(() => {
+            _tvSaveTimers.delete(aid);
+            const sigs = buf.chartSignals || [];
+            if (!sigs.length) return;
+            saveRunSnapshot({
+                accountId: aid, strategyName: buf.name, signalSource: 'tv_chart', sym, res, broker,
+                signals: sigs, info: { startMs: sigs[0].time, endMs: sigs[sigs.length - 1].time, barsCount: sigs.length },
+            }).catch(() => {});
+        }, 2500));
+        return true;
+    }
+
     const api = {
         getAccountId,
         getPinnedFees,
         buildCurrentSpecAndSizing,
         hydrateSavedAccountsIntoPaper,
         saveRunSnapshot,
+        scheduleTvSave,
         catchUpHeadlessSnapshot,
         deleteLedger,
         deleteStrategyAccount,

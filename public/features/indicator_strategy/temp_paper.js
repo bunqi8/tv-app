@@ -235,7 +235,7 @@
         const asc = historyRows.slice().reverse();
         const capStart = Math.max(0, asc.length - 1000);
         const startTs = asc.length ? Math.max(0, Number(asc[0].open_ts || Date.now()) - 1000) : Date.now();
-        ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: 'Temp Strategy Sandbox Starting Balance' });
+        ledgerRows.push({ accountId: accId, scope, ts: startTs, time: new Date(startTs).toISOString(), kind: 'deposit', amount: initBal, balanceAfter: initBal, note: 'Strategy Account Starting Balance' });
         for (let i = 0; i < asc.length; i++) {
             const r = asc[i];
             runBal = Number((runBal + Number(r.profit || 0)).toFixed(2));

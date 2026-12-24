@@ -19,11 +19,11 @@
     const MODE_META = Object.freeze({
         backtest: {
             label: 'Backtest',
-            sub: 'All Cached bars · headless',
+            sub: 'All Cached bars · HL + TV ledgers',
             cta: 'Run Backtest',
             accent: '#2962ff',
             defaultPlot: false,
-            desc: 'Runs headless over <b>All Cached</b> bars into the selected Paper account. Live &amp; replay ticks are ignored.',
+            desc: 'Saves to one unified <b>Strategy Account</b> with separate <b>HL</b> (Headless) &amp; <b>TV</b> (Chart) ledgers inside — switch anytime, persists until deleted.',
             openSub: 'chains',
         },
         live: {
@@ -351,11 +351,11 @@
         const buildAccountItems = () => {
             const list = [{
                 value: '__temp__',
-                label: 'Temp Paper',
-                group: 'Quick Sandbox',
-                triggerBadges: [{ label: 'Temp', tone: 'green' }, { label: '$100K', tone: '' }],
-                badges: [{ label: 'Temp', tone: 'green' }, { label: '$100K', tone: '' }],
-                sub: 'Ephemeral sandbox · auto-cleans when removed · zero saved clutter',
+                label: 'Strategy Account',
+                group: 'Auto-Saved Strategy Account',
+                triggerBadges: [{ label: 'Saved', tone: 'blue' }, { label: '$100K', tone: '' }],
+                badges: [{ label: 'HL + TV', tone: 'violet' }, { label: 'Saved', tone: 'blue' }, { label: '$100K', tone: '' }],
+                sub: 'One saved account with internal HL & TV ledgers · persists until deleted',
             }];
             for (const a of savedPaper) {
                 const cur = String(a.currency || 'USD').toUpperCase();
@@ -473,16 +473,16 @@
                     </div>
                 </div>
                 <div class="tvsl-lbl">
-                    <span>Signal Source</span>
-                    <div class="tvsl-src-grid" role="radiogroup" aria-label="Signal Source">
-                        <button type="button" class="tvsl-src-btn ${chosenSource === 'headless' ? 'active' : ''}" data-sl-src="headless">
-                            <span class="st">Headless <span class="tvlxs-badge blue">All Cached</span></span>
-                            <span class="ss">Aggregates 1m/1D automatically · fast · no plot needed</span>
-                        </button>
-                        <button type="button" class="tvsl-src-btn ${chosenSource === 'tv_chart' ? 'active' : ''}" data-sl-src="tv_chart">
-                            <span class="st">TV Chart Only <span class="tvlxs-badge green">Exact Plot</span></span>
-                            <span class="ss">Executes strictly from plotted TradingView study signals</span>
-                        </button>
+                    <span>Dual Ledgers <em style="font-style:normal;font-weight:400;color:var(--tvsl-mut);">(one account · switch anytime)</em></span>
+                    <div class="tvsl-src-grid" aria-label="Included Internal Ledgers">
+                        <div class="tvsl-src-btn active" style="cursor:default;pointer-events:none;border-color:rgba(37,99,235,0.4);background:rgba(37,99,235,0.06);">
+                            <span class="st">Headless (HL) <span class="tvlxs-badge blue">Auto</span></span>
+                            <span class="ss">Runs All Cached bars + delta catch-up for local scripts</span>
+                        </div>
+                        <div class="tvsl-src-btn" id="tv-sl-tv-card" style="cursor:default;pointer-events:none;border-color:rgba(5,150,105,0.35);background:rgba(5,150,105,0.05);">
+                            <span class="st">TV Chart (TV) <span class="tvlxs-badge green" id="tv-sl-tv-badge">On Plot</span></span>
+                            <span class="ss" id="tv-sl-tv-sub">Fills automatically whenever indicator is plotted on chart</span>
+                        </div>
                     </div>
                 </div>
                 <div id="tv-sl-replay-box" class="tvsl-rep-box" style="display:${mode === 'replay' ? 'flex' : 'none'};">
@@ -534,16 +534,27 @@
             return { getValue: () => s.value, setValue: (v) => { s.value = String(v); }, setItems: (it, v) => { s.innerHTML = it.map((x) => `<option value="${esc(x.value)}"${String(x.value) === String(v ?? s.value) ? ' selected' : ''}>${esc(x.label)}</option>`).join(''); } };
         };
         const syncWarm = (nm) => { const wEl = ov.querySelector('#tv-sl-warm'); if (wEl) wEl.textContent = computeWarmupHint(nm); };
+        const syncPlotHint = () => {
+            const plotEl = ov.querySelector('#tv-sl-plot');
+            const isPlot = Boolean(plotEl?.checked);
+            const ph = ov.querySelector('#tv-sl-plot-hint');
+            if (ph) ph.textContent = isPlot ? '(both HL & TV ledgers fill side-by-side)' : '(HL runs now · plot anytime to fill TV ledger)';
+            const tvB = ov.querySelector('#tv-sl-tv-badge');
+            const tvS = ov.querySelector('#tv-sl-tv-sub');
+            if (tvB) tvB.textContent = isPlot ? 'Active' : 'On Plot';
+            if (tvS) tvS.textContent = isPlot ? 'Captures live/plotted TradingView signals alongside HL' : 'Fills automatically whenever indicator is plotted on chart';
+        };
         const syncSourceBtns = (nextSrc) => {
             chosenSource = nextSrc === 'tv_chart' ? 'tv_chart' : 'headless';
-            ov.querySelectorAll('.tvsl-src-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-sl-src') === chosenSource));
             if (chosenSource === 'tv_chart') { const pe = ov.querySelector('#tv-sl-plot'); if (pe) pe.checked = true; }
+            syncPlotHint();
         };
-        const scriptSel = mkSel('#tv-sl-script-slot', { id: 'tv-sl-script', items: buildScriptItems(), value: selScriptVal, searchPlaceholder: 'Search strategies…', minPopWidth: 320, maxTriggerBadges: 1, onChange: (v) => { selScriptVal = v; syncWarm(v); const meta = byScriptName.get(String(v || '').toLowerCase()); if (meta && meta.source !== 'local') syncSourceBtns('tv_chart'); } });
-        mkSel('#tv-sl-acc-slot', { id: 'tv-sl-acc', items: buildAccountItems(), value: selAccVal, searchPlaceholder: 'Search Paper accounts…', minPopWidth: 300, maxTriggerBadges: 2, onChange: (v) => { selAccVal = v; } });
+        const scriptSel = mkSel('#tv-sl-script-slot', { id: 'tv-sl-script', items: buildScriptItems(), value: selScriptVal, searchPlaceholder: 'Search strategies…', minPopWidth: 320, maxTriggerBadges: 1, onChange: (v) => { selScriptVal = v; syncWarm(v); const meta = byScriptName.get(String(v || '').toLowerCase()); syncSourceBtns((meta && meta.source !== 'local') ? 'tv_chart' : (mode === 'backtest' ? 'headless' : 'tv_chart')); } });
+        mkSel('#tv-sl-acc-slot', { id: 'tv-sl-acc', items: buildAccountItems(), value: selAccVal, searchPlaceholder: 'Search Paper accounts…', minPopWidth: 310, maxTriggerBadges: 2, onChange: (v) => { selAccVal = v; } });
         const tfSel = mkSel('#tv-sl-tf-slot', { id: 'tv-sl-tf', items: initTf.items, value: selTfVal, searchPlaceholder: 'Filter timeframe…', minPopWidth: 230, maxTriggerBadges: 1, onChange: (v) => { selTfVal = v; } });
         const symSel = mkSel('#tv-sl-symbol-slot', { id: 'tv-sl-symbol', items: buildSymItems(mode), value: selSymVal, searchPlaceholder: 'Search ticker, server, broker…', minPopWidth: 380, maxTriggerBadges: 2, onChange: (v) => { selSymVal = v; const nextTf = buildTfItems(byGroupKey.get(v) || null, selTfVal); selTfVal = nextTf.pick; tfSel?.setItems(nextTf.items, nextTf.pick); } });
         syncWarm(selScriptVal);
+        syncPlotHint();
 
         const close = () => { lxs?.closeActive?.(); ov.remove(); };
         const syncModeUI = (nextMode) => {
@@ -557,8 +568,7 @@
             if (repBox) repBox.style.display = mode === 'replay' ? 'flex' : 'none';
             const plotEl = ov.querySelector('#tv-sl-plot');
             if (plotEl) plotEl.checked = meta.defaultPlot;
-            const ph = ov.querySelector('#tv-sl-plot-hint');
-            if (ph) ph.textContent = meta.defaultPlot ? `(recommended for ${meta.label})` : '(off by default for Backtest)';
+            syncPlotHint();
             const desc = ov.querySelector('#tv-sl-desc');
             if (desc) desc.innerHTML = meta.desc;
             const symItems = buildSymItems(mode);
@@ -572,7 +582,7 @@
         };
 
         ov.querySelectorAll('.tvsl-mcard').forEach((b) => b.addEventListener('click', () => syncModeUI(b.getAttribute('data-sl-mode'))));
-        ov.querySelectorAll('.tvsl-src-btn').forEach((b) => b.addEventListener('click', () => syncSourceBtns(b.getAttribute('data-sl-src'))));
+        ov.querySelector('#tv-sl-plot')?.addEventListener('change', syncPlotHint);
         ov.querySelector('#tv-sl-close').onclick = close;
         ov.querySelector('#tv-sl-cancel').onclick = close;
         ov.querySelector('#tv-sl-pick-bar')?.addEventListener('click', () => {
@@ -646,11 +656,11 @@
                 if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker, accountId: paperAccId });
                 if (srcVal === 'tv_chart') {
                     root.TVBacktestAutoSync?.unregister?.(stratName);
-                    root.FyersAPI?.showToast?.('TV Chart Only ready — click Record TV Chunks in Chains (zero headless calculation)', 'info', 3400);
+                    root.FyersAPI?.showToast?.('TV ledger ready — plotting chart signals', 'info', 2800);
                 } else {
                     const info = br?.getBuffer?.(stratName)?.cachedInfo;
                     root.TVBacktestAutoSync?.register?.(stratName, { accountId: paperAccId, symbol, res: nRes, signalSource: 'headless', lastBarCount: info?.barsCount || 0, lastSpanEndMs: info?.endMs || 0 });
-                    root.FyersAPI?.showToast?.('Backtest complete — auto-updates as cache grows (Paper only)', 'info', 2800);
+                    root.FyersAPI?.showToast?.(shouldPlot ? 'Saved Strategy Account ready — HL & TV ledgers filling' : 'Backtest saved to HL ledger (plot anytime for TV ledger)', 'info', 2800);
                 }
                 if (paperAccId && pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
                 if (paperAccId && root.TVBrokerPanel) root.TVBrokerPanel.inspectedPaperAccountId = paperAccId;
