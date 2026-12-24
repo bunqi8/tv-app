@@ -12,7 +12,18 @@
     const _lastMetaByKey = new Map();
     const _lastOutcomeByKey = new Map();
     const _backoffByKey = new Map();
+    const _selfHealedDailyKeys = new Set();
     let _legacyPurgeStarted = false;
+
+    function hasCloseDailyDuplicates(bars) {
+        if (!Array.isArray(bars) || bars.length < 2) return false;
+        const minGapMs = 18 * 3600000;
+        for (let i = 1; i < bars.length; i++) {
+            const dt = Number(bars[i]?.time || 0) - Number(bars[i - 1]?.time || 0);
+            if (dt >= 0 && dt < minGapMs) return true;
+        }
+        return false;
+    }
     const BACKOFF_STEPS_MS = [2000, 5000, 12000, 25000];
 
     function sanitizeServerToken(raw) {
@@ -403,7 +414,26 @@
                         endpoint: 'idb_parquet', error: cached.readError || 'Parquet read failed', completeness: 'failed'
                     }).catch(() => {});
                 }
-                if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) return cached.bars;
+                if (cached && cached.covered && !cached.readFailed && cached.bars.length > 0) {
+                    const isDailyRes = (bc.canonResolution ? bc.canonResolution(resolution) : String(resolution || '').toUpperCase()) === 'D';
+                    const healKey = `${brokerNs}:${cleanSym}::D`;
+                    if (isDailyRes && !_selfHealedDailyKeys.has(healKey) && hasCloseDailyDuplicates(cached.bars) && !(opts && opts.skipPersist)) {
+                        _selfHealedDailyKeys.add(healKey);
+                        const prevM = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, 'D').catch(() => null) : null;
+                        const hFrom = prevM?.earliestMs ? Math.max(0, Math.floor(prevM.earliestMs / 1000) - 86400) : Math.max(0, Number(from) - 86400);
+                        const hTo = Math.ceil(Date.now() / 1000) + 86400;
+                        const hT0 = Date.now();
+                        const cleanAll = await origFetchBars(symbol, 'D', hFrom, hTo, 10000, accountId, { ...opts, bypassCacheRead: true });
+                        const hMeta = consumeMeta(brokerNs, cleanSym, 'D', hT0);
+                        if (Array.isArray(cleanAll) && cleanAll.length > 0 && hMeta?.brokerOffsetVerified !== false && !hasCloseDailyDuplicates(cleanAll) && typeof bc.deleteSeries === 'function') {
+                            await bc.deleteSeries(brokerNs, cleanSym, 'D').catch(() => {});
+                            await persistFetchOutcome(bc, hMeta?.brokerNs || brokerNs, cleanSym, 'D', hFrom, hTo, 10000, cleanAll, hMeta);
+                            const fMs = Number(from) * 1000, tMs = Number(to) * 1000;
+                            return cleanAll.filter((b) => b && b.time >= fMs && b.time <= tMs);
+                        }
+                    }
+                    return cached.bars;
+                }
 
                 // Partial gap-fetching: include liveTailSec (2 bars) so recently-closed boundary bar always heals gaplessly
                 const nowSecGap = Math.floor(Date.now() / 1000);
@@ -521,7 +551,7 @@
         sanitizeServerToken, cleanSymToken, resolveMt5Account,
         getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
         getLastOutcome, getLastSaveError, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
-        shouldSkipHttpTickPoll, persistFetchOutcome, readMt5Hot, wrapMt5Api
+        shouldSkipHttpTickPoll, hasCloseDailyDuplicates, persistFetchOutcome, readMt5Hot, wrapMt5Api
     };
     global.TVMt5BarCache = api;
 

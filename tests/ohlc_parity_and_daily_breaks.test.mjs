@@ -84,3 +84,41 @@ test('TVMarketClosedBadge shows Paused countdown for learned daily breaks', () =
     assert.equal(info.title, 'Paused');
     assert.equal(info.label, 'Paused · 8m');
 });
+
+test('TVMarketClosedBadge preserves full event titles up to 40 chars without mid-word cut', () => {
+    const nowMs = Date.UTC(2026, 11, 24, 22, 0, 0);
+    const evMs = Date.UTC(2026, 11, 30, 14, 45, 0);
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Intl,
+        TVMarketEvents: {
+            getEventSummary: () => ({
+                todayCount: 1, todayHighCount: 0, nextHighInMs: evMs - nowMs, nextHighToday: false,
+                nextHigh: { currency: 'USD', name: 'MNI Chicago Business Barometer', time_utc_ms: evMs },
+            }),
+        },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/market_closed_badge.js', sandbox);
+    const info = sandbox.TVMarketClosedBadge.buildStatusContent('THE 5%ERS:BTCUSD', { isOpen: true, session: '24x7', timezone: 'Etc/UTC' }, nowMs, 'Asia/Kolkata');
+    assert.ok(info.nextEventLabel.includes('MNI Chicago Business Barometer'), info.nextEventLabel);
+});
+
+test('TVMt5BarCache.hasCloseDailyDuplicates detects offset-flipped duplicate daily pairs', () => {
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Error, Promise, setTimeout, clearTimeout,
+        TVBarCache: { canonResolution: (r) => String(r || '1').toUpperCase() },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/tv_bar_cache/mt5_wrap.js', sandbox);
+    const t0 = Date.UTC(2026, 11, 21, 22, 0, 0);
+    assert.equal(sandbox.TVMt5BarCache.hasCloseDailyDuplicates([
+        { time: t0 },
+        { time: t0 + 2 * 3600000 }, // 00:00Z duplicate 2h later!
+    ]), true);
+    assert.equal(sandbox.TVMt5BarCache.hasCloseDailyDuplicates([
+        { time: t0 },
+        { time: t0 + 24 * 3600000 },
+    ]), false);
+});

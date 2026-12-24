@@ -292,13 +292,16 @@
         const nextHolLabel = nextHol ? `${nextName} · ${nextWhen}` : '';
         const evSum = globalScope.TVMarketEvents?.getEventSummary?.(sym, nowMs, effTz || effMkt.timezone) || null;
         const nextEv = evSum?.nextHigh || globalScope.TVMarketEvents?.getNextHighEvent?.(sym, nowMs, 14 * 86400000) || null;
-        let nextEventLabel = '';
+        let nextEventLabel = '', nextEventFull = '';
         if (nextEv) {
             const diff = Math.max(0, Number(nextEv.time_utc_ms) - nowMs);
             let when = '';
             if (diff <= 24 * 3600000) when = formatCountdown(diff) || 'Now';
             else { try { when = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: effTz || effMkt.timezone }).format(new Date(nextEv.time_utc_ms)); } catch (_) { when = formatCountdown(diff); } }
-            nextEventLabel = `${nextEv.currency || ''} ${String(nextEv.name || '').slice(0, 22)}${when ? ` · ${when}` : ''}`.trim();
+            const rawName = String(nextEv.name || '').trim();
+            nextEventFull = rawName;
+            const shortEv = rawName.length > 40 ? rawName.slice(0, 40).replace(/\s+\S*$/, '') + '…' : rawName;
+            nextEventLabel = `${nextEv.currency || ''} ${shortEv}${when ? ` · ${when}` : ''}`.trim();
         }
         const todayEvLabel = (evSum && evSum.todayCount > 0) ? `${evSum.todayCount} ${evSum.todayCount === 1 ? 'event' : 'events'}${evSum.todayHighCount > 0 ? ` (${evSum.todayHighCount} High)` : ''}` : '';
         let evChip = globalScope.TVMarketEventAlerts?.getFooterChip?.(sym, nowMs) || null;
@@ -370,7 +373,7 @@
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
             dotColor, label, shortLabel: label, title, subtitle,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel, todayEvLabel, evChip,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel, nextEventFull, todayEvLabel, evChip,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -452,7 +455,7 @@
                 position: fixed;
                 z-index: 9999;
                 display: none;
-                width: 296px;
+                width: 332px;
                 padding: 13px 14px;
                 border-radius: 11px;
                 background: var(--tv-color-popup-background, var(--color-popup-background, #ffffff));
@@ -498,7 +501,7 @@
             }
             #tv-mkt-closed-popover .tv-mcp-cal-btn:hover { background: rgba(41,98,255,0.16); }
             #tv-mkt-closed-popover .tv-mcp-meta.tv-mcp-ev { cursor: pointer; }
-            #tv-mkt-closed-popover .tv-mcp-meta.tv-mcp-ev > span:last-child { color: #dc2626; font-weight: 600; }
+            #tv-mkt-closed-popover .tv-mcp-meta.tv-mcp-ev > span:last-child { color: #dc2626; font-weight: 600; white-space: normal; line-height: 1.32; }
         `;
         (idoc.head || idoc.documentElement).appendChild(st);
     }
@@ -530,7 +533,7 @@
         const todayRow = info.todayEvLabel
             ? `<div class="tv-mcp-meta tv-mcp-today" style="cursor:pointer" title="Click to open today's events"><span>Today</span><span>${_esc(info.todayEvLabel)}</span></div>` : '';
         const evRow = info.nextEventLabel
-            ? `<div class="tv-mcp-meta tv-mcp-ev" title="Click to open Economic Events"><span>Next high</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
+            ? `<div class="tv-mcp-meta tv-mcp-ev" title="${_esc(info.nextEventFull ? `${info.nextEventFull} — Click to open Economic Events` : 'Click to open Economic Events')}"><span>Next high</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
         if (pop.hasAttribute('title')) pop.removeAttribute('title');
         const nextHtml = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
             + `<div class="tv-mcp-subt">${_esc(info.subtitle || info.reason)}</div>`
