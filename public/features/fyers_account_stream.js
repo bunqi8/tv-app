@@ -4089,7 +4089,10 @@
             }
 
             ['fyers_connection_status', 'fyers_accounts_updated', 'fyers_token_refreshed'].forEach((ev) => {
-                global.addEventListener(ev, () => this.onActiveAccountChanged({ force: ev === 'fyers_token_refreshed' }));
+                global.addEventListener(ev, (e) => {
+                    const isOther = ev === 'fyers_token_refreshed' && e?.detail?.account?.id && String(e.detail.account.id) !== String(this.api.getActiveAccountId?.() || '');
+                    if (!isOther) this.onActiveAccountChanged({ force: ev === 'fyers_token_refreshed' });
+                });
             });
 
             global.addEventListener('tv_dock_tab_changed', () => { this._syncRestFallbackState(); if (global.TVBottomDock?.activeTabId === 'fyers' && !this.orderWsConnected && !this._wsFollowing && this.hasApiAccessToken()) this.onActiveAccountChanged(); });

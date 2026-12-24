@@ -204,7 +204,7 @@
                     title: 'Fyers Token Refreshed',
                     message: `Session refreshed for ${acc.displayName || acc.fyId || acc.fy_id || 'Fyers account'}.`,
                     topicKey: 'fyers',
-                    dedupKey: 'fyers_token_ok',
+                    dedupKey: `fyers_token_ok_${acc.id || acc.fyId || acc.fy_id || 'default'}`,
                     dedupWindowSec: 60
                 });
             });

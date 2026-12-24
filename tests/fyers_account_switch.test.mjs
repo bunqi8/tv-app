@@ -117,3 +117,28 @@ test('fyers_account_stream protects /orders from HTTP 429 clear429 races, bursts
     assert.ok(src.includes('tv_fyers_hist_sync_at_v1') && src.includes('tv_fyers_snap_at_v1'), 'cross-tab sync timestamps must prevent duplicate tab bursts');
     assert.ok(src.includes('TVWsLeaderBus.attachFyers') && src.includes('!this._wsFollowing'), 'multi-tab FYERS WS must use single-leader BroadcastChannel bus with zero follower REST polling');
 });
+
+test('FyersAPI.checkAndAutoRenewTokens renews expired non-active accounts sequentially with active first', async () => {
+    const { api } = loadFyersClient('https://example.com/?symbol=NIFTY50-INDEX', true);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const calls = [];
+    const accounts = [
+        { id: 'acc_2', fyId: 'FY22222', webuiRefreshToken: 'rt2', pin: '1234', apiAccessToken: 'a2', apiExpiresAt: nowSec - 3600, webuiAccessToken: 'w2', webuiExpiresAt: nowSec - 1800 },
+        { id: 'acc_3', fyId: 'FY33333', webuiRefreshToken: 'rt3', pin: '', apiAccessToken: 'a3', apiExpiresAt: nowSec - 3600 },
+        { id: 'acc_1', fyId: 'FY11111', webuiRefreshToken: 'rt1', pin: '5678', apiAccessToken: 'a1', apiExpiresAt: nowSec + 120, webuiAccessToken: 'w1', webuiExpiresAt: nowSec + 3600 },
+    ];
+    api.getEngineConfig = () => ({ autoRefresh: true, leadTimeMinutes: 10, githubPat: 'tok' });
+    api.hasCachedPrivateEngine = () => true;
+    api.getAccounts = () => accounts;
+    api.getActiveAccountId = () => 'acc_1';
+    api.isRefreshExpired = () => false;
+    api._getAutoRenewGuard = () => ({});
+    api.refreshAccountToken = async (id, isManual, _pin, opts) => { calls.push({ id, isManual, forceWebui: Boolean(opts?.forceWebui) }); return { success: true }; };
+    await api.checkAndAutoRenewTokens();
+    assert.deepEqual(calls, [
+        { id: 'acc_1', isManual: false, forceWebui: false },
+        { id: 'acc_2', isManual: false, forceWebui: true },
+    ]);
+    const streamSrc = fs.readFileSync(path.resolve('public/features/fyers_account_stream.js'), 'utf8');
+    assert.ok(streamSrc.includes("ev === 'fyers_token_refreshed' && e?.detail?.account?.id"), 'non-active token refresh must not force-reconnect active WS');
+});

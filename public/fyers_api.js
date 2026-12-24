@@ -1766,45 +1766,25 @@ class FyersEngine {
         if (!cfg.autoRefresh) return;
         if (!cfg.githubPat && !this.hasCachedPrivateEngine()) return;
 
-        const active = this.getActiveAccount();
-        if (!active || !active.webuiRefreshToken) return;
-        if (this.isRefreshExpired(active)) return;
-
-        // Auto-refresh requires stored PIN. If PIN is not stored, auto-refresh is paused.
-        if (!active.pin) {
-            return;
-        }
-
-        const nowMs = Date.now();
-        const nowSec = Math.floor(nowMs / 1000);
+        const all = this.getAccounts();
+        if (!Array.isArray(all) || !all.length) return;
+        const activeId = this.getActiveAccountId();
+        const ordered = [...all.filter((a) => a && a.id === activeId), ...all.filter((a) => a && a.id !== activeId)];
+        const nowMs = Date.now(), nowSec = Math.floor(nowMs / 1000);
         const leadSec = Math.max(60, (Number(cfg.leadTimeMinutes) || 10) * 60);
 
-        const guard = this._getAutoRenewGuard(active.id);
-        // Cross-tab lock: avoid duplicate refresh calls & toasts across multiple open tabs
-        if ((guard.inFlightAt && (nowMs - Number(guard.inFlightAt)) < 60000) ||
-            (guard.lastAttemptAt && (nowMs - Number(guard.lastAttemptAt)) < 90000)) {
-            return;
-        }
-        // Backoff until actual cutoff + 5s if previous refresh returned same near-expiry timestamp
-        if (guard.waitUntilSec && nowSec < Number(guard.waitUntilSec)) {
-            return;
-        }
-
-        const remainingApiSec = (active.apiAccessToken && active.apiExpiresAt)
-            ? (Number(active.apiExpiresAt) - nowSec)
-            : Infinity;
-        const remainingWebuiSec = (active.webuiAccessToken && active.webuiExpiresAt)
-            ? (Number(active.webuiExpiresAt) - nowSec)
-            : Infinity;
-
-        if (remainingApiSec <= leadSec || remainingWebuiSec <= leadSec) {
-            const triggerReason = remainingApiSec <= leadSec
-                ? `API token expires in ${Math.round(remainingApiSec / 60)}m`
-                : `WebUI token expires in ${Math.round(remainingWebuiSec / 60)}m`;
-            console.log(`[FyersEngine] ${triggerReason} (<= ${cfg.leadTimeMinutes}m threshold). Running consolidated auto-refresh...`);
-            await this.refreshAccountToken(active.id, false, null, {
-                forceWebui: remainingWebuiSec <= (leadSec + 300)
-            });
+        for (const acc of ordered) {
+            if (!acc || !acc.webuiRefreshToken || !acc.pin || this.isRefreshExpired(acc)) continue;
+            const guard = this._getAutoRenewGuard(acc.id);
+            if ((guard.inFlightAt && (nowMs - Number(guard.inFlightAt)) < 60000) || (guard.lastAttemptAt && (nowMs - Number(guard.lastAttemptAt)) < 90000)) continue;
+            if (guard.waitUntilSec && nowSec < Number(guard.waitUntilSec)) continue;
+            const remainingApiSec = (acc.apiAccessToken && acc.apiExpiresAt) ? (Number(acc.apiExpiresAt) - nowSec) : Infinity;
+            const remainingWebuiSec = (acc.webuiAccessToken && acc.webuiExpiresAt) ? (Number(acc.webuiExpiresAt) - nowSec) : Infinity;
+            if (remainingApiSec <= leadSec || remainingWebuiSec <= leadSec) {
+                const triggerReason = remainingApiSec <= leadSec ? `API token expires in ${Math.round(remainingApiSec / 60)}m` : `WebUI token expires in ${Math.round(remainingWebuiSec / 60)}m`;
+                console.log(`[FyersEngine] ${this.formatAccountLabel(acc)}: ${triggerReason} (<= ${cfg.leadTimeMinutes}m threshold). Running auto-refresh...`);
+                try { await this.refreshAccountToken(acc.id, false, null, { forceWebui: remainingWebuiSec <= (leadSec + 300) }); } catch (_) {}
+            }
         }
     }
 
