@@ -437,9 +437,8 @@
                 curMode, maxPar, legendTxt, spanTxt, rangeBtnsHtml, tfOptsHtml, actionBtnsHtml, isLiveOrRep, chainsKpi, wr, pf, netProfit, hasSim: Boolean(sim), lockLabel, brokerDefaults, warmupBadge,
                 statusText: `${totTrades} ${isLiveOrRep ? 'live' : 'total'} trades${preNote} · Sizing recalculates instantly · Param edits rerun bars.`,
             });
-        } else {
-            body.innerHTML = `<div class="tvss-hint">Loading Strategy UI…</div>`;
-        }
+            root.TVRangeCacheBar?.renderInto?.(body.querySelector('#tv-rcb-mount'), { name, bridge, accId: inspId });
+        } else { body.innerHTML = `<div class="tvss-hint">Loading Strategy UI…</div>`; }
 
         const waitAndResetChart = () => {
             const run = (attempt) => {

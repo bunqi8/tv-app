@@ -279,7 +279,7 @@
             const sm = root.TVStrategySnapshotManager, wantBroker = opts.broker || buf.targetBroker || '';
             const snapAid = sm?.getAccountId?.(buf.name, 'headless', { symbol: sym, res, broker: wantBroker }) || '';
             if (!opts.compareOnly && snapAid) buf.tempAccountId = snapAid;
-            if (sm && !opts.compareOnly && !opts.bypassCache && !opts.forceFull && snapAid && root.TVStrategySnapshotStore?.getMetaSync?.(snapAid, 'headless')) {
+            if (sm && !opts.compareOnly && !opts.bypassCache && !opts.forceFull && !opts.partialRange && snapAid && root.TVStrategySnapshotStore?.getMetaSync?.(snapAid, 'headless')) {
                 const cu = await sm.catchUpHeadlessSnapshot(snapAid, { viewOpts: getViewOpts(buf.name), force: Boolean(opts.force), onStatus: (m) => { if (m?.syncNote) setProgress(65, m.syncNote, { busy: true, sym, res }); } });
                 if (isCancelled()) return null;
                 if (cu && Array.isArray(cu.signals) && (cu.ok || cu.modified || cu.deepWarmup || cu.offline)) {
@@ -312,7 +312,7 @@
                 }
             }
             const ev = hp.createStreamEvaluator ? hp.createStreamEvaluator(buf.name, { symbol: sym, code, inputs: effInputs, tpPolicy: tpPol, feeCtx, chunkSize: 12000 }) : null;
-            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: wantBroker, lookbackDays: 'all', evaluator: (ev && ev.ok) ? ev : null, shouldCancel: isCancelled, onProgress: (pct, ph, yr) => { if (isCancelled()) return; const isLoad = ph === 'load'; if (isLoad) didLoadPhase = true; const uiPct = isLoad ? 4 + Math.round(pct * 0.4) : 6 + Math.round(pct * 0.8); const msg = `${isLoad ? '1/3 Reading' : '2/3 Streaming'} ${yr ? `${yr} · ` : ''}${sym} ${res} (${pct}%)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } });
+            const loaded = await runner.loadCachedBarsForBacktest(sym, res, { broker: wantBroker, lookbackDays: 'all', startSec: opts.startSec, endSec: opts.endSec, evaluator: (ev && ev.ok) ? ev : null, shouldCancel: isCancelled, onProgress: (pct, ph, yr) => { if (isCancelled()) return; const isLoad = ph === 'load'; if (isLoad) didLoadPhase = true; const uiPct = isLoad ? 4 + Math.round(pct * 0.4) : 6 + Math.round(pct * 0.8); const msg = `${isLoad ? '1/3 Reading' : '2/3 Streaming'} ${yr ? `${yr} · ` : ''}${sym} ${res} (${pct}%)…`; buf.cachedInfo = { busy: true, sym, res, pct: uiPct, label: msg }; setProgress(uiPct, msg, { busy: true, sym, res }); } });
             if (isCancelled() || loaded?.streamed?.cancelled) return null;
             const hasStreamed = Boolean(loaded && loaded.streamed);
             if (!hasStreamed && (!loaded || !Array.isArray(loaded.bars) || !loaded.bars.length)) {
@@ -335,12 +335,12 @@
             const headSorted = Array.from(fresh.values()).sort((a, b) => a.time - b.time), freshKeys = Array.from(fresh.keys());
             buf.headlessSignals = headSorted;
             buf.cachedRunKey = runKey;
-            buf.cachedInfo = { barsCount: barsCnt, startMs: loaded.rangeStartMs || evalRes.rangeStartMs || 0, endMs: loaded.rangeEndMs || evalRes.rangeEndMs || 0, sourceNote: loaded.aggTo ? `${loaded.aggTo}m from 1m` : String(loaded.sourceRes || res), resolution: normRes(res), broker: loaded.broker || '', isAllCached: true, error: '' };
+            buf.cachedInfo = { barsCount: barsCnt, startMs: loaded.rangeStartMs || evalRes.rangeStartMs || 0, endMs: loaded.rangeEndMs || evalRes.rangeEndMs || 0, sourceNote: loaded.aggTo ? `${loaded.aggTo}m from 1m` : String(loaded.sourceRes || res), resolution: normRes(res), broker: loaded.broker || '', isAllCached: !opts.partialRange, partialRange: Boolean(opts.partialRange), error: '' };
             if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = headSorted.slice(); buf.seen = new Set(freshKeys); }
             if (rc && cacheKey) rc.set(cacheKey, { signals: headSorted, keys: freshKeys, info: buf.cachedInfo });
             if (sym) _lastSymbol = sym;
             ensureStrategyTabVisible(buf.name); const freshSim = recalculate(buf.name); finishedOk = true;
-            if (sm && !opts.compareOnly && snapAid) sm.saveRunSnapshot({ accountId: snapAid, strategyName: buf.name, signalSource: 'headless', sym, res, broker: loaded.broker || wantBroker, code, defs: scriptDefs, inputs: effInputs, tpPolicy: tpPol, viewOpts: getViewOpts(buf.name), signals: headSorted, simResult: freshSim, info: buf.cachedInfo }).catch(() => {});
+            if (sm && !opts.compareOnly && !opts.partialRange && snapAid) sm.saveRunSnapshot({ accountId: snapAid, strategyName: buf.name, signalSource: 'headless', sym, res, broker: loaded.broker || wantBroker, code, defs: scriptDefs, inputs: effInputs, tpPolicy: tpPol, viewOpts: getViewOpts(buf.name), signals: headSorted, simResult: freshSim, info: buf.cachedInfo }).catch(() => {});
             setProgress(100, `✓ Done · ${barsCnt.toLocaleString()} bars · ${evalRes.signals.length.toLocaleString()} signals`, { done: true, sym, res });
             return buf.cachedInfo;
         } catch (err) {

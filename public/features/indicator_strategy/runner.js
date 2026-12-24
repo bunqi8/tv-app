@@ -474,8 +474,12 @@
         const readSym = String(pick.symbol);
         const readRes = String(pick.res);
         const earliestSec = pick.earliestMs > 0 ? Math.floor(pick.earliestMs / 1000) : (pick.spanStartSec || 0);
-        const endSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
-        const rawStartSec = isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400);
+        const rawEndSec = pick.latestMs > 0 ? Math.min(nowSec, Math.ceil(pick.latestMs / 1000)) : nowSec;
+        const optEnd = Number(opts.endSec || 0);
+        const endSec = (optEnd > 0 && optEnd < rawEndSec) ? Math.max(earliestSec || 0, Math.ceil(optEnd)) : rawEndSec;
+        const optStart = Number(opts.startSec || 0);
+        const rawStartSec = optStart > 0 ? Math.max(earliestSec || 0, Math.min(endSec, Math.floor(optStart))) : (isAllCached ? Math.max(0, earliestSec) : Math.max(earliestSec || 0, endSec - lookbackDays * 86400));
+        const effAllCached = isAllCached && !(optStart > 0) && !(optEnd > 0);
         const wantMin = /^\d+$/.test(wantResNorm) ? Number(wantResNorm) : 0;
         const wantSec = isSec ? Number(wantResNorm.slice(0, -1)) : 0;
         const baseSec = isSec ? Number(normRes(readRes).slice(0, -1) || 0) : 0;
@@ -484,14 +488,14 @@
         // Snap lookback startSec down to full candle boundary so aggregated bar #0 is never truncated
         const snapStep = wantMin > 1 ? wantMin * 60 : (wantSec > 1 ? wantSec : 0);
         const aggOff = (snapStep >= 1800 && isFyers && !/^MCX:/i.test(sym) && (13500 % snapStep)) ? (13500 % snapStep) : 0;
-        const startSec = (!isAllCached && willAggregate && snapStep > 1) ? (aggOff ? Math.floor((rawStartSec - aggOff) / snapStep) * snapStep + aggOff : Math.floor(rawStartSec / snapStep) * snapStep) : rawStartSec;
+        const startSec = (!effAllCached && willAggregate && snapStep > 1) ? (aggOff ? Math.floor((rawStartSec - aggOff) / snapStep) * snapStep + aggOff : Math.floor(rawStartSec / snapStep) * snapStep) : rawStartSec;
         const YEAR_SEC = 365 * 86400;
         const aggFn = (chunkBars, arg) => aggregateBars(chunkBars, arg, { symbol: sym });
         try {
             let bars = [];
             if (opts.evaluator && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000 && root.TVStrategyStreamLoader?.streamToEvaluator) {
                 const streamed = await root.TVStrategyStreamLoader.streamToEvaluator({ bc, broker, readSym, readRes, startSec, endSec, totalBarCount: pick.barCount, evaluator: opts.evaluator, willAggregate, aggregateBars: aggFn, aggArg, onProgress: opts.onProgress, shouldCancel: opts.shouldCancel });
-                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
+                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached: effAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
             if (opts.evaluator && !willAggregate && (endSec - startSec) > YEAR_SEC && Number(pick.barCount || 0) > 250000) {
                 const totalSpan = Math.max(1, endSec - startSec);
@@ -507,7 +511,7 @@
                 }
                 if (typeof opts.shouldCancel === 'function' && opts.shouldCancel()) return { bars: [], streamed: { ok: false, cancelled: true, signals: [], barsCount: 0 }, broker, sourceRes: readRes, diag: '' };
                 const streamed = opts.evaluator.finish();
-                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: '', isAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
+                return { bars: [], streamed, broker, sourceRes: readRes, aggTo: '', isAllCached: effAllCached, rangeStartMs: streamed.rangeStartMs, rangeEndMs: streamed.rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag: '' };
             }
             if (willAggregate && (endSec - startSec) > YEAR_SEC) {
                 // Stream 1-year chunks so multi-year 1m caches (e.g. 4.7M BTCUSD bars) never spike V8 JS heap
@@ -539,7 +543,7 @@
             const rangeStartMs = bars.length ? Number(bars[0].time) : 0;
             const rangeEndMs = bars.length ? Number(bars[bars.length - 1].time) : 0;
             const diag = bars.length ? '' : `Cache ${broker}:${readSym}(${readRes}) has ${Number(pick.barCount || 0).toLocaleString()} bars (${pick.codec || 'unknown'}), but readBars(${new Date(startSec * 1000).toISOString().slice(0, 10)}..${new Date(endSec * 1000).toISOString().slice(0, 10)}) returned 0 — DuckDB ready=${Boolean(root.db)}`;
-            return { bars, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached, rangeStartMs, rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag };
+            return { bars, broker, sourceRes: readRes, aggTo: willAggregate ? wantResNorm : '', isAllCached: effAllCached, rangeStartMs, rangeEndMs, totalCachedBars: Number(pick.barCount || 0), diag };
         } catch (err) {
             return { bars: [], broker, sourceRes: readRes, diag: `Read error on ${broker}:${readSym}(${readRes}): ${(err && err.message) || err}` };
         }

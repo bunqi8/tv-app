@@ -368,14 +368,16 @@
         const tpRrVal = Number(m.opts?.tpRr) > 0 ? Number(m.opts.tpRr) : 1;
         const slRrVal = Number(m.opts?.slRr) > 0 ? Number(m.opts.slRr) : 1;
 
+        const hasRcb = Boolean(root.TVRangeCacheBar);
         return `
             <div class="tvsp-root${isDark() ? ' is-dark' : ''}">
                 ${m.includeTopBar ? renderTopBarHtml(m) : ''}
+                ${hasRcb ? '<div id="tv-rcb-mount"></div>' : ''}
                 <div class="tvsp-grid">
                     <div class="tvsp-card">
                         <div class="tvsp-chdr">
-                            <span class="tvsp-ctitle">Execution &amp; Data</span>
-                            <span class="tvsp-csub" title="${esc(m.spanTxt)}">${esc(m.spanTxt)}</span>
+                            <span class="tvsp-ctitle">${hasRcb ? 'Execution &amp; Outcomes' : 'Execution &amp; Data'}</span>
+                            ${hasRcb ? '' : `<span class="tvsp-csub" title="${esc(m.spanTxt)}">${esc(m.spanTxt)}</span>`}
                         </div>
                         <div class="tvsp-pol-row">
                             <div class="tvsp-seg tvss-seg">
@@ -406,11 +408,11 @@
                                 1:<input id="tvss-sl-rr" type="number" min="0.01" max="50" step="any" value="${esc(slRrVal)}" style="width:52px;" />
                             </label>
                         </div>
-                        <div class="tvsp-ranges">
+                        ${hasRcb ? '' : `<div class="tvsp-ranges">
                             ${m.rangeBtnsHtml}
                             <label class="tvsp-tf-lbl">TF <select id="tvss-tf-sel" title="Strategy timeframe">${m.tfOptsHtml}</select></label>
                             ${m.actionBtnsHtml}
-                        </div>
+                        </div>`}
                         <div class="tvsp-kpis">
                             <div class="tvsp-kpi"><div class="kl">${m.isLiveOrRep ? 'Live' : 'Chains'}</div><div class="kv">${m.chainsKpi}</div></div>
                             <div class="tvsp-kpi"><div class="kl">Win Rate</div><div class="kv">${m.wr}</div></div>

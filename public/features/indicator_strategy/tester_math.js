@@ -134,6 +134,7 @@
         else if (p === '3M') startMs = endMs - 90 * DAY_MS;
         else if (p === '6M') startMs = endMs - 183 * DAY_MS;
         else if (p === '1Y') startMs = endMs - 365 * DAY_MS;
+        else if (p === '5Y') startMs = endMs - 5 * 365 * DAY_MS;
         else startMs = dataStart;
 
         if (!(startMs > 0)) startMs = dataStart;
