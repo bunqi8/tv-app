@@ -526,7 +526,9 @@
     function refresh() {
         try {
             if (typeof document !== 'undefined' && document.hidden) return;
-            const sym = globalScope.tvWidget?.activeChart?.().symbol?.() || '';
+            const ch = globalScope.tvWidget?.activeChart?.();
+            const ext = typeof ch?.symbolExt === 'function' ? ch.symbolExt() : null;
+            const sym = ext?.full_name || ch?.symbol?.() || '';
             if (/^(NSE|BSE|MCX):/i.test(sym) && globalScope.TVMarketState?.pollFyersMarketStatus) {
                 globalScope.TVMarketState.pollFyersMarketStatus();
             }

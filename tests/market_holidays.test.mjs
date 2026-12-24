@@ -88,6 +88,7 @@ test('NSE and MCX official 2026 holidays skip Christmas Dec 25 to Mon 28 Dec', (
     assert.equal(nseUi.openMs, Date.UTC(2026, 11, 28, 3, 45, 0)); // Mon 28 Dec 09:15 IST
     assert.match(nseUi.opensAt, /Mon.*09:15 AM/i);
 
+    assert.equal(mh.classifySymbolCalendar('CRUDEOILM27JAN7600CE'), 'MCX');
     const mcxPatch = mh.getTvCalendarPatch('MCX:CRUDEOILM27JAN7600CE', '0900-2355:23456', 'Asia/Kolkata', friNightMs);
     assert.match(mcxPatch.session_holidays, /20261225/);
     assert.match(mcxPatch.corrections, /0900-1700:20260101/);

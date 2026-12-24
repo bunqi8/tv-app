@@ -143,7 +143,7 @@
     function classifySymbolCalendar(rawSym) {
         const u = String(rawSym || '').toUpperCase().trim();
         const bare = u.split(':').pop().trim();
-        if (u.startsWith('MCX:')) return 'MCX';
+        if (u.startsWith('MCX:') || /(CRUDE|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|SILVERMIC|NATGAS|COPPER|ZINC|ALUMINIUM|LEAD).*\d{2}[A-Z]{3}/.test(bare)) return 'MCX';
         if (u.startsWith('NSE:') || u.startsWith('BSE:') || /-(INDEX|EQ|FUT|CE|PE)$/.test(u) || /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX|BANKEX)/.test(bare)) return 'NSE_BSE';
         if (/(BTC|ETH|SOL|XRP|LTC|DOGE|BNB|ADA|CRYPTO)/.test(bare)) return 'CRYPTO';
         if (/(XAU|XAG|XPT|XPD|GOLD|SILVER|COPPER|WTI|BRENT|OIL|USOIL|UKOIL|NATGAS|XTI|XBR)/.test(bare)) return 'METALS_ENERGY';
