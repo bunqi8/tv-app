@@ -218,14 +218,14 @@
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
-                    ${runMode === 'backtest' && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot (works even if cache was cleared)">↻ Catch Up</button><button type="button" class="tv-pst-btn" data-pst-act="run" title="Full recompute over All Cached bars (replaces saved snapshot)">↻ Full Rerun</button>' : (runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : '')}
+                    ${runMode === 'backtest' && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot (works even if cache was cleared)">↻ Catch Up</button>' : ''}
                     ${isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
-                    ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
+                    ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab signals">⟳ Grab Chart</button>' : ''}
                     ${root.TVChunkRecorder?.isRecording?.()
                         ? `<span class="tv-pst-pill" style="color:#1d4ed8;">Rec ${root.TVChunkRecorder.getProgress()?.idx || 0}/${root.TVChunkRecorder.getProgress()?.total || 0}</span><button type="button" class="tv-pst-btn" data-pst-act="rec-cancel" style="color:#dc2626;">Stop Rec</button>`
-                        : '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap (saved permanently per Paper account)">Record TV Chunks</button>'}
-                    <button type="button" class="tv-pst-btn${root.TVChainOverlay?.isEnabled?.() ? ' active' : ''}" data-pst-act="toggle-ov" title="Toggle zoom-adaptive Trade Chain Overlay (swimlanes + connected Entry→Exit vectors + hover spotlight)">Overlay: ${root.TVChainOverlay?.isEnabled?.() ? 'ON' : 'OFF'}</button>
-                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Summary</button>
+                        : (isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="rec-tv" title="Safely record native TV chart signals in 10k-bar chunks with warmup overlap">Record TV Chunks</button>' : '')}
+                    <button type="button" class="tv-pst-btn${root.TVChainOverlay?.isEnabled?.() ? ' active' : ''}" data-pst-act="toggle-ov" title="Toggle zoom-adaptive Trade Chain Overlay">Overlay: ${root.TVChainOverlay?.isEnabled?.() ? 'ON' : 'OFF'}</button>
+                    <button type="button" class="tv-pst-btn" data-pst-act="parity">Compare HL vs TV</button>
                 </div>
             </div>
             <div id="tv-pst-chains-body"></div>
@@ -281,18 +281,12 @@
                 },
                 onStatusFilter: (st) => { _chainsStatus = st || 'all'; _chainsPage = 1; renderPane(stratName); },
                 onPageChange: (next) => { if (next.pageSize) _chainsPageSize = next.pageSize; if (next.page) _chainsPage = next.page; renderPane(stratName); },
-                onInspectChain: (chainsList, idx) => {
-                    const bufNow = br.getBuffer?.(stratName);
-                    const accIdNow = getInspectedAccountId();
-                    const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accIdNow);
-                    const symNow = bufNow?.targetSym || cfgNow?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '';
-                    root.TVTradeMarkNav?.openChainOnChart?.(chainsList, idx, { symbol: symNow, stratName, brokerKey: 'paper' });
-                },
+                onInspectChain: (chainsList, idx) => { const bn = br.getBuffer?.(stratName), cn = root.TVIndicatorStrategyStore?.getConfigSync?.(getInspectedAccountId()); root.TVTradeMarkNav?.openChainOnChart?.(chainsList, idx, { symbol: bn?.targetSym || cn?.boundSymbol || root.tvWidget?.activeChart?.()?.symbol?.() || '', stratName, brokerKey: 'paper' }); },
             });
         }
         pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
         pane.querySelectorAll('[data-pst-src]').forEach((b) => b.onclick = () => { br.setSignalSource?.(stratName, b.getAttribute('data-pst-src')); renderPane(stratName); });
-        pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => { root.TVChunkRecorder?.cancel?.(); });
+        pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => root.TVChunkRecorder?.cancel?.());
         pane.querySelector('[data-pst-act="rec-tv"]')?.addEventListener('click', () => {
             const cr = root.TVChunkRecorder;
             if (!cr?.runRecording) return;
@@ -319,14 +313,6 @@
             if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000);
         });
         pane.querySelector('[data-pst-act="catch-up"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }).then(() => renderPane(stratName)));
-        pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', async () => {
-            const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId();
-            if (root.TVStrategySnapshotStore?.getMetaSync?.(aidNow) && root.TVStrategyLifecycle?.confirmModal) {
-                const ok = await root.TVStrategyLifecycle.confirmModal({ title: 'Run Full Rerun?', body: 'This recomputes all cached bars from scratch and replaces the saved snapshot history.', confirmLabel: 'Full Rerun' });
-                if (!ok) return;
-            }
-            br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true }).then(() => renderPane(stratName));
-        });
         pane.querySelector('[data-pst-act="toggle-ov"]')?.addEventListener('click', () => { root.TVChainOverlay?.toggle?.(); renderPane(stratName); });
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
@@ -389,7 +375,7 @@
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, curSym: br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -443,6 +429,14 @@
                     if (bufNow) { if (src === 'tv_chart') { bufNow.chartSignals = []; bufNow.chartSeen = new Set(); } else { bufNow.headlessSignals = []; bufNow.headlessActive = false; } if (br.getSignalSource?.(stratName) === src) { bufNow.signals = []; bufNow.seen = new Set(); } }
                     br.recalculate?.(stratName);
                 }
+                renderPane(stratName);
+            };
+        });
+        modeBar.querySelectorAll('[data-mod-act]').forEach((btn) => {
+            btn.onclick = async () => {
+                const act = btn.getAttribute('data-mod-act'), aidNow = bufNow?.tempAccountId || accId;
+                if (act === 'freeze') { root.TVStrategySnapshotStore?.updateMetaStatus?.(aidNow, { syncState: 'synced', syncNote: 'Kept frozen by user' }, srcMode); }
+                else if (act === 'rerun') { await br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true }); }
                 renderPane(stratName);
             };
         });
@@ -569,6 +563,7 @@
         let badge = tabsBar.querySelector('#tv-pst-mode-badge');
         const accId = getInspectedAccountId();
         root.TVStrategyPanelUI?.ensureProgressMount?.(slot);
+        root.TVStrategySnapshotUI?.syncHeaderLedgerPill?.(slot, stratName, root.TVStrategyTesterBridge?.getSignalSource?.(stratName) || 'headless');
         root.TVStrategySettings?.syncPersistentMismatchBar?.(slot, stratName, root.TVStrategyTesterBridge, accId, () => { syncModeBadge(stratName); if (_activeSub) renderPane(stratName); });
         if (!stratName) { badge?.remove(); tabsBar.querySelector('#tv-pst-lock-badge')?.remove(); return; }
         const mode = (root.TVStrategyTesterBridge?.getRunMode?.(stratName)) || 'backtest';
@@ -764,11 +759,8 @@
             if (!curNm || (ev?.detail?.strategyName && ev.detail.strategyName !== curNm)) return;
             if (_activeSub) scheduleRenderPane(curNm); else injectPnlDiagnostics();
         });
-        root.addEventListener('tv_chain_overlay_toggled', (ev) => {
-            const on = Boolean(ev?.detail?.enabled ?? root.TVChainOverlay?.isEnabled?.());
-            const b = document.querySelector('#tv-dock-slot-paper [data-pst-act="toggle-ov"]');
-            if (b) { b.classList.toggle('active', on); b.textContent = `Overlay: ${on ? 'ON' : 'OFF'}`; }
-        });
+        root.addEventListener('tv_snapshot_meta_updated', () => { if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId())); });
+        root.addEventListener('tv_chain_overlay_toggled', (ev) => { const on = Boolean(ev?.detail?.enabled ?? root.TVChainOverlay?.isEnabled?.()), b = document.querySelector('#tv-dock-slot-paper [data-pst-act="toggle-ov"]'); if (b) { b.classList.toggle('active', on); b.textContent = `Overlay: ${on ? 'ON' : 'OFF'}`; } });
         setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);
     }
 

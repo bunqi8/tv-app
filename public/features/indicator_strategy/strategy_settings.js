@@ -433,12 +433,12 @@
         const spui = root.TVStrategyPanelUI;
         spui?.injectStyles?.();
         if (spui?.renderPanelHtml) {
+            const isPers = Boolean(root.TVStrategySnapshotStore?.isPersistentSandboxId?.(buf?.tempAccountId || accId));
+            const pinSp = root.TVStrategySnapshotManager?.getPinnedFees?.(buf?.tempAccountId || accId, isTvOnly ? 'tv_chart' : 'headless')?.spreadPips ?? 0;
             body.innerHTML = spui.renderPanelHtml({
-                includeTopBar: false, name, opts, allScriptInputs, scriptInputs, isTemp, locked,
-                curMode, maxPar, legendTxt, spanTxt, rangeBtnsHtml, tfOptsHtml, actionBtnsHtml,
-                isLiveOrRep, chainsKpi, wr, pf, netProfit, hasSim: Boolean(sim),
-                lockLabel, brokerDefaults, warmupBadge,
-                statusText: `${totTrades} ${isLiveOrRep ? 'live' : 'total'} trades${preNote} · Applies Sizing & Params together · Zero broker orders.`,
+                includeTopBar: false, name, opts, allScriptInputs, scriptInputs, isTemp, isPersistent: isPers, pinnedSpread: pinSp, locked,
+                curMode, maxPar, legendTxt, spanTxt, rangeBtnsHtml, tfOptsHtml, actionBtnsHtml, isLiveOrRep, chainsKpi, wr, pf, netProfit, hasSim: Boolean(sim), lockLabel, brokerDefaults, warmupBadge,
+                statusText: `${totTrades} ${isLiveOrRep ? 'live' : 'total'} trades${preNote} · Sizing recalculates instantly · Param edits rerun bars.`,
             });
         } else {
             body.innerHTML = `<div class="tvss-hint">Loading Strategy UI…</div>`;
@@ -583,7 +583,17 @@
             const pill = body.querySelector('#tvss-warmup-pill');
             if (pill) { pill.className = `tvsp-warm ${evalW.level}`; pill.textContent = evalW.shortText; pill.title = evalW.tooltip; }
         };
-        body.querySelectorAll('[data-sinp-idx]').forEach((el) => { el.addEventListener('input', refreshLiveWarmup); el.addEventListener('change', refreshLiveWarmup); });
+        body.querySelectorAll('[data-sinp-idx]').forEach((el) => {
+            const onParamEdit = () => { refreshLiveWarmup(); const ab = body.querySelector('#tvss-apply'); if (ab) ab.textContent = 'Apply & Full Rerun'; };
+            el.addEventListener('input', onParamEdit);
+            el.addEventListener('change', onParamEdit);
+        });
+        body.querySelector('#tvss-use-live-spread')?.addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const liveVal = Number(e.currentTarget.getAttribute('data-live-sp') || 0);
+            const spIn = body.querySelector('#tvss-spread');
+            if (spIn && liveVal > 0) { spIn.value = String(liveVal); const st = body.querySelector('#tvss-status'); if (st) st.textContent = `Live spread ${liveVal}p staged — click Apply Sizing to pin.`; }
+        });
 
         const prevFeeSig = `${opts.coverFeesInTp ? 1 : 0}${opts.coverSpread !== false ? 1 : 0}${opts.coverSlippage !== false ? 1 : 0}${opts.coverCommission !== false ? 1 : 0}${opts.coverSwap !== false ? 1 : 0}${opts.coverBeTp !== false ? 1 : 0}:${opts.spreadPips || 0}:${opts.slippagePips || 0}:${opts.commissionPerLot || 0}:${opts.swapPerLotPerDay || 0}`;
         body.querySelector('#tvss-cover-fees')?.addEventListener('change', (e) => {

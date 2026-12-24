@@ -508,7 +508,7 @@
                 <div class="tvsl-desc" id="tv-sl-desc">${MODE_META[mode].desc}</div>
             </div>
             <div class="tvsl-ftr">
-                <span style="font-size:10.5px;color:var(--tvsl-mut);">Live broker execution runs on bridge later.</span>
+                <span style="font-size:10.5px;color:var(--tvsl-mut);">Persists across reloads &amp; cache clears.</span>
                 <div style="display:flex;gap:8px;">
                     <button type="button" class="tvsl-btn" id="tv-sl-cancel">Cancel</button>
                     <button type="button" class="tvsl-btn cta" id="tv-sl-run" ${!scripts.length ? 'disabled' : ''} style="background:${MODE_META[mode].accent};">${esc(MODE_META[mode].cta)}</button>

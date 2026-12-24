@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isBM';
+    const VER = '20261224isBN';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -110,6 +110,7 @@
                 root.TVLazyLoadFeature(`${BASE}snapshot_store.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}snapshot_sync.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}snapshot_manager.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}snapshot_ui.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tab_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}lifecycle.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}parity_audit.js?v=${VER}`, { immediate: true }),
@@ -146,6 +147,7 @@
             await root.TVIndicatorStrategyStore?.hydrate?.();
             await root.TVLiveSession?.hydrateSessions?.();
             await root.TVStrategySnapshotManager?.hydrateSavedAccountsIntoPaper?.();
+            setTimeout(() => { for (const g of (root.TVStrategySnapshotStore?.listAccountsSync?.() || [])) root.TVStrategySnapshotUI?.checkSilentCacheDelta?.(g.accountId); }, 2500);
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
             root.TVStrategyTesterBridge?.init?.();
             root.TVStrategyPlotController?.init?.();

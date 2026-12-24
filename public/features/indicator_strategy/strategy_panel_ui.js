@@ -181,6 +181,13 @@
             .tvsp-lmid { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
             .tvsp-lsub { font-size:10px; color:var(--sp-mut); font-weight:600; font-variant-numeric:tabular-nums; }
             .tvsp-lacts { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:1px; }
+            .tvsp-mod-strip { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px; margin-top:6px; padding:6px 10px; border-radius:8px; border:1px solid rgba(217,119,6,0.38); background:var(--sp-warn-bg); color:var(--sp-warn); font-size:11px; }
+            .tvsp-ldelta { margin-top:5px; padding:4px 9px; border-radius:6px; background:var(--sp-card); border:1px solid var(--sp-bd); color:var(--sp-mut); font-size:10.5px; font-variant-numeric:tabular-nums; }
+            .tvsp-live-chip { height:17px; padding:0 6px; margin-left:4px; border-radius:999px; border:1px solid rgba(37,99,235,0.35); background:var(--sp-acc-bg); color:var(--sp-acc); font-size:9.5px; font-weight:700; cursor:pointer; vertical-align:middle; }
+            .tvsp-live-chip:hover { filter:brightness(0.95); }
+            .tvsp-spec-src { margin-left:auto; font-size:9.5px; font-weight:800; padding:1px 6px; border-radius:999px; text-transform:uppercase; letter-spacing:.02em; }
+            .tvsp-spec-src.ok { background:var(--sp-ok-bg); color:var(--sp-ok); }
+            .tvsp-spec-src.warn { background:var(--sp-warn-bg); color:var(--sp-warn); }
             @media (max-width:960px) { .tvsp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
             @media (max-width:640px) { .tvsp-grid, .tvsp-lgrid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
         `;
@@ -217,9 +224,13 @@
             ? '<span class="tvsp-pill warn" title="Plot the study on chart so TradingView emits signals">⚠ Study hidden</span>' : '';
         const warnCombo = (!m.comboOk && m.boundLbl)
             ? `<button type="button" class="tvsp-pill warn" id="tv-pst-jump-bound" title="Switch chart to bound symbol &amp; timeframe">⚠ ${esc(m.boundLbl)} ↗</button>` : '';
+        const sui = root.TVStrategySnapshotUI;
+        const pPill = sui?.buildParityPill ? sui.buildParityPill(m.parity || null) : { label: 'Compare HL vs TV', tone: '', title: 'Compare Headless vs TV Chart ledgers' };
         const ledgerCardsHtml = root.TVStrategySnapshotSync?.renderLedgerCardsHtml
             ? root.TVStrategySnapshotSync.renderLedgerCardsHtml({ hlMeta: m.hlMeta || null, tvMeta: m.tvMeta || null, activeSource: m.srcMode || 'headless', curSym: m.curSym || '$', isRunning: Boolean(m.isRunning) })
             : '';
+        const modStrip = sui?.renderModifiedStripHtml ? sui.renderModifiedStripHtml(m.srcMode === 'tv_chart' ? m.tvMeta : m.hlMeta) : '';
+        const deltaStrip = sui?.renderLedgerDeltaHtml ? sui.renderLedgerDeltaHtml(m.hlMeta, m.tvMeta, m.parity, m.curSym || '$') : '';
         return `
             <div class="tvsp-topbar">
                 <div class="tvsp-grp">
@@ -234,12 +245,12 @@
                 </div>
                 <div class="tvsp-grp">
                     ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
-                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="Compare TradingView Chart vs Headless signals">Compare HL vs TV</button>
+                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="${esc(pPill.title)}" style="${pPill.tone === 'ok' ? 'color:var(--sp-ok);border-color:rgba(5,150,105,0.35);' : (pPill.tone === 'warn' ? 'color:var(--sp-warn);border-color:rgba(217,119,6,0.4);' : '')}">${esc(pPill.label)}</button>
                     <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
                     <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Detach or delete saved strategy account'}">${m.isTemp === false ? '✕ Detach' : '✕ Manage'}</button>
                 </div>
             </div>
-            ${ledgerCardsHtml}
+            ${ledgerCardsHtml}${modStrip}${deltaStrip}
         `;
     }
 
@@ -259,10 +270,12 @@
         const sizeLabel = bd.lotUnitLabel === 'qty' ? 'Order Qty' : 'Order Lots';
         const lotVal = m.opts._sizingCustom ? Number(m.opts.fixedLots || bd.defaultLots || 0.01) : Number(bd.defaultLots || m.opts.fixedLots || 0.01);
         const commVal = m.opts._sizingCustom ? Number(m.opts.commissionPerLot || 0) : Number(bd.commissionPerLot || m.opts.commissionPerLot || 0);
-        const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(bd.spreadPips || m.opts.spreadPips || 0);
+        const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(m.pinnedSpread ?? m.opts.spreadPips ?? 0);
+        const liveSpreadBtn = bd.liveSpreadPips > 0 ? `<button type="button" id="tvss-use-live-spread" class="tvsp-live-chip" data-live-sp="${esc(bd.liveSpreadPips)}" title="Pin current live ask−bid spread (${esc(bd.liveSpreadPips)}p) for this backtest">Use live (${esc(bd.liveSpreadPips)}p)</button>` : '';
+        const specSrc = String(bd.source || 'inferred');
+        const specIsReal = specSrc !== 'inferred';
         const slipVal = m.opts._sizingCustom ? Number(m.opts.slippagePips || 0) : Number(bd.slippagePips || m.opts.slippagePips || 0);
         const swapVal = m.opts._sizingCustom ? Number(m.opts.swapPerLotPerDay || 0) : Number(bd.swapPerLotPerDay || m.opts.swapPerLotPerDay || 0);
-        const spreadHint = bd.liveSpreadPips > 0 ? `Spread (live ${bd.liveSpreadPips}p)` : 'Spread (pips)';
         const isCon = m.curMode === 'concurrent';
         const isManSl = String(m.opts?.slMode || 'auto').toLowerCase() === 'manual';
         const isManTp = !isManSl && String(m.opts?.tpMode || 'auto').toLowerCase() === 'manual';
@@ -326,12 +339,12 @@
                             <span class="tvsp-ctitle">Broker &amp; Position Sizing</span>
                             <button type="button" id="tvss-broker-defaults" class="tvsp-rbtn accent" title="Fill exact broker-native lot size, step, commission &amp; spread">Broker Defaults</button>
                         </div>
-                        <div class="tvsp-pill spec" title="Resolved from active broker symbol specification">${esc(bd.summaryText || 'Inferred defaults')}</div>
+                        <div class="tvsp-pill spec" title="Resolved from active broker symbol specification"><span>${esc(bd.summaryText || 'Inferred defaults')}</span><span class="tvsp-spec-src ${specIsReal ? 'ok' : 'warn'}">${esc(specSrc)}</span></div>
                         <div class="tvsp-fgrid">
                             <label class="tvsp-field"><span>Initial Capital (${esc(curSym)})</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(m.opts.initialCapital || 100000)}" /></label>
                             <label class="tvsp-field"><span>${esc(sizeLabel)} (min ${esc(bd.minLot || 0.01)})</span><input id="tvss-lots" type="number" min="${esc(bd.minLot || 0.0001)}" step="${esc(bd.lotStep || 0.01)}" value="${esc(lotVal)}" /></label>
                             <label class="tvsp-field"><span>Comm / Lot (${esc(curSym)})</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${esc(commVal)}" /></label>
-                            <label class="tvsp-field"><span title="${esc(spreadHint)}">${esc(spreadHint)}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
+                            <label class="tvsp-field"><span>Pinned Spread (p)${liveSpreadBtn}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
                             <label class="tvsp-field"><span title="Adverse slippage applied on BOTH entry &amp; exit (e.g. 70p on XAUUSD = +0.70 Buy, -0.70 Sell)">Slippage / Side (p)</span><input id="tvss-slip" type="number" min="0" step="0.5" value="${esc(slipVal)}" /></label>
                             <label class="tvsp-field"><span title="Avg overnight swap per 1.00 lot/day (e.g. $1 per 0.01 lot/day = 100 here; negative = credit)">Swap / Lot / Day (${esc(curSym)})</span><input id="tvss-swap" type="number" step="1" value="${esc(swapVal)}" /></label>
                         </div>
@@ -356,11 +369,11 @@
                     </div>
                 </div>
                 <div class="tvsp-footer">
-                    <span class="tvsp-status" id="tvss-status">${esc(m.statusText || 'Applies Broker Sizing & Strategy Parameters together · Zero broker orders.')}</span>
+                    <span class="tvsp-status" id="tvss-status">${esc(m.statusText || 'Sizing changes recalculate instantly · Parameter edits rerun bars.')}</span>
                     <div class="tvsp-grp">
                         <button type="button" id="tvss-reset" class="tvsp-btn">Reset Defaults</button>
-                        ${m.isTemp ? '<button type="button" id="tvss-save-paper" class="tvsp-btn">+ Save to Paper</button>' : ''}
-                        <button type="button" id="tvss-apply" class="tvsp-btn primary">Apply &amp; Re-run</button>
+                        ${m.isTemp && !m.isPersistent ? '<button type="button" id="tvss-save-paper" class="tvsp-btn">+ Save to Paper</button>' : ''}
+                        <button type="button" id="tvss-apply" class="tvsp-btn primary">Apply Sizing</button>
                     </div>
                 </div>
             </div>

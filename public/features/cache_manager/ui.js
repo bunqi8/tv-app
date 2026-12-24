@@ -327,6 +327,7 @@
                 <div class="tv-cm-tw"><table class="tv-cm-t">
                     <thead><tr><th>Ticker</th><th>Base TF &amp; Retention</th><th>Cached Window</th><th>Bars &amp; Size</th><th>Integrity</th><th>API Audit</th><th style="text-align:right;">Actions</th></tr></thead>
                     <tbody>${rowsHtml}</tbody></table></div>
+                ${global.TVStrategySnapshotUI?.renderSavedAccountsStorageHtml ? global.TVStrategySnapshotUI.renderSavedAccountsStorageHtml() : ''}
             </div></div>`;
 
         const redraw = () => render(modal, fr, ctx);
@@ -346,8 +347,9 @@
         document.getElementById('tv-cm-prune')?.addEventListener('click', () => runBusy('Pruning expired (>7d unused / >30d 5S) caches…', () => bc.pruneStaleCaches(Date.now())));
         document.getElementById('tv-cm-clear-all')?.addEventListener('click', () => {
             if (!STATE.confirmAll) { STATE.confirmAll = 1; redraw(); return; }
-            STATE.confirmAll = 0; runBusy('Flushing entire IndexedDB bar cache…', () => bc.clearAllCaches());
+            STATE.confirmAll = 0; runBusy('Flushing bar cache (Saved Strategy Accounts kept safe)…', () => bc.clearAllCaches());
         });
+        global.TVStrategySnapshotUI?.bindSavedAccountsStorage?.(modal, redraw);
         if (selected) {
             modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Filling gaps for ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res)); });
             document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Resetting range flags for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res)));

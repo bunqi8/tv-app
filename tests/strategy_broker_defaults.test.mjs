@@ -133,7 +133,7 @@ test('PineJS.Std.n returns bar index and strategy_panel_ui hides Paper subtools 
     });
     assert.ok(html.includes('FYERS · Lot 75 · Step 75 · INR'));
     assert.ok(html.includes('Order Qty (min 75)'));
-    assert.ok(html.includes('Apply &amp; Re-run'));
+    assert.ok(html.includes('Apply Sizing'));
 });
 
 test('strategy_panel_ui syncProgress tracks busy/done/error cleanly and runner emits progress in both load & stream loops', () => {

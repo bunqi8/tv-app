@@ -263,3 +263,37 @@ test('buildCurrentSpecAndSizing pins spreadPips without leaking live bid/ask quo
         globalThis._liveQuotesBySymbol = prevQ;
     }
 });
+
+test('snapshot_ui builds parity pill, modified reason strip, dual-ledger delta, and Cache Manager HTML', () => {
+    const ui = require('../public/features/indicator_strategy/snapshot_ui.js');
+    const prevSt = globalThis.TVStrategySnapshotStore;
+    try {
+        globalThis.TVStrategySnapshotStore = store;
+        assert.equal(ui.buildParityPill(null).label, 'Compare HL vs TV');
+        assert.equal(ui.buildParityPill({ status: 'match', matched: 50, matchPct: 100 }).label, 'HL=TV 100%');
+        assert.equal(ui.buildParityPill({ status: 'drift', chartOnly: 2, headlessOnly: 1, priceDiffs: 0, matched: 20, matchPct: 87 }).label, 'HL vs TV · 3 diff');
+
+        const modHtml = ui.renderModifiedStripHtml({ syncState: 'modified', syncNote: 'Modified (inputs, fees, broker_spec) — frozen' });
+        assert.ok(modHtml.includes('Parameters'));
+        assert.ok(modHtml.includes('Fees / Pinned spread'));
+        assert.ok(modHtml.includes('Broker spec'));
+        assert.ok(modHtml.includes('data-mod-act="freeze"'));
+        assert.ok(modHtml.includes('data-mod-act="rerun"'));
+
+        const dHtml = ui.renderLedgerDeltaHtml(
+            { summary: { endingEquity: 100500 }, newBarsHint: 14 },
+            { summary: { endingEquity: 100380 } },
+            { status: 'match', matched: 10, matchPct: 100 },
+            '$'
+        );
+        assert.ok(dHtml.includes('+$120.00'));
+        assert.ok(dHtml.includes('HL=TV 100%'));
+        assert.ok(dHtml.includes('+14 new bars'));
+
+        const cmHtml = ui.renderSavedAccountsStorageHtml();
+        assert.ok(cmHtml.includes('Saved Strategy Accounts (HL + TV)'));
+        assert.ok(cmHtml.includes('Kept safe when flushing bar cache'));
+    } finally {
+        globalThis.TVStrategySnapshotStore = prevSt;
+    }
+});
