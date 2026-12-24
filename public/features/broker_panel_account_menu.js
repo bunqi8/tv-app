@@ -76,7 +76,7 @@
             .tv-bam-pill-strat { background: rgba(124,58,237,0.14); color: #7c3aed; }
             .tv-bam-chev { font-size: 9px; color: ${mut}; flex-shrink: 0; }
             #${POP_ID} {
-                position: fixed; z-index: 100030; width: min(390px, 94vw);
+                position: fixed; z-index: 100030; width: min(440px, 95vw);
                 max-height: min(460px, 72vh); display: flex; flex-direction: column;
                 background: ${bg}; color: ${fg}; border: 1px solid ${bd};
                 border-radius: 11px; overflow: hidden;
@@ -235,11 +235,16 @@
             if (isPersistentStrat && totalSz > 0 && stStore?.formatBytes) subParts.push(stStore.formatBytes(totalSz));
             const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
             const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${srcKind} ${id}`.toLowerCase();
+            const bamd = root.TVBrokerAccountMenuDetails;
+            const accCur = String(a.currency || (brokerKey === 'fyers' ? 'INR' : 'USD')).toUpperCase();
+            const rowCurSym = bamd?.resolveCurrencySym ? bamd.resolveCurrencySym(accCur, sym) : (accCur === 'INR' ? '₹' : sym);
+            const breakdown = (brokerKey === 'paper' && bamd?.buildPaperBreakdown) ? bamd.buildPaperBreakdown(a, root.PaperTrading, stStore, root.TVTempPaper) : null;
             return {
                 id, name: rawName, sub: subParts.join(' · ') || brokerKey.toUpperCase(),
-                eq, eqText: fmtMoney(eq, sym), posCnt, ordCnt,
+                currency: breakdown?.currency || accCur,
+                eq, eqText: fmtMoney(eq, breakdown?.curSym || rowCurSym), posCnt, ordCnt,
                 isActive, isSelected, locked, lockReason: paperElig.reason || '',
-                online, hasStrategy, stratName, isTempAcc, isPersistentStrat, srcKind,
+                online, hasStrategy, stratName, isTempAcc, isPersistentStrat, srcKind, breakdown,
                 isPlotted: Boolean(plotEntry?.plotEnabled),
                 dotColor, searchBlob,
             };
@@ -281,7 +286,7 @@
         const r = trig.getBoundingClientRect();
         const vh = window.innerHeight || 800;
         const vw = window.innerWidth || 1200;
-        const left = Math.max(8, Math.min(r.left, vw - Math.min(390, vw - 16) - 8));
+        const left = Math.max(8, Math.min(r.left, vw - Math.min(440, vw - 16) - 8));
         pop.style.left = `${left}px`;
         if (r.top > vh * 0.42) {
             pop.style.bottom = `${Math.max(8, vh - r.top + 6)}px`;
@@ -319,7 +324,7 @@
                 </div>` : ''}
             </div>
             <div class="tv-bam-list"></div>
-            ${brokerKey === 'paper' ? `<div class="tv-bam-ft"><span style="font-size:10px;color:var(--tv-bam-mut,#64748b);">${(() => { const tot = root.TVStrategySnapshotStore?.getTotalSizeBytes?.() || 0; return tot > 0 ? `Saved snapshots: ${root.TVStrategySnapshotStore.formatBytes(tot)}` : 'Paper Simulator'; })()}</span><button type="button" class="tv-bam-qa tv-bam-launch" style="height:22px;padding:0 8px;color:#2563eb;border-color:rgba(37,99,235,0.4);">+ Test Strategy</button></div>` : ''}
+            ${brokerKey === 'paper' ? `<div class="tv-bam-ft">${(() => { const bamd = root.TVBrokerAccountMenuDetails; const tot = root.TVStrategySnapshotStore?.getTotalSizeBytes?.() || 0; const f = root.TVStrategySnapshotStore?.formatBytes; return bamd?.renderFooterSummaryHtml ? bamd.renderFooterSummaryHtml(items, tot, f) : `<span style="font-size:10px;color:var(--tv-bam-mut,#64748b);">${tot > 0 ? `Saved snapshots: ${f(tot)}` : 'Paper Simulator'}</span>`; })()}<button type="button" class="tv-bam-qa tv-bam-launch" style="height:22px;padding:0 8px;color:#2563eb;border-color:rgba(37,99,235,0.4);flex-shrink:0;">+ Test Strategy</button></div>` : ''}
         `;
         document.body.appendChild(pop);
         _activePop = pop;
@@ -328,6 +333,8 @@
 
         const listEl = pop.querySelector('.tv-bam-list');
         const searchEl = pop.querySelector('.tv-bam-search');
+        const bamdUi = root.TVBrokerAccountMenuDetails;
+        bamdUi?.ensureStyles?.();
         let kbdIdx = 0;
 
         const renderRows = () => {
@@ -371,8 +378,23 @@
                             ${it.hasStrategy ? `<span class="tv-bam-acts"><button type="button" class="tv-bam-qa" data-qa="plot" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPlotted ? 'Unplot from chart (keeps data)' : 'Plot on chart'}">${it.isPlotted ? 'Unplot' : 'Plot'}</button><button type="button" class="tv-bam-qa dan" data-qa="remove" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPersistentStrat ? 'Detach or delete saved strategy account' : (it.isTempAcc ? 'Remove temp strategy' : 'Pause or detach strategy')}">✕</button></span>` : ''}
                         </span>
                     </div>
+                    ${bamdUi?.renderBreakdownHtml ? bamdUi.renderBreakdownHtml(it, snap.paperScope || '') : ''}
                 </div>`;
             }).join('');
+            listEl.querySelectorAll('[data-qa-scope]').forEach((chip) => {
+                chip.onclick = (e) => {
+                    e.stopPropagation();
+                    const aid = chip.getAttribute('data-id');
+                    const sc = chip.getAttribute('data-qa-scope');
+                    closePopover();
+                    if (!aid || !sc) return;
+                    if (sel && sel.value !== aid) { sel.value = aid; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+                    setTimeout(() => {
+                        root.TVPaperModeScopes?.switchPaperScope?.(aid, sc);
+                        try { root.dispatchEvent(new CustomEvent('tv_paper_account_inspected', { detail: { accountId: aid, scope: sc } })); } catch (_) {}
+                    }, 0);
+                };
+            });
             listEl.querySelectorAll('[data-qa]').forEach((btn) => {
                 btn.onclick = async (e) => {
                     e.stopPropagation();
@@ -595,6 +617,7 @@
             _pcpLoading = Promise.all([
                 root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261221phpI', { immediate: true }),
+                root.TVLazyLoadFeature('features/broker_account_menu_details.js?v=20261224bamd1', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamC', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);

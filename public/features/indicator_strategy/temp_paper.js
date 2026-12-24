@@ -73,8 +73,12 @@
             ? root.TVStrategySnapshotStore.shortBrokerDisplay(combo.broker || combo.server) : '';
         const shortName = String(strategyName || 'Strategy').trim().slice(0, 22);
         const comboBits = combo ? [combo.symbol ? String(combo.symbol).split(':').pop().toUpperCase() : '', combo.res ? String(combo.res).toUpperCase() : '', srvShort].filter(Boolean) : [];
-        const comboLbl = comboBits.length ? ` (${comboBits.join(' ')})` : '';
-        const currency = String(opts.currency || 'USD').toUpperCase() === 'INR' ? 'INR' : 'USD';
+        const runM = /_r(\d+)$/.exec(id);
+        const runTag = runM ? ` #${runM[1]}` : '';
+        const comboLbl = comboBits.length ? ` (${comboBits.join(' ')}${runTag})` : runTag;
+        const rawSymGuess = combo && combo.symbol ? String(combo.symbol).toUpperCase() : '';
+        const fallbackCur = /^(NSE|BSE|MCX):/i.test(rawSymGuess) || /NIFTY|SENSEX|BANKEX/i.test(rawSymGuess) ? 'INR' : 'USD';
+        const currency = String(opts.currency || fallbackCur).toUpperCase() === 'INR' ? 'INR' : 'USD';
         const initialBalance = Math.max(10, Number(opts.initialBalance || 100000));
         let acc = pt._meta.accounts.find((a) => a && a.id === id);
         if (!acc) {

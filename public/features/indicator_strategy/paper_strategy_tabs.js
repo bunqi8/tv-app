@@ -188,7 +188,7 @@
         const dateMatchFn = dateActive
             ? (c) => (ctv?.matchesDateBounds ? ctv.matchesDateBounds(c, bp.historyFromDate || '', bp.historyToDate || '', _chainsDateField) : bp.matchesHistoryDateFilter({ openTime: c.startTime, closeTime: c.endTime || c.startTime }))
             : null;
-        const curSym = br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$';
+        const curSym = br.resolveDisplayCurrency?.(stratName, getInspectedAccountId()) === 'INR' ? '₹' : '$';
         const info = br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
@@ -375,7 +375,7 @@
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';

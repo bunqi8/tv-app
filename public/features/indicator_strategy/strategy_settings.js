@@ -397,25 +397,22 @@
         const chainsKpi = sim ? `${filtered.closed.length}${filtered.open.length ? `+${filtered.open.length}` : ''}` : '—';
         const preNote = (isLiveOrRep && filtered.hiddenCount > 0) ? ` · ${filtered.hiddenCount} pre-start` : '';
 
-        const accId = bridge.getSelectedAccountId?.(name) || '';
-        const cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(accId) || null;
-        const tInfo = getTargetMismatchInfo(name, bridge, accId);
-        let lockSym = tInfo.stratSym || buf?.targetSym || cfgNow?.boundSymbol || sess?.symbol || '';
+        const accId = bridge.getSelectedAccountId?.(name) || '', inspId = root.TVBrokerPanel?.inspectedPaperAccountId || buf?.tempAccountId || accId;
+        const bm = root.TVStrategySnapshotStore?.resolveBoundMetaSync?.(inspId) || null, cfgNow = root.TVIndicatorStrategyStore?.getConfigSync?.(inspId || accId) || null;
+        const tInfo = getTargetMismatchInfo(name, bridge, inspId || accId);
+        let lockSym = tInfo.stratSym || buf?.targetSym || bm?.symbol || cfgNow?.boundSymbol || sess?.symbol || '';
         if (!lockSym) { try { lockSym = root.tvWidget?.activeChart?.()?.symbol?.() || ''; } catch (_) {} }
-        const curTf = tInfo.stratRes || tInfo.chartRes || '5';
+        const curTf = tInfo.stratRes || bm?.res || tInfo.chartRes || '5';
         const tfChoices = ['1', '2', '3', '5', '10', '15', '30', '45', '60', '120', '180', '240', 'D', 'W', 'M'];
         if (curTf && !tfChoices.includes(curTf)) tfChoices.unshift(curTf);
         const tfOptsHtml = tfChoices.map((tf) => `<option value="${esc(tf)}"${tf === curTf ? ' selected' : ''}>${esc(fmtTf(tf))}</option>`).join('');
         const symShort = String(lockSym || '').split(':').pop().trim();
         const lockShort = [symShort, fmtTf(curTf)].filter(Boolean).join(' · ');
         const lockLabel = locked ? (lockShort ? `\u{1F512} ${esc(lockShort)}` : '\u{1F512} Locked') : '\u{21BB} Follow Chart';
-        const paperAcc = (accId && accId !== bridge.SANDBOX_ID) ? (root.PaperTrading?.getAccountById?.(accId) || null) : null;
-        const effAcc = paperAcc || (tInfo.stratServer ? { boundBrokerKey: tInfo.stratBroker || 'mt5', boundServer: tInfo.stratServer, currency: bridge.resolveDisplayCurrency?.(name) || 'USD' } : null);
-        const brokerDefaults = root.TVBrokerDefaults?.resolveFromWindow?.(lockSym, effAcc) || {
-            curSym: bridge.resolveDisplayCurrency?.(name) === 'INR' ? '₹' : '$',
-            minLot: 0.01, lotStep: 0.01, defaultLots: 0.01, commissionPerLot: 0, spreadPips: 0, liveSpreadPips: 0, lotUnitLabel: 'lots',
-            summaryText: 'Inferred defaults',
-        };
+        const paperAcc = (inspId && inspId !== bridge.SANDBOX_ID) ? (root.PaperTrading?.getAccountById?.(inspId) || null) : null;
+        const effCur = bm?.currency || bridge.resolveDisplayCurrency?.(name, inspId) || 'USD', effBrk = bm?.brokerKey || tInfo.stratBroker || '', effSrv = bm?.server || tInfo.stratServer || '';
+        const effAcc = paperAcc ? { ...paperAcc, currency: effCur, boundBrokerKey: effBrk || paperAcc.boundBrokerKey || '', boundServer: effSrv || paperAcc.boundServer || '' } : ((effSrv || effBrk) ? { boundBrokerKey: effBrk || 'mt5', boundServer: effSrv, currency: effCur } : null);
+        const brokerDefaults = root.TVBrokerDefaults?.resolveFromWindow?.(lockSym, effAcc) || { curSym: effCur === 'INR' ? '₹' : '$', minLot: 0.01, lotStep: 0.01, defaultLots: 0.01, commissionPerLot: 0, spreadPips: 0, liveSpreadPips: 0, lotUnitLabel: 'lots', summaryText: 'Inferred defaults' };
 
         const isRec = Boolean(root.TVChunkRecorder?.isRecording?.());
         const actionBtnsHtml = isLiveOrRep

@@ -58,18 +58,14 @@
         return { symbol: sym, resolution: res };
     }
 
-    function resolveDisplayCurrency(strategyName) {
-        const name = strategyName || getActiveStrategyName();
-        const selId = getSelectedAccountId(name);
-        if (selId && selId !== SANDBOX_ID) {
-            const pt = getPaper();
-            const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(selId) : null;
-            if (acc && acc.currency) return String(acc.currency).toUpperCase() === 'INR' ? 'INR' : 'USD';
-        }
-        const buf = _signalBuffers.get(normKey(name));
+    function resolveDisplayCurrency(strategyName, explicitAccId = '') {
+        const name = strategyName || getActiveStrategyName(), buf = _signalBuffers.get(normKey(name));
+        const bound = root.TVStrategySnapshotStore?.getBoundCurrencyForStrategy?.(name, buf, explicitAccId || getSelectedAccountId(name));
+        if (bound) return bound;
+        const selId = explicitAccId || getSelectedAccountId(name), acc = selId && selId !== SANDBOX_ID ? getPaper()?.getAccountById?.(selId) : null;
+        if (acc && acc.currency) return String(acc.currency).toUpperCase() === 'INR' ? 'INR' : 'USD';
         const up = String((buf && buf.targetSym) || resolveChartTarget().symbol || _lastSymbol || '').toUpperCase();
-        if (/^(NSE|BSE|MCX):/.test(up) || /NIFTY|SENSEX|BANKEX|FINNIFTY|MIDCPNIFTY/.test(up)) return 'INR';
-        return up ? 'USD' : 'INR';
+        return (/^(NSE|BSE|MCX):/.test(up) || /NIFTY|SENSEX|BANKEX|FINNIFTY|MIDCPNIFTY/.test(up)) ? 'INR' : (up ? 'USD' : 'INR');
     }
 
     function patchStrategyTesterCurrency() { return Boolean(root.TVStrategyTesterPatches?.patchCurrency?.(api)); }
@@ -586,7 +582,7 @@
         const res = M.simulateSignals(buf.name, buf.signals, { ...opts, symbol: simSym, contractSize: simCs, pipUnit: (pin && pin.pipUnit) || (bd && bd.pipUnit) || 0.01, initialCapital: Math.max(10, Number(opts.initialCapital) || 100000), fixedLots: effLots, commissionPerLot: effComm, spreadPips: effSpread, slippagePips: effSlip, swapPerLotPerDay: effSwap, swapTzOffsetSec, markPrice: markPx, barWindow });
         const tp = getTempPaper(), curRm = String(opts.runMode || 'backtest').toLowerCase();
         const combo = { symbol: simSym, res: buf.targetRes || resolveChartTarget().resolution, broker: buf.targetBroker || (buf.cachedInfo?.broker || '') };
-        const dstAid = root.TVStrategySnapshotManager?.getAccountId?.(buf.name, srcNow, combo) || buf.tempAccountId;
+        const dstAid = (buf.tempAccountId && root.TVStrategySnapshotStore?.isUnifiedStrategyId?.(buf.tempAccountId) && /_r\d+$/.test(buf.tempAccountId)) ? buf.tempAccountId : (root.TVStrategySnapshotManager?.getAccountId?.(buf.name, srcNow, combo) || buf.tempAccountId);
         if (dstAid) buf.tempAccountId = dstAid;
         if (tp && res && curRm === 'backtest' && !root.TVStratTabSession?.isDismissed?.(buf.name)) {
             tp.syncSimResult(buf.name, res, { accountId: dstAid, signalSource: srcNow, combo, symbol: simSym || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });

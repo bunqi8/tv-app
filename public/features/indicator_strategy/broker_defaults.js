@@ -93,9 +93,11 @@
         const paperSpec = ctx.paperSpec || null;
         const quote = ctx.liveQuote || null;
 
-        const isFyers = !mt5Spec && !mt5Info && isFyersSymbol(rawSym, fyersSpec, acc);
-        let broker = isFyers ? 'fyers' : ((mt5Spec || mt5Info || (pref && pref !== 'PAPER' && pref !== 'FYERS')) ? 'mt5' : 'paper');
-        if (acc && String(acc.boundBrokerKey || '').toLowerCase() === 'mt5') broker = 'mt5';
+        const accBoundBrk = acc ? String(acc.boundBrokerKey || '').toLowerCase() : '';
+        const isExplicitMt5 = accBoundBrk === 'mt5' || Boolean(acc && acc.boundServer && !String(acc.boundServer).toUpperCase().includes('FYERS') && !isFyersSymbol(rawSym, null, null));
+        const isFyers = !mt5Spec && !mt5Info && !isExplicitMt5 && isFyersSymbol(rawSym, fyersSpec, acc);
+        let broker = isFyers ? 'fyers' : ((isExplicitMt5 || mt5Spec || mt5Info || (pref && pref !== 'PAPER' && pref !== 'FYERS')) ? 'mt5' : 'paper');
+        if (accBoundBrk === 'mt5') broker = 'mt5';
 
         let brokerLabel = 'PAPER';
         if (isFyers) brokerLabel = 'FYERS';
@@ -223,7 +225,8 @@
         let mt5Spec = null, mt5Info = null, fyersSpec = null, paperSpec = null, quote = null, effAcc = account;
         try { mt5Spec = (mt5 && typeof mt5.getSymbolSpec === 'function') ? mt5.getSymbolSpec(symbol) : null; } catch (_) {}
         try { mt5Info = (mt5 && typeof mt5.getSymbolInfo === 'function') ? mt5.getSymbolInfo(clean) : null; } catch (_) {}
-        try { fyersSpec = (fss && typeof fss.getCachedOnly === 'function') ? fss.getCachedOnly(symbol) : null; } catch (_) {}
+        const explicitMt5 = Boolean(account && (String(account.boundBrokerKey || '').toLowerCase() === 'mt5' || (account.boundServer && !/fyers/i.test(String(account.boundServer)))));
+        try { fyersSpec = (!explicitMt5 && fss && typeof fss.getCachedOnly === 'function') ? fss.getCachedOnly(symbol) : null; } catch (_) {}
         try { paperSpec = (pt && typeof pt.getSymbolSpec === 'function') ? pt.getSymbolSpec(symbol, account && account.id) : null; } catch (_) {}
         try { quote = (root._liveQuotesBySymbol && (root._liveQuotesBySymbol[symbol] || root._liveQuotesBySymbol[clean])) || null; } catch (_) {}
         if (!effAcc && mt5) {

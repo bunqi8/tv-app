@@ -105,23 +105,76 @@
         return parts.length ? `${PREFIX_STRAT}${s}_${parts.join('_')}` : `${PREFIX_STRAT}${s}`;
     }
 
+    function findAllMatchingAccounts(strategyName, sym, res, broker = '') {
+        const brkSlug = normBrokerSlug(broker);
+        const wantStrat = slugKey(strategyName, 18);
+        const wantStrat16 = slugKey(strategyName, 16);
+        const wantSym = normSymSlug(sym);
+        const wantRes = normResSlug(res);
+        const out = [];
+        for (const g of listAccountsSync()) {
+            const gBrk = normBrokerSlug(g.broker || g.hl?.broker || g.tv?.broker || '');
+            const stratOk = slugKey(g.strategyName, 18) === wantStrat || (!brkSlug && slugKey(g.strategyName, 16) === wantStrat16);
+            if (!stratOk || normSymSlug(g.symbol) !== wantSym || normResSlug(g.res) !== wantRes) continue;
+            if (!brkSlug || !gBrk || gBrk === brkSlug) out.push(g);
+        }
+        return out.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+    }
+
     function findMatchingAccountId(strategyName, sym, res, broker = '') {
         const exact = makeCanonicalAccountId(strategyName, { symbol: sym, res, broker });
         for (const k of [`${exact}::bt::hl`, `${exact}::bt::tv`, `${exact}::live::hl`, `${exact}::live::tv`, `${exact}::replay::hl`, `${exact}::replay::tv`, `${exact}::hl`, `${exact}::tv`]) {
             if (_metaCache.has(k)) return exact;
         }
-        const brkSlug = normBrokerSlug(broker);
-        const wantStrat = slugKey(strategyName, 16);
-        const wantSym = normSymSlug(sym);
-        const wantRes = normResSlug(res);
-        for (const g of listAccountsSync()) {
-            const gBrk = normBrokerSlug(g.broker || g.hl?.broker || g.tv?.broker || '');
-            if (slugKey(g.strategyName, 18) === slugKey(strategyName, 18) && normSymSlug(g.symbol) === wantSym && normResSlug(g.res) === wantRes) {
-                if (!brkSlug || !gBrk || gBrk === brkSlug) return g.accountId;
-            }
-            if (!brkSlug && slugKey(g.strategyName, 16) === wantStrat && normSymSlug(g.symbol) === wantSym && normResSlug(g.res) === wantRes) return g.accountId;
+        const matches = findAllMatchingAccounts(strategyName, sym, res, broker);
+        return matches.length ? matches[0].accountId : exact;
+    }
+
+    function makeFreshAccountId(strategyName, combo = null, extraIds = []) {
+        const base = makeCanonicalAccountId(strategyName, combo);
+        const taken = new Set(Array.isArray(extraIds) ? extraIds.map((x) => String(x || '')) : []);
+        for (const k of _metaCache.keys()) taken.add(parseAccountIdFromLedgerKey(k));
+        let n = 2;
+        while (taken.has(`${base}_r${n}`) && n < 500) n++;
+        return `${base}_r${n}`;
+    }
+
+    function resolveBoundMetaSync(accountId) {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        if (!aid) return null;
+        const m = getMetaSync(aid, 'headless', 'backtest') || getMetaSync(aid, 'tv_chart', 'backtest') || getMetaSync(aid);
+        const acc = root.PaperTrading?.getAccountById?.(aid) || null;
+        const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(aid) || null;
+        const symbol = String(m?.symbol || cfg?.boundSymbol || '').trim();
+        const res = String(m?.res || cfg?.boundRes || '').trim();
+        const rawBrk = String(m?.broker || acc?.boundServer || cfg?.boundServer || cfg?.boundBroker || '').trim();
+        const brkSlug = normBrokerSlug(rawBrk);
+        const brokerKey = brkSlug === 'fyers' ? 'fyers' : (rawBrk ? 'mt5' : '');
+        const server = brokerKey === 'fyers' ? '' : rawBrk.replace(/^mt5@/i, '');
+        let currency = String(m?.currency || acc?.currency || '').toUpperCase();
+        if (!currency && symbol) {
+            currency = /^(NSE|BSE|MCX):/i.test(symbol) || /NIFTY|SENSEX|BANKEX/i.test(symbol) ? 'INR' : 'USD';
         }
-        return exact;
+        if (!symbol && !server && !currency) return null;
+        return { accountId: aid, symbol, res, brokerKey, server, broker: rawBrk, brokerLabel: shortBrokerDisplay(rawBrk), currency: currency || 'USD' };
+    }
+
+    function getBoundCurrencyForStrategy(stratName, buf = null, explicitAccId = '') {
+        const tryIds = [explicitAccId, root.TVBrokerPanel?.inspectedPaperAccountId, buf?.tempAccountId].filter(Boolean);
+        const want = String(stratName || '').trim().toLowerCase();
+        for (const id of tryIds) {
+            const s = String(id);
+            if (!s || s === '__sandbox__') continue;
+            const bm = resolveBoundMetaSync(s);
+            if (!bm || !bm.currency) continue;
+            const acc = root.PaperTrading?.getAccountById?.(s) || null;
+            const m = getMetaSync(s);
+            const accStrat = String(acc?.strategyName || m?.strategyName || '').trim().toLowerCase();
+            if (s === explicitAccId || s === buf?.tempAccountId || (want && accStrat === want)) {
+                return bm.currency === 'INR' ? 'INR' : 'USD';
+            }
+        }
+        return '';
     }
 
     // Back-compat alias (accepts old 3-arg signature but always returns canonical 1-row ID)
@@ -573,7 +626,11 @@
         normRunMode,
         fullRunMode,
         makeCanonicalAccountId,
+        findAllMatchingAccounts,
         findMatchingAccountId,
+        makeFreshAccountId,
+        resolveBoundMetaSync,
+        getBoundCurrencyForStrategy,
         makeAccountId,
         makeLedgerKey,
         parseModeFromLedgerKey,

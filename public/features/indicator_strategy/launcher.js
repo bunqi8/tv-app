@@ -506,6 +506,7 @@
                     <span>Also plot indicator on the chart <span id="tv-sl-plot-hint" style="color:var(--tvsl-mut);">(${MODE_META[mode].defaultPlot ? 'recommended for ' + MODE_META[mode].label : 'off by default for Backtest'})</span></span>
                 </label>
                 <div class="tvsl-desc" id="tv-sl-desc">${MODE_META[mode].desc}</div>
+                <div id="tv-sl-dup-hint" style="display:none;font-size:11px;padding:6px 9px;border-radius:7px;background:rgba(245,158,11,0.12);border:1px solid rgba(217,119,6,0.35);color:#92400e;"></div>
             </div>
             <div class="tvsl-ftr">
                 <span style="font-size:10.5px;color:var(--tvsl-mut);">Persists across reloads &amp; cache clears.</span>
@@ -549,12 +550,37 @@
             if (chosenSource === 'tv_chart') { const pe = ov.querySelector('#tv-sl-plot'); if (pe) pe.checked = true; }
             syncPlotHint();
         };
-        const scriptSel = mkSel('#tv-sl-script-slot', { id: 'tv-sl-script', items: buildScriptItems(), value: selScriptVal, searchPlaceholder: 'Search strategies…', minPopWidth: 320, maxTriggerBadges: 1, onChange: (v) => { selScriptVal = v; syncWarm(v); const meta = byScriptName.get(String(v || '').toLowerCase()); syncSourceBtns((meta && meta.source !== 'local') ? 'tv_chart' : (mode === 'backtest' ? 'headless' : 'tv_chart')); } });
+        const findExistingRuns = (nm, sym, res, brk) => {
+            const st = root.TVStrategySnapshotStore;
+            const out = st?.findAllMatchingAccounts ? st.findAllMatchingAccounts(nm, sym, res, brk) : [];
+            const seen = new Set(out.map((x) => x.accountId));
+            const baseId = st?.makeCanonicalAccountId ? st.makeCanonicalAccountId(nm, { symbol: sym, res, broker: brk }) : '';
+            for (const a of (root.PaperTrading?._meta?.accounts || [])) {
+                if (!a || !a.id || seen.has(a.id) || !a.id.startsWith('paper_temp_strat_')) continue;
+                if (baseId && (a.id === baseId || a.id.startsWith(`${baseId}_r`))) {
+                    seen.add(a.id);
+                    out.push({ accountId: a.id, strategyName: a.strategyName || nm, symbol: sym, res, broker: a.boundServer || brk });
+                }
+            }
+            return out;
+        };
+        const syncDupHint = () => {
+            const el = ov.querySelector('#tv-sl-dup-hint');
+            if (!el) return;
+            const nm = scriptSel?.getValue() || selScriptVal;
+            const tgt = readSelectedTarget();
+            const hits = (nm && tgt) ? findExistingRuns(nm, tgt.symbol, tgt.resolution, tgt.broker) : [];
+            if (!hits.length) { el.style.display = 'none'; return; }
+            el.style.display = 'block';
+            el.innerHTML = `⚠ <b>${hits.length} saved run${hits.length === 1 ? '' : 's'}</b> already exist for this strategy, ticker, timeframe &amp; server. Launching will ask to <b>Open Existing</b>, <b>Rerun Same</b>, or <b>Start Fresh (Keep Old)</b>.`;
+        };
+        const scriptSel = mkSel('#tv-sl-script-slot', { id: 'tv-sl-script', items: buildScriptItems(), value: selScriptVal, searchPlaceholder: 'Search strategies…', minPopWidth: 320, maxTriggerBadges: 1, onChange: (v) => { selScriptVal = v; syncWarm(v); const meta = byScriptName.get(String(v || '').toLowerCase()); syncSourceBtns((meta && meta.source !== 'local') ? 'tv_chart' : (mode === 'backtest' ? 'headless' : 'tv_chart')); syncDupHint(); } });
         mkSel('#tv-sl-acc-slot', { id: 'tv-sl-acc', items: buildAccountItems(), value: selAccVal, searchPlaceholder: 'Search Paper accounts…', minPopWidth: 310, maxTriggerBadges: 2, onChange: (v) => { selAccVal = v; } });
-        const tfSel = mkSel('#tv-sl-tf-slot', { id: 'tv-sl-tf', items: initTf.items, value: selTfVal, searchPlaceholder: 'Filter timeframe…', minPopWidth: 230, maxTriggerBadges: 1, onChange: (v) => { selTfVal = v; } });
-        const symSel = mkSel('#tv-sl-symbol-slot', { id: 'tv-sl-symbol', items: buildSymItems(mode), value: selSymVal, searchPlaceholder: 'Search ticker, server, broker…', minPopWidth: 380, maxTriggerBadges: 2, onChange: (v) => { selSymVal = v; const nextTf = buildTfItems(byGroupKey.get(v) || null, selTfVal); selTfVal = nextTf.pick; tfSel?.setItems(nextTf.items, nextTf.pick); } });
+        const tfSel = mkSel('#tv-sl-tf-slot', { id: 'tv-sl-tf', items: initTf.items, value: selTfVal, searchPlaceholder: 'Filter timeframe…', minPopWidth: 230, maxTriggerBadges: 1, onChange: (v) => { selTfVal = v; syncDupHint(); } });
+        const symSel = mkSel('#tv-sl-symbol-slot', { id: 'tv-sl-symbol', items: buildSymItems(mode), value: selSymVal, searchPlaceholder: 'Search ticker, server, broker…', minPopWidth: 380, maxTriggerBadges: 2, onChange: (v) => { selSymVal = v; const nextTf = buildTfItems(byGroupKey.get(v) || null, selTfVal); selTfVal = nextTf.pick; tfSel?.setItems(nextTf.items, nextTf.pick); syncDupHint(); } });
         syncWarm(selScriptVal);
         syncPlotHint();
+        syncDupHint();
 
         const close = () => { lxs?.closeActive?.(); ov.remove(); };
         const syncModeUI = (nextMode) => {
@@ -613,26 +639,47 @@
             };
             const baseSym = runner?.normBaseSym ? runner.normBaseSym(symbol) : String(symbol).split(':').pop().toUpperCase();
             const nRes = runner?.normResToken ? runner.normResToken(resolution) : normTfToken(resolution);
-            let paperAccId = '';
+            let paperAccId = '', forceFreshRerun = false;
             if (accPick && accPick !== '__temp__' && accPick.startsWith('paper_')) {
                 paperAccId = accPick;
             } else if (tp?.ensureTempAccount) {
                 const combo = { symbol: baseSym, res: nRes, broker: feed.server || feed.broker };
-                const existingTempId = tp.getTempAccountId?.(stratName, combo) || '';
-                const ms = chosenMode !== 'backtest' && existingTempId ? tp.getModeSummary?.(existingTempId, chosenMode) : null;
-                const hasModeTrades = Boolean(ms ? (ms.trades > 0 || ms.openPos > 0) : (existingTempId && root.TVStrategyLifecycle?.hasActiveLiveOrReplayTrades?.(stratName, existingTempId)));
-                if (chosenMode !== 'backtest' && hasModeTrades) {
-                    const okReplace = await root.TVStrategyLifecycle.confirmModal({
-                        title: `Reset ${chosenMode === 'replay' ? 'Replay' : 'Live'} ledger for "${stratName}"?`,
-                        body: `Only the ${chosenMode === 'replay' ? 'Replay' : 'Live'} scope for ${baseSym} ${nRes} will start fresh. Your saved Backtest ledger stays untouched.`,
-                        confirmLabel: 'Start Fresh',
-                        danger: true,
+                const existingRuns = findExistingRuns(stratName, baseSym, nRes, feed.server || feed.broker);
+                let targetTempId = existingRuns[0]?.accountId || (tp.getTempAccountId?.(stratName, combo) || '');
+                if (existingRuns.length > 0 && root.TVStrategyLifecycle?.confirmModal) {
+                    const choice = await root.TVStrategyLifecycle.confirmModal({
+                        title: `"${stratName}" already exists (${baseSym} · ${nRes})`,
+                        body: `${existingRuns.length} saved account${existingRuns.length === 1 ? '' : 's'} already exist on ${feed.server || feed.broker || 'this feed'}.\n• Open Existing keeps all saved trades & runs.\n• Rerun Same replaces only this ${chosenMode.toUpperCase()} ledger.\n• Start Fresh creates a separate run account (#${existingRuns.length + 1}) and keeps older runs intact.`,
+                        buttons: [
+                            { id: 'cancel', label: 'Cancel' },
+                            { id: 'fresh', label: 'Start Fresh (Keep Old)' },
+                            { id: 'rerun', label: 'Rerun Same', cls: 'dan' },
+                            { id: 'continue', label: 'Open Existing', cls: 'pri' },
+                        ],
                     });
-                    if (!okReplace) return;
+                    if (!choice || choice === 'cancel') return;
+                    if (choice === 'continue') {
+                        paperAccId = existingRuns[0].accountId;
+                        if (tp.switchStrategyModeView) tp.switchStrategyModeView(paperAccId, chosenMode);
+                        if (pt?.selectTabAccount) pt.selectTabAccount(paperAccId, false);
+                        if (root.TVBrokerPanel) { root.TVBrokerPanel.inspectedPaperAccountId = paperAccId; root.TVBrokerPanel.renderOrPatch?.('paper', true); }
+                        root.TVBottomDock?.openTab?.('paper');
+                        root.TVPaperStrategyTabs?.openSubTab?.(chosenMode === 'backtest' ? 'chains' : 'positions');
+                        if (chosenMode === 'backtest') root.TVStrategySnapshotUI?.checkSilentCacheDelta?.(paperAccId);
+                        root.FyersAPI?.showToast?.(`Opened existing "${stratName}" account (saved runs kept)`, 'info', 2600);
+                        return;
+                    }
+                    if (choice === 'fresh') {
+                        const existingIds = (pt?._meta?.accounts || []).map((a) => a && a.id).filter(Boolean);
+                        targetTempId = root.TVStrategySnapshotStore?.makeFreshAccountId?.(stratName, combo, existingIds) || `${targetTempId}_r${existingRuns.length + 1}`;
+                    } else if (choice === 'rerun') {
+                        forceFreshRerun = true;
+                    }
                 }
-                const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
-                const acc = tp.ensureTempAccount(stratName, { accountId: existingTempId || undefined, currency: cur, initialBalance: 100000, combo });
-                paperAccId = acc?.id || existingTempId || '';
+                const isFyersSym = /^(NSE|BSE|MCX):/i.test(symbol) || /NIFTY|SENSEX|BANKEX/i.test(baseSym);
+                const cur = isFyersSym ? 'INR' : 'USD';
+                const acc = tp.ensureTempAccount(stratName, { accountId: targetTempId || undefined, currency: cur, initialBalance: 100000, combo });
+                paperAccId = acc?.id || targetTempId || '';
                 if (chosenMode !== 'backtest' && paperAccId && tp.resetModeScope) tp.resetModeScope(paperAccId, chosenMode);
                 if (paperAccId && tp.switchStrategyModeView) tp.switchStrategyModeView(paperAccId, chosenMode);
             }
@@ -656,7 +703,7 @@
             if (shouldPlot) await plotStudyIfNeeded(stratName, symbol, nRes, true);
             if (chosenMode !== 'backtest' && !awaitingReplayCut) { root.TVLiveSession?.drawStartMarker?.(stratName, startedAtMs, chosenMode); root.TVLiveSession?.syncLiveCatchUp?.(stratName); }
             if (chosenMode === 'backtest') {
-                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker, accountId: paperAccId });
+                if (br?.openStandaloneTest) await br.openStandaloneTest(stratName, symbol, resolution, { plotted: shouldPlot, broker: selectedBroker, accountId: paperAccId, forceFull: forceFreshRerun });
                 if (srcVal === 'tv_chart') {
                     root.TVBacktestAutoSync?.unregister?.(stratName);
                     root.FyersAPI?.showToast?.('TV ledger ready — plotting chart signals', 'info', 2800);
