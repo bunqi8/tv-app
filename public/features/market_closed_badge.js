@@ -509,7 +509,7 @@
                 const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt);
                 if (globalScope.TVHolidayCalendarModal) openModal();
                 else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                    globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm1', { immediate: true }).then(openModal).catch(() => {});
+                    globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm2', { immediate: true }).then(openModal).catch(() => {});
                 }
             };
         }

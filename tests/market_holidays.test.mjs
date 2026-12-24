@@ -157,3 +157,24 @@ test('FYERS marketStatus is WebSocket-first, caches confirmed CLOSED, and maps P
     assert.equal(bseUi.state, 'auction');
     assert.equal(bseUi.label, 'Closing Auction');
 });
+
+test('append-only archive covers 2020-2027 India, 2004-2027 Global, and supports calType switcher override', () => {
+    const { mh } = loadStack();
+    const nowMs = Date.UTC(2026, 11, 25, 6, 0, 0);
+    assert.ok(mh.ALL_CALENDARS.length >= 6);
+
+    const nse = mh.getHolidaysList('XAUUSD', { nowMs, calType: 'NSE_BSE' });
+    assert.ok(nse.history.some((e) => e.ymd === '20200310')); // 2020 Holi
+    assert.ok(nse.history.some((e) => e.ymd === '20211104')); // 2021 Diwali
+    assert.ok(nse.history.some((e) => e.ymd === '20220301')); // 2022 Mahashivratri
+    assert.ok(nse.history.some((e) => e.ymd === '20230628')); // 2023 Bakri Id
+    assert.equal(nse.meta.policy, 'append_only_never_delete');
+
+    const mcx = mh.getHolidaysList('XAUUSD', { nowMs, calType: 'MCX' });
+    assert.ok(mcx.history.some((e) => e.ymd === '20200101'));
+    assert.ok(mcx.history.some((e) => e.ymd === '20231024'));
+
+    const metals = mh.getHolidaysList('NSE:NIFTY50-INDEX', { nowMs, calType: 'METALS_ENERGY' });
+    assert.ok(metals.history.some((e) => e.year === 2004));
+    assert.ok(metals.history.length >= 250);
+});

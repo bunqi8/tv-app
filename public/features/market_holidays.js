@@ -14,11 +14,20 @@
     const _ymdToUtcMs = (ymd) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)), 0, 0, 0);
     const _getData = () => (root && root.TVMarketHolidaysData) || null;
 
+    const ALL_CALENDARS = [
+        { id: 'NSE_BSE', label: 'NSE / BSE', broker: 'FYERS', tz: 'Asia/Kolkata', sample: 'NSE:NIFTY50-INDEX' },
+        { id: 'MCX', label: 'MCX Commodities', broker: 'FYERS', tz: 'Asia/Kolkata', sample: 'MCX:CRUDEOIL' },
+        { id: 'METALS_ENERGY', label: 'Metals & Energy', broker: 'MT5', tz: 'Etc/UTC', sample: 'XAUUSD' },
+        { id: 'US_INDICES', label: 'US Indices', broker: 'MT5', tz: 'Etc/UTC', sample: 'US100' },
+        { id: 'FOREX', label: 'Forex', broker: 'MT5', tz: 'Etc/UTC', sample: 'EURUSD' },
+        { id: 'CRYPTO', label: 'Crypto (24/7)', broker: 'ALL', tz: 'Etc/UTC', sample: 'BTCUSD' },
+    ];
+
     function _ensureDataLoaded() {
         if (_getData()) return Promise.resolve(_getData());
         if (_dataLoadPromise) return _dataLoadPromise;
         if (typeof root?.TVLazyLoadFeature === 'function') {
-            _dataLoadPromise = Promise.resolve(root.TVLazyLoadFeature('features/market_holidays_data.js?v=20261225mhd1', { immediate: true }))
+            _dataLoadPromise = Promise.resolve(root.TVLazyLoadFeature('features/market_holidays_data.js?v=20261225mhd2', { immediate: true }))
                 .then(() => {
                     _cache.clear();
                     try { root.dispatchEvent?.(new CustomEvent('tv_market_state_changed', { detail: { source: 'holidays_data' } })); } catch (_) {}
@@ -180,8 +189,8 @@
         return { holidays, earlyCloses, isVerified: true };
     }
 
-    function getSourceMeta(rawSym) {
-        const calType = classifySymbolCalendar(rawSym);
+    function getSourceMeta(rawSym, calTypeOverride = '') {
+        const calType = calTypeOverride || classifySymbolCalendar(rawSym);
         const data = _getData();
         const s = data?.sources?.[calType] || null;
         const verifiedYears = s?.verified_years || (calType === 'NSE_BSE' || calType === 'MCX' ? [] : [2024, 2025, 2026, 2027]);
@@ -190,6 +199,7 @@
             label: s?.label || (calType === 'CRYPTO' ? '24/7 Crypto' : `${calType} Standard`),
             url: s?.url || '',
             notes: s?.notes || '',
+            policy: data?.policy || 'append_only_never_delete',
             verifiedAt: data?.verified_at || 'static-fallback',
             verifiedYears,
             isYearVerified: (y) => verifiedYears.includes(Number(y)),
@@ -254,14 +264,19 @@
     function getHolidaysList(rawSym, opts = {}) {
         const nowMs = Number(opts.nowMs || Date.now());
         const baseSession = String(opts.baseSession || '');
-        const calType = classifySymbolCalendar(rawSym);
+        const calType = opts.calType || classifySymbolCalendar(rawSym);
         const effTz = opts.tz || (calType === 'NSE_BSE' || calType === 'MCX' ? 'Asia/Kolkata' : 'Etc/UTC');
-        const meta = getSourceMeta(rawSym);
+        const meta = getSourceMeta(rawSym, calType);
         const p = _tzParts(nowMs, effTz);
         const todayYmd = _ymd(p.year, p.month, p.day);
         const openHm = _extractOpenHm(baseSession);
 
-        const years = opts.years || Array.from(new Set([...(meta.verifiedYears || []), p.year - 1, p.year, p.year + 1])).sort();
+        const defaultYears = calType === 'CRYPTO'
+            ? []
+            : ((calType === 'NSE_BSE' || calType === 'MCX')
+                ? Array.from(new Set([...(meta.verifiedYears || []), p.year, p.year + 1]))
+                : Array.from(new Set([2004, ...Array.from({ length: (p.year + 2) - 2004 }, (_, i) => 2004 + i)])));
+        const years = (opts.years || defaultYears).sort((a, b) => a - b);
         const all = [];
         for (const y of years) {
             const yd = _buildYearData(calType, y, openHm);
@@ -280,8 +295,8 @@
         return { calType, todayYmd, meta, todayEntry, upcoming, history, all };
     }
 
-    function getNextHoliday(rawSym, nowMs = Date.now(), baseSession = '', tz = '') {
-        const list = getHolidaysList(rawSym, { nowMs, baseSession, tz });
+    function getNextHoliday(rawSym, nowMs = Date.now(), baseSession = '', tz = '', calTypeOverride = '') {
+        const list = getHolidaysList(rawSym, { nowMs, baseSession, tz, calType: calTypeOverride || undefined });
         const todayUtc = _ymdToUtcMs(list.todayYmd);
         const next = list.upcoming.find((e) => e.ymd > list.todayYmd) || null;
         if (!next) return null;
@@ -299,6 +314,7 @@
     _ensureDataLoaded();
 
     const api = {
+        ALL_CALENDARS,
         computeEasterUtc, classifySymbolCalendar, getSourceMeta,
         getCalendar, getDateInfo, getHolidaysList, getNextHoliday, getTvCalendarPatch,
         ensureDataLoaded: _ensureDataLoaded,

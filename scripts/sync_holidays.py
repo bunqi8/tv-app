@@ -90,16 +90,49 @@ def check_data(data: dict) -> int:
     return 0
 
 
+ARCHIVE_JSON = os.path.join(REPO_ROOT, "public", "data", "market_holidays_archive.json")
+
+
+def export_archive_json(data: dict) -> None:
+    os.makedirs(os.path.dirname(ARCHIVE_JSON), exist_ok=True)
+    # APPEND-ONLY safety: never drop historical years or dates already saved in archive JSON.
+    if os.path.isfile(ARCHIVE_JSON):
+        with open(ARCHIVE_JSON, "r", encoding="utf-8") as f:
+            prev = json.load(f)
+        for cal in ("NSE_BSE", "MCX"):
+            prev_cal = prev.get(cal, {})
+            cur_cal = data.setdefault(cal, {})
+            for yr, p_obj in prev_cal.items():
+                c_obj = cur_cal.setdefault(yr, {} if cal == "NSE_BSE" else {"full": {}, "mornOnly": {}, "eveOnly": {}})
+                if cal == "NSE_BSE":
+                    for k, v in p_obj.items():
+                        c_obj.setdefault(k, v)
+                else:
+                    for sec in ("full", "mornOnly", "eveOnly"):
+                        c_sec = c_obj.setdefault(sec, {})
+                        for k, v in p_obj.get(sec, {}).items():
+                            c_sec.setdefault(k, v)
+    with open(ARCHIVE_JSON, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Exported append-only archive -> {ARCHIVE_JSON}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="Validate local holiday data")
-    ap.add_argument("--fetch-nse", action="store_true", help="Fetch NSE JSON and compare")
+    ap.add_argument("--export-json", action="store_true", help="Export append-only public/data/market_holidays_archive.json")
+    ap.add_argument("--fetch-nse", action="store_true", help="Fetch NSE JSON and compare (never deletes history)")
     args = ap.parse_args()
     data = load_data_js()
-    if args.check or not args.fetch_nse:
+    if args.check or (not args.fetch_nse and not args.export_json):
         rc = check_data(data)
-        if not args.fetch_nse:
+        if not args.fetch_nse and not args.export_json:
             return rc
+    if args.export_json:
+        export_archive_json(data)
+    if not args.fetch_nse:
+        return 0
     try:
         live = fetch_nse_holidays()
     except Exception as exc:
