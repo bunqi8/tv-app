@@ -56,8 +56,9 @@ test('XAUUSD Christmas Eve 2026 early close agrees with calendar and jumps reope
     assert.equal(ui.officialOpen, false);
     assert.equal(ui.mismatch, false);
     assert.equal(ui.openMs, Date.UTC(2026, 11, 27, 23, 0, 0)); // Mon 28 Dec 04:30 IST!
-    assert.match(ui.title, /Christmas Eve/i);
-    assert.match(ui.opensAt, /Mon.*04:30 AM UTC\+5:30/i);
+    assert.equal(ui.title, 'Closed');
+    assert.match(ui.subtitle, /Christmas Eve/i);
+    assert.match(ui.opensAt, /Mon.*04:30 AM IST/i);
     assert.equal(getLsWrites(), 0);
 });
 

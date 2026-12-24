@@ -60,7 +60,7 @@ test('MT5 Christmas Eve early close mismatch reports Paused + TradingView correc
     assert.equal(ui.label, 'Paused · 00:15');
     assert.equal(ui.dotColor, '#f59e0b');
     assert.match(ui.officialLabel, /^Open/);
-    assert.match(ui.liveLabel, /Paused since 00:15/);
+    assert.match(ui.liveLabel, /00:15 IST · 11m ago/);
     assert.match(ui.mismatchNote, /Official schedule says Open.*00:15/i);
     assert.equal(ui.correction, '2305F1-1845:20261224');
 

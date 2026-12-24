@@ -219,6 +219,44 @@
         return (openHm && closeHm) ? `${openHm}–${closeHm}${tzLabel ? ` ${tzLabel}` : ''}` : `${spec.sessionRange} ${exchTz.replace(/^Etc\//, '')}`;
     }
 
+    const TZ_SHORT = {
+        'Asia/Kolkata': 'IST',
+        'Asia/Calcutta': 'IST',
+        'Etc/UTC': 'UTC',
+        'UTC': 'UTC',
+    };
+
+    function _shortTzLabel(ms, tzId) {
+        if (tzId && TZ_SHORT[tzId]) return TZ_SHORT[tzId];
+        if (tzId === 'America/New_York') {
+            try {
+                const raw = new Intl.DateTimeFormat('en-US', { timeZone: tzId, timeZoneName: 'short' }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value || '';
+                if (raw) return raw;
+            } catch (_) {}
+        }
+        return _offsetLabel(ms, tzId);
+    }
+
+    function _shortReason(s) {
+        return String(s || '')
+            .replace(/\s*\((early close|Morning closed|Evening closed)\)\s*/gi, ' · Early close')
+            .replace(/\s*—\s*last tick.*$/i, '')
+            .replace(/\s*\(server active\)\s*$/i, '')
+            .replace(/^\s*Holiday\s*—\s*/i, '')
+            .replace(/\s*·\s*·\s*/g, ' · ')
+            .trim();
+    }
+
+    function _fmtShortReopen(openMs, localTz) {
+        if (!Number.isFinite(openMs)) return '';
+        try {
+            const dPart = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: localTz || undefined }).format(new Date(openMs));
+            const tPart = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: localTz || undefined }).format(new Date(openMs));
+            const tz = _shortTzLabel(openMs, localTz);
+            return `${dPart} · ${tPart}${tz ? ` ${tz}` : ''}`;
+        } catch (_) { return formatLocalOpen(openMs, localTz); }
+    }
+
     function buildStatusContent(sym, mkt, nowMs, selectedTz) {
         if (!sym && !mkt) return null;
         const msApi = globalScope.TVMarketState;
@@ -240,84 +278,80 @@
             };
         const effMkt = { ...(mkt || {}), isOpen: resolved.isOpen, session: resolved.session || mkt?.session || '', timezone: resolved.timezone || mkt?.timezone || 'Etc/UTC', reason: resolved.reason || mkt?.reason || '', holidaysSet: resolved.holidaysSet || mkt?.holidaysSet || null, session_holidays: resolved.session_holidays || mkt?.session_holidays || '' };
         const effTz = selectedTz || _resolveSelectedTz(effMkt);
-        const tzLabel = effTz ? _offsetLabel(nowMs, effTz) : '';
-        const sessionLabel = _sessionWindowLabel(effMkt, nowMs, effTz);
+        const tzLabel = effTz ? _shortTzLabel(nowMs, effTz) : '';
+        const sessionLabel = _sessionWindowLabel(effMkt, nowMs, effTz).replace(/UTC\+5:30/g, 'IST');
         const tickHm = resolved.brokerTickMs > 0 ? _fmtHmInTz(resolved.brokerTickMs, effTz || effMkt.timezone) : '';
         const tickAge = _fmtAge(resolved.tickAgeSec);
-        const lastTickLabel = tickHm ? `${tickHm}${tzLabel ? ` ${tzLabel}` : ''}${tickAge ? ` (${tickAge})` : ''}` : (tickAge || 'No tick yet');
+        const lastTickLabel = tickHm ? `${tickHm}${tzLabel ? ` ${tzLabel}` : ''}${tickAge ? ` · ${tickAge}` : ''}` : (tickAge || '—');
 
         const mh = globalScope.TVMarketHolidays;
         const todayEntry = mh?.getDateInfo ? mh.getDateInfo(sym, nowMs, effMkt.session, effMkt.timezone) : null;
-        const todayLabel = todayEntry?.isHoliday
-            ? `Holiday · ${todayEntry.holidayName}`
-            : (todayEntry?.isEarlyClose ? todayEntry.holidayName : 'Normal session');
         const nextHol = mh?.getNextHoliday ? mh.getNextHoliday(sym, nowMs, effMkt.session, effMkt.timezone) : null;
-        const nextHolLabel = nextHol
-            ? `${nextHol.name} · ${nextHol.dayName} ${nextHol.ymd.slice(6, 8)}/${nextHol.ymd.slice(4, 6)} (${nextHol.daysAway}d)`
-            : '';
+        const nextName = nextHol ? String(nextHol.name || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '';
+        const nextWhen = nextHol ? (nextHol.daysAway === 1 ? 'Tomorrow' : `${nextHol.dayName} ${nextHol.ymd.slice(6, 8)}/${nextHol.ymd.slice(4, 6)} (${nextHol.daysAway}d)`) : '';
+        const nextHolLabel = nextHol ? `${nextName} · ${nextWhen}` : '';
 
         let cd = '', opensAt = '', openMs = null;
         if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
             openMs = computeNextOpenMs(effMkt, nowMs);
             cd = openMs ? formatCountdown(openMs - nowMs) : '';
-            const opensBase = openMs ? formatLocalOpen(openMs, effTz) : '';
-            const oTz = effTz ? _offsetLabel(openMs || nowMs, effTz) : tzLabel;
-            opensAt = (opensBase && oTz) ? `${opensBase} ${oTz}` : opensBase;
+            opensAt = openMs ? _fmtShortReopen(openMs, effTz) : '';
         }
 
-        let dotColor = '#10b981', label = 'Live', title = 'Market open — Live', liveLabel = 'Live';
+        let dotColor = '#10b981', label = 'Live', title = 'Open', subtitle = 'Live broker ticks', liveLabel = lastTickLabel;
         let mismatchNote = '';
         if (resolved.state === 'live') {
             dotColor = '#10b981';
             label = resolved.mismatch ? 'Live · Unscheduled' : 'Live';
-            title = resolved.mismatch ? 'Market open — Unscheduled' : 'Market open — Live';
-            liveLabel = resolved.brokerTickMs > 0 ? `Ticking · ${lastTickLabel}` : 'Live';
+            title = resolved.mismatch ? 'Open · Unscheduled' : 'Market open';
+            subtitle = resolved.mismatch ? 'Ticks arriving outside schedule' : 'Live broker ticks';
             if (resolved.mismatch) mismatchNote = 'Official schedule says Closed, but live broker ticks are arriving.';
         } else if (resolved.state === 'quiet') {
             dotColor = '#0ea5e9';
             label = 'Open · Quiet';
-            title = 'Open — No recent trades';
-            liveLabel = `Quiet · Last ${lastTickLabel}`;
+            title = 'Open · Quiet';
+            subtitle = 'No recent trades on this symbol';
         } else if (resolved.state === 'preopen') {
             dotColor = '#0ea5e9';
             label = 'Pre-Open';
-            title = 'Pre-Open session';
-            liveLabel = resolved.phaseLabel || 'Pre-Open';
+            title = 'Pre-Open';
+            subtitle = resolved.phaseLabel || 'Auction order entry';
         } else if (resolved.state === 'auction') {
             dotColor = '#f59e0b';
             label = 'Closing Auction';
-            title = 'Closing Auction (CAS)';
-            liveLabel = resolved.phaseLabel || 'Auction';
+            title = 'Closing Auction';
+            subtitle = resolved.phaseLabel || 'CAS window active';
         } else if (resolved.state === 'postclose') {
             dotColor = '#94a3b8';
             label = cd ? `Post-Close · ${cd}` : 'Post-Close';
-            title = resolved.phaseLabel || 'Post-Close session';
-            liveLabel = resolved.phaseLabel || 'Post-Close';
+            title = 'Post-Close';
+            subtitle = resolved.phaseLabel || 'After-hours window';
         } else if (resolved.state === 'closed') {
             dotColor = resolved.mismatch ? '#f59e0b' : '#94a3b8';
-            const holTag = resolved.holidayName && !resolved.mismatch;
+            const rawSub = resolved.holidayName || todayEntry?.holidayName || resolved.reason || '';
+            const cleanSub = _shortReason(rawSub);
             label = resolved.mismatch ? (tickHm ? `Paused · ${tickHm}` : 'Paused') : (cd ? `Closed · ${cd}` : 'Closed');
-            title = resolved.mismatch ? 'Market paused — Early close' : (holTag ? `Closed — ${resolved.holidayName}` : 'Market closed');
-            liveLabel = resolved.brokerTickMs > 0 ? `Paused since ${lastTickLabel}` : 'Closed';
+            title = resolved.mismatch ? 'Paused' : 'Closed';
+            subtitle = cleanSub || (resolved.mismatch ? 'Early close detected' : 'Outside trading session');
             if (resolved.mismatch) mismatchNote = `Official schedule says Open, but live feed paused${tickHm ? ` at ${tickHm}${tzLabel ? ` ${tzLabel}` : ''}` : ''}.`;
         } else {
             dotColor = '#ef4444';
             label = 'Feed Offline';
             title = 'Feed offline';
-            liveLabel = resolved.brokerTickMs > 0 ? `Stalled since ${lastTickLabel}` : 'No live feed';
-            if (resolved.mismatch) mismatchNote = 'Official schedule says Open, but no live ticks or peer feed are active.';
+            subtitle = 'No ticks or peer feed active';
+            if (resolved.mismatch) mismatchNote = 'Official schedule says Open, but the feed appears stalled.';
         }
 
         const officialLabel = `${resolved.officialOpen ? 'Open' : 'Closed'}${sessionLabel ? ` · ${sessionLabel}` : ''}`;
         const reason = String(resolved.reason || effMkt.reason || title).trim();
-        const tooltip = mismatchNote ? `${title} · ${mismatchNote}` : (opensAt ? `${title} · Opens ${opensAt}` : `${title}${sessionLabel ? ` · ${sessionLabel}` : ''}`);
+        const tooltip = mismatchNote ? `${title} · ${mismatchNote}` : (opensAt ? `${title} · ${subtitle} · Opens ${opensAt}` : `${title} · ${subtitle}`);
         return {
             sym, mkt: effMkt, state: resolved.state,
             mismatch: Boolean(resolved.mismatch),
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
-            dotColor, label, shortLabel: label, title,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel, todayLabel, nextHolLabel,
+            dotColor, label, shortLabel: label, title, subtitle,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -390,75 +424,46 @@
                 position: fixed;
                 z-index: 9999;
                 display: none;
-                min-width: 276px;
-                max-width: 340px;
-                padding: 12px 14px;
-                border-radius: 8px;
+                width: 296px;
+                padding: 13px 14px;
+                border-radius: 11px;
                 background: var(--tv-color-popup-background, var(--color-popup-background, #ffffff));
                 color: var(--tv-color-popup-element-text, var(--color-popup-element-text, #0f0f0f));
-                box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), 0 12px 32px rgba(0, 0, 0, 0.20);
                 border: 1px solid var(--tv-color-popup-element-divider-background, rgba(120, 123, 134, 0.22));
-                font: 400 13px/18px -apple-system, "system-ui", "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+                font: 400 12.5px/17px -apple-system, "system-ui", "Trebuchet MS", Roboto, Ubuntu, sans-serif;
             }
             #tv-mkt-closed-popover .tv-mcp-head {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 8px;
-                font-size: 13.5px;
-                font-weight: 600;
-                margin-bottom: 6px;
+                display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                font-size: 14px; font-weight: 700; margin-bottom: 2px;
             }
-            #tv-mkt-closed-popover .tv-mcp-head-l {
-                display: flex;
-                align-items: center;
-                gap: 7px;
-            }
+            #tv-mkt-closed-popover .tv-mcp-head-l { display: flex; align-items: center; gap: 7px; }
+            #tv-mkt-closed-popover .tv-mcp-subt { font-size: 12px; opacity: 0.68; margin: 0 0 9px 14px; }
             #tv-mkt-closed-popover .tv-mcp-broker {
-                font-size: 10px;
-                font-weight: 600;
-                letter-spacing: 0.04em;
-                padding: 1px 6px;
-                border-radius: 4px;
-                background: rgba(120, 123, 134, 0.14);
-                opacity: 0.85;
+                font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+                padding: 2px 6px; border-radius: 5px; background: rgba(120, 123, 134, 0.14); opacity: 0.85;
             }
-            #tv-mkt-closed-popover .tv-mcp-dot {
-                width: 7px;
-                height: 7px;
-                border-radius: 50%;
-                background: #f59e0b;
-                flex-shrink: 0;
-            }
-            #tv-mkt-closed-popover .tv-mcp-warn {
-                margin: 4px 0 8px;
-                padding: 7px 9px;
-                border-radius: 6px;
-                font-size: 12px;
-                line-height: 16px;
-                background: rgba(245, 158, 11, 0.14);
-                border: 1px solid rgba(245, 158, 11, 0.36);
-            }
-            #tv-mkt-closed-popover .tv-mcp-sub { opacity: 0.85; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
-            #tv-mkt-closed-popover .tv-mcp-div {
-                height: 1px;
-                margin: 8px 0;
-                background: var(--tv-color-popup-element-divider-background, rgba(120, 123, 134, 0.20));
-            }
-            #tv-mkt-closed-popover .tv-mcp-meta {
-                display: flex;
-                justify-content: space-between;
-                align-items: baseline;
-                gap: 12px;
-                margin-top: 3px;
-                font-size: 12px;
+            #tv-mkt-closed-popover .tv-mcp-dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; }
+            #tv-mkt-closed-popover .tv-mcp-hero {
+                padding: 8px 10px; border-radius: 8px; margin-bottom: 9px;
+                background: rgba(120, 123, 134, 0.07); border: 1px solid rgba(120, 123, 134, 0.14);
                 font-variant-numeric: tabular-nums;
             }
-            #tv-mkt-closed-popover .tv-mcp-meta > span:first-child { opacity: 0.65; white-space: nowrap; }
-            #tv-mkt-closed-popover .tv-mcp-meta > span:last-child { text-align: right; }
+            #tv-mkt-closed-popover .tv-mcp-hero-k { font-size: 12.5px; font-weight: 700; }
+            #tv-mkt-closed-popover .tv-mcp-hero-v { font-size: 11.5px; opacity: 0.72; margin-top: 1px; }
+            #tv-mkt-closed-popover .tv-mcp-warn {
+                margin: 0 0 9px; padding: 7px 9px; border-radius: 7px; font-size: 11.5px; line-height: 15px;
+                background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.36);
+            }
+            #tv-mkt-closed-popover .tv-mcp-meta {
+                display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+                margin-top: 5px; font-size: 11.5px; font-variant-numeric: tabular-nums;
+            }
+            #tv-mkt-closed-popover .tv-mcp-meta > span:first-child { opacity: 0.58; white-space: nowrap; flex-shrink: 0; }
+            #tv-mkt-closed-popover .tv-mcp-meta > span:last-child { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
             #tv-mkt-closed-popover .tv-mcp-cal-btn {
-                display: block; width: 100%; margin-top: 9px; padding: 6px 8px;
-                border-radius: 6px; border: 1px solid rgba(41,98,255,0.28);
+                display: block; width: 100%; margin-top: 11px; padding: 7px 10px;
+                border-radius: 7px; border: 1px solid rgba(41,98,255,0.30);
                 background: rgba(41,98,255,0.08); color: #2962ff;
                 font: 600 12px/16px -apple-system,"system-ui",Roboto,sans-serif;
                 cursor: pointer; text-align: center;
@@ -482,24 +487,21 @@
     function _renderPopoverContent(pop, info) {
         const brokerTag = info.broker ? `<span class="tv-mcp-broker">${_esc(info.broker)}</span>` : '';
         const warnBox = info.mismatchNote ? `<div class="tv-mcp-warn">${_esc(info.mismatchNote)}</div>` : '';
-        const reopenSub = info.countdown
-            ? `<div class="tv-mcp-sub">Reopens in <strong>${_esc(info.countdown)}</strong>${info.opensAt ? ` · ${_esc(info.opensAt)}` : ''}</div>`
-            : (info.opensAt ? `<div class="tv-mcp-sub">Reopens ${_esc(info.opensAt)}</div>` : '');
-        const corrRow = info.correction
-            ? `<div class="tv-mcp-meta"><span>Correction</span><span>${_esc(info.correction)}</span></div>` : '';
-        const todayRow = info.todayLabel
-            ? `<div class="tv-mcp-meta"><span>Today</span><span>${_esc(info.todayLabel)}</span></div>` : '';
+        const heroBox = (info.countdown || info.opensAt)
+            ? `<div class="tv-mcp-hero"><div class="tv-mcp-hero-k">${info.countdown ? `Reopens in ${_esc(info.countdown)}` : 'Next open'}</div>${info.opensAt ? `<div class="tv-mcp-hero-v">${_esc(info.opensAt)}</div>` : ''}</div>`
+            : '';
+        const tickRow = (info.lastTickLabel && info.lastTickLabel !== '—')
+            ? `<div class="tv-mcp-meta"><span>Last tick</span><span>${_esc(info.lastTickLabel)}</span></div>` : '';
+        const hoursRow = info.sessionLabel
+            ? `<div class="tv-mcp-meta"><span>Regular hours</span><span>${_esc(info.sessionLabel)}</span></div>` : '';
         const nextRow = info.nextHolLabel
             ? `<div class="tv-mcp-meta"><span>Next holiday</span><span>${_esc(info.nextHolLabel)}</span></div>` : '';
+        const diagTitle = info.correction ? `TV correction: ${info.correction}` : info.reason;
+        pop.setAttribute('title', diagTitle || '');
         pop.innerHTML = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
-            + warnBox
-            + reopenSub
-            + `<div class="tv-mcp-div"></div>`
-            + `<div class="tv-mcp-meta"><span>Official schedule</span><span>${_esc(info.officialLabel)}</span></div>`
-            + `<div class="tv-mcp-meta"><span>Live data feed</span><span>${_esc(info.liveLabel)}</span></div>`
-            + todayRow + nextRow + corrRow
-            + `<div class="tv-mcp-meta"><span>Detail</span><span>${_esc(info.reason)}</span></div>`
-            + `<button type="button" class="tv-mcp-cal-btn">View holiday calendar →</button>`;
+            + `<div class="tv-mcp-subt">${_esc(info.subtitle || info.reason)}</div>`
+            + warnBox + heroBox + tickRow + hoursRow + nextRow
+            + `<button type="button" class="tv-mcp-cal-btn">Holiday calendar →</button>`;
         const calBtn = pop.querySelector('.tv-mcp-cal-btn');
         if (calBtn) {
             calBtn.onclick = (e) => {

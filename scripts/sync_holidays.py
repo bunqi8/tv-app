@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Sync & verify official NSE trading holidays against public/features/market_holidays_data.js.
+"""Dynamic append-only market holiday & special-session sync pipeline.
 
-Uses NSE's official JSON endpoint (`https://www.nseindia.com/api/holiday-master?type=trading`)
-with a cookie-primed browser-like session. Gracefully handles Akamai/403 blocks without
-modifying existing verified data.
+Sources (never deletes historical records!):
+  1. Upstox API v2 (when UPSTOX_ACCESS_TOKEN env var is set — exact JSON timings
+     including Muhurat Trading, Union Budget weekend openings, and MCX morning/evening).
+  2. NSE official JSON (`holiday-master?type=trading` + `api/circulars` notice scan
+     for Muhurat / Budget / Special Live circulars), gracefully skipped on 403/Akamai.
+
+Outputs (append-only):
+  - public/data/market_holidays_archive.json
+  - public/features/market_holidays_data.js (regenerated cleanly when --write is set)
 
 Usage:
-  python3 scripts/sync_holidays.py --check          # Verify schema & print summary
-  python3 scripts/sync_holidays.py --fetch-nse      # Attempt live NSE fetch & print diff
+  python3 scripts/sync_holidays.py --check
+  python3 scripts/sync_holidays.py --export-json
+  python3 scripts/sync_holidays.py --sync --write
 """
 from __future__ import annotations
 
@@ -17,18 +24,21 @@ import http.cookiejar
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_JS = os.path.join(REPO_ROOT, "public", "features", "market_holidays_data.js")
+ARCHIVE_JSON = os.path.join(REPO_ROOT, "public", "data", "market_holidays_archive.json")
 NSE_HOME = "https://www.nseindia.com/"
-NSE_URL = "https://www.nseindia.com/api/holiday-master?type=trading"
+NSE_HOLIDAYS = "https://www.nseindia.com/api/holiday-master?type=trading"
+NSE_CIRCULARS = "https://www.nseindia.com/api/circulars?index=equities"
+UPSTOX_HOLIDAYS = "https://api.upstox.com/v2/market/holidays"
+UPSTOX_TIMINGS = "https://api.upstox.com/v2/market/timings/{date}"
 MONTHS = {"jan": "01", "feb": "02", "mar": "03", "apr": "04", "may": "05", "jun": "06",
           "jul": "07", "aug": "08", "sep": "09", "oct": "10", "nov": "11", "dec": "12"}
-
-
-import subprocess
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 
 def load_data_js() -> dict:
@@ -39,7 +49,98 @@ def load_data_js() -> dict:
     return json.loads(out)
 
 
-def fetch_nse_holidays(timeout: int = 12) -> dict[str, dict[str, str]]:
+def _ms_to_ist_hhmm(ms: int) -> str:
+    return dt.datetime.fromtimestamp(ms / 1000.0, tz=IST).strftime("%H%M")
+
+
+def merge_upstox(data: dict, token: str, timeout: int = 15) -> list[str]:
+    notes: list[str] = []
+    hdrs = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+    req = urllib.request.Request(UPSTOX_HOLIDAYS, headers=hdrs)
+    payload = json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8"))
+    if payload.get("status") != "success":
+        raise RuntimeError(f"Unexpected Upstox status: {payload.get('status')}")
+
+    nse_sp = data.setdefault("NSE_BSE_SPECIAL", {})
+    mcx_sp = data.setdefault("MCX_SPECIAL", {})
+    for row in payload.get("data", []):
+        iso = str(row.get("date", "")).strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
+            continue
+        ymd = iso.replace("-", "")
+        yr = iso[:4]
+        desc = str(row.get("description", "")).strip()
+        htype = str(row.get("holiday_type", "")).upper()
+        closed = {str(x).upper() for x in (row.get("closed_exchanges") or [])}
+        opened = row.get("open_exchanges") or []
+        if htype not in ("TRADING_HOLIDAY", "SPECIAL_TIMING"):
+            continue
+
+        # Capture exact open windows (Muhurat, Budget weekend, MCX partial sessions)
+        if opened:
+            for ox in opened:
+                ex = str(ox.get("exchange", "")).upper()
+                st_ms = int(ox.get("start_time") or 0)
+                en_ms = int(ox.get("end_time") or 0)
+                if not (st_ms > 0 and en_ms > st_ms):
+                    continue
+                rng = f"{_ms_to_ist_hhmm(st_ms)}-{_ms_to_ist_hhmm(en_ms)}"
+                if ex in ("NSE", "BSE"):
+                    prev = nse_sp.get(ymd)
+                    if not prev or prev.get("session") != rng:
+                        nse_sp[ymd] = {"name": desc, "session": rng}
+                        notes.append(f"NSE_BSE_SPECIAL {ymd}: {rng} ({desc})")
+                elif ex == "MCX":
+                    if rng.startswith("0900-1700"):
+                        data.setdefault("MCX", {}).setdefault(yr, {"full": {}, "mornOnly": {}, "eveOnly": {}})["mornOnly"][ymd] = f"{desc} (Evening closed)"
+                    elif rng.startswith("1700-"):
+                        data.setdefault("MCX", {}).setdefault(yr, {"full": {}, "mornOnly": {}, "eveOnly": {}})["eveOnly"][ymd] = f"{desc} (Morning closed)"
+                    else:
+                        prev = mcx_sp.get(ymd)
+                        if not prev or prev.get("session") != rng:
+                            mcx_sp[ymd] = {"name": desc, "session": rng}
+                            notes.append(f"MCX_SPECIAL {ymd}: {rng} ({desc})")
+
+        if htype == "TRADING_HOLIDAY":
+            if ("NSE" in closed or "BSE" in closed) and ymd not in nse_sp:
+                yr_map = data.setdefault("NSE_BSE", {}).setdefault(yr, {})
+                if ymd not in yr_map:
+                    yr_map[ymd] = desc
+                    notes.append(f"NSE_BSE {ymd}: {desc}")
+            if "MCX" in closed and ymd not in mcx_sp:
+                yr_mcx = data.setdefault("MCX", {}).setdefault(yr, {"full": {}, "mornOnly": {}, "eveOnly": {}})
+                if ymd not in yr_mcx["full"] and ymd not in yr_mcx["mornOnly"] and ymd not in yr_mcx["eveOnly"]:
+                    yr_mcx["full"][ymd] = desc
+                    notes.append(f"MCX {ymd}: {desc}")
+
+    # Probe today + upcoming weekend Budget/Feb 1 automatically via /timings/{date}
+    today = dt.date.today()
+    probe_dates = [today]
+    for y in (today.year, today.year + 1):
+        feb1 = dt.date(y, 2, 1)
+        if feb1 >= today and feb1.weekday() >= 5:
+            probe_dates.append(feb1)
+    for d in probe_dates:
+        iso = d.isoformat()
+        try:
+            t_req = urllib.request.Request(UPSTOX_TIMINGS.format(date=iso), headers=hdrs)
+            t_res = json.loads(urllib.request.urlopen(t_req, timeout=timeout).read().decode("utf-8"))
+            for ox in (t_res.get("data") or []):
+                ex = str(ox.get("exchange", "")).upper()
+                st_ms, en_ms = int(ox.get("start_time") or 0), int(ox.get("end_time") or 0)
+                if d.weekday() >= 5 and st_ms > 0 and en_ms > st_ms:
+                    rng = f"{_ms_to_ist_hhmm(st_ms)}-{_ms_to_ist_hhmm(en_ms)}"
+                    ymd = iso.replace("-", "")
+                    target = nse_sp if ex in ("NSE", "BSE") else (mcx_sp if ex == "MCX" else None)
+                    if target is not None and not target.get(ymd):
+                        target[ymd] = {"name": "Special Weekend Live Session", "session": rng}
+                        notes.append(f"WEEKEND_LIVE {ex} {ymd}: {rng}")
+        except Exception:
+            pass
+    return notes
+
+
+def fetch_nse_holidays(timeout: int = 12) -> tuple[dict[str, dict[str, str]], list[str]]:
     cj = http.cookiejar.CookieJar()
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
     op.addheaders = [
@@ -48,10 +149,7 @@ def fetch_nse_holidays(timeout: int = 12) -> dict[str, dict[str, str]]:
         ("Accept-Language", "en-US,en;q=0.9"),
     ]
     op.open(NSE_HOME, timeout=timeout).read()
-    req = urllib.request.Request(
-        NSE_URL,
-        headers={"Referer": "https://www.nseindia.com/resources/exchange-communication-holidays"},
-    )
+    req = urllib.request.Request(NSE_HOLIDAYS, headers={"Referer": "https://www.nseindia.com/resources/exchange-communication-holidays"})
     payload = json.loads(op.open(req, timeout=timeout).read().decode("utf-8"))
     out: dict[str, dict[str, str]] = {}
     for row in payload.get("CM", []):
@@ -60,9 +158,68 @@ def fetch_nse_holidays(timeout: int = 12) -> dict[str, dict[str, str]]:
         if len(parts) != 3 or parts[1].lower()[:3] not in MONTHS:
             continue
         ymd = f"{parts[2]}{MONTHS[parts[1].lower()[:3]]}{parts[0].zfill(2)}"
-        yr = parts[2]
-        out.setdefault(yr, {})[ymd] = str(row.get("description", "")).strip()
-    return out
+        out.setdefault(parts[2], {})[ymd] = str(row.get("description", "")).strip()
+
+    notices: list[str] = []
+    try:
+        c_req = urllib.request.Request(NSE_CIRCULARS, headers={"Referer": NSE_HOME})
+        c_data = json.loads(op.open(c_req, timeout=timeout).read().decode("utf-8"))
+        for item in (c_data.get("data") or [])[:60]:
+            subj = str(item.get("sub", ""))
+            if re.search(r"muhurat|budget|special\s+live", subj, re.I):
+                notices.append(f"{item.get('cirDisplayDate', '')} {subj}".strip())
+    except Exception:
+        pass
+    return out, notices
+
+
+def _append_only_merge(data: dict, prev: dict) -> dict:
+    for cal in ("NSE_BSE", "MCX"):
+        prev_cal = prev.get(cal, {})
+        cur_cal = data.setdefault(cal, {})
+        for yr, p_obj in prev_cal.items():
+            c_obj = cur_cal.setdefault(yr, {} if cal == "NSE_BSE" else {"full": {}, "mornOnly": {}, "eveOnly": {}})
+            if cal == "NSE_BSE":
+                for k, v in p_obj.items():
+                    if k not in data.get("NSE_BSE_SPECIAL", {}):
+                        c_obj.setdefault(k, v)
+            else:
+                for sec in ("full", "mornOnly", "eveOnly"):
+                    c_sec = c_obj.setdefault(sec, {})
+                    for k, v in p_obj.get(sec, {}).items():
+                        if k not in data.get("MCX_SPECIAL", {}):
+                            c_sec.setdefault(k, v)
+    for sp_key in ("NSE_BSE_SPECIAL", "MCX_SPECIAL"):
+        cur_sp = data.setdefault(sp_key, {})
+        for k, v in prev.get(sp_key, {}).items():
+            cur_sp.setdefault(k, v)
+    return data
+
+
+def write_outputs(data: dict, write_js: bool = False) -> None:
+    os.makedirs(os.path.dirname(ARCHIVE_JSON), exist_ok=True)
+    if os.path.isfile(ARCHIVE_JSON):
+        with open(ARCHIVE_JSON, "r", encoding="utf-8") as f:
+            _append_only_merge(data, json.load(f))
+    with open(ARCHIVE_JSON, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Exported append-only archive -> {ARCHIVE_JSON}")
+    if write_js:
+        js = (
+            "/* Versioned Append-Only Multi-Year Holiday Archive (`window.TVMarketHolidaysData`).\n"
+            " * POLICY: APPEND-ONLY — historical holidays are NEVER deleted.\n"
+            " * Generated/updated by `scripts/sync_holidays.py` (Upstox v2 / NSE official sources).\n"
+            " * Persisted permanently in GitHub + Hugging Face Space; zero runtime API calls. */\n"
+            "(function (root) {\n    'use strict';\n\n"
+            f"    const DATA = {json.dumps(data, indent=4, sort_keys=True)};\n\n"
+            "    if (root) root.TVMarketHolidaysData = DATA;\n"
+            "    if (typeof module !== 'undefined' && module.exports) module.exports = DATA;\n"
+            "})(typeof window !== 'undefined' ? window : globalThis);\n"
+        )
+        with open(DATA_JS, "w", encoding="utf-8") as f:
+            f.write(js)
+        print(f"Regenerated -> {DATA_JS}")
 
 
 def check_data(data: dict) -> int:
@@ -83,6 +240,7 @@ def check_data(data: dict) -> int:
             if bad:
                 errors.append(f"{cal} {yr}: invalid dates {bad}")
             print(f"  {cal:8s} {yr}: {count:2d} holidays/partial entries")
+    print(f"  SPECIAL  NSE/BSE={len(data.get('NSE_BSE_SPECIAL', {}))} MCX={len(data.get('MCX_SPECIAL', {}))}")
     print(f"Verified at: {data.get('verified_at')} | Current year: {dt.date.today().year}")
     if errors:
         print("ERRORS:", errors, file=sys.stderr)
@@ -90,73 +248,53 @@ def check_data(data: dict) -> int:
     return 0
 
 
-ARCHIVE_JSON = os.path.join(REPO_ROOT, "public", "data", "market_holidays_archive.json")
-
-
-def export_archive_json(data: dict) -> None:
-    os.makedirs(os.path.dirname(ARCHIVE_JSON), exist_ok=True)
-    # APPEND-ONLY safety: never drop historical years or dates already saved in archive JSON.
-    if os.path.isfile(ARCHIVE_JSON):
-        with open(ARCHIVE_JSON, "r", encoding="utf-8") as f:
-            prev = json.load(f)
-        for cal in ("NSE_BSE", "MCX"):
-            prev_cal = prev.get(cal, {})
-            cur_cal = data.setdefault(cal, {})
-            for yr, p_obj in prev_cal.items():
-                c_obj = cur_cal.setdefault(yr, {} if cal == "NSE_BSE" else {"full": {}, "mornOnly": {}, "eveOnly": {}})
-                if cal == "NSE_BSE":
-                    for k, v in p_obj.items():
-                        # Never re-import a special live session (Muhurat / Budget) back as a full closure!
-                        if k in data.get("NSE_BSE_SPECIAL", {}):
-                            continue
-                        c_obj.setdefault(k, v)
-                else:
-                    for sec in ("full", "mornOnly", "eveOnly"):
-                        c_sec = c_obj.setdefault(sec, {})
-                        for k, v in p_obj.get(sec, {}).items():
-                            if k in data.get("MCX_SPECIAL", {}):
-                                continue
-                            c_sec.setdefault(k, v)
-        for sp_key in ("NSE_BSE_SPECIAL", "MCX_SPECIAL"):
-            prev_sp = prev.get(sp_key, {})
-            cur_sp = data.setdefault(sp_key, {})
-            for k, v in prev_sp.items():
-                cur_sp.setdefault(k, v)
-    with open(ARCHIVE_JSON, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
-    print(f"Exported append-only archive -> {ARCHIVE_JSON}")
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="Validate local holiday data")
-    ap.add_argument("--export-json", action="store_true", help="Export append-only public/data/market_holidays_archive.json")
-    ap.add_argument("--fetch-nse", action="store_true", help="Fetch NSE JSON and compare (never deletes history)")
+    ap.add_argument("--export-json", action="store_true", help="Export append-only archive JSON")
+    ap.add_argument("--fetch-nse", action="store_true", help="Attempt NSE JSON + circulars fetch")
+    ap.add_argument("--sync", action="store_true", help="Run full official sync (Upstox if token set, else NSE)")
+    ap.add_argument("--write", action="store_true", help="Rewrite archive JSON + market_holidays_data.js on updates")
     args = ap.parse_args()
+
     data = load_data_js()
-    if args.check or (not args.fetch_nse and not args.export_json):
-        rc = check_data(data)
-        if not args.fetch_nse and not args.export_json:
-            return rc
-    if args.export_json:
-        export_archive_json(data)
-    if not args.fetch_nse:
-        return 0
-    try:
-        live = fetch_nse_holidays()
-    except Exception as exc:
-        print(f"NSE fetch unavailable ({exc}); keeping verified local data untouched.")
-        return 0
-    for yr, entries in sorted(live.items()):
-        local = data.get("NSE_BSE", {}).get(yr, {})
-        added = sorted(set(entries) - set(local))
-        removed = sorted(set(local) - set(entries))
-        if added or removed:
-            print(f"NSE DIFF {yr}: +{added} -{removed}")
-        else:
-            print(f"NSE {yr}: in sync ({len(entries)} entries)")
-    return 0
+    changed: list[str] = []
+
+    if args.sync or args.fetch_nse:
+        up_tok = os.environ.get("UPSTOX_ACCESS_TOKEN", "").strip()
+        if args.sync and up_tok:
+            try:
+                changed.extend(merge_upstox(data, up_tok))
+                print(f"Upstox sync OK ({len(changed)} updates)")
+            except Exception as exc:
+                print(f"Upstox sync unavailable ({exc}); falling back to NSE.")
+        try:
+            live_nse, notices = fetch_nse_holidays()
+            for yr, entries in sorted(live_nse.items()):
+                local = data.setdefault("NSE_BSE", {}).setdefault(yr, {})
+                for k, v in entries.items():
+                    if k in data.get("NSE_BSE_SPECIAL", {}):
+                        continue
+                    if k not in local:
+                        local[k] = v
+                        changed.append(f"NSE_BSE {k}: {v}")
+            if notices:
+                print("NSE Special Circulars detected:", *notices, sep="\n  - ")
+        except Exception as exc:
+            print(f"NSE fetch unavailable ({exc}); keeping verified local data untouched.")
+
+    if changed:
+        data["verified_at"] = dt.date.today().isoformat()
+        for cal in ("NSE_BSE", "MCX"):
+            yrs = sorted(int(y) for y in data.get(cal, {}).keys() if str(y).isdigit())
+            if yrs and cal in data.get("sources", {}):
+                data["sources"][cal]["verified_years"] = yrs
+        print(f"Updates found ({len(changed)}):", *changed, sep="\n  + ")
+
+    if args.export_json or (args.write and changed):
+        write_outputs(data, write_js=bool(args.write and changed))
+
+    return check_data(data)
 
 
 if __name__ == "__main__":
