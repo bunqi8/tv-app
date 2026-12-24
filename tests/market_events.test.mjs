@@ -132,3 +132,25 @@ test('force refresh emits final notification with loading=false so spinner alway
     assert.equal(seen[1].loading, false);
     assert.equal(seen[1].avail, true);
 });
+
+test('getEventSummary counts today events/high and finds next High event within 14d', () => {
+    const { api } = loadEventsMod();
+    const now = Date.UTC(2026, 11, 25, 2, 0, 0); // 25 Dec 07:30 IST
+    api._setDataForTests({
+        available: true,
+        updated_utc_ms: now,
+        events: [
+            { id: 'h1', time_utc_ms: Date.UTC(2026, 11, 24, 22, 0, 0), date_ymd: '2026-12-25', currency: 'USD', name: 'Christmas Day', type: 'holiday', importance: 'none' },
+            { id: 'i1', time_utc_ms: Date.UTC(2026, 11, 25, 11, 30, 0), currency: 'INR', name: 'FX Reserves', type: 'indicator', importance: 'low' },
+            { id: 'u1', time_utc_ms: Date.UTC(2026, 11, 30, 14, 45, 0), currency: 'USD', name: 'MNI Chicago PMI', type: 'indicator', importance: 'high' },
+        ],
+    });
+    const sIn = api.getEventSummary('NSE:NIFTY50-INDEX', now, 'Asia/Kolkata');
+    assert.equal(sIn.todayCount, 2);
+    assert.equal(sIn.todayHighCount, 0);
+    assert.equal(sIn.nextHigh?.id, 'u1');
+    assert.equal(sIn.nextHighToday, false);
+    const sUs = api.getEventSummary('THE 5%ERS:BTCUSD', now, 'Asia/Kolkata');
+    assert.equal(sUs.todayCount, 1);
+    assert.equal(sUs.nextHigh?.id, 'u1');
+});

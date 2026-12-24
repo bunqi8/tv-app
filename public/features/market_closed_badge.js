@@ -290,10 +290,21 @@
         const nextName = nextHol ? String(nextHol.name || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '';
         const nextWhen = nextHol ? (nextHol.daysAway === 1 ? 'Tomorrow' : `${nextHol.dayName} ${nextHol.ymd.slice(6, 8)}/${nextHol.ymd.slice(4, 6)} (${nextHol.daysAway}d)`) : '';
         const nextHolLabel = nextHol ? `${nextName} · ${nextWhen}` : '';
-        const nextEv = globalScope.TVMarketEvents?.getNextHighEvent?.(sym, nowMs, 48 * 3600000) || null;
-        const nextEvCd = nextEv ? formatCountdown(Math.max(0, Number(nextEv.time_utc_ms) - nowMs)) : '';
-        const nextEventLabel = nextEv ? `${nextEv.currency || ''} ${String(nextEv.name || '').slice(0, 26)}${nextEvCd ? ` · ${nextEvCd}` : ''}`.trim() : '';
-        const evChip = globalScope.TVMarketEventAlerts?.getFooterChip?.(sym, nowMs) || null;
+        const evSum = globalScope.TVMarketEvents?.getEventSummary?.(sym, nowMs, effTz || effMkt.timezone) || null;
+        const nextEv = evSum?.nextHigh || globalScope.TVMarketEvents?.getNextHighEvent?.(sym, nowMs, 14 * 86400000) || null;
+        let nextEventLabel = '';
+        if (nextEv) {
+            const diff = Math.max(0, Number(nextEv.time_utc_ms) - nowMs);
+            let when = '';
+            if (diff <= 24 * 3600000) when = formatCountdown(diff) || 'Now';
+            else { try { when = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: effTz || effMkt.timezone }).format(new Date(nextEv.time_utc_ms)); } catch (_) { when = formatCountdown(diff); } }
+            nextEventLabel = `${nextEv.currency || ''} ${String(nextEv.name || '').slice(0, 22)}${when ? ` · ${when}` : ''}`.trim();
+        }
+        const todayEvLabel = (evSum && evSum.todayCount > 0) ? `${evSum.todayCount} ${evSum.todayCount === 1 ? 'event' : 'events'}${evSum.todayHighCount > 0 ? ` (${evSum.todayHighCount} High)` : ''}` : '';
+        let evChip = globalScope.TVMarketEventAlerts?.getFooterChip?.(sym, nowMs) || null;
+        if (!evChip && nextEv && evSum?.nextHighInMs != null && evSum.nextHighInMs <= 24 * 3600000) {
+            evChip = { text: `${nextEv.currency || 'EVT'} ${formatCountdown(evSum.nextHighInMs)}`, severity: 'day', timeUtcMs: Number(nextEv.time_utc_ms), count: evSum.todayHighCount || 1, tooltip: `High impact today: ${nextEv.name}` };
+        }
 
         let cd = '', opensAt = '', openMs = null;
         if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
@@ -355,7 +366,7 @@
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
             dotColor, label, shortLabel: label, title, subtitle,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel, evChip,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel, todayEvLabel, evChip,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -430,6 +441,7 @@
                 padding: 2px 6px; border-radius: 999px; margin-left: 2px;
                 background: rgba(245, 158, 11, 0.18); color: #b45309; cursor: pointer;
             }
+            #tv-mkt-closed-status-pill .tv-mc-ev[data-sev="day"] { background: rgba(120, 123, 134, 0.14); color: inherit; opacity: 0.78; font-weight: 600; }
             #tv-mkt-closed-status-pill .tv-mc-ev[data-sev="warn"] { background: rgba(234, 88, 12, 0.18); color: #c2410c; }
             #tv-mkt-closed-status-pill .tv-mc-ev[data-sev="crit"] { background: rgba(220, 38, 38, 0.18); color: #dc2626; }
             #tv-mkt-closed-popover {
@@ -511,12 +523,14 @@
             ? `<div class="tv-mcp-meta"><span>Regular hours</span><span>${_esc(info.sessionLabel)}</span></div>` : '';
         const nextRow = info.nextHolLabel
             ? `<div class="tv-mcp-meta"><span>Next holiday</span><span>${_esc(info.nextHolLabel)}</span></div>` : '';
+        const todayRow = info.todayEvLabel
+            ? `<div class="tv-mcp-meta tv-mcp-today" style="cursor:pointer" title="Click to open today's events"><span>Today</span><span>${_esc(info.todayEvLabel)}</span></div>` : '';
         const evRow = info.nextEventLabel
-            ? `<div class="tv-mcp-meta tv-mcp-ev" title="Click to open Economic Events"><span>Next event</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
+            ? `<div class="tv-mcp-meta tv-mcp-ev" title="Click to open Economic Events"><span>Next high</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
         if (pop.hasAttribute('title')) pop.removeAttribute('title');
         const nextHtml = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
             + `<div class="tv-mcp-subt">${_esc(info.subtitle || info.reason)}</div>`
-            + warnBox + heroBox + tickRow + hoursRow + nextRow + evRow
+            + warnBox + heroBox + tickRow + hoursRow + nextRow + todayRow + evRow
             + `<button type="button" class="tv-mcp-cal-btn">Holiday calendar →</button>`;
         // Skip DOM rewrite when nothing changed so hover/focus never flickers or jitters.
         if (pop.dataset.htmlSig === nextHtml) return;
@@ -527,9 +541,11 @@
             const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
             if (globalScope.TVHolidayCalendarModal) openModal();
             else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true }).then(openModal).catch(() => {});
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcme', { immediate: true }).then(openModal).catch(() => {});
             }
         };
+        const tdEl = pop.querySelector('.tv-mcp-today');
+        if (tdEl) tdEl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openCalTab('events'); };
         const evEl = pop.querySelector('.tv-mcp-ev');
         if (evEl) evEl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openCalTab('events'); };
         const calBtn = pop.querySelector('.tv-mcp-cal-btn');
@@ -542,7 +558,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me6')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me7')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
@@ -655,7 +671,7 @@
                                     const go = () => globalScope.TVHolidayCalendarModal?.open?.(cur.sym, cur.mkt, { tab: 'events' });
                                     if (globalScope.TVHolidayCalendarModal) go();
                                     else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                                        globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true }).then(go).catch(() => {});
+                                        globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcme', { immediate: true }).then(go).catch(() => {});
                                     }
                                 };
                                 btn.appendChild(evEl);
@@ -714,7 +730,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me6')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me7')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }

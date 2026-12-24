@@ -25,7 +25,7 @@
                 root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs9', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me6', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me7', { immediate: true }),
                 root.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea2', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce6', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
@@ -259,7 +259,7 @@
                 </div>
                 <div class="hc-tabs">
                     <button type="button" class="hc-tab${activeTab === 'calendar' ? ' active' : ''}" data-tab="calendar">Calendar</button>
-                    <button type="button" class="hc-tab${activeTab === 'events' ? ' active' : ''}" data-tab="events">Events</button>
+                    <button type="button" class="hc-tab${activeTab === 'events' ? ' active' : ''}" data-tab="events">${(() => { const tc = root.TVMarketEvents?.getEventSummary?.(targetSym, nowMs, effChartTz)?.todayCount || 0; return tc > 0 ? `Events (${tc} today)` : 'Events'; })()}</button>
                     <button type="button" class="hc-tab${activeTab === 'upcoming' ? ' active' : ''}" data-tab="upcoming">Upcoming (${list.upcoming.length})</button>
                     <button type="button" class="hc-tab${activeTab === 'history' ? ' active' : ''}" data-tab="history">History (${list.history.length})</button>
                     <button type="button" class="hc-tab${activeTab === 'observed' ? ' active' : ''}" data-tab="observed">Observed</button>

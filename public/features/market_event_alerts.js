@@ -231,7 +231,7 @@
         const mkt = typeof root.getMarketStatus === 'function' ? root.getMarketStatus(sym) : null;
         if (root.TVHolidayCalendarModal?.open) root.TVHolidayCalendarModal.open(sym, mkt, { tab: 'events' });
         else if (typeof root.TVLazyLoadFeature === 'function') {
-            root.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmd', { immediate: true })
+            root.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcme', { immediate: true })
                 .then(() => root.TVHolidayCalendarModal?.open?.(sym, mkt, { tab: 'events' }))
                 .catch(() => {});
         }

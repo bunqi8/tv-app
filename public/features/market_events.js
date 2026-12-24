@@ -190,6 +190,33 @@
         return null;
     }
 
+    function getEventSummary(sym, nowMs = Date.now(), tz = 'Etc/UTC') {
+        if (!_state.available || !_state.events.length) return { todayCount: 0, todayHighCount: 0, nextHigh: null, nextHighInMs: null, nextHighToday: false };
+        const curs = new Set(currenciesForSymbol(sym));
+        const dtf = (() => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Etc/UTC', year: 'numeric', month: '2-digit', day: '2-digit' }); } catch (_) { return null; } })();
+        const dayOf = (ms) => dtf ? dtf.format(new Date(ms)) : new Date(ms).toISOString().slice(0, 10);
+        const todayKey = dayOf(nowMs);
+        const maxAhead = nowMs + 14 * 86400000;
+        let todayCount = 0, todayHighCount = 0, nextHigh = null;
+        for (const ev of _state.events) {
+            const t = Number(ev.time_utc_ms || 0);
+            if (!(t > 0)) continue;
+            const ec = String(ev.currency || '').toUpperCase().trim();
+            if (curs.size && ec && !curs.has(ec)) continue;
+            const isHol = ev.type === 'holiday';
+            const isHi = !isHol && ev.importance === 'high';
+            const evKey = (isHol && ev.date_ymd) ? String(ev.date_ymd) : dayOf(t);
+            if (evKey === todayKey && (isHol || t >= nowMs - 30 * 60000)) {
+                todayCount++;
+                if (isHi) todayHighCount++;
+            }
+            if (!nextHigh && isHi && t >= (nowMs - 60000) && t <= maxAhead) nextHigh = ev;
+        }
+        const nextHighInMs = nextHigh ? Math.max(0, Number(nextHigh.time_utc_ms) - nowMs) : null;
+        const nextHighToday = Boolean(nextHigh && dayOf(Number(nextHigh.time_utc_ms)) === todayKey);
+        return { todayCount, todayHighCount, nextHigh, nextHighInMs, nextHighToday };
+    }
+
     function formatVal(v, unit, mult) {
         if (v == null || !Number.isFinite(Number(v))) return '—';
         const n = Number(v);
@@ -215,7 +242,7 @@
 
     const api = {
         currenciesForSymbol, ensureLoaded, onWsRev, getState,
-        getEventsForSymbol, getNextHighEvent, formatVal, formatCountdown,
+        getEventsForSymbol, getNextHighEvent, getEventSummary, formatVal, formatCountdown,
         getRawEvents: () => _state.events,
         _setDataForTests: (p) => _applyPayload(p, Number(p?.updated_utc_ms || 0)),
         _resetForTests: () => {
