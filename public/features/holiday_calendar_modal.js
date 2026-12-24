@@ -22,12 +22,12 @@
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs6', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs7', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me3', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me4', { immediate: true }),
                 root.TVLazyLoadFeature('features/market_event_alerts.js?v=20261225mea1', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce3', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce4', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }

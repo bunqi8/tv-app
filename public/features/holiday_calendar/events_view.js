@@ -104,7 +104,7 @@
                     <button type="button" data-ev-win="upcoming"${evWindow === 'upcoming' ? ' class="active"' : ''}>Upcoming</button>
                     <button type="button" data-ev-win="past"${evWindow === 'past' ? ' class="active"' : ''}>Past 7d</button>
                 </div>
-                <button type="button" class="hce-refresh" data-ev-refresh="1" title="Refresh MT5 calendar">↻</button>
+                <button type="button" class="hce-refresh${st.loading ? ' spinning' : ''}" data-ev-refresh="1"${st.loading ? ' disabled' : ''} title="Force MT5 calendar refresh">↻</button>
             </div>
             <div class="hce-chips">${priBtns}</div>
         </div>`;
@@ -120,7 +120,10 @@
         }
 
         const rows = api.getEventsForSymbol(sym, { scope, priority, window: evWindow, nowMs });
-        const metaTxt = `${rows.length} ${rows.length === 1 ? 'event' : 'events'} · ${tzShort}${st.updatedUtcMs ? ` · Synced ${_fmtAge(st.updatedUtcMs, nowMs)}` : ''} · MT5 Native`;
+        const syncPart = st.loading
+            ? 'Refreshing from MT5…'
+            : `${st.checkedAt ? `Checked ${_fmtAge(st.checkedAt, nowMs)} · ` : ''}${st.updatedUtcMs ? `MT5 updated ${_fmtAge(st.updatedUtcMs, nowMs)}` : 'MT5 Native'}`;
+        const metaTxt = `${rows.length} ${rows.length === 1 ? 'event' : 'events'} · ${tzShort} · ${syncPart}${st.loading || !st.updatedUtcMs ? '' : ' · MT5 Native'}`;
         const metaHtml = `<div class="hce-meta"><span>${_esc(metaTxt)}</span></div>`;
         if (!rows.length) {
             return ctrlHtml + metaHtml + `<div class="hc-empty">No matching events for this filter. Try switching to <strong>All</strong> currencies or another priority.</div>`;

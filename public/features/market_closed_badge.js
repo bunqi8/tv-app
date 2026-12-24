@@ -523,7 +523,7 @@
             const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
             if (globalScope.TVHolidayCalendarModal) openModal();
             else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmb', { immediate: true }).then(openModal).catch(() => {});
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcmc', { immediate: true }).then(openModal).catch(() => {});
             }
         };
         const evEl = pop.querySelector('.tv-mcp-ev');
@@ -538,7 +538,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me3')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me4')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
@@ -713,7 +713,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me3')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me4')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }

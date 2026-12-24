@@ -225,6 +225,9 @@
                 border-radius: 7px; width: 28px; height: 26px; font-size: 14px; cursor: pointer; line-height: 1;
             }
             #${MODAL_ID} .hce-refresh:hover { border-color: var(--hc-accent); color: var(--hc-accent); }
+            #${MODAL_ID} .hce-refresh:disabled { opacity: 0.6; cursor: wait; }
+            #${MODAL_ID} .hce-refresh.spinning { animation: hceSpin 0.8s linear infinite; color: var(--hc-accent); border-color: var(--hc-accent); }
+            @keyframes hceSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
             #${MODAL_ID} .hce-chips { display: flex; gap: 5px; flex-wrap: wrap; }
             #${MODAL_ID} .hce-chip {
                 border: 1px solid var(--hc-line); background: var(--hc-bg); color: inherit;

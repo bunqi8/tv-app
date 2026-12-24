@@ -95,5 +95,9 @@ test('onWsRev deduplicates fetches and writes zero localStorage keys', async () 
     await api.ensureLoaded();
     assert.equal(calls, 1);
     assert.equal(fetchUrls[0], 'https://example-bridge.test/api/calendar?limit=2000');
+    await api.ensureLoaded(null, { force: true });
+    assert.equal(calls, 2);
+    assert.equal(fetchUrls[1], 'https://example-bridge.test/api/calendar?limit=2000&refresh=1');
+    assert.ok(api.getState().checkedAt > 0);
     assert.equal(lsWrites.length, 0);
 });

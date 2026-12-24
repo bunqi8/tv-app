@@ -15,6 +15,7 @@
         updatedUtcMs: 0,
         revSeen: 0,
         fetchedAt: 0,
+        checkedAt: 0,
         loading: false,
         lastError: '',
         events: [],
@@ -56,6 +57,7 @@
         if (_state.updatedUtcMs > 0) _state.revSeen = Math.max(_state.revSeen, _state.updatedUtcMs);
         if (revHint > 0) _state.revSeen = Math.max(_state.revSeen, revHint);
         _state.fetchedAt = Date.now();
+        _state.checkedAt = _state.fetchedAt;
         _state.lastError = '';
         _notify();
         return true;
@@ -90,9 +92,11 @@
         _notify();
         const fetchFn = root.fetch || (typeof fetch === 'function' ? fetch : null);
         if (!fetchFn) { _state.loading = false; return Promise.resolve(getState()); }
-        const signal = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(8000) : undefined;
+        const timeoutMs = force ? 12000 : 8000;
+        const signal = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(timeoutMs) : undefined;
+        const q = force ? '?limit=2000&refresh=1' : '?limit=2000';
         _state.inFlight = Promise.resolve()
-            .then(() => fetchFn(`${conn.url}/api/calendar?limit=2000`, { headers: conn.headers, signal }))
+            .then(() => fetchFn(`${conn.url}/api/calendar${q}`, { headers: conn.headers, signal }))
             .then(async (res) => {
                 if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
                 const json = await res.json();
@@ -124,6 +128,7 @@
             updatedUtcMs: _state.updatedUtcMs,
             revSeen: _state.revSeen,
             fetchedAt: _state.fetchedAt,
+            checkedAt: _state.checkedAt,
             loading: _state.loading,
             lastError: _state.lastError,
             count: _state.events.length,
@@ -206,7 +211,7 @@
         _setDataForTests: (p) => _applyPayload(p, Number(p?.updated_utc_ms || 0)),
         _resetForTests: () => {
             _state.available = false; _state.source = ''; _state.updatedUtcMs = 0; _state.revSeen = 0;
-            _state.fetchedAt = 0; _state.loading = false; _state.lastError = ''; _state.events = []; _state.inFlight = null;
+            _state.fetchedAt = 0; _state.checkedAt = 0; _state.loading = false; _state.lastError = ''; _state.events = []; _state.inFlight = null;
         },
     };
     if (root) root.TVMarketEvents = api;
