@@ -41,7 +41,7 @@
             cta: 'Start Paper Replay',
             accent: '#d97706',
             defaultPlot: true,
-            desc: '<b>Warmup silently, trade fresh:</b> earlier bars warm up indicators &amp; trendlines only — zero trades execute before your Replay cut bar.',
+            desc: 'Pick <b>Warmup Only</b> (trade #0 at cut bar) or <b>+Pre-Start (TV)</b> (counts plotted TV Chart signals ≤ cut bar across all tabs).',
             openSub: 'positions',
         },
     });
@@ -55,51 +55,7 @@
     }
 
     function injectStyles() {
-        if (typeof document === 'undefined' || document.getElementById(CSS_ID)) return;
-        const st = document.createElement('style');
-        st.id = CSS_ID;
-        st.textContent = `
-            #${MODAL_ID} { position:fixed; inset:0; z-index:100125; background:rgba(15,23,42,.52); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:12px; font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',Roboto,sans-serif; }
-            .tvsl-box { width:560px; max-width:96vw; background:var(--tvsl-bg); color:var(--tvsl-fg); border:1px solid var(--tvsl-bd); border-radius:13px; box-shadow:0 24px 60px rgba(0,0,0,.32); overflow:visible; }
-            .tvsl-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:13px 18px; border-bottom:1px solid var(--tvsl-bd); background:var(--tvsl-sub-bg); border-radius:13px 13px 0 0; }
-            .tvsl-title { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:750; }
-            .tvsl-safe { display:inline-flex; align-items:center; gap:4px; height:21px; padding:0 8px; border-radius:999px; font-size:10px; font-weight:700; background:rgba(8,153,129,0.12); color:#047857; border:1px solid rgba(8,153,129,0.3); }
-            .tvsl-x { width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--tvsl-bd); border-radius:7px; background:var(--tvsl-bg); color:var(--tvsl-mut); cursor:pointer; }
-            .tvsl-x:hover { color:var(--tvsl-fg); background:var(--tvsl-hover); }
-            .tvsl-body { padding:15px 18px; display:flex; flex-direction:column; gap:13px; font-size:12px; }
-            .tvsl-modes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-            .tvsl-mcard { text-align:left; padding:10px 11px; border-radius:10px; border:1.5px solid var(--tvsl-bd); background:var(--tvsl-sub-bg); color:var(--tvsl-fg); cursor:pointer; transition:border-color .14s, background .14s, box-shadow .14s; display:flex; flex-direction:column; gap:2px; }
-            .tvsl-mcard:hover { background:var(--tvsl-hover); }
-            .tvsl-mcard .mt { font-size:12.5px; font-weight:700; display:flex; align-items:center; gap:6px; }
-            .tvsl-mcard .md { width:7px; height:7px; border-radius:50%; background:var(--m-col); flex-shrink:0; }
-            .tvsl-mcard .ms { font-size:10.5px; color:var(--tvsl-mut); line-height:1.25; }
-            .tvsl-mcard.active { border-color:var(--m-col); background:color-mix(in srgb, var(--m-col) 9%, var(--tvsl-bg)); box-shadow:0 0 0 2px color-mix(in srgb, var(--m-col) 18%, transparent); }
-            .tvsl-grid2 { display:grid; grid-template-columns:1fr 1fr; gap:11px; }
-            .tvsl-lbl { display:flex; flex-direction:column; gap:5px; min-width:0; }
-            .tvsl-lbl > span { font-size:11px; font-weight:650; color:var(--tvsl-mut); display:flex; align-items:center; justify-content:space-between; gap:6px; }
-            .tvsl-sel { height:36px; padding:0 10px; border:1px solid var(--tvsl-bd); border-radius:8px; background:var(--tvsl-input); color:var(--tvsl-fg); font-size:12px; outline:none; width:100%; box-sizing:border-box; }
-            .tvsl-sel:focus { border-color:#2962ff; box-shadow:0 0 0 2px rgba(41,98,255,0.16); }
-            .tvsl-src-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-            .tvsl-src-btn { text-align:left; padding:8px 10px; border-radius:9px; border:1.5px solid var(--tvsl-bd); background:var(--tvsl-sub-bg); color:var(--tvsl-fg); cursor:pointer; display:flex; flex-direction:column; gap:2px; transition:all .14s; }
-            .tvsl-src-btn:hover { background:var(--tvsl-hover); }
-            .tvsl-src-btn .st { font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:4px; }
-            .tvsl-src-btn .ss { font-size:10px; color:var(--tvsl-mut); line-height:1.25; }
-            .tvsl-src-btn.active { border-color:#2962ff; background:rgba(41,98,255,0.08); box-shadow:0 0 0 2px rgba(41,98,255,0.14); }
-            .tvsl-rep-box { padding:10px 11px; border-radius:9px; border:1px solid rgba(217,119,6,0.34); background:rgba(245,158,11,0.07); display:flex; flex-direction:column; gap:7px; }
-            .tvsl-rep-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-            .tvsl-rep-pill { display:inline-flex; align-items:center; gap:5px; height:21px; padding:0 8px; border-radius:999px; font-size:10.5px; font-weight:700; background:rgba(217,119,6,0.15); color:#b45309; }
-            .tvsl-warm-pill { display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:999px; font-size:10px; font-weight:700; background:rgba(8,153,129,0.12); color:#047857; }
-            .tvsl-plot { display:flex; align-items:center; gap:8px; padding:9px 11px; border-radius:8px; border:1px solid var(--tvsl-bd); background:var(--tvsl-sub-bg); font-size:11.5px; color:var(--tvsl-fg); cursor:pointer; }
-            .tvsl-plot input { width:14px; height:14px; accent-color:#2962ff; margin:0; cursor:pointer; }
-            .tvsl-desc { font-size:11px; color:var(--tvsl-mut); line-height:1.45; padding:0 2px; }
-            .tvsl-ftr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 18px; border-top:1px solid var(--tvsl-bd); background:var(--tvsl-sub-bg); border-radius:0 0 13px 13px; }
-            .tvsl-btn { height:34px; padding:0 14px; border-radius:8px; border:1px solid var(--tvsl-bd); background:var(--tvsl-bg); color:var(--tvsl-fg); font-size:12px; font-weight:600; cursor:pointer; transition:all .12s; }
-            .tvsl-btn:hover { background:var(--tvsl-hover); }
-            .tvsl-btn.cta { border:none; color:#fff; font-weight:700; min-width:146px; }
-            .tvsl-btn.cta:disabled { opacity:.45; cursor:not-allowed; }
-            @media (max-width:540px) { .tvsl-modes, .tvsl-grid2, .tvsl-src-grid { grid-template-columns:1fr; } }
-        `;
-        document.head.appendChild(st);
+        root.TVLauncherSelects?.injectLauncherStyles?.(CSS_ID, MODAL_ID);
     }
 
     function isStratCode(src) {
@@ -336,6 +292,7 @@
 
         const lxs = root.TVLauncherSelects;
         let chosenSource = mode === 'backtest' ? 'headless' : 'tv_chart';
+        const polByMode = { live: 'fresh', replay: 'fresh' };
         const activeReplayCutSec = Number((root.TVBarReplay?.isActive?.() && root.TVBarReplay?.getCutoffSec?.()) || 0);
         const replayActiveMs = activeReplayCutSec > 0 ? activeReplayCutSec * 1000 : 0;
         const fmtReplayCut = (ms) => (root.TVLiveSession?.formatStartLabel ? root.TVLiveSession.formatStartLabel(ms) : new Date(ms).toISOString().slice(0, 16).replace('T', ' '));
@@ -485,14 +442,16 @@
                         </div>
                     </div>
                 </div>
+                <div class="tvsl-lbl" id="tv-sl-hist-wrap" style="display:${mode === 'backtest' ? 'none' : 'flex'};">
+                    <span>Pre-Start History <em style="font-style:normal;font-weight:400;color:var(--tvsl-mut);">(synced across Strategy, Chains &amp; Ledger)</em></span>
+                    <div id="tv-sl-hist-slot">${lxs?.renderHistoryPolicySelector ? lxs.renderHistoryPolicySelector(polByMode[mode] || 'fresh', mode === 'replay') : ''}</div>
+                </div>
                 <div id="tv-sl-replay-box" class="tvsl-rep-box" style="display:${mode === 'replay' ? 'flex' : 'none'};">
                     <div class="tvsl-rep-top">
                         <span class="tvsl-rep-pill">${replayActiveMs > 0 ? `● Cut: ${esc(fmtReplayCut(replayActiveMs))}` : 'Syncs automatically to Bar Replay cut'}</span>
-                        <span class="tvsl-warm-pill">Warmup only · Trade fresh</span>
+                        <button type="button" class="tvsl-btn" id="tv-sl-rep-pick" style="height:24px;padding:0 9px;font-size:11px;border-color:rgba(217,119,6,0.5);color:#b45309;">Pick Start Bar</button>
                     </div>
-                    <div style="font-size:11px;color:var(--tvsl-mut);line-height:1.4;">
-                        Earlier candles warm up EMAs, ATR &amp; trendlines silently with <b>zero pre-start trades</b>. Trades open only from ${replayActiveMs > 0 ? `<b>${esc(fmtReplayCut(replayActiveMs))}</b>` : 'the bar you pick in Bar Replay'}.
-                    </div>
+                    <div id="tv-sl-rep-note" style="font-size:11px;color:var(--tvsl-mut);line-height:1.4;">${polByMode.replay === 'include_history' ? 'Includes plotted TV Chart signals ≤ cut bar; left-scroll adds older history.' : `Warmup only before ${replayActiveMs > 0 ? `<b>${esc(fmtReplayCut(replayActiveMs))}</b>` : 'the bar you pick in Bar Replay'}.`}</div>
                 </div>
                 <label class="tvsl-lbl" id="tv-sl-start-wrap" style="display:${mode === 'live' ? 'flex' : 'none'};">
                     <span>Start Tracking From <em style="font-style:normal;font-weight:400;">(blank = Now: ${esc(fmtReplayCut(Date.now()))})</em></span>
@@ -583,6 +542,13 @@
         syncDupHint();
 
         const close = () => { lxs?.closeActive?.(); ov.remove(); };
+        const syncHistUI = () => {
+            const hw = ov.querySelector('#tv-sl-hist-wrap'), hs = ov.querySelector('#tv-sl-hist-slot'), rn = ov.querySelector('#tv-sl-rep-note');
+            if (hw) hw.style.display = mode === 'backtest' ? 'none' : 'flex';
+            const pol = polByMode[mode] || 'fresh';
+            if (hs && lxs?.renderHistoryPolicySelector) { hs.innerHTML = lxs.renderHistoryPolicySelector(pol, mode === 'replay'); hs.querySelectorAll('[data-sl-hp]').forEach((b) => { b.onclick = () => { polByMode[mode] = b.getAttribute('data-sl-hp') || 'fresh'; if (polByMode[mode] === 'include_history') syncSourceBtns('tv_chart'); syncHistUI(); }; }); }
+            if (rn) rn.innerHTML = pol === 'include_history' ? 'Includes plotted TV Chart signals ≤ cut bar; left-scroll adds older history.' : `Warmup only before ${replayActiveMs > 0 ? `<b>${esc(fmtReplayCut(replayActiveMs))}</b>` : 'the bar you pick in Bar Replay'}.`;
+        };
         const syncModeUI = (nextMode) => {
             mode = MODE_META[nextMode] ? nextMode : 'backtest';
             const meta = MODE_META[mode];
@@ -592,6 +558,7 @@
             if (stWrap) stWrap.style.display = mode === 'live' ? 'flex' : 'none';
             const repBox = ov.querySelector('#tv-sl-replay-box');
             if (repBox) repBox.style.display = mode === 'replay' ? 'flex' : 'none';
+            syncHistUI();
             const plotEl = ov.querySelector('#tv-sl-plot');
             if (plotEl) plotEl.checked = meta.defaultPlot;
             syncPlotHint();
@@ -611,19 +578,24 @@
         ov.querySelector('#tv-sl-plot')?.addEventListener('change', syncPlotHint);
         ov.querySelector('#tv-sl-close').onclick = close;
         ov.querySelector('#tv-sl-cancel').onclick = close;
-        ov.querySelector('#tv-sl-pick-bar')?.addEventListener('click', () => {
-            const stratName = scriptSel?.getValue() || selScriptVal;
-            const tgt = readSelectedTarget();
-            const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
+        const pickStartBar = () => {
+            const stratName = scriptSel?.getValue() || selScriptVal, tgt = readSelectedTarget(), shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
             if (!stratName || !tgt) return;
             close();
-            root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, async (pickedMs) => {
-                await launchSelected(stratName, tgt.symbol, tgt.resolution, selAccVal, chosenSource, mode, shouldPlot, pickedMs, tgt.broker, false);
-            });
-        });
+            root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, async (pickedMs) => { await launchSelected(stratName, tgt.symbol, tgt.resolution, selAccVal, chosenSource, mode, shouldPlot, pickedMs, tgt.broker, false, polByMode[mode] || 'fresh'); });
+        };
+        ov.querySelector('#tv-sl-pick-bar')?.addEventListener('click', pickStartBar);
+        ov.querySelector('#tv-sl-rep-pick')?.addEventListener('click', pickStartBar);
+        syncHistUI();
         ov.onclick = (e) => { if (e.target === ov) close(); };
 
-        async function launchSelected(stratName, symbol, resolution, accPick, srcVal, chosenMode, shouldPlot, startedAtMs, selectedBroker = '', awaitingReplayCut = false) {
+        async function launchSelected(stratName, symbol, resolution, accPick, srcVal, chosenMode, shouldPlot, startedAtMs, selectedBroker = '', awaitingReplayCut = false, historyPolicy = 'fresh') {
+            let allowSavedHist = false;
+            if (chosenMode !== 'backtest' && historyPolicy === 'include_history' && root.TVLiveSession?.isSavedManualPaper?.(accPick)) {
+                const ok = await root.TVLiveSession.confirmSavedPaperHistoryImport(accPick);
+                if (!ok) return;
+                allowSavedHist = true;
+            }
             const br = root.TVStrategyTesterBridge;
             const pt = root.PaperTrading;
             const tp = root.TVTempPaper;
@@ -691,7 +663,7 @@
             }
             if (accPick && accPick !== '__temp__' && accPick.startsWith('paper_') && chosenMode === 'backtest') root.TVPaperModeScopes?.switchPaperScope?.(paperAccId, 'backtest', { silent: true });
             if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
-            else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false, awaitingReplayCut: Boolean(awaitingReplayCut && chosenMode === 'replay'), signalSource: srcVal, accountId: paperAccId, symbol, res: nRes, broker: feed.broker || '', server: feed.server || '' });
+            else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false, awaitingReplayCut: Boolean(awaitingReplayCut && chosenMode === 'replay'), historyPolicy, allowSavedHistImport: allowSavedHist, signalSource: historyPolicy === 'include_history' ? 'tv_chart' : srcVal, accountId: paperAccId, symbol, res: nRes, broker: feed.broker || '', server: feed.server || '' });
             if (paperAccId && pc?.register) {
                 pc.register({ accountId: paperAccId, strategyName: stratName, symbol, res: nRes, broker: selectedBroker || feed.broker, server: feed.server || '', plotEnabled: shouldPlot });
             }
@@ -738,7 +710,8 @@
             const shouldPlot = Boolean(ov.querySelector('#tv-sl-plot').checked);
             if (!stratName || !tgt) return;
             close();
-            await launchSelected(stratName, tgt.symbol, tgt.resolution, selAccVal, chosenSource, mode, shouldPlot, startedAtMs, tgt.broker, awaitingCut);
+            const pol = mode === 'backtest' ? 'fresh' : (polByMode[mode] || 'fresh');
+            await launchSelected(stratName, tgt.symbol, tgt.resolution, selAccVal, pol === 'include_history' ? 'tv_chart' : chosenSource, mode, pol === 'include_history' ? true : shouldPlot, startedAtMs, tgt.broker, awaitingCut, pol);
         };
         return ov;
     }

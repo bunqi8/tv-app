@@ -232,6 +232,13 @@
             : '';
         const modStrip = sui?.renderModifiedStripHtml ? sui.renderModifiedStripHtml(m.srcMode === 'tv_chart' ? m.tvMeta : m.hlMeta) : '';
         const deltaStrip = sui?.renderLedgerDeltaHtml ? sui.renderLedgerDeltaHtml(m.hlMeta, m.tvMeta, m.parity, m.curSym || '$') : '';
+        const isLiveOrRep = m.runMode === 'live' || m.runMode === 'replay';
+        const isIncHist = m.historyPolicy === 'include_history';
+        const hpToggleHtml = isLiveOrRep
+            ? `<div class="tvsp-seg" title="Choose whether plotted TV Chart signals before the start bar count in Positions, History, Ledger, P&amp;L &amp; Chains"><button type="button" data-hp="fresh" class="${!isIncHist ? 'active live' : ''}">Warmup Only</button><button type="button" data-hp="include_history" class="${isIncHist ? 'active' : ''}">+Pre-Start (TV)</button></div>
+               <button type="button" class="tvsp-btn sm" id="tv-pst-pick-start" title="Click any candle on chart to set ${m.runMode === 'replay' ? 'REPLAY' : 'LIVE'} START">Pick Start</button>
+               <button type="button" class="tvsp-btn sm" id="tv-pst-reset-start" title="Move start line to now">↺ Now</button>`
+            : '';
         return `
             <div class="tvsp-topbar">
                 <div class="tvsp-grp">
@@ -241,6 +248,7 @@
                         <button type="button" class="live ${m.runMode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
                         <button type="button" class="replay ${m.runMode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
                     </div>
+                    ${hpToggleHtml}
                     <span class="tvsp-pill ok" title="Strategies execute strictly in Paper accounts only — real MT5/Fyers orders are blocked">Paper Only</span>
                     ${warnStudy}${warnCombo}
                 </div>

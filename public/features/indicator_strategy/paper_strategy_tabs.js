@@ -193,14 +193,18 @@
         const dr = sim && sim.dateRange;
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
         const isTvOnly = br.getSignalSource?.(stratName) === 'tv_chart';
-        const spanTxt = (isLiveOrRep && sess) ? `${runMode === 'replay' ? '▶ Replay' : '● Live'} since ${ls.formatStartLabel(sess.startedAtMs)}`
+        const hp = isLiveOrRep ? (ls?.getHistoryPolicy?.(stratName, runMode) || 'fresh') : 'fresh';
+        const isIncHist = hp === 'include_history';
+        const tvPreCnt = (isLiveOrRep && sess?.startedAtMs > 0) ? (br.getBuffer?.(stratName)?.chartSignals || []).filter((s) => s && s.closed !== false && Number(s.time || 0) < sess.startedAtMs && /^(BUY|SELL|LONG|SHORT)$/i.test(String(s.action || ''))).length : 0;
+        const preCnt = isTvOnly ? filtered.hiddenCount : tvPreCnt;
+        const spanTxt = (isLiveOrRep && sess) ? `${runMode === 'replay' ? '▶ Replay' : '● Live'}${isIncHist ? ' · +Pre-Start (TV)' : ` since ${ls.formatStartLabel(sess.startedAtMs)}`}`
             : (isTvOnly && root.TVStrategySettings?.resolveTvChartSpan ? root.TVStrategySettings.resolveTvChartSpan(br.getBuffer?.(stratName), sim)
                 : ((dr && dr.firstBarDateStr) ? `${dr.startDateStr}→${dr.endDateStr} · ${Number(info?.barsCount || 0).toLocaleString()}b` : '—'));
         const pillStyle = isLiveOrRep
             ? (runMode === 'replay' ? 'background:rgba(217,119,6,0.1);border-color:rgba(217,119,6,0.35);color:#b45309;' : 'background:rgba(8,153,129,0.1);border-color:rgba(8,153,129,0.35);color:#047857;')
             : '';
         const emptyMsg = isLiveOrRep
-            ? `Clean ${runMode === 'replay' ? 'Replay' : 'Live'} view — no chains since <b>${esc(ls?.formatStartLabel?.(sess?.startedAtMs) || 'start')}</b>${filtered.hiddenCount ? ` <span style="color:#64748b;">(${filtered.hiddenCount} older pre-start chains left of dashed chart line hidden)</span>` : ''}.`
+            ? (isIncHist ? 'No plotted TV Chart signals yet — scroll left or plot indicator to pull history.' : `Clean ${runMode === 'replay' ? 'Replay' : 'Live'} view — no chains since <b>${esc(ls?.formatStartLabel?.(sess?.startedAtMs) || 'start')}</b>${preCnt ? ` <span style="color:#64748b;">(${preCnt} older TV chart entr${preCnt === 1 ? 'y' : 'ies'} hidden)</span>` : ''}.`)
             : 'No trade chains yet — click <b>⟳ Run All</b>.';
 
         pane.innerHTML = `
@@ -214,8 +218,7 @@
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
                     <div class="tv-pst-mode-seg" title="Switch internal ledger (Headless vs TV Chart) inside this account"><button type="button" class="tv-pst-mode-btn ${!isTvOnly ? 'active' : ''}" data-pst-src="headless">HL</button><button type="button" class="tv-pst-mode-btn ${isTvOnly ? 'active' : ''}" data-pst-src="tv_chart">TV</button></div>
                     ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless', runMode); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
-                    ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
-                    ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
+                    ${isLiveOrRep && sess ? `<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move start line to NOW">↺ Start from Now</button><button type="button" class="tv-pst-btn${isIncHist ? ' active' : ''}" data-pst-act="toggle-pre" title="Toggle pre-start TV Chart signals across Positions, History, Ledger, P&amp;L &amp; Chains">${isIncHist ? 'Warmup Only' : `+Pre-Start (TV)${preCnt ? ` (${preCnt})` : ''}`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
                     ${runMode === 'backtest' && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot (works even if cache was cleared)">↻ Catch Up</button>' : ''}
@@ -317,7 +320,7 @@
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });
         pane.querySelector('[data-pst-act="reset-start"]')?.addEventListener('click', () => { ls?.startSession?.(stratName, runMode, Date.now()); ls?.syncLiveCatchUp?.(stratName); _chainsPage = 0; renderPane(stratName); });
-        pane.querySelector('[data-pst-act="toggle-pre"]')?.addEventListener('click', () => { ls?.setShowPreStart?.(stratName, !sess?.showPreStart); _chainsPage = 0; renderPane(stratName); });
+        pane.querySelector('[data-pst-act="toggle-pre"]')?.addEventListener('click', async () => { await ls?.requestHistoryPolicy?.(stratName, isIncHist ? 'fresh' : 'include_history', { accountId: getInspectedAccountId(), mode: runMode }); _chainsPage = 1; renderPane(stratName); });
     }
 
     function findChartStudy(stratName) {
@@ -375,7 +378,7 @@
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, historyPolicy: root.TVLiveSession?.getHistoryPolicy?.(stratName, mode) || 'fresh', isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, parity: bufNow?.lastParity || null, curSym: br.resolveDisplayCurrency?.(stratName, bufNow?.tempAccountId || accId) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -431,6 +434,9 @@
                 renderPane(stratName);
             };
         });
+        modeBar.querySelectorAll('[data-hp]').forEach((b) => { b.onclick = async () => { await root.TVLiveSession?.requestHistoryPolicy?.(stratName, b.getAttribute('data-hp'), { accountId: accId, mode }); renderPane(stratName); }; });
+        modeBar.querySelector('#tv-pst-pick-start')?.addEventListener('click', () => root.TVLiveSession?.startSelectBarOnChart?.(stratName, mode, () => renderPane(stratName)));
+        modeBar.querySelector('#tv-pst-reset-start')?.addEventListener('click', () => { root.TVLiveSession?.startSession?.(stratName, mode, Date.now(), { accountId: accId }); root.TVLiveSession?.syncLiveCatchUp?.(stratName); renderPane(stratName); });
         modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         const curAccId = () => getInspectedAccountId();
         topWrap.querySelector('#tv-pst-jump-bound')?.addEventListener('click', () => {
@@ -751,6 +757,7 @@
             if (_activeSub) scheduleRenderPane(curNm); else injectPnlDiagnostics();
         });
         root.addEventListener('tv_snapshot_meta_updated', () => { if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId())); });
+        root.addEventListener('tv_live_session_changed', () => { if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId())); });
         root.addEventListener('tv_chain_overlay_toggled', (ev) => { const on = Boolean(ev?.detail?.enabled ?? root.TVChainOverlay?.isEnabled?.()), b = document.querySelector('#tv-dock-slot-paper [data-pst-act="toggle-ov"]'); if (b) { b.classList.toggle('active', on); b.textContent = `Overlay: ${on ? 'ON' : 'OFF'}`; } });
         setTimeout(() => { watchSlot(); injectSubTabs(); }, 1200);
     }

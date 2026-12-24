@@ -360,6 +360,8 @@
         const target = resolveChartTarget(), sym = meta.symbol || target.symbol || '', res = meta.resolution || target.resolution || '';
         if (sym && res && ((buf.locked || buf.standalone) && buf.targetSym && buf.targetRes ? targetKey(sym, res) !== targetKey(buf.targetSym, buf.targetRes) : (buf.activeTargetKey && targetKey(sym, res) !== buf.activeTargetKey))) return false;
         if (buf.lastChartBarMs > 0 && tMs < buf.lastChartBarMs) {
+            const lsS = root.TVLiveSession?.getSession?.(buf.name);
+            if (lsS && (lsS.mode === 'live' || lsS.mode === 'replay') && !meta.forceReset) { buf.earliestChartBarMs = Math.min(buf.earliestChartBarMs || tMs, tMs); return false; }
             buf.chartSignals = []; buf.chartSeen = new Set(); buf.lastParity = null;
             if (getSignalSource(buf.name) === 'tv_chart' || !buf.headlessActive) { buf.signals = []; buf.seen = new Set(); }
             if (buf.timerId) { clearTimeout(buf.timerId); buf.timerId = null; }
@@ -367,6 +369,7 @@
             return true;
         }
         if (tMs > buf.lastChartBarMs) buf.lastChartBarMs = tMs;
+        if (!buf.earliestChartBarMs || tMs < buf.earliestChartBarMs) buf.earliestChartBarMs = tMs;
         return false;
     }
 
@@ -396,6 +399,7 @@
             buf.chartSignals.push(sig);
             if (cn > 0 && sig.time < buf.chartSignals[cn - 1].time) buf.chartSignals.sort((a, b) => a.time - b.time);
             if (buf.chartSignals.length > 50000) { buf.capHit = true; const dr = buf.chartSignals.shift(); if (dr) buf.chartSeen.delete(M.signalDedupKey(dr)); }
+            if (isClosed && getRunMode(buf.name) !== 'backtest' && root.TVLiveSession?.getHistoryPolicy?.(buf.name) === 'include_history') root.TVLiveSession.scheduleCatchUp?.(buf.name, 250);
         }
         root.TVChunkRecorder?.onChartSignal?.(buf.name, sig);
         // Only ingest chart signals into the simulation stream while headless All-Cached hasn't taken over

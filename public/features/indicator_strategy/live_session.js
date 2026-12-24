@@ -11,13 +11,21 @@
     const DB_NAME = 'tv_strategy_live_sessions_v1';
     const STORE = 'sessions';
     const BANNER_ID = 'tv-live-pick-banner';
+    const HISTORY_FRESH = 'fresh';
+    const HISTORY_INCLUDE = 'include_history';
     const _sessions = new Map();
+    const _policyByModeKey = new Map();
+    const _catchUpTimers = new Map();
     const _markerIds = new Map();
     let _dbPromise = null;
     let _hydrated = false;
     let _pickerCleanup = null;
     let _onlineWired = false;
     const normKey = (name) => String(name || '').trim().toLowerCase();
+    const normMode = (m) => { const s = String(m || '').trim().toLowerCase(); return (s === 'live' || s === 'replay' || s === 'backtest') ? s : 'backtest'; };
+    const normPolicy = (p) => (p === HISTORY_INCLUDE || p === true) ? HISTORY_INCLUDE : HISTORY_FRESH;
+    const isSavedManualPaper = (id) => { const s = String(id || '').trim(); return Boolean(s && s.startsWith('paper_') && !s.startsWith('paper_temp_')); };
+    const modePolicyKey = (name, mode) => `${normMode(mode)}:${normKey(name)}`;
 
     function openDb() {
         if (_dbPromise) return _dbPromise;
@@ -116,23 +124,56 @@
         } catch (_) { return null; }
     }
 
+    function getHistoryPolicy(strategyName, mode = '') {
+        const key = normKey(strategyName);
+        if (!key) return HISTORY_FRESH;
+        const sess = _sessions.get(key) || null;
+        const rm = normMode(mode || sess?.mode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || '');
+        if (rm !== 'live' && rm !== 'replay') return HISTORY_FRESH;
+        if (sess?.historyPolicyByMode && (sess.historyPolicyByMode[rm] === HISTORY_FRESH || sess.historyPolicyByMode[rm] === HISTORY_INCLUDE)) {
+            return sess.historyPolicyByMode[rm];
+        }
+        if (sess && sess.mode === rm) {
+            if (sess.historyPolicy === HISTORY_INCLUDE || sess.showPreStart) return HISTORY_INCLUDE;
+            if (sess.historyPolicy === HISTORY_FRESH) return HISTORY_FRESH;
+        }
+        return _policyByModeKey.get(modePolicyKey(strategyName, rm)) || HISTORY_FRESH;
+    }
+
     function startSession(strategyName, mode = 'live', startedAtMs = Date.now(), opts = {}) {
         const key = normKey(strategyName);
         if (!key) return null;
-        const rm = ['backtest', 'live', 'replay'].includes(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'backtest';
+        const rm = normMode(mode);
         if (rm === 'backtest') { clearSession(strategyName); return null; }
         const prev = _sessions.get(key) || {};
+        const prevByMode = { live: HISTORY_FRESH, replay: HISTORY_FRESH, ...(prev.historyPolicyByMode || {}) };
+        if (!prev.historyPolicyByMode && (prev.mode === 'live' || prev.mode === 'replay')) {
+            prevByMode[prev.mode] = (prev.historyPolicy === HISTORY_INCLUDE || prev.showPreStart) ? HISTORY_INCLUDE : HISTORY_FRESH;
+        }
+        const rawPol = opts.historyPolicy !== undefined
+            ? normPolicy(opts.historyPolicy)
+            : (opts.showPreStart !== undefined ? (opts.showPreStart ? HISTORY_INCLUDE : HISTORY_FRESH) : (_policyByModeKey.get(modePolicyKey(strategyName, rm)) || prevByMode[rm] || HISTORY_FRESH));
+        const accId = opts.accountId !== undefined ? String(opts.accountId || '') : String(prev.accountId || '');
+        const allowSaved = opts.allowSavedHistImport !== undefined
+            ? Boolean(opts.allowSavedHistImport)
+            : (prev.mode === rm ? Boolean(prev.allowSavedHistImport) : false);
+        const effPol = (rawPol === HISTORY_INCLUDE && isSavedManualPaper(accId) && !allowSaved) ? HISTORY_FRESH : rawPol;
+        prevByMode[rm] = effPol;
+        _policyByModeKey.set(modePolicyKey(strategyName, rm), effPol);
         const awaitingCut = Boolean(opts.awaitingReplayCut && rm === 'replay');
-        const ts = Number(startedAtMs) > 0 ? Number(startedAtMs) : (awaitingCut ? 0 : (prev.startedAtMs || Date.now()));
+        const ts = Number(startedAtMs) > 0 ? Number(startedAtMs) : (awaitingCut ? 0 : (prev.mode === rm && prev.startedAtMs ? prev.startedAtMs : Date.now()));
         const sess = {
             key,
             strategyName: String(strategyName).trim(),
             mode: rm,
             startedAtMs: ts,
             awaitingReplayCut: awaitingCut,
-            showPreStart: opts.showPreStart !== undefined ? Boolean(opts.showPreStart) : Boolean(prev.showPreStart),
-            signalSource: opts.signalSource || prev.signalSource || 'tv_chart',
-            accountId: opts.accountId || prev.accountId || '',
+            historyPolicy: effPol,
+            historyPolicyByMode: prevByMode,
+            allowSavedHistImport: allowSaved,
+            showPreStart: effPol === HISTORY_INCLUDE,
+            signalSource: effPol === HISTORY_INCLUDE ? 'tv_chart' : (opts.signalSource || prev.signalSource || 'tv_chart'),
+            accountId: accId,
             symbol: opts.symbol || prev.symbol || '',
             res: opts.res || prev.res || '',
             broker: opts.broker || prev.broker || '',
@@ -155,17 +196,95 @@
     function getSession(strategyName) { return _sessions.get(normKey(strategyName)) || null; }
     function listSessions() { return Array.from(_sessions.values()); }
 
-    function setShowPreStart(strategyName, show) {
-        const s = _sessions.get(normKey(strategyName));
-        if (!s) return null;
-        s.showPreStart = Boolean(show);
+    function setHistoryPolicy(strategyName, policy, opts = {}) {
+        const key = normKey(strategyName);
+        if (!key) return null;
+        const nextPol = normPolicy(policy);
+        const s = _sessions.get(key) || null;
+        const rm = normMode(opts.mode || s?.mode || root.TVStrategyTesterBridge?.getRunMode?.(strategyName) || 'live');
+        if (rm !== 'live' && rm !== 'replay') {
+            _policyByModeKey.set(modePolicyKey(strategyName, rm), nextPol);
+            return null;
+        }
+        if (!s) {
+            _policyByModeKey.set(modePolicyKey(strategyName, rm), nextPol);
+            return null;
+        }
+        const accId = opts.accountId || s.accountId || '';
+        const allowSaved = opts.allowSavedHistImport !== undefined ? Boolean(opts.allowSavedHistImport) : Boolean(s.allowSavedHistImport);
+        if (nextPol === HISTORY_INCLUDE && isSavedManualPaper(accId) && !allowSaved) {
+            return null;
+        }
+        s.historyPolicyByMode = { live: HISTORY_FRESH, replay: HISTORY_FRESH, ...(s.historyPolicyByMode || {}), [rm]: nextPol };
+        _policyByModeKey.set(modePolicyKey(strategyName, rm), nextPol);
+        if (s.mode === rm) {
+            s.historyPolicy = nextPol;
+            s.showPreStart = nextPol === HISTORY_INCLUDE;
+            if (nextPol === HISTORY_INCLUDE) {
+                s.signalSource = 'tv_chart';
+                if (isSavedManualPaper(accId) && allowSaved) s.allowSavedHistImport = true;
+            }
+        }
         s.updatedAt = Date.now();
         persistPut(s);
+        if (s.mode === rm && opts.sync !== false) syncLiveCatchUp(strategyName);
+        try { root.dispatchEvent?.(new CustomEvent('tv_live_session_changed', { detail: { strategyName: s.strategyName, mode: rm, historyPolicy: nextPol, showPreStart: nextPol === HISTORY_INCLUDE } })); } catch (_) {}
         return s;
+    }
+
+    async function confirmSavedPaperHistoryImport(accountId) {
+        if (!isSavedManualPaper(accountId)) return true;
+        const title = 'Include Pre-Start TV Trades in Saved Paper Account?';
+        const body = 'Saved manual Paper accounts use an append-only history watermark.\nHistorical TV Chart trades imported before your start bar cannot be automatically removed if you later switch back to Warmup Only (you would need to wipe the ledger).\n\nTip: Use a Strategy Account for reversible Warmup Only ⇄ +Pre-Start toggling.';
+        if (root.TVStrategyLifecycle?.confirmModal) {
+            const ans = await root.TVStrategyLifecycle.confirmModal({
+                title, body,
+                buttons: [
+                    { id: 'cancel', label: 'Keep Warmup Only' },
+                    { id: 'import', label: 'Import Pre-Start (TV)', cls: 'dan' },
+                ],
+            });
+            return ans === 'import';
+        }
+        if (typeof root.confirm === 'function') return Boolean(root.confirm(`${title}\n\n${body}`));
+        return false;
+    }
+
+    async function requestHistoryPolicy(strategyName, nextPolicy, opts = {}) {
+        const want = normPolicy(nextPolicy);
+        const sess = getSession(strategyName);
+        const rm = normMode(opts.mode || sess?.mode || 'live');
+        const accId = opts.accountId || sess?.accountId || '';
+        let allowSaved = Boolean(opts.allowSavedHistImport || sess?.allowSavedHistImport);
+        if (want === HISTORY_INCLUDE && isSavedManualPaper(accId) && !allowSaved) {
+            const ok = await confirmSavedPaperHistoryImport(accId);
+            if (!ok) return { ok: false, cancelled: true, policy: getHistoryPolicy(strategyName, rm) };
+            allowSaved = true;
+        }
+        const updated = setHistoryPolicy(strategyName, want, { ...opts, mode: rm, accountId: accId, allowSavedHistImport: allowSaved });
+        return { ok: Boolean(updated), cancelled: false, session: updated, policy: getHistoryPolicy(strategyName, rm) };
+    }
+
+    function setShowPreStart(strategyName, show) {
+        return setHistoryPolicy(strategyName, show ? HISTORY_INCLUDE : HISTORY_FRESH, { sync: true });
+    }
+
+    function scheduleCatchUp(strategyName, delayMs = 250) {
+        const key = normKey(strategyName);
+        if (!key) return;
+        const prev = _catchUpTimers.get(key);
+        if (prev) clearTimeout(prev);
+        const tid = setTimeout(() => {
+            _catchUpTimers.delete(key);
+            syncLiveCatchUp(strategyName);
+        }, Math.max(20, Number(delayMs) || 250));
+        _catchUpTimers.set(key, tid);
     }
 
     function clearSession(strategyName) {
         const key = normKey(strategyName);
+        const tid = _catchUpTimers.get(key);
+        if (tid) { clearTimeout(tid); _catchUpTimers.delete(key); }
         _sessions.delete(key);
         persistDelete(key);
         removeStartMarker(strategyName);
@@ -201,17 +320,21 @@
         const open = Array.isArray(openChains) ? openChains : [];
         const closed = Array.isArray(closedChains) ? closedChains : [];
         const sess = getSession(strategyName);
-        if (!sess || sess.mode === 'backtest' || sess.showPreStart) {
+        if (!sess || sess.mode === 'backtest') {
             return { open, closed, hiddenCount: 0, session: sess };
         }
         if (sess.mode === 'replay' && sess.awaitingReplayCut) {
             return { open: [], closed: [], hiddenCount: open.length + closed.length, session: sess };
         }
-        if (!(sess.startedAtMs > 0)) return { open, closed, hiddenCount: 0, session: sess };
-        const cut = sess.startedAtMs;
+        const includeHist = sess.historyPolicy === HISTORY_INCLUDE || Boolean(sess.showPreStart);
         const rw = getReplayWindow(strategyName);
         const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
-        const keep = (c) => { const t = Number(c?.startTime || c?.endTime || 0); return t >= cut && t <= maxMs; };
+        if (includeHist && maxMs === Infinity) {
+            return { open, closed, hiddenCount: 0, session: sess };
+        }
+        if (!includeHist && !(sess.startedAtMs > 0)) return { open, closed, hiddenCount: 0, session: sess };
+        const minMs = includeHist ? 0 : sess.startedAtMs;
+        const keep = (c) => { const t = Number(c?.startTime || c?.endTime || 0); return t >= minMs && t <= maxMs; };
         const fOpen = open.filter(keep);
         const fClosed = closed.filter(keep);
         return { open: fOpen, closed: fClosed, hiddenCount: (open.length - fOpen.length) + (closed.length - fClosed.length), session: sess };
@@ -220,15 +343,19 @@
     function filterResultForDisplay(strategyName, simRes) {
         if (!simRes) return simRes;
         const sess = getSession(strategyName);
-        if (!sess || sess.mode === 'backtest' || sess.showPreStart) return simRes;
+        if (!sess || sess.mode === 'backtest') return simRes;
+        const includeHist = sess.historyPolicy === HISTORY_INCLUDE || Boolean(sess.showPreStart);
+        const rw = getReplayWindow(strategyName);
+        const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
+        if (includeHist && maxMs === Infinity && !sess.awaitingReplayCut) return simRes;
         const f = filterChains(strategyName, simRes.openChains, simRes.closedChains);
+        const minMs = includeHist ? 0 : Number(sess.startedAtMs || 0);
         const trades = Array.isArray(simRes.executedTrades)
             ? simRes.executedTrades.filter((tr) => {
                 const t = Number(tr?.time || 0);
                 if (sess.mode === 'replay' && sess.awaitingReplayCut) return false;
-                if (sess.startedAtMs > 0 && t < sess.startedAtMs) return false;
-                const rw = getReplayWindow(strategyName);
-                if (rw.isReplay && rw.cutMs > 0 && t > rw.cutMs) return false;
+                if (minMs > 0 && t < minMs) return false;
+                if (t > maxMs) return false;
                 return true;
             })
             : simRes.executedTrades;
@@ -238,12 +365,14 @@
     function filterSignals(strategyName, signals) {
         const list = Array.isArray(signals) ? signals : [];
         const sess = getSession(strategyName);
-        if (!sess || sess.mode === 'backtest' || sess.showPreStart) return list;
+        if (!sess || sess.mode === 'backtest') return list;
         if (sess.mode === 'replay' && sess.awaitingReplayCut) return [];
-        if (!(sess.startedAtMs > 0)) return list;
+        const includeHist = sess.historyPolicy === HISTORY_INCLUDE || Boolean(sess.showPreStart);
         const rw = getReplayWindow(strategyName);
         const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
-        return list.filter((s) => { const t = Number(s?.time || 0); return t >= sess.startedAtMs && t <= maxMs; });
+        const minMs = includeHist ? 0 : Number(sess.startedAtMs || 0);
+        if (minMs <= 0 && maxMs === Infinity) return list;
+        return list.filter((s) => { const t = Number(s?.time || 0); return t >= minMs && t <= maxMs; });
     }
 
     function waitAndDrawStartMarker(strategyName, startedAtMs, mode, tries = 10) {
@@ -324,23 +453,36 @@
         if (!TM || typeof TM.simulateSignals !== 'function') return null;
         const accId = sess.accountId || tp?.getTempAccountId?.(sess.strategyName) || '';
         const buf = br?.getBuffer?.(sess.strategyName);
+        const wantInclude = sess.historyPolicy === HISTORY_INCLUDE || Boolean(sess.showPreStart);
+        const guardBlocked = Boolean(wantInclude && isSavedManualPaper(accId) && !sess.allowSavedHistImport);
+        const includeHist = wantInclude && !guardBlocked;
+        // Include-history strictly uses plotted TV Chart signals (never Headless backtest buffer!)
         const pool = Array.isArray(rawSignals)
             ? rawSignals
-            : (sess.signalSource === 'headless' ? (buf?.headlessSignals || []) : (buf?.chartSignals || []));
+            : ((includeHist || sess.signalSource !== 'headless') ? (buf?.chartSignals || []) : (buf?.headlessSignals || []));
         if (sess.mode === 'replay' && sess.awaitingReplayCut) {
             return { signals: 0, closed: 0, open: 0, awaitingReplayCut: true };
         }
         const rw = getReplayWindow(sess.strategyName);
         const maxMs = (rw.isReplay && rw.cutMs > 0) ? rw.cutMs : Infinity;
-        // Strictly ignore unclosed forming bars AND pre-start warmup bars (plus future bars > replayCutMs)
-        const liveSigs = pool
-            .filter((s) => { const t = Number(s?.time || 0); return s && s.closed !== false && t >= sess.startedAtMs && t <= maxMs; })
-            .slice()
-            .sort((a, b) => Number(a.time) - Number(b.time));
+        const minMs = includeHist ? 0 : Number(sess.startedAtMs || 0);
+        // Strictly ignore unclosed forming bars (+ future bars > replayCutMs), deduplicate chronologically
+        const dedup = new Set();
+        const dedupFn = typeof TM.signalDedupKey === 'function'
+            ? (s) => TM.signalDedupKey(s)
+            : (s) => `${Math.floor(Number(s?.time || 0))}|${String(s?.action || '').toUpperCase()}|${s?.tag || ''}`;
+        const liveSigs = pool.filter((s) => {
+            const t = Number(s?.time || 0);
+            if (!s || !(s.closed !== false) || t < minMs || t > maxMs) return false;
+            const dk = dedupFn(s);
+            if (dedup.has(dk)) return false;
+            dedup.add(dk);
+            return true;
+        }).sort((a, b) => Number(a.time) - Number(b.time));
         const opts = br?.getViewOpts?.(sess.strategyName) || {};
 
         // Path A: Saved Paper account — multi-tab locked idempotent replay with monotonic O(1) watermark
-        if (accId && String(accId).startsWith('paper_') && !String(accId).startsWith('paper_temp_')) {
+        if (isSavedManualPaper(accId)) {
             if (typeof navigator !== 'undefined' && navigator?.locks?.request) {
                 withAccountLock(accId, async () => {
                     const fresh = await persistGet(sess.key);
@@ -350,14 +492,19 @@
                     }
                     applySavedPaperCatchUp(sess, liveSigs, runner, br);
                 }).catch(() => {});
-                return { signals: liveSigs.length, lockedAsync: true, savedPaper: true };
+                return guardBlocked
+                    ? { signals: liveSigs.length, lockedAsync: true, savedPaper: true, guardBlocked: true }
+                    : { signals: liveSigs.length, lockedAsync: true, savedPaper: true };
             }
-            return applySavedPaperCatchUp(sess, liveSigs, runner, br);
+            const out = applySavedPaperCatchUp(sess, liveSigs, runner, br);
+            return guardBlocked ? { ...out, guardBlocked: true } : out;
         }
 
-        // Path B: Ephemeral Temp Paper — deterministic exact rebuild from [startedAtMs -> now]
+        // Path B: Ephemeral / Unified Strategy Account — deterministic exact rebuild from [minMs -> maxMs]
         if (!tp) return null;
         const sim = TM.simulateSignals(sess.strategyName, liveSigs, {
+            ...opts,
+            symbol: sess.symbol || buf?.targetSym || '',
             allowConcurrentChains: Boolean(opts.allowConcurrentChains),
             initialCapital: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
             fixedLots: Math.max(0.0001, Number(opts.fixedLots || sess.fixedLots || 0.01)),
@@ -373,6 +520,10 @@
             currency: cur,
             initialBalance: Math.max(10, Number(opts.initialCapital || sess.initialCapital || 100000)),
         });
+        if (root.StrategyEngine?.resultsByStrategy && sim) {
+            root.StrategyEngine.resultsByStrategy.set(sess.strategyName, sim);
+            try { root.dispatchEvent?.(new CustomEvent('strategy_performance_updated', { detail: sim })); } catch (_) {}
+        }
         sess.lastCatchUpAt = Date.now();
         persistPut(sess);
         return { signals: liveSigs.length, closed: sim?.closedChains?.length || 0, open: sim?.openChains?.length || 0 };
@@ -427,7 +578,17 @@
                 const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
                 req.onsuccess = () => {
                     for (const row of (Array.isArray(req.result) ? req.result : [])) {
-                        if (row && row.key && row.mode !== 'backtest') _sessions.set(row.key, row);
+                        if (row && row.key && row.mode !== 'backtest') {
+                            const rm = normMode(row.mode);
+                            const pol = row.historyPolicy === HISTORY_INCLUDE ? HISTORY_INCLUDE : (row.historyPolicy === HISTORY_FRESH ? HISTORY_FRESH : (row.showPreStart ? HISTORY_INCLUDE : HISTORY_FRESH));
+                            const byMode = { live: HISTORY_FRESH, replay: HISTORY_FRESH, ...(row.historyPolicyByMode || {}), [rm]: pol };
+                            row.historyPolicy = pol;
+                            row.historyPolicyByMode = byMode;
+                            row.showPreStart = pol === HISTORY_INCLUDE;
+                            _policyByModeKey.set(modePolicyKey(row.strategyName || row.key, 'live'), byMode.live);
+                            _policyByModeKey.set(modePolicyKey(row.strategyName || row.key, 'replay'), byMode.replay);
+                            _sessions.set(row.key, row);
+                        }
                     }
                     _hydrated = true;
                     resolve();
@@ -561,10 +722,11 @@
     }
 
     const api = {
+        HISTORY_FRESH, HISTORY_INCLUDE, isSavedManualPaper,
         formatStartLabel, drawStartMarker, removeStartMarker,
-        startSession, getSession, listSessions, setShowPreStart, clearSession,
+        startSession, getSession, listSessions, getHistoryPolicy, setHistoryPolicy, requestHistoryPolicy, confirmSavedPaperHistoryImport, setShowPreStart, clearSession,
         getReplayWindow, shouldExecuteReplayBar, onReplayCutChanged,
-        filterChains, filterResultForDisplay, filterSignals, syncLiveCatchUp,
+        filterChains, filterResultForDisplay, filterSignals, syncLiveCatchUp, scheduleCatchUp,
         hydrateSessions, restoreSessionsIntoRuntime,
         startSelectBarOnChart, stopSelectBarOnChart,
     };
