@@ -18,13 +18,15 @@
 
     let _partsPromise = null;
     function _ensureParts() {
-        if (root.TVHolidayCalStyles && root.TVHolidayCalView && root.TVHolidayCalList) return Promise.resolve();
+        if (root.TVHolidayCalStyles && root.TVHolidayCalView && root.TVHolidayCalList && root.TVHolidayCalEvents && root.TVMarketEvents) return Promise.resolve();
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs4', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs5', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me1', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce1', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }
@@ -145,9 +147,17 @@
         finally { btn.disabled = false; setTimeout(() => { btn.textContent = 'Gist'; }, 2200); }
     }
 
-    function close() { const el = typeof document !== 'undefined' ? document.getElementById(MODAL_ID) : null; if (el) el.remove(); }
+    let _evEvtHandler = null;
+    function close() {
+        if (_evEvtHandler && typeof root.removeEventListener === 'function') {
+            root.removeEventListener('tv_calendar_events_updated', _evEvtHandler);
+            _evEvtHandler = null;
+        }
+        const el = typeof document !== 'undefined' ? document.getElementById(MODAL_ID) : null;
+        if (el) el.remove();
+    }
 
-    async function open(rawSym, mkt = null) {
+    async function open(rawSym, mkt = null, opts = null) {
         if (typeof document === 'undefined') return;
         close();
         await _ensureParts();
@@ -159,9 +169,12 @@
         const homeCalType = mh.classifySymbolCalendar(rawSym);
         const nowMs = Date.now();
         let selectedCal = homeCalType;
-        let activeTab = 'calendar'; // 'calendar' | 'upcoming' | 'history' | 'observed'
+        let activeTab = (opts && opts.tab) ? String(opts.tab) : 'calendar'; // 'calendar' | 'upcoming' | 'history' | 'observed' | 'events'
         let calMode = 'month';      // 'month' | 'year'
         let yearFilter = 'ALL';
+        let evScope = 'ticker';     // 'ticker' | 'all'
+        let evPriority = 'all';     // 'all' | 'high' | 'moderate' | 'low' | 'holiday'
+        let evWindow = 'upcoming';  // 'upcoming' | 'past'
         const obsByCal = {};
         let chartTz = '';
         try { const id = root.tvWidget?.activeChart?.()?.getTimezoneApi?.()?.getTimezone?.()?.id; if (id && id !== 'exchange') chartTz = String(id); } catch (_) {}
@@ -218,6 +231,8 @@
                 bodyHtml = root.TVHolidayCalList?.renderGroupedList?.(list.upcoming, { todayYmd: list.todayYmd, fmtImpact, kindLabels: KIND_LABELS, emptyMsg: 'No upcoming holidays scheduled.' }) || '';
             } else if (activeTab === 'history') {
                 bodyHtml = root.TVHolidayCalList?.renderGroupedList?.(histRows, { todayYmd: list.todayYmd, fmtImpact, kindLabels: KIND_LABELS, emptyMsg: 'No historical holidays for this year.' }) || '';
+            } else if (activeTab === 'events') {
+                bodyHtml = root.TVHolidayCalEvents?.renderEventsView?.({ sym: targetSym, scope: evScope, priority: evPriority, evWindow, tz: effChartTz, nowMs: Date.now() }) || '';
             } else {
                 bodyHtml = root.TVHolidayCalList?.renderObservedList?.(obsByCal[selectedCal], { todayYmd: list.todayYmd, sym: targetSym }) || '';
             }
@@ -241,6 +256,7 @@
                 </div>
                 <div class="hc-tabs">
                     <button type="button" class="hc-tab${activeTab === 'calendar' ? ' active' : ''}" data-tab="calendar">Calendar</button>
+                    <button type="button" class="hc-tab${activeTab === 'events' ? ' active' : ''}" data-tab="events">Events</button>
                     <button type="button" class="hc-tab${activeTab === 'upcoming' ? ' active' : ''}" data-tab="upcoming">Upcoming (${list.upcoming.length})</button>
                     <button type="button" class="hc-tab${activeTab === 'history' ? ' active' : ''}" data-tab="history">History (${list.history.length})</button>
                     <button type="button" class="hc-tab${activeTab === 'observed' ? ' active' : ''}" data-tab="observed">Observed</button>
@@ -288,12 +304,22 @@
             if (yrSel) yrSel.onchange = () => { yearFilter = yrSel.value; paint(); };
             wrap.querySelector('[data-act="export"]').onclick = _exportJson;
             wrap.querySelector('[data-act="gist"]').onclick = (e) => _backupGist(e.currentTarget);
+            wrap.querySelectorAll('[data-ev-scope]').forEach((b) => { b.onclick = () => { evScope = b.dataset.evScope; paint(); }; });
+            wrap.querySelectorAll('[data-ev-win]').forEach((b) => { b.onclick = () => { evWindow = b.dataset.evWin; paint(); }; });
+            wrap.querySelectorAll('[data-ev-pri]').forEach((b) => { b.onclick = () => { evPriority = b.dataset.evPri; paint(); }; });
+            wrap.querySelectorAll('[data-ev-refresh]').forEach((b) => { b.onclick = () => { root.TVMarketEvents?.ensureLoaded?.(root.MT5API, { force: true }); }; });
 
+            if (activeTab === 'events' && root.TVMarketEvents?.ensureLoaded) {
+                root.TVMarketEvents.ensureLoaded(root.MT5API);
+            }
             if (activeTab === 'observed' && !obsByCal[selectedCal]) {
                 const sc = selectedCal;
                 _scanLocalObservedGaps(targetSym, officialByYmd, tz).then((r) => { obsByCal[sc] = r; if (activeTab === 'observed' && selectedCal === sc) paint(); });
             }
         };
+
+        _evEvtHandler = () => { if (activeTab === 'events' && typeof document !== 'undefined' && document.getElementById(MODAL_ID)) paint(); };
+        if (typeof root.addEventListener === 'function') root.addEventListener('tv_calendar_events_updated', _evEvtHandler);
 
         wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
         const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };

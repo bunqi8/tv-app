@@ -19,6 +19,7 @@
     let _fyersStatusInFlight = false;
     let _fyersLastPollAt = 0;
     let _fyersConfirmedClosedExch = new Set(); // skip repeat REST polling once CLOSED until forced / session change
+    let _evLoadStarted = false;
 
     const normBare = (s) => String(s || '').split(':').pop().toUpperCase().trim();
     const normExch = (s) => {
@@ -327,6 +328,16 @@
         const s = msg?.symbol ? String(msg.symbol).split(':').pop().toUpperCase().trim() : '';
         if (!s) return;
         try { recordMt5State(s, msg); } catch (_) {}
+        const calRev = Number(msg?.calendar_rev || 0);
+        if (calRev > 0) {
+            if (root.TVMarketEvents?.onWsRev) root.TVMarketEvents.onWsRev(calRev, mt5Api);
+            else if (!_evLoadStarted && typeof root.TVLazyLoadFeature === 'function') {
+                _evLoadStarted = true;
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me1', { immediate: true })
+                    .then(() => root.TVMarketEvents?.onWsRev?.(calRev, mt5Api))
+                    .catch(() => { _evLoadStarted = false; });
+            }
+        }
         const q = mt5Api?._liveQuotesBySymbol?.get?.(s);
         if (q) {
             q.market_open = Boolean(msg.market_open);

@@ -290,6 +290,9 @@
         const nextName = nextHol ? String(nextHol.name || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '';
         const nextWhen = nextHol ? (nextHol.daysAway === 1 ? 'Tomorrow' : `${nextHol.dayName} ${nextHol.ymd.slice(6, 8)}/${nextHol.ymd.slice(4, 6)} (${nextHol.daysAway}d)`) : '';
         const nextHolLabel = nextHol ? `${nextName} · ${nextWhen}` : '';
+        const nextEv = globalScope.TVMarketEvents?.getNextHighEvent?.(sym, nowMs, 48 * 3600000) || null;
+        const nextEvCd = nextEv ? formatCountdown(Math.max(0, Number(nextEv.time_utc_ms) - nowMs)) : '';
+        const nextEventLabel = nextEv ? `${nextEv.currency || ''} ${String(nextEv.name || '').slice(0, 26)}${nextEvCd ? ` · ${nextEvCd}` : ''}`.trim() : '';
 
         let cd = '', opensAt = '', openMs = null;
         if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
@@ -351,7 +354,7 @@
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
             dotColor, label, shortLabel: label, title, subtitle,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, nextHolLabel, nextEventLabel,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -469,6 +472,8 @@
                 cursor: pointer; text-align: center;
             }
             #tv-mkt-closed-popover .tv-mcp-cal-btn:hover { background: rgba(41,98,255,0.16); }
+            #tv-mkt-closed-popover .tv-mcp-meta.tv-mcp-ev { cursor: pointer; }
+            #tv-mkt-closed-popover .tv-mcp-meta.tv-mcp-ev > span:last-child { color: #dc2626; font-weight: 600; }
         `;
         (idoc.head || idoc.documentElement).appendChild(st);
     }
@@ -496,32 +501,43 @@
             ? `<div class="tv-mcp-meta"><span>Regular hours</span><span>${_esc(info.sessionLabel)}</span></div>` : '';
         const nextRow = info.nextHolLabel
             ? `<div class="tv-mcp-meta"><span>Next holiday</span><span>${_esc(info.nextHolLabel)}</span></div>` : '';
+        const evRow = info.nextEventLabel
+            ? `<div class="tv-mcp-meta tv-mcp-ev" title="Click to open Economic Events"><span>Next event</span><span>${_esc(info.nextEventLabel)}</span></div>` : '';
         const diagTitle = info.correction ? `TV correction: ${info.correction}` : info.reason;
         pop.setAttribute('title', diagTitle || '');
         pop.innerHTML = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
             + `<div class="tv-mcp-subt">${_esc(info.subtitle || info.reason)}</div>`
-            + warnBox + heroBox + tickRow + hoursRow + nextRow
+            + warnBox + heroBox + tickRow + hoursRow + nextRow + evRow
             + `<button type="button" class="tv-mcp-cal-btn">Holiday calendar →</button>`;
+        const openCalTab = (tabName) => {
+            _closePopover(_getIframeDoc());
+            const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
+            if (globalScope.TVHolidayCalendarModal) openModal();
+            else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm9', { immediate: true }).then(openModal).catch(() => {});
+            }
+        };
+        const evEl = pop.querySelector('.tv-mcp-ev');
+        if (evEl) evEl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openCalTab('events'); };
         const calBtn = pop.querySelector('.tv-mcp-cal-btn');
-        if (calBtn) {
-            calBtn.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                _closePopover(_getIframeDoc());
-                const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt);
-                if (globalScope.TVHolidayCalendarModal) openModal();
-                else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                    globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm8', { immediate: true }).then(openModal).catch(() => {});
-                }
-            };
-        }
+        if (calBtn) calBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openCalTab('calendar'); };
     }
 
     function _togglePopover(idoc, btn) {
         if (state.popOpen) { _closePopover(idoc); return; }
         refresh();
+        if (globalScope.TVMarketEvents?.ensureLoaded) {
+            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
+        } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+                .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
+                .catch(() => {});
+        }
         const info = state.lastInfo;
-        if (!idoc || !btn || !info) { _closePopover(idoc); return; }
+        if (!info || !idoc || !btn) { _closePopover(idoc); return; }
+        if (globalScope.TVMarketEvents?.ensureLoaded && !globalScope.TVMarketEvents.getState?.().available) {
+            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
+        }
         let pop = idoc.getElementById('tv-mkt-closed-popover');
         if (!pop) {
             pop = idoc.createElement('div');
@@ -640,6 +656,13 @@
                 chart.onSymbolChanged().subscribe(null, () => {
                     _closePopover(_getIframeDoc());
                     refresh();
+        if (globalScope.TVMarketEvents?.ensureLoaded) {
+            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
+        } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+                .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
+                .catch(() => {});
+        }
                     setTimeout(refresh, 350);
                 });
                 const tzApi = typeof chart.getTimezoneApi === 'function' ? chart.getTimezoneApi() : null;
@@ -659,8 +682,16 @@
         if (!state.evtBound && typeof globalScope.addEventListener === 'function') {
             state.evtBound = true;
             globalScope.addEventListener('tv_market_state_changed', _onStateEvt);
+            globalScope.addEventListener('tv_calendar_events_updated', _onStateEvt);
         }
         refresh();
+        if (globalScope.TVMarketEvents?.ensureLoaded) {
+            globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
+        } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+                .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
+                .catch(() => {});
+        }
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
         }
@@ -671,6 +702,7 @@
         if (state.timer) { clearInterval(state.timer); state.timer = null; }
         if (state.evtBound && typeof globalScope.removeEventListener === 'function') {
             globalScope.removeEventListener('tv_market_state_changed', _onStateEvt);
+            globalScope.removeEventListener('tv_calendar_events_updated', _onStateEvt);
             state.evtBound = false;
         }
         state.installed = false;

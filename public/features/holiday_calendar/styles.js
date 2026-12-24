@@ -210,6 +210,56 @@
             #${MODAL_ID} .hc-act:hover { border-color: var(--hc-accent); color: var(--hc-accent); }
             #${MODAL_ID} .hc-empty { padding: 30px 14px; text-align: center; opacity: 0.65; }
 
+            /* Economic Events Tab (MT5 Native Calendar) */
+            #${MODAL_ID} .hce-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+            #${MODAL_ID} .hce-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+            #${MODAL_ID} .hce-refresh {
+                margin-left: auto; border: 1px solid var(--hc-line); background: var(--hc-bg); color: inherit;
+                border-radius: 7px; width: 28px; height: 26px; font-size: 14px; cursor: pointer; line-height: 1;
+            }
+            #${MODAL_ID} .hce-refresh:hover { border-color: var(--hc-accent); color: var(--hc-accent); }
+            #${MODAL_ID} .hce-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+            #${MODAL_ID} .hce-chip {
+                border: 1px solid var(--hc-line); background: var(--hc-bg); color: inherit;
+                border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; cursor: pointer; opacity: 0.78;
+            }
+            #${MODAL_ID} .hce-chip.active { background: var(--hc-accent); color: #fff; border-color: var(--hc-accent); opacity: 1; }
+            #${MODAL_ID} .hce-meta { font-size: 11px; opacity: 0.62; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+            #${MODAL_ID} .hce-card {
+                display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; margin-bottom: 5px;
+                border: 1px solid var(--hc-line); border-left: 3px solid var(--hc-line);
+                border-radius: 9px; background: var(--hc-bg);
+            }
+            #${MODAL_ID} .hce-card.imp-high { border-left-color: #ef4444; }
+            #${MODAL_ID} .hce-card.imp-med { border-left-color: #f59e0b; }
+            #${MODAL_ID} .hce-card.imp-hol { border-left-color: #8b5cf6; }
+            #${MODAL_ID} .hce-time {
+                width: 58px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1px;
+                font-variant-numeric: tabular-nums; line-height: 1.15;
+            }
+            #${MODAL_ID} .hce-time .t { font-size: 12.5px; font-weight: 700; }
+            #${MODAL_ID} .hce-time .c { font-size: 10px; opacity: 0.62; }
+            #${MODAL_ID} .hce-main { flex: 1; min-width: 0; }
+            #${MODAL_ID} .hce-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+            #${MODAL_ID} .hce-cur {
+                font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+                background: var(--hc-soft); border: 1px solid var(--hc-line); letter-spacing: 0.03em; flex-shrink: 0;
+            }
+            #${MODAL_ID} .hce-imp { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }
+            #${MODAL_ID} .hce-imp.imp-high { background: var(--hc-full-bg); color: var(--hc-full); }
+            #${MODAL_ID} .hce-imp.imp-med { background: var(--hc-early-bg); color: var(--hc-early); }
+            #${MODAL_ID} .hce-imp.imp-low { background: var(--hc-soft); opacity: 0.75; }
+            #${MODAL_ID} .hce-imp.imp-hol { background: rgba(139,92,246,0.16); color: #7c3aed; }
+            #${MODAL_ID} .hce-name { font-size: 12.5px; font-weight: 600; min-width: 0; }
+            #${MODAL_ID} .hce-vals { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; font-variant-numeric: tabular-nums; }
+            #${MODAL_ID} .hce-num {
+                font-size: 11px; padding: 1px 6px; border-radius: 5px;
+                background: var(--hc-soft); border: 1px solid var(--hc-line);
+            }
+            #${MODAL_ID} .hce-num em { font-style: normal; opacity: 0.58; margin-right: 3px; font-size: 10px; text-transform: uppercase; }
+            #${MODAL_ID} .hce-num.beat { background: var(--hc-spec-bg); color: var(--hc-spec); border-color: rgba(16,185,129,0.34); font-weight: 700; }
+            #${MODAL_ID} .hce-num.miss { background: var(--hc-full-bg); color: var(--hc-full); border-color: rgba(239,68,68,0.34); font-weight: 700; }
+
             @media (max-width: 720px) {
                 #${MODAL_ID} .hcy-grid { grid-template-columns: repeat(3, 1fr); }
             }
