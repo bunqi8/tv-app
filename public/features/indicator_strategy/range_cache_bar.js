@@ -110,9 +110,11 @@
     async function getCachesCached(force = false) {
         const now = Date.now();
         if (!force && now - _cacheMemo.ts < 3000 && _cacheMemo.items.length) return _cacheMemo.items;
+        const hub = root.TVCacheHub;
         const bc = root.TVBarCache;
-        if (!bc || typeof bc.listAllCaches !== 'function') return [];
-        const items = await bc.listAllCaches().catch(() => []);
+        const items = hub?.listUnifiedSeries
+            ? await hub.listUnifiedSeries().catch(() => [])
+            : (bc && typeof bc.listAllCaches === 'function' ? await bc.listAllCaches().catch(() => []) : []);
         _cacheMemo = { ts: now, items: Array.isArray(items) ? items : [] };
         return _cacheMemo.items;
     }
@@ -260,9 +262,16 @@
                 ? `<button type="button" class="tvrcb-chip warn click" data-rcb-gap-exp="${esc(r.key)}" title="Click to inspect exact missing timestamps">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''} ${isExp ? '▾' : '▸'}</button>`
                 : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>';
             const subGap = (isExp && rca?.renderGapDetailRowHtml) ? rca.renderGapDetailRowHtml(r, _fillingKey) : '';
-            const deltaBarsTxt = Number(r.deltaBars || 0) > 0 ? ` <span style="color:var(--sp-acc);font-size:9.5px;" title="Delta sidecar bars merged cleanly on read (+no full Parquet rewrite)">(+${Number(r.deltaBars).toLocaleString()} Δ)</span>` : '';
-            const deltaSizeTxt = Number(r.deltaBytes || 0) > 0 ? ` + ${esc(M.fmtBytes(r.deltaBytes))} Δ` : '';
-            return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Legacy derived TF — generated automatically from 1m / 1D">derived</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}${deltaBarsTxt}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}${deltaSizeTxt}</td><td>${healthHtml}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
+            const totBars = Number(r.totalBars ?? (r.barCount + Number(r.deltaBars || 0)));
+            const totBytes = Number(r.totalBytes ?? (r.compressedBytes + Number(r.deltaBytes || 0)));
+            const dBars = Number(r.deltaBars || 0);
+            const barsTip = dBars > 0 && !r.hasV3 ? ` title="Includes ${dBars.toLocaleString()} recent live bars awaiting merge"` : '';
+            const bytesTip = Number(r.deltaBytes || 0) > 0 && !r.hasV3 ? ` title="Base ${esc(M.fmtBytes(r.compressedBytes))} + ${esc(M.fmtBytes(r.deltaBytes))} recent patch"` : '';
+            const optChip = r.hasV3 ? ` <span class="tvrcb-chip ok" style="height:16px;padding:0 5px;" title="Stored as fast partitioned files">${r.v3PartCount > 1 ? `${r.v3PartCount} ${r.policy === 'yearly' ? 'yrs' : 'files'}` : 'Fast'}</span>` : '';
+            const brkLbl = r.friendlyBroker || M.brokerShortLabel(r.broker);
+            const tfDisp = r.res === '5S' ? '5s' : (r.res === '1S' ? '1s' : (String(r.res).endsWith('T') ? 'Ticks' : (r.res === 'D' ? '1D' : `${r.res}m`)));
+            const ttlClean = String(r.ttlLabel || '').replace(/\(Paper:[^)]*\)/i, '(Pinned)').trim();
+            return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(brkLbl)}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(tfDisp)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${optChip}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Unused legacy timeframe — built automatically from 1m / 1D">unused</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num"${barsTip}>${totBars.toLocaleString()}</td><td class="tvrcb-num"${bytesTip}>${esc(M.fmtBytes(totBytes))}</td><td>${healthHtml}${ttlClean ? ` · <span style="color:var(--sp-mut);" title="${esc(r.ttlLabel || '')}">${esc(ttlClean)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
         };
         const sepHtml = (showOther && otherRows.length) ? `<tr class="is-sep"><td colspan="7">Other Cached Servers (Read-Only Here — Start New Run to Test)</td></tr>${otherRows.map((r) => rowHtml(r, true)).join('')}` : '';
         const drawerHtml = (!isTvOnly && _drawerOpen)

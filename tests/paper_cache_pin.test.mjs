@@ -65,7 +65,7 @@ test('TVPaperAccountModal presets adapt to USD and INR currencies', () => {
 test('Integration wiring connects Paper lifecycle, TVBarCache TTL bypass, and Cache Manager label', () => {
     const pa = fs.readFileSync(path.join(ROOT, 'public/features/paper_accounts.js'), 'utf8');
     const bc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8');
-    const cm = fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/ui.js'), 'utf8');
+    const cm = fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/detail_view.js'), 'utf8');
     assert.ok(pa.includes('TVPaperCachePin.recordTradeSymbol'), 'fill hook missing');
     assert.ok(pa.includes('TVPaperCachePin?.releaseAccountPins'), 'purge/wipe release hook missing');
     assert.ok(pa.includes('TVPaperAccountModal.open'), 'modal delegation missing');

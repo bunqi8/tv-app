@@ -16,6 +16,16 @@
         return root.TVPartitionPlan?.policyForRes ? root.TVPartitionPlan.policyForRes(res) : null;
     }
 
+    function friendlyBrokerName(broker) {
+        const raw = String(broker || '').trim();
+        const u = raw.toUpperCase();
+        if (!raw) return 'Local';
+        if (u.startsWith('FYERS')) return 'Fyers';
+        if (u.includes('FIVEPERCENTONLINE')) return u.includes('REAL') ? '5%ers Real' : '5%ers Demo';
+        if (root.TVRangeCacheMath?.brokerShortLabel) return root.TVRangeCacheMath.brokerShortLabel(raw);
+        return raw.replace(/^MT5@/i, '').split('-').filter(Boolean).map((p) => p.length <= 4 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+    }
+
     function findMt5AccId(broker) {
         const list = Array.isArray(root.MT5API?.accounts) ? root.MT5API.accounts : [];
         if (root.TVRangeCacheMath?.findMt5AccountIdForBroker) return root.TVRangeCacheMath.findMt5AccountIdForBroker(list, broker);
@@ -41,13 +51,23 @@
             const man = manByKey.get(it.key) || null;
             const sum = man && ps?.summarizeManifest ? ps.summarizeManifest(man) : null;
             const hasDelta = Number(it.deltaBars || 0) > 0;
-            const engine = sum && sum.partCount > 0 ? 'v3' : (hasDelta ? 'v2+delta' : 'v2');
+            const hasV3 = Boolean(sum && sum.partCount > 0);
+            const engine = hasV3 ? 'v3' : (hasDelta ? 'v2+delta' : 'v2');
+            const v2TotalBars = Number(it.barCount || 0) + Number(it.deltaBars || 0);
+            const v2TotalBytes = Number(it.compressedBytes || 0) + Number(it.deltaBytes || 0);
+            const totalBars = hasV3 ? Math.max(v2TotalBars, Number(sum.bars || 0)) : v2TotalBars;
+            const totalBytes = hasV3 ? Math.max(v2TotalBytes, Number(sum.bytes || 0)) : v2TotalBytes;
             const minCandidates = [it.earliestMs, sum?.minMs, it.spanStartSec ? it.spanStartSec * 1000 : 0].filter((v) => Number(v) > 0);
             const effStartSec = minCandidates.length ? Math.floor(Math.min(...minCandidates) / 1000) : Number(it.spanStartSec || 0);
             const effEndMs = Math.max(Number(it.latestMs || 0), Number(sum?.maxMs || 0), Number(it.spanEndSec || 0) * 1000);
             const effEndSec = effEndMs > 0 ? Math.ceil(effEndMs / 1000) : Number(it.spanEndSec || 0);
             return {
                 ...it,
+                friendlyBroker: friendlyBrokerName(it.broker),
+                totalBars,
+                totalBytes,
+                hasV3,
+                partitions: man?.partitions || null,
                 spanStartSec: effStartSec,
                 spanEndSec: effEndSec,
                 engine,
@@ -58,21 +78,26 @@
             };
         });
 
-        // Include v3-only series (e.g. synced directly into OPFS without a legacy v2 monolith)
         for (const [key, man] of manByKey.entries()) {
             if (seen.has(key)) continue;
             const sum = ps?.summarizeManifest ? ps.summarizeManifest(man) : null;
             if (!sum || !sum.partCount) continue;
             const pol = policyForRes(man.res);
+            const brk = String(man.broker || '').toUpperCase();
             merged.push({
                 key,
-                broker: String(man.broker || '').toUpperCase(),
+                broker: brk,
+                friendlyBroker: friendlyBrokerName(brk),
                 symbol: String(man.symbol || '').toUpperCase(),
                 res: String(man.res || '1'),
                 tier: String(man.tier || pol?.tier || 'intraday'),
                 barCount: sum.bars,
                 deltaBars: 0,
                 deltaBytes: 0,
+                totalBars: sum.bars,
+                totalBytes: sum.bytes,
+                hasV3: true,
+                partitions: man.partitions || null,
                 codec: 'parquet_zstd_i64',
                 compressedBytes: sum.bytes,
                 earliestMs: sum.minMs,
@@ -127,8 +152,7 @@
     }
 
     async function pruneExpired(nowMs = Date.now()) {
-        const out = root.TVBarCache?.pruneStaleCaches ? await root.TVBarCache.pruneStaleCaches(nowMs) : { removed: 0, trimmedSeconds: 0 };
-        return out;
+        return root.TVBarCache?.pruneStaleCaches ? await root.TVBarCache.pruneStaleCaches(nowMs) : { removed: 0, trimmedSeconds: 0 };
     }
 
     async function flushAll() {
@@ -143,7 +167,7 @@
         return true;
     }
 
-    const api = { isBaseTF, policyForRes, findMt5AccId, listUnifiedSeries, fillGaps, deleteSeries, cleanLegacyDerived, migrateToV3, pruneExpired, flushAll };
+    const api = { isBaseTF, policyForRes, friendlyBrokerName, findMt5AccId, listUnifiedSeries, fillGaps, deleteSeries, cleanLegacyDerived, migrateToV3, pruneExpired, flushAll };
     if (root) root.TVCacheHub = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

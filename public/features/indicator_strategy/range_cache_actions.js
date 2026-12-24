@@ -143,11 +143,11 @@
         const bare = M?.bareSym ? M.bareSym(sym) : String(sym || '').split(':').pop();
         const prefs = getPrefs(accId);
         const tfOpts = [
-            { v: '1', l: '1m (Yearly)' },
-            { v: 'D', l: '1D (Forever)' },
+            { v: '1', l: '1m Intraday' },
+            { v: 'D', l: '1D Daily' },
             { v: '1,D', l: '1m + 1D' },
-            { v: '5S', l: '5S (30d)' },
-            { v: '1T', l: '1T (Daily)' },
+            { v: '5S', l: '5s (30d)' },
+            { v: '1T', l: 'Ticks (30d)' },
         ];
         const selTf = tfOpts.some((t) => t.v === prefs.dlTf) ? prefs.dlTf : DEFAULT_TF;
         const selDepth = DEPTH_OPTS.some((d) => d.days === prefs.dlDepth) ? prefs.dlDepth : DEFAULT_DEPTH;
@@ -155,9 +155,9 @@
         const statusCls = _statusTone === 'ok' ? 'ok' : (_statusTone === 'warn' ? 'warn' : (_statusTone === 'acc' ? 'acc' : ''));
         return `<div class="tvrcb-dlbar">
             <div class="tvrcb-grp">
-                <span class="tvrcb-k">Cache For</span>
+                <span class="tvrcb-k">Download</span>
                 <span class="tvrcb-chip acc" title="Locked to this Strategy Account's bound ticker &amp; server — never mixes broker data">🔒 ${esc(bare || '—')}${brokerLabel ? ` · ${esc(brokerLabel)}` : ''}</span>
-                <select id="tvrcb-dl-tf" class="tvrcb-sel" style="max-width:96px;" title="Strict base TF only (1m builds 2m–4H, 1D builds W/M)"${_busy ? ' disabled' : ''}>${tfOpts.map((t) => `<option value="${esc(t.v)}"${t.v === selTf ? ' selected' : ''}>${esc(t.l)}</option>`).join('')}</select>
+                <select id="tvrcb-dl-tf" class="tvrcb-sel" style="max-width:104px;" title="Choose base dataset (2m–4h built automatically from 1m; W/M built from 1D)"${_busy ? ' disabled' : ''}>${tfOpts.map((t) => `<option value="${esc(t.v)}"${t.v === selTf ? ' selected' : ''}>${esc(t.l)}</option>`).join('')}</select>
                 <select id="tvrcb-dl-depth" class="tvrcb-sel" style="max-width:74px;" title="History depth (defaults to MAX, overrides remembered)"${_busy ? ' disabled' : ''}>${DEPTH_OPTS.map((d) => `<option value="${d.days}"${d.days === selDepth ? ' selected' : ''}>${d.label}</option>`).join('')}</select>
                 ${_busy
                     ? `<button type="button" id="tvrcb-dl-stop" class="tvsp-rbtn bad">Stop</button>`
@@ -166,9 +166,9 @@
             </div>
             <div class="tvrcb-grp">
                 <button type="button" id="tvrcb-ah-toggle" class="tvrcb-chip ${ahOn ? 'ok' : ''} click" title="Auto-heal small gaps (<=14d) in background when visible and server is online">Auto-Heal: ${ahOn ? 'ON' : 'OFF'}</button>
-                ${derivedRows.length > 0 ? `<button type="button" id="tvrcb-clean-derived" class="tvsp-rbtn bad" title="Delete legacy derived TF caches (e.g. 5m/15m/60m) — TradingView &amp; Strategy build them from 1m/1D">Clean Derived (${derivedRows.length})</button>` : ''}
+                ${derivedRows.length > 0 ? `<button type="button" id="tvrcb-clean-derived" class="tvsp-rbtn bad" title="Delete unused derived timeframe caches — charts build them from 1m/1D">Clean Unused (${derivedRows.length})</button>` : ''}
                 ${otherRowCount > 0 ? `<button type="button" id="tvrcb-other-toggle" class="tvsp-rbtn${showOther ? ' active' : ''}" title="Show cached feeds from other servers (read-only here; launch a separate account to test them)">${showOther ? 'Hide' : 'Other'} Servers (${otherRowCount})</button>` : ''}
-                <button type="button" id="tvrcb-cm-open" class="tvsp-rbtn" title="Open full Cache Manager inspector">Cache Manager ↗</button>
+                <button type="button" id="tvrcb-cm-open" class="tvsp-rbtn" title="Open Saved Data manager">Manage All ↗</button>
             </div>
             ${_statusTxt ? `<div class="tvrcb-dlstat"><span class="tvrcb-chip ${statusCls}" title="${esc(_statusTxt)}">${esc(_statusTxt)}</span></div>` : ''}
         </div>`;
@@ -187,9 +187,8 @@
             parts.push(`<button type="button" class="tvsp-rbtn" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}"${isBusy ? ' disabled' : ''}>${isBusy ? 'Filling…' : 'Fill Gaps'}</button>`);
         }
         const pol = root.TVPartitionPlan?.policyForRes?.(r.rawRes || r.res);
-        if (pol && r.barCount >= 50000) {
-            const pLbl = pol.mode === 'yearly' ? '→ Yearly' : (pol.mode === 'rolling_30d' ? '→ 30d File' : (pol.mode === 'daily' ? '→ Daily' : '→ Single'));
-            parts.push(`<button type="button" class="tvsp-rbtn accent" data-rcb-part-mig="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Non-destructively split legacy blob into ${esc(pol.label)} OPFS/IDB partitions (keeps legacy blob safe)"${isBusy ? ' disabled' : ''}>${pLbl}</button>`);
+        if (pol && !r.hasV3 && Number(r.barCount || 0) >= 50000) {
+            parts.push(`<button type="button" class="tvsp-rbtn accent" data-rcb-part-mig="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Split large single file into ${esc(pol.label)} chunks for faster loading &amp; lower RAM"${isBusy ? ' disabled' : ''}>Optimize</button>`);
         }
         parts.push(`<button type="button" class="tvsp-rbtn" data-rcb-redl="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Force re-download last 30 days for this cached series"${isBusy ? ' disabled' : ''}>↻ Re-dl</button>`);
         parts.push(`<button type="button" class="tvsp-rbtn bad" data-rcb-del="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Delete this cached bar series (keeps saved Strategy Account snapshot safe)">${isConfirm ? 'Confirm?' : 'Del'}</button>`);

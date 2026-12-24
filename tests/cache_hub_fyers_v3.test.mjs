@@ -35,7 +35,11 @@ test('TVCacheHub merges v2, v2+delta, and v3-only OPFS series and deletes across
         assert.equal(list[0].storage, 'opfs');
         const xau = list.find((x) => x.key === 'MT5@5ERS:XAUUSD::1');
         assert.equal(xau.engine, 'v2+delta');
+        assert.equal(xau.totalBars, 7145783);
         assert.equal(xau.spanStartSec, Math.floor(Date.UTC(2004, 5, 11) / 1000));
+        assert.equal(list[0].hasV3, true);
+        assert.ok(list[0].partitions && list[0].partitions['2025']);
+        assert.equal(HUB.friendlyBrokerName('MT5@FIVEPERCENTONLINE-REAL'), '5%ers Real');
 
         const removedLegacy = await HUB.cleanLegacyDerived();
         assert.equal(removedLegacy, 1);
@@ -51,10 +55,14 @@ test('Dataset Timing Hub, CacheManagerUI, Fyers Indus, and Fyers API contracts a
     const dt = fs.readFileSync('public/dataset_timing.js', 'utf8');
     const dht = fs.readFileSync('public/features/cache_manager/dt_hub_tabs.js', 'utf8');
     const cm = fs.readFileSync('public/features/cache_manager/ui.js', 'utf8');
+    const dv = fs.readFileSync('public/features/cache_manager/detail_view.js', 'utf8');
+    const st = fs.readFileSync('public/features/cache_manager/styles.js', 'utf8');
     const fih = fs.readFileSync('public/features/fyers_indus_history.js', 'utf8');
     const fa = fs.readFileSync('public/fyers_api.js', 'utf8');
-    assert.ok(dt.includes('dt_hub_tabs.js') && dht.includes('dt-hub-tab-timing') && dht.includes('dt-hub-tab-cache') && dht.includes('renderEmbedded'));
+    assert.ok(dt.includes('dt_hub_tabs.js') && dht.includes('dt-hub-tab-timing') && dht.includes('dt-hub-tab-cache') && dht.includes('renderEmbedded') && dht.includes('styles.js') && dht.includes('detail_view.js'));
     assert.ok(cm.includes('renderEmbedded') && cm.includes('DatasetTimingManager?.showModal') && cm.includes('tv-cm-mig-v3') && cm.includes('tv-cm-ah-toggle'));
+    assert.ok(dv.includes('tv-cm-mig-v3') && dv.includes('Overview') && dv.includes('Partitions') && dv.includes('Activity'));
+    assert.ok(st.includes('.cm-split') && st.includes('.tv-cm-t'));
     assert.ok(fih.includes('TVPartitionStore?.saveBars') && fih.includes('_isBaseTf') && fih.includes('derivedBars'));
     assert.ok(fa.includes('if(!window.TVBarCache)'));
 });

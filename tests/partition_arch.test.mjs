@@ -72,7 +72,7 @@ test('partition_store, partition_sync, and wiring match contracts', () => {
     assert.ok(psy.includes('/api/history/partitions/manifest') && psy.includes('/api/history/partitions/chunk') && psy.includes('X-Price-Scale'));
     assert.ok(idx.includes('partition_plan.js') && idx.includes('partition_store.js') && idx.includes('partition_sync.js'));
     assert.ok(php.includes('syncSeriesPartitions'));
-    assert.ok(rca.includes('data-rcb-part-mig') && rca.includes('5S (30d)') && rca.includes('1T (Daily)'));
+    assert.ok(rca.includes('data-rcb-part-mig') && rca.includes('5s (30d)') && rca.includes('Ticks (30d)') && rca.includes('!r.hasV3'));
 });
 
 test('partition_sync handles pre-aborted AbortSignal cleanly and uses WebSocket RPC first for manifest', async () => {
