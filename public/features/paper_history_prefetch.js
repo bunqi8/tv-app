@@ -429,6 +429,22 @@
             const emptyLimit = isMt5 ? 2 : 1; // FYERS 200 no_data is authoritative end; MT5 cold .hcc uses 2-chunk guard
 
             if (isMt5) {
+                const pTarget = root.TVPartitionSync?.syncSeriesPartitions ? resolveMt5BridgeTarget(o.account) : null;
+                if (pTarget && root.TVPartitionPlan?.normalizeBaseRes?.(job.res)) {
+                    const ps = await root.TVPartitionSync.syncSeriesPartitions(pTarget, job.fetchSym, job.res, job.fromSec, job.toSec, {
+                        signal,
+                        onProgress: (st) => onProgress({ ...stats, current: `${st.label || job.ticker} · ${st.policy || ''}` }),
+                    }).catch(() => ({ handled: false }));
+                    if (ps?.handled) {
+                        if (ps.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }
+                        stats.fetchedBars += Number(ps.barsCount || 0);
+                        stats.doneChunks += job.chunks.length;
+                        stats.partitionsUsed = (stats.partitionsUsed || 0) + 1;
+                        if (Array.isArray(ps.errors) && ps.errors.length) stats.errors.push(`${job.ticker} ${job.res}: ${ps.errors[0]}`);
+                        onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Partitioned (${ps.policy || 'v3'}, ${ps.downloaded || 0}/${ps.totalPartitions || 0})` });
+                        continue;
+                    }
+                }
                 const turbo = await tryMt5TurboParquetJob(job, job.fromSec, job.toSec, job.effDays, o.account, signal, onProgress, stats);
                 if (turbo.handled) {
                     if (turbo.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }

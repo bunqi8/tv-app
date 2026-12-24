@@ -11,7 +11,7 @@
     'use strict';
 
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const PHP_URL = 'features/paper_history_prefetch.js?v=20261224phpK';
+    const PHP_URL = 'features/paper_history_prefetch.js?v=20261224phpL';
     const PREF_KEY = 'tv_rcb_prefs_v1';
     const DEFAULT_DEPTH = 7300; // MAX by default
     const DEFAULT_TF = '1';
@@ -143,9 +143,11 @@
         const bare = M?.bareSym ? M.bareSym(sym) : String(sym || '').split(':').pop();
         const prefs = getPrefs(accId);
         const tfOpts = [
-            { v: '1', l: '1m' },
-            { v: 'D', l: '1D' },
+            { v: '1', l: '1m (Yearly)' },
+            { v: 'D', l: '1D (Forever)' },
             { v: '1,D', l: '1m + 1D' },
+            { v: '5S', l: '5S (30d)' },
+            { v: '1T', l: '1T (Daily)' },
         ];
         const selTf = tfOpts.some((t) => t.v === prefs.dlTf) ? prefs.dlTf : DEFAULT_TF;
         const selDepth = DEPTH_OPTS.some((d) => d.days === prefs.dlDepth) ? prefs.dlDepth : DEFAULT_DEPTH;
@@ -183,6 +185,11 @@
         }
         if (r.gapCount > 0) {
             parts.push(`<button type="button" class="tvsp-rbtn" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}"${isBusy ? ' disabled' : ''}>${isBusy ? 'Filling…' : 'Fill Gaps'}</button>`);
+        }
+        const pol = root.TVPartitionPlan?.policyForRes?.(r.rawRes || r.res);
+        if (pol && r.barCount >= 50000) {
+            const pLbl = pol.mode === 'yearly' ? '→ Yearly' : (pol.mode === 'rolling_30d' ? '→ 30d File' : (pol.mode === 'daily' ? '→ Daily' : '→ Single'));
+            parts.push(`<button type="button" class="tvsp-rbtn accent" data-rcb-part-mig="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Non-destructively split legacy blob into ${esc(pol.label)} OPFS/IDB partitions (keeps legacy blob safe)"${isBusy ? ' disabled' : ''}>${pLbl}</button>`);
         }
         parts.push(`<button type="button" class="tvsp-rbtn" data-rcb-redl="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Force re-download last 30 days for this cached series"${isBusy ? ' disabled' : ''}>↻ Re-dl</button>`);
         parts.push(`<button type="button" class="tvsp-rbtn bad" data-rcb-del="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" title="Delete this cached bar series (keeps saved Strategy Account snapshot safe)">${isConfirm ? 'Confirm?' : 'Del'}</button>`);
@@ -387,6 +394,22 @@
             }
         });
 
+        el.querySelectorAll('[data-rcb-part-mig]').forEach((b) => {
+            b.onclick = async (e) => {
+                e.stopPropagation();
+                const key = b.getAttribute('data-rcb-part-mig') || '';
+                const brk = b.getAttribute('data-rcb-brk') || '';
+                const sy = b.getAttribute('data-rcb-sym') || '';
+                const tf = b.getAttribute('data-rcb-tf') || '';
+                if (!root.TVPartitionStore?.migrateLegacySeries) return;
+                onSetBusyKey?.(key); setStatus(`Splitting ${sy} ${tf} into v3 partitions…`, 'acc'); onRefresh?.(false);
+                try {
+                    const out = await root.TVPartitionStore.migrateLegacySeries(brk, sy, tf, { onProgress: (p) => { setStatus(`Partitioning ${p.partId} (${p.idx}/${p.total})…`, 'acc'); onRefresh?.(false); } });
+                    setStatus(out.ok ? `Migrated ${sy} ${tf}: ${out.partsWritten} ${out.policy} partition(s) on ${String(out.storage || 'idb').toUpperCase()} (${Number(out.totalBars || 0).toLocaleString()} bars)` : (out.error || 'Migration failed'), out.ok ? 'ok' : 'warn');
+                } catch (err) { setStatus(`Migration error: ${err?.message || err}`, 'warn'); }
+                finally { onSetBusyKey?.(''); root.TVRangeCacheBar?.invalidateCache?.(); onRefresh?.(true); }
+            };
+        });
         el.querySelectorAll('[data-rcb-redl]').forEach((b) => {
             b.onclick = async (e) => {
                 e.stopPropagation();

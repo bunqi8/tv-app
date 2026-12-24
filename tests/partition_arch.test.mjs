@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const PP = require('../public/features/tv_bar_cache/partition_plan.js');
+
+test('partition_plan enforces exact policy: 1m=yearly, 1D=all, 5S=rolling_30d, 1T=daily, derived rejected', () => {
+    assert.equal(PP.policyForRes('1').mode, 'yearly');
+    assert.equal(PP.policyForRes('1m').mode, 'yearly');
+    assert.equal(PP.policyForRes('D').mode, 'single_forever');
+    assert.equal(PP.policyForRes('1D').mode, 'single_forever');
+    assert.equal(PP.policyForRes('5S').mode, 'rolling_30d');
+    assert.equal(PP.policyForRes('1S').mode, 'rolling_30d');
+    assert.equal(PP.policyForRes('1T').mode, 'daily');
+    for (const bad of ['2', '5', '15', '60', '240', 'W', '1W', 'M', '1M']) {
+        assert.equal(PP.normalizeBaseRes(bad), '', `should reject derived TF ${bad}`);
+        assert.equal(PP.policyForRes(bad), null);
+    }
+});
+
+test('listPartitionsForRange and splitBarsByPartition use strict half-open UTC boundaries', () => {
+    const now = Date.parse('2026-12-24T17:00:00Z');
+    assert.deepEqual(PP.listPartitionsForRange('1', Date.parse('2024-12-31T23:59:00Z'), Date.parse('2026-01-01T00:01:00Z'), now), ['2024', '2025', '2026']);
+    assert.deepEqual(PP.listPartitionsForRange('D', Date.parse('2004-06-11T00:00:00Z'), now, now), ['all']);
+    assert.deepEqual(PP.listPartitionsForRange('5S', Date.parse('2025-01-01T00:00:00Z'), now, now), ['rolling_30d']);
+    assert.deepEqual(PP.listPartitionsForRange('1T', now - 2 * PP.DAY_MS, now, now), ['2026-12-22', '2026-12-23', '2026-12-24']);
+
+    const bars = [
+        { time: Date.parse('2025-12-31T23:59:00Z'), open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { time: Date.parse('2026-01-01T00:00:00Z'), open: 2, high: 2, low: 2, close: 2, volume: 1 },
+    ];
+    const m = PP.splitBarsByPartition('1', bars, now);
+    assert.equal(m.get('2025').length, 1);
+    assert.equal(m.get('2026').length, 1);
+
+    // rolling_30d trims bars older than 30d automatically
+    const secBars = [
+        { time: now - 35 * PP.DAY_MS, open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { time: now - 2 * PP.DAY_MS, open: 2, high: 2, low: 2, close: 2, volume: 1 },
+    ];
+    const sm = PP.splitBarsByPartition('5S', secBars, now);
+    assert.equal(sm.get('rolling_30d').length, 1);
+    assert.equal(sm.get('rolling_30d')[0].close, 2);
+});
+
+test('isPartitionSealed seals only closed gapless yearly/daily chunks', () => {
+    const now = Date.parse('2026-12-24T17:00:00Z');
+    assert.equal(PP.isPartitionSealed('1', '2025', now, 0, true), true);
+    assert.equal(PP.isPartitionSealed('1', '2025', now, 1, true), false);
+    assert.equal(PP.isPartitionSealed('1', '2026', now, 0, true), false);
+    assert.equal(PP.isPartitionSealed('D', 'all', now, 0, true), false);
+    assert.equal(PP.isPartitionSealed('5S', 'rolling_30d', now, 0, true), false);
+    assert.equal(PP.isPartitionSealed('1T', '2026-12-22', now, 0, true), true);
+    assert.equal(PP.isPartitionSealed('1T', '2026-12-24', now, 0, true), false);
+});
+
+test('detectPriceScale requires exact lossless scale (never truncates decimals)', () => {
+    assert.equal(PP.detectPriceScale([{ open: 3200.5, high: 3201.25, low: 3199, close: 3200.75 }]), 100);
+    assert.equal(PP.detectPriceScale([{ open: 3200.123, high: 3201, low: 3200, close: 3200.5 }]), 1000);
+    assert.equal(PP.detectPriceScale([{ open: 1.08421, high: 1.085, low: 1.084, close: 1.0845 }]), 100000);
+});
+
+test('partition_store, partition_sync, and wiring match contracts', () => {
+    const ps = fs.readFileSync('public/features/tv_bar_cache/partition_store.js', 'utf8');
+    const psy = fs.readFileSync('public/features/tv_bar_cache/partition_sync.js', 'utf8');
+    const idx = fs.readFileSync('public/features/indicator_strategy/index.js', 'utf8');
+    const php = fs.readFileSync('public/features/paper_history_prefetch.js', 'utf8');
+    const rca = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
+    assert.ok(ps.includes('OPFS_ROOT') && ps.includes('tv_bar_partitions_v1') && ps.includes('migrateLegacySeries'));
+    assert.ok(psy.includes('/api/history/partitions/manifest') && psy.includes('/api/history/partitions/chunk') && psy.includes('X-Price-Scale'));
+    assert.ok(idx.includes('partition_plan.js') && idx.includes('partition_store.js') && idx.includes('partition_sync.js'));
+    assert.ok(php.includes('syncSeriesPartitions'));
+    assert.ok(rca.includes('data-rcb-part-mig') && rca.includes('5S (30d)') && rca.includes('1T (Daily)'));
+});

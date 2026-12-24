@@ -1,0 +1,329 @@
+/* OPFS + IndexedDB Partitioned Parquet Store (`window.TVPartitionStore`).
+ * Stores base-TF market data cleanly using `TVPartitionPlan`:
+ *   - 1T / *T  : daily          (`YYYY-MM-DD.parquet`)
+ *   - 5S / *S  : rolling_30d    (`rolling_30d.parquet`, single 30-day rolling file)
+ *   - 1 / 1m   : yearly         (`YYYY.parquet`, sealed immutable past years)
+ *   - D / 1D   : single_forever (`all.parquet`, never expires)
+ * Uses OPFS primary (outside V8 heap, zero IDB structured-clone stalls) with automatic
+ * IndexedDB (`tv_bar_partitions_v1`) fallback, Web Locks per `(key, partId)`, SHA-256
+ * verification, lossless scaled-INT64 Parquet reads, and zero-loss lazy migration from
+ * existing monolithic `tv_compressed_bar_cache_v1` blobs. */
+(function (root) {
+    'use strict';
+
+    const DB_NAME = 'tv_bar_partitions_v1';
+    const MAN_STORE = 'manifests';
+    const CHK_STORE = 'chunks';
+    const OPFS_ROOT = 'tv_bar_partitions_v1';
+    const _manCache = new Map();
+    let _dbPromise = null;
+    let _opfsOk = null;
+    let _seq = 0;
+
+    const P = () => root.TVPartitionPlan;
+
+    async function sha256Hex(u8) {
+        try {
+            if (!root.crypto?.subtle) return '';
+            const buf = await root.crypto.subtle.digest('SHA-256', u8 instanceof Uint8Array ? u8 : new Uint8Array(u8));
+            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        } catch (_) { return ''; }
+    }
+
+    function openDb() {
+        if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+        if (_dbPromise) return _dbPromise;
+        _dbPromise = new Promise((resolve) => {
+            try {
+                const req = indexedDB.open(DB_NAME, 1);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(MAN_STORE)) db.createObjectStore(MAN_STORE, { keyPath: 'key' });
+                    if (!db.objectStoreNames.contains(CHK_STORE)) db.createObjectStore(CHK_STORE, { keyPath: 'id' });
+                };
+                req.onsuccess = (e) => resolve(e.target.result);
+                req.onerror = () => resolve(null);
+            } catch (_) { resolve(null); }
+        });
+        return _dbPromise;
+    }
+
+    async function idbOp(storeName, mode, fn) {
+        const db = await openDb();
+        if (!db) return null;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(storeName, mode);
+                const req = fn(tx.objectStore(storeName));
+                if (!req) { tx.oncomplete = () => resolve(true); tx.onerror = tx.onabort = () => resolve(false); return; }
+                req.onsuccess = () => resolve(req.result ?? null);
+                req.onerror = () => resolve(null);
+            } catch (_) { resolve(null); }
+        });
+    }
+
+    async function getOpfsRoot() {
+        if (_opfsOk === false) return null;
+        if (!root.navigator?.storage?.getDirectory) { _opfsOk = false; return null; }
+        try {
+            const top = await root.navigator.storage.getDirectory();
+            const dir = await top.getDirectoryHandle(OPFS_ROOT, { create: true });
+            _opfsOk = true;
+            return dir;
+        } catch (_) { _opfsOk = false; return null; }
+    }
+
+    function chunkId(key, partId) { return `${key}::${partId}`; }
+
+    async function putChunkBytes(key, partId, u8) {
+        const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+        const dir = await getOpfsRoot();
+        if (dir) {
+            try {
+                const sd = await dir.getDirectoryHandle(P().safeDirToken(key), { create: true });
+                const fh = await sd.getFileHandle(`${partId}.parquet`, { create: true });
+                const w = await fh.createWritable();
+                await w.write(bytes);
+                await w.close();
+                return 'opfs';
+            } catch (_) {}
+        }
+        const ok = await idbOp(CHK_STORE, 'readwrite', (st) => st.put({ id: chunkId(key, partId), payload: bytes, updatedAt: Date.now() }));
+        return ok !== null ? 'idb' : '';
+    }
+
+    async function getChunkBytes(key, partId, storage = '') {
+        if (storage !== 'idb') {
+            const dir = await getOpfsRoot();
+            if (dir) {
+                try {
+                    const sd = await dir.getDirectoryHandle(P().safeDirToken(key), { create: false });
+                    const fh = await sd.getFileHandle(`${partId}.parquet`, { create: false });
+                    const f = await fh.getFile();
+                    return new Uint8Array(await f.arrayBuffer());
+                } catch (_) {}
+            }
+        }
+        const rec = await idbOp(CHK_STORE, 'readonly', (st) => st.get(chunkId(key, partId)));
+        return rec?.payload ? (rec.payload instanceof Uint8Array ? rec.payload : new Uint8Array(rec.payload)) : null;
+    }
+
+    async function delChunkBytes(key, partId) {
+        const dir = await getOpfsRoot();
+        if (dir) {
+            try {
+                const sd = await dir.getDirectoryHandle(P().safeDirToken(key), { create: false });
+                await sd.removeEntry(`${partId}.parquet`);
+            } catch (_) {}
+        }
+        await idbOp(CHK_STORE, 'readwrite', (st) => st.delete(chunkId(key, partId)));
+    }
+
+    async function withPartLock(key, partId, fn) {
+        if (root.TVBarCacheTabSync?.withCrossTabLock) return root.TVBarCacheTabSync.withCrossTabLock(`${key}::${partId}`, fn);
+        return fn();
+    }
+
+    async function getManifest(key) {
+        if (_manCache.has(key)) return _manCache.get(key);
+        const rec = await idbOp(MAN_STORE, 'readonly', (st) => st.get(key));
+        if (rec) _manCache.set(key, rec);
+        return rec || null;
+    }
+
+    async function putManifest(man) {
+        if (!man?.key) return false;
+        const next = { ...man, updatedAt: Date.now() };
+        _manCache.set(man.key, next);
+        const ok = await idbOp(MAN_STORE, 'readwrite', (st) => st.put(next));
+        return ok !== null;
+    }
+
+    async function listManifests() {
+        const rows = await idbOp(MAN_STORE, 'readonly', (st) => st.getAll());
+        return Array.isArray(rows) ? rows : [];
+    }
+
+    function summarizeManifest(man) {
+        const parts = Object.entries(man?.partitions || {});
+        let bars = 0, bytes = 0, minMs = Infinity, maxMs = 0, sealed = 0;
+        for (const [, p] of parts) {
+            if (!p) continue;
+            bars += Number(p.bars || 0);
+            bytes += Number(p.bytes || 0);
+            if (p.min_ms > 0 && p.min_ms < minMs) minMs = Number(p.min_ms);
+            if (p.max_ms > maxMs) maxMs = Number(p.max_ms);
+            if (p.state === 'sealed') sealed++;
+        }
+        return { partCount: parts.length, sealedCount: sealed, openCount: parts.length - sealed, bars, bytes, minMs: Number.isFinite(minMs) ? minMs : 0, maxMs, policy: man?.policy || '', storage: man?.storage || 'idb' };
+    }
+
+    async function encodePartitionParquet(db, bars, keyHash, partId) {
+        const clean = bars.slice().sort((a, b) => a.time - b.time);
+        const scale = P().detectPriceScale(clean);
+        const sfx = `${keyHash}_${partId}_${++_seq}`;
+        const csvName = `tv_pt_${sfx}.csv`, pqName = `tv_pt_${sfx}.parquet`;
+        let conn = null;
+        try {
+            const lines = ['time,open,high,low,close,volume'];
+            for (let i = 0; i < clean.length; i++) {
+                const b = clean[i];
+                if (scale > 0) lines.push(`${Math.round(b.time)},${Math.round(b.open * scale)},${Math.round(b.high * scale)},${Math.round(b.low * scale)},${Math.round(b.close * scale)},${b.volume || 0}`);
+                else lines.push(`${Math.round(b.time)},${b.open},${b.high},${b.low},${b.close},${b.volume || 0}`);
+            }
+            await db.registerFileText(csvName, lines.join('\n'));
+            conn = await db.connect();
+            const ohlcCast = scale > 0
+                ? 'CAST(open AS BIGINT) AS open, CAST(high AS BIGINT) AS high, CAST(low AS BIGINT) AS low, CAST(close AS BIGINT) AS close'
+                : 'CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high, CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close';
+            await conn.query(`COPY (SELECT CAST(time AS BIGINT) AS time, ${ohlcCast}, CAST(volume AS DOUBLE) AS volume FROM read_csv_auto('${csvName}', header=true) ORDER BY time) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+            const buf = await db.copyFileToBuffer(pqName);
+            const u8 = buf && buf.byteLength ? new Uint8Array(buf) : null;
+            return { u8, codec: scale > 0 ? 'parquet_zstd_i64' : 'parquet_zstd', priceScale: scale, bars: clean.length, minMs: Math.round(clean[0].time), maxMs: Math.round(clean[clean.length - 1].time) };
+        } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(csvName); } catch (_) {}
+            try { await db.dropFile?.(pqName); } catch (_) {}
+        }
+    }
+
+    async function decodeChunkWithDuck(db, u8, priceScale, fMs, tMs) {
+        const pqName = `tv_prd_${++_seq}.parquet`;
+        let conn = null;
+        try {
+            await db.registerFileBuffer(pqName, u8.slice());
+            conn = await db.connect();
+            const sc = Number(priceScale || 0);
+            const whereSql = (fMs != null && tMs != null) ? ` WHERE time >= ${Math.floor(fMs)} AND time <= ${Math.ceil(tMs)}` : '';
+            const cols = sc > 0
+                ? `time, CAST(open AS DOUBLE) / ${sc}.0 AS open, CAST(high AS DOUBLE) / ${sc}.0 AS high, CAST(low AS DOUBLE) / ${sc}.0 AS low, CAST(close AS DOUBLE) / ${sc}.0 AS close, volume`
+                : 'time, open, high, low, close, volume';
+            const res = await conn.query(`SELECT ${cols} FROM read_parquet('${pqName}')${whereSql} ORDER BY time`);
+            const cT = res.getChild?.('time'), cO = res.getChild?.('open'), cH = res.getChild?.('high'), cL = res.getChild?.('low'), cC = res.getChild?.('close'), cV = res.getChild?.('volume');
+            if (cT && cO && cH && cL && cC && cV) {
+                const n = Number(res.numRows || 0), out = new Array(n);
+                for (let i = 0; i < n; i++) out[i] = { time: Number(cT.get(i)), open: Number(cO.get(i)), high: Number(cH.get(i)), low: Number(cL.get(i)), close: Number(cC.get(i)), volume: Number(cV.get(i)) };
+                return out;
+            }
+            return res.toArray().map((r) => ({ time: Number(r.time), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) }));
+        } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(pqName); } catch (_) {}
+        }
+    }
+
+    async function writeRawChunk(broker, symbol, res, partId, u8, info = {}) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes) return { ok: false, error: `Derived TF '${res}' rejected` };
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        return withPartLock(key, partId, async () => {
+            const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+            const gotSha = await sha256Hex(bytes);
+            if (info.sha256 && gotSha && gotSha !== String(info.sha256).toLowerCase()) {
+                return { ok: false, error: 'SHA-256 mismatch' };
+            }
+            const storage = await putChunkBytes(key, partId, bytes);
+            if (!storage) return { ok: false, error: 'Storage write failed' };
+            const pol = plan.policyForRes(normRes);
+            const man = (await getManifest(key)) || { schema_ver: plan.SCHEMA_VER, key, broker: String(broker || '').toUpperCase(), symbol: String(symbol || '').toUpperCase(), res: normRes, policy: pol.mode, tier: pol.tier, tz_basis: 'utc_epoch_ms', storage, partitions: {} };
+            man.storage = storage;
+            man.partitions[partId] = {
+                sha256: gotSha || String(info.sha256 || ''),
+                bytes: bytes.byteLength,
+                bars: Number(info.bars || 0),
+                min_ms: Number(info.minMs || 0),
+                max_ms: Number(info.maxMs || 0),
+                codec: String(info.codec || 'parquet_zstd'),
+                price_scale: Number(info.priceScale || 0),
+                state: String(info.state || 'open'),
+                storage,
+                updated_at: Date.now(),
+            };
+            if (pol.mode === 'daily') {
+                const cutoff = new Date(Date.now() - plan.ROLLING_30D_MS).toISOString().slice(0, 10);
+                for (const pid of Object.keys(man.partitions)) {
+                    if (pid < cutoff) { await delChunkBytes(key, pid); delete man.partitions[pid]; }
+                }
+            }
+            const ok = await putManifest(man);
+            return { ok, storage, sha256: gotSha, bytes: bytes.byteLength, partId };
+        });
+    }
+
+    async function readBars(broker, symbol, res, fromSec, toSec) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes) return { hit: false, bars: [] };
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        const man = await getManifest(key);
+        if (!man || !Object.keys(man.partitions || {}).length) return { hit: false, bars: [] };
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') db = await root._tvWaitForDuckDB(8000);
+        if (!db) return { hit: false, bars: [], error: 'duckdb_unavailable' };
+        const fMs = fromSec != null ? Number(fromSec) * 1000 : null;
+        const tMs = toSec != null ? Number(toSec) * 1000 : null;
+        const wantIds = plan.listPartitionsForRange(normRes, fMs ?? 0, tMs ?? Date.now()).filter((pid) => man.partitions[pid]);
+        if (!wantIds.length) return { hit: true, bars: [], partCount: 0 };
+        const all = [];
+        for (const pid of wantIds) {
+            const pMeta = man.partitions[pid];
+            const bytes = await getChunkBytes(key, pid, pMeta.storage || man.storage);
+            if (!bytes) continue;
+            const partBars = await decodeChunkWithDuck(db, bytes, pMeta.price_scale, fMs, tMs);
+            for (let i = 0; i < partBars.length; i++) all.push(partBars[i]);
+        }
+        all.sort((a, b) => a.time - b.time);
+        return { hit: true, bars: all, partCount: wantIds.length, storage: man.storage };
+    }
+
+    async function migrateLegacySeries(broker, symbol, res, opts = {}) {
+        const plan = P(), bc = root.TVBarCache;
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes || !bc?.getMeta || !bc?.readBars) return { ok: false, error: 'Unsupported TF or cache unavailable' };
+        const brk = String(broker || '').toUpperCase(), sym = String(symbol || '').toUpperCase();
+        const key = `${brk}:${sym}::${normRes}`;
+        const meta = await bc.getMeta(brk, sym, normRes);
+        if (!meta || !(Number(meta.barCount || 0) > 0)) return { ok: false, error: 'No legacy series found' };
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') db = await root._tvWaitForDuckDB(8000);
+        if (!db) return { ok: false, error: 'DuckDB unavailable' };
+        const pol = plan.policyForRes(normRes);
+        const ids = plan.listPartitionsForRange(normRes, meta.earliestMs || 0, meta.latestMs || Date.now());
+        let written = 0, totalBars = 0, totalBytes = 0;
+        for (let i = 0; i < ids.length; i++) {
+            const pid = ids[i];
+            const b = plan.partitionBoundsMs(normRes, pid);
+            if (!b) continue;
+            opts.onProgress?.({ idx: i + 1, total: ids.length, partId: pid });
+            const rd = await bc.readBars(brk, sym, normRes, Math.floor(b.startMs / 1000), Math.ceil((b.endMs - 1) / 1000), { touch: false });
+            const bars = (rd?.bars || []).filter((x) => x.time >= b.startMs && x.time < b.endMs);
+            if (!bars.length) continue;
+            const enc = await encodePartitionParquet(db, bars, plan.safeDirToken(key), pid);
+            if (!enc.u8) continue;
+            const sealed = plan.isPartitionSealed(normRes, pid, Date.now(), 0, true);
+            const wr = await writeRawChunk(brk, sym, normRes, pid, enc.u8, { bars: enc.bars, minMs: enc.minMs, maxMs: enc.maxMs, codec: enc.codec, priceScale: enc.priceScale, state: sealed ? 'sealed' : 'open' });
+            if (wr.ok) { written++; totalBars += enc.bars; totalBytes += wr.bytes; }
+        }
+        const man = await getManifest(key);
+        if (man) { man.legacy_bar_count = Number(meta.barCount || 0) + Number(meta.deltaBars || 0); man.migrated_at = Date.now(); await putManifest(man); }
+        return { ok: written > 0, key, policy: pol.mode, partsWritten: written, totalBars, totalBytes, storage: man?.storage || 'idb' };
+    }
+
+    async function deleteSeries(key) {
+        const man = await getManifest(key);
+        if (man?.partitions) {
+            for (const pid of Object.keys(man.partitions)) await delChunkBytes(key, pid);
+        }
+        _manCache.delete(key);
+        await idbOp(MAN_STORE, 'readwrite', (st) => st.delete(key));
+    }
+
+    const api = {
+        DB_NAME, OPFS_ROOT, sha256Hex,
+        getManifest, putManifest, listManifests, summarizeManifest,
+        writeRawChunk, readBars, migrateLegacySeries, deleteSeries,
+    };
+    if (root) root.TVPartitionStore = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

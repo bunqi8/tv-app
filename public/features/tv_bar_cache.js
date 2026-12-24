@@ -502,9 +502,8 @@
 
     async function readBars(broker, symbol, res, fromSec = null, toSec = null, opts = {}) {
         await hydrateMeta();
-        const key = makeSeriesKey(broker, symbol, res);
-        const nowMs = Number(opts.nowMs || Date.now());
-        const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
+        const key = makeSeriesKey(broker, symbol, res), nowMs = Number(opts.nowMs || Date.now()), meta = _metaCache.get(key) || await idbGet(META_STORE, key);
+        if (global.TVPartitionStore?.readBars && (!meta || meta.migratedV3)) { const pr = await global.TVPartitionStore.readBars(broker, symbol, res, fromSec, toSec); if (pr?.hit) return { bars: pr.bars, allBars: [], ranges: meta?.ranges || [], tier: classifyResolution(res), covered: true, readFailed: false, readError: '', emptyVerified: true, isLargeParquet: false, codec: 'partition_v3', updatedAt: nowMs }; }
         if (!meta) return { bars: [], ranges: [], tier: classifyResolution(res), covered: false };
 
         let bars = getHotBars(key), partialRead = false, readFailed = false, readError = '';
@@ -663,7 +662,7 @@
         });
     }
     async function deleteSeries(broker, symbol, res) {
-        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); global.TVParquetDelta?.evict?.(key); await clearLegacyFyersDb(broker, symbol, res);
+        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); global.TVParquetDelta?.evict?.(key); await global.TVPartitionStore?.deleteSeries?.(key)?.catch?.(() => {}); await clearLegacyFyersDb(broker, symbol, res);
         return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key: `${key}#delta` }]); });
     }
     async function clearAllCaches() {
