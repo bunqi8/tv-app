@@ -21,7 +21,7 @@
         if (_partsPromise) return _partsPromise;
         if (typeof root.TVLazyLoadFeature === 'function') {
             _partsPromise = Promise.all([
-                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs2', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv2', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl2', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });

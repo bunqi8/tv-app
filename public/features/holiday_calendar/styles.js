@@ -27,7 +27,7 @@
                 --hc-extra: #7c3aed;
                 --hc-extra-bg: rgba(168,85,247,0.16);
                 --hc-open: #059669;
-                position: fixed; inset: 0; z-index: 10020;
+                position: fixed; inset: 0; z-index: 100050;
                 display: flex; align-items: center; justify-content: center;
                 background: rgba(10,14,22,0.52); backdrop-filter: blur(2px);
                 padding: 16px;
@@ -211,6 +211,9 @@
                 #${MODAL_ID} .hc-card { width: 100%; max-height: 92vh; border-radius: 16px 16px 0 0; border-bottom: none; }
                 #${MODAL_ID} .hc-head, #${MODAL_ID} .hc-switcher, #${MODAL_ID} .hc-cards, #${MODAL_ID} .hc-tabs, #${MODAL_ID} .hc-body, #${MODAL_ID} .hc-foot { padding-left: 12px; padding-right: 12px; }
                 #${MODAL_ID} .hc-cards { grid-template-columns: 1fr 1fr; gap: 7px; }
+                #${MODAL_ID} .hc-tabs { flex-wrap: wrap; }
+                #${MODAL_ID} .hc-tab { padding: 7px 8px; font-size: 12px; }
+                #${MODAL_ID} .hc-tab-right { margin-left: auto; padding: 3px 0 4px; }
                 #${MODAL_ID} .hc-stat { padding: 7px 9px; }
                 #${MODAL_ID} .hc-stat-v { font-size: 12.5px; }
                 #${MODAL_ID} .hcv-cell { min-height: 44px; padding: 4px; align-items: center; justify-content: center; }
