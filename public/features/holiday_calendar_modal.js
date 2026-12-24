@@ -124,10 +124,12 @@
             if (!Array.isArray(bars) || bars.length < 5) return { ok: false, barCount: 0, gaps: [] };
             const seenDays = new Set();
             const dtf = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Etc/UTC' });
+            // MT5 D1 bars open at 21:00–23:00 UTC of the prior evening; shifting +4h in UTC aligns them to their true trading day.
+            const shiftMs = (tz === 'Etc/UTC' || !tz) ? 4 * 3600000 : 0;
             for (const b of bars) {
                 const ms = Number(b.time || 0);
                 if (!ms) continue;
-                seenDays.add(dtf.format(new Date(ms < 1e11 ? ms * 1000 : ms)).replace(/-/g, ''));
+                seenDays.add(dtf.format(new Date((ms < 1e11 ? ms * 1000 : ms) + shiftMs)).replace(/-/g, ''));
             }
             const sorted = Array.from(seenDays).sort();
             const endYmd = sorted[sorted.length - 1];
