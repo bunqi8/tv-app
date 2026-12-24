@@ -161,8 +161,8 @@
             this.adoptStatusDock();
             this.bindGlobalSyncEvents();
 
-            window.__tvBottomDockActive = true;
-            this.syncLayout();
+            window.__tvBottomDockActive = true; this.syncLayout();
+            if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature('features/bottom_dock/dock_enhance.js', { immediate: true }).catch(() => {});
         }
 
         loadState() {
@@ -842,7 +842,7 @@
             this.root.style.setProperty('--tv-dock-selected-closed-ring', theme.isDark ? 'rgba(41, 98, 255, 0.26)' : 'rgba(41, 98, 255, 0.14)');
             this.root.style.setProperty('--tv-dock-paper-closed-bg', theme.isDark ? 'rgba(124, 58, 237, 0.24)' : 'rgba(124, 58, 237, 0.10)');
             this.root.style.setProperty('--tv-dock-sep', theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.28)');
-            this.root.style.setProperty('--tv-dock-qjump-bg', theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(19, 23, 34, 0.05)');
+            this.root.style.setProperty('--tv-dock-qjump-bg', theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(19, 23, 34, 0.05)'); this.root.style.setProperty('--tv-dock-strip-bg', theme.stripBg);
             this.root.style.background = theme.panelBg;
             this.root.style.borderTop = `1px solid ${theme.border}`;
             this.root.style.color = theme.text;
@@ -1589,9 +1589,7 @@
                 else if (/^IDLE$/i.test(subTxt)) p('rgba(120,123,134,0.14)', '#787b86', 'rgba(120,123,134,0.35)');
                 else p('', '', '');
                 refs.subEl.style.display = 'inline-block';
-            } else {
-                refs.subEl.style.display = 'none';
-            }
+            } else { refs.subEl.style.display = 'none'; } window.TVDockEnhance?.enhanceTab?.(this, id, refs, tab);
         }
 
         renderTabs(forceOrder = false) {
@@ -1633,8 +1631,7 @@
                     refs.groupEl.classList.toggle('is-before-paper', Boolean(tab && tab.visible && id === lastLeftId));
                 }
             }
-            this._renderQuickJumps();
-            this.syncResponsiveStatusSlot();
+            this._renderQuickJumps(); this.syncResponsiveStatusSlot(); window.TVDockEnhance?.renderContextBar?.(this);
         }
 
         mountTab(id) {
@@ -2027,8 +2024,9 @@
             const hideForLandscape = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isLandscapeChromeHidden === 'function' && window.TVDraftOrderModes.isLandscapeChromeHidden());
             const winH = window.innerHeight || 800;
             const rawOpenH = Math.round(this.height || 310);
-            const cappedOpenH = winH <= 540 ? Math.min(rawOpenH, Math.max(STRIP_HEIGHT + 60, Math.round(winH * 0.44))) : rawOpenH;
-            const dockHeight = (!this._bootRevealed || hideForLandscape) ? 0 : (this.isFullscreen ? winH : (this.isOpen ? cappedOpenH : STRIP_HEIGHT));
+            const effStripH = window.TVDockEnhance?.getEffectiveStripHeight ? window.TVDockEnhance.getEffectiveStripHeight(STRIP_HEIGHT) : STRIP_HEIGHT;
+            const cappedOpenH = winH <= 540 ? Math.min(rawOpenH, Math.max(effStripH + 60, Math.round(winH * 0.44))) : rawOpenH;
+            const dockHeight = (!this._bootRevealed || hideForLandscape) ? 0 : (this.isFullscreen ? winH : (this.isOpen ? Math.max(effStripH + 80, cappedOpenH) : effStripH));
             if (window.TVBarReplay && typeof window.TVBarReplay._syncBarPosition === 'function') {
                 window.TVBarReplay._syncBarPosition(true);
             }
