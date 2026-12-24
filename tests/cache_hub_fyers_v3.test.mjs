@@ -139,17 +139,19 @@ test('Re-dl avoids destructive resetSeriesCoverage, run_cache falls back to list
         listManifests: async () => [{
             key: 'MT5@5ERS:XAUUSD::1', broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', policy: 'yearly', storage: 'opfs', updatedAt: 200,
             partitions: {
-                '2004': { bars: 100000, bytes: 1000000, min_ms: Date.UTC(2004, 5, 11), max_ms: Date.UTC(2025, 11, 31, 23, 59), state: 'sealed' },
+                '2004': { bars: 100000, bytes: 1000000, min_ms: Date.UTC(2004, 5, 11), max_ms: Date.UTC(2004, 11, 30, 23, 59), state: 'sealed' },
+                '2005': { bars: 300000, bytes: 3000000, min_ms: Date.UTC(2005, 0, 3), max_ms: Date.UTC(2005, 11, 30, 23, 59), state: 'sealed' },
                 '2026': { bars: 345000, bytes: 5000000, min_ms: Date.UTC(2026, 0, 1), max_ms: Date.UTC(2026, 11, 24), state: 'open' },
             },
         }],
-        summarizeManifest: () => ({ partCount: 2, sealedCount: 1, openCount: 1, bars: 445000, bytes: 6000000, minMs: Date.UTC(2004, 5, 11), maxMs: Date.UTC(2026, 11, 24), policy: 'yearly', storage: 'opfs' }),
+        summarizeManifest: () => ({ partCount: 3, sealedCount: 2, openCount: 1, bars: 745000, bytes: 9000000, minMs: Date.UTC(2004, 5, 11), maxMs: Date.UTC(2026, 11, 24), policy: 'yearly', storage: 'opfs' }),
     };
     try {
         const list = await HUB.listUnifiedSeries();
         const x = list.find((it) => it.key === 'MT5@5ERS:XAUUSD::1');
-        assert.equal(x.internalGaps.length, 1); // Only uncovered 2026-01-01..2026-11-24 if 2026 is open, NOT 2004..2025!
-        assert.ok(x.internalGaps[0].from >= Math.floor(Date.UTC(2025, 11, 31) / 1000));
+        // Zero false New Year's weekend gap between sealed 2004 and sealed 2005!
+        assert.equal(x.internalGaps.length, 1);
+        assert.ok(x.internalGaps[0].from >= Math.floor(Date.UTC(2005, 11, 31) / 1000));
     } finally {
         delete globalThis.TVBarCache;
         delete globalThis.TVPartitionStore;

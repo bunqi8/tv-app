@@ -418,7 +418,7 @@
             const ready = isRam ? (window.TVMemoryDiagMath && window.TVMemoryDiagPanel && window.TVMemoryBootDiff && window.TVMemoryLiveTracker) : Boolean(window.TVCacheManagerUI);
             if (!ready) {
                 modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading ${isRam ? 'RAM Breakdown analyzer' : 'Cache &amp; Gap Manager'}…</div>`;
-                const reqs = isRam ? ['features/diagnostics/memory_math.js?v=20261217mem5', 'features/diagnostics/boot_diff.js?v=20261217mem5', 'features/diagnostics/live_tracker.js?v=20261217mem5', 'features/diagnostics/memory_panel_ui.js?v=20261217mem5'] : ['features/tv_bar_cache/cache_hub.js?v=20261225ch5', 'features/cache_manager/styles.js?v=20261224cms1', 'features/cache_manager/detail_view.js?v=20261225cmd3', 'features/cache_manager/ui.js?v=20261225cm11'];
+                const reqs = isRam ? ['features/diagnostics/memory_math.js?v=20261217mem5', 'features/diagnostics/boot_diff.js?v=20261217mem5', 'features/diagnostics/live_tracker.js?v=20261217mem5', 'features/diagnostics/memory_panel_ui.js?v=20261217mem5'] : ['features/tv_bar_cache/cache_hub.js?v=20261225ch6', 'features/cache_manager/styles.js?v=20261224cms1', 'features/cache_manager/detail_view.js?v=20261225cmd3', 'features/cache_manager/ui.js?v=20261225cm11'];
                 Promise.all(reqs.map(loadScript))
                     .then(() => { if (document.body.contains(modal) && STATE.tab === (isRam ? 'ram' : 'cache')) renderInspectorContents(fr, modal); })
                     .catch(() => { if (document.body.contains(modal)) modal.textContent = 'Failed to load diagnostics module.'; });

@@ -65,9 +65,12 @@
             let effGaps = Array.isArray(it.internalGaps) ? it.internalGaps : [];
             if (hasV3 && man?.partitions && typeof man.partitions === 'object') {
                 const sealedSpans = [];
-                for (const p of Object.values(man.partitions)) {
-                    if (p && p.state === 'sealed' && Number(p.min_ms) > 0 && Number(p.max_ms) > Number(p.min_ms)) {
-                        sealedSpans.push({ start: Math.floor(Number(p.min_ms) / 1000), end: Math.ceil(Number(p.max_ms) / 1000), isEnd: false });
+                for (const [pid, p] of Object.entries(man.partitions)) {
+                    if (p && p.state === 'sealed') {
+                        const pb = root.TVPartitionPlan?.partitionBoundsMs?.(it.res, pid);
+                        const s = pb ? Math.floor(pb.startMs / 1000) : Math.floor(Number(p.min_ms) / 1000);
+                        const e = pb ? Math.ceil(pb.endMs / 1000) : Math.ceil(Number(p.max_ms) / 1000);
+                        if (Number.isFinite(s) && Number.isFinite(e) && e > s) sealedSpans.push({ start: s, end: e, isEnd: false });
                     }
                 }
                 if (sealedSpans.length) {
@@ -75,7 +78,7 @@
                     const mergedR = [];
                     for (const r of rawR) {
                         const prev = mergedR[mergedR.length - 1];
-                        if (prev && r.start <= prev.end + 86400 * 3) { prev.end = Math.max(prev.end, r.end); prev.isEnd = Boolean(prev.isEnd || r.isEnd); }
+                        if (prev && r.start <= prev.end + 60) { prev.end = Math.max(prev.end, r.end); prev.isEnd = Boolean(prev.isEnd || r.isEnd); }
                         else mergedR.push({ start: Number(r.start), end: Number(r.end), isEnd: Boolean(r.isEnd) });
                     }
                     effRanges = mergedR;
