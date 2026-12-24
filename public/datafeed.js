@@ -2222,14 +2222,7 @@ const Datafeed = {
                                   String(resolution).toUpperCase().includes('M');
                     const validBars = mt5Bars
                         .filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close))
-                        .map(b => {
-                            if (isDwm) {
-                                const d = new Date(b.time);
-                                d.setUTCHours(0, 0, 0, 0);
-                                return { ...b, time: d.getTime() };
-                            }
-                            return b;
-                        });
+                        .map(b => isDwm ? { ...b, time: Math.floor((Number(b.time) + 43200000) / 86400000) * 86400000 } : b);
                     validBars.sort((a, b) => a.time - b.time);
 
                     if (validBars.length > 0) {
@@ -2671,12 +2664,7 @@ const Datafeed = {
                           String(resolution).toUpperCase().includes('W') || 
                           String(resolution).toUpperCase().includes('M');
 
-            const alignTime = (t) => {
-                if (!isDwm) return t;
-                const d = new Date(t);
-                d.setUTCHours(0, 0, 0, 0);
-                return d.getTime();
-            };
+            const alignTime = (t) => isDwm ? Math.floor((Number(t) + 43200000) / 86400000) * 86400000 : t;
 
             // Retrieve or recover authoritative lastBar for this subscription
             if (!window._tvLastBar) window._tvLastBar = {};
@@ -2775,9 +2763,8 @@ const Datafeed = {
                 }
                 let barTime;
                 if (isDwm) {
-                    const d = new Date(tickTime);
-                    d.setUTCHours(0, 0, 0, 0);
-                    barTime = d.getTime();
+                    const _offMs = Number(tick.broker_offset_sec || 0) * 1000;
+                    barTime = Math.floor((tickTime + _offMs) / 86400000) * 86400000;
                 } else {
                     barTime = Math.floor(tickTime / tfMs) * tfMs;
                 }

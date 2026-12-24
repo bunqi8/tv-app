@@ -93,6 +93,7 @@
             error: String(payload.error || ''),
             mt5ErrorCode: Number(payload.mt5_error_code || 0),
             sourceMethod: String(payload.source_method || (hasEnvelope ? 'unknown' : 'legacy')),
+            brokerOffsetVerified: typeof payload.broker_offset_verified === 'boolean' ? payload.broker_offset_verified : true,
             atMs: Date.now()
         };
         const mk = metaKey(ns, cleanSym, resolution);
@@ -226,6 +227,17 @@
                     }).catch(() => {});
                 }
                 return { confirmedDb: false, reason: meta.error || meta.status };
+            }
+            if (meta.brokerOffsetVerified === false && bars.length > 0) {
+                setOutcome(brokerNs, cleanSym, resolution, 'syncing', 'Broker timezone offset unverified — skipped cache write');
+                if (typeof bc.recordCallAttempt === 'function') {
+                    bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        ok: false, outcome: 'offset_unverified', status: 200,
+                        fromSec: reqFrom, toSec: reqTo, barsCount: bars.length,
+                        endpoint, error: 'Broker UTC offset unverified', completeness: 'unverified'
+                    }).catch(() => {});
+                }
+                return { confirmedDb: false, skippedOffsetUnverified: true, reason: 'Broker UTC offset unverified' };
             }
             if (bars.length === 0) {
                 if (meta.status === 'no_data' && meta.verifiedEmpty === true) {

@@ -128,7 +128,7 @@
                 root.TVLazyLoadFeature(`${BASE}dock_popout.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}strategy_chrome.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_plan.js?v=20261224pp1`, { immediate: true }),
-                root.TVLazyLoadFeature(`features/tv_bar_cache/partition_store.js?v=20261224ps2`, { immediate: true }),
+                root.TVLazyLoadFeature(`features/tv_bar_cache/partition_store.js?v=20261224ps3`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_sync.js?v=20261224psy2`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/cache_hub.js?v=20261225ch7`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/parquet_delta.js?v=20261224pd2`, { immediate: true }),

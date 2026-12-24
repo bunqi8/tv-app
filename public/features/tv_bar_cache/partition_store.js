@@ -320,7 +320,16 @@
         const brk = String(broker || '').toUpperCase(), sym = String(symbol || '').toUpperCase();
         const key = `${brk}:${sym}::${normRes}`;
         const nowMs = Number(opts.nowMs || Date.now());
-        const buckets = plan.splitBarsByPartition(normRes, bars, nowMs);
+        // Never persist currently-forming unfinished bars into OPFS/IDB partitions
+        const ivSec = root.TVBarCache?.getResolutionIntervalSec ? root.TVBarCache.getResolutionIntervalSec(normRes) : (normRes === 'D' ? 86400 : (normRes.endsWith('S') ? Math.max(1, parseInt(normRes, 10) || 5) : (normRes.endsWith('T') ? 1 : 60)));
+        const nowSec = Math.floor(nowMs / 1000), skew = Math.min(10, Math.floor(ivSec / 6));
+        const closedBars = opts.allowForming
+            ? bars
+            : (root.TVBarCacheTabSync?.filterClosedBars
+                ? root.TVBarCacheTabSync.filterClosedBars(bars, ivSec, nowSec, skew)
+                : bars.filter((b) => { const rt = Number(b?.time ?? b?.t ?? 0); if (!(rt > 0)) return false; const os = rt >= 1e10 ? Math.floor(rt / 1000) : Math.floor(rt); return (os + ivSec + skew) <= nowSec; }));
+        if (!closedBars.length) return { ok: false, skipped: true, reason: 'only_forming_bars' };
+        const buckets = plan.splitBarsByPartition(normRes, closedBars, nowMs);
         let written = 0, totalBytes = 0;
         for (const [pid, incBars] of buckets.entries()) {
             const man = await getManifest(key);

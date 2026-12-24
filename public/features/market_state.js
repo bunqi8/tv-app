@@ -64,6 +64,8 @@
             quoteSeq: Number(ms?.quote_seq ?? msg.quote_seq ?? prev?.quoteSeq ?? 0),
             session: String(ms?.session || prev?.session || ''),
             correction: String(ms?.correction || prev?.correction || ''),
+            dailyBreak: Boolean(ms?.daily_break ?? false),
+            reopenUtcMs: Number(ms?.reopen_utc_ms || 0),
             receivedAt: Date.now(),
         };
         if (rec.state === 'live' && rec.correction) rec.correction = '';
@@ -292,6 +294,8 @@
                 tickAgeSec: rec.tickAgeSec != null ? rec.tickAgeSec : (rec.brokerTickMs ? Math.round(Math.max(0, nowMs - rec.brokerTickMs) / 1000) : null),
                 peerLive: rec.peerLive,
                 correction: rec.correction || dayInfo?.correction || '',
+                dailyBreak: Boolean(rec.dailyBreak),
+                reopenUtcMs: Number(rec.reopenUtcMs || 0),
                 ...holFields,
             };
         }

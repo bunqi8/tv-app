@@ -307,7 +307,11 @@
         }
 
         let cd = '', opensAt = '', openMs = null;
-        if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
+        if (resolved.state === 'closed' && resolved.dailyBreak && resolved.reopenUtcMs > nowMs) {
+            openMs = resolved.reopenUtcMs;
+            cd = formatCountdown(openMs - nowMs);
+            opensAt = _fmtShortReopen(openMs, effTz);
+        } else if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
             openMs = computeNextOpenMs(effMkt, nowMs);
             cd = openMs ? formatCountdown(openMs - nowMs) : '';
             opensAt = openMs ? _fmtShortReopen(openMs, effTz) : '';
@@ -345,7 +349,7 @@
             dotColor = resolved.mismatch ? '#f59e0b' : '#94a3b8';
             const rawSub = resolved.holidayName || todayEntry?.holidayName || resolved.reason || '';
             const cleanSub = _shortReason(rawSub);
-            label = resolved.mismatch ? (tickHm ? `Paused · ${tickHm}` : 'Paused') : (cd ? `Closed · ${cd}` : 'Closed');
+            label = (resolved.dailyBreak && cd) ? `Paused · ${cd}` : (resolved.mismatch ? (tickHm ? `Paused · ${tickHm}` : 'Paused') : (cd ? `Closed · ${cd}` : 'Closed'));
             title = resolved.mismatch ? 'Paused' : 'Closed';
             subtitle = cleanSub || (resolved.mismatch ? 'Early close detected' : 'Outside trading session');
             if (resolved.mismatch) mismatchNote = `Official schedule says Open, but live feed paused${tickHm ? ` at ${tickHm}${tzLabel ? ` ${tzLabel}` : ''}` : ''}.`;

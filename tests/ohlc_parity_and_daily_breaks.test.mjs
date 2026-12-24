@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+function loadScript(relPath, sandbox) {
+    const code = fs.readFileSync(new URL(`../public/${relPath}`, import.meta.url), 'utf8');
+    vm.runInContext(code, sandbox, { filename: relPath });
+}
+
+test('TVMt5BarCache refuses persisting bars when broker_offset_verified is false', async () => {
+    const saves = [];
+    const logs = [];
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Error, Promise, setTimeout, clearTimeout,
+        TVBarCache: {
+            canonResolution: (r) => String(r || '1').toUpperCase(),
+            saveBars: async (...args) => { saves.push(args); return { confirmedDb: true }; },
+            recordCallAttempt: async (...args) => { logs.push(args); },
+        },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/tv_bar_cache/mt5_wrap.js', sandbox);
+    const meta = sandbox.TVMt5BarCache.recordMeta(
+        { id: '1', server: 'Deriv-Demo' }, 'BTCUSD', 'D',
+        { status: 'ok', complete: true, broker_offset_verified: false, server: 'Deriv-Demo' },
+        'ws', '1'
+    );
+    assert.equal(meta.brokerOffsetVerified, false);
+    const res = await sandbox.TVMt5BarCache.persistFetchOutcome(
+        sandbox.TVBarCache, 'MT5@DERIV-DEMO', 'BTCUSD', 'D',
+        1798000000, 1798086400, 50,
+        [{ time: 1798063200000, open: 1, high: 2, low: 1, close: 2, volume: 10 }],
+        meta
+    );
+    assert.equal(res.skippedOffsetUnverified, true);
+    assert.equal(saves.length, 0);
+    assert.equal(logs[0][3].outcome, 'offset_unverified');
+});
+
+test('TVPartitionStore.saveBars filters out unfinished forming 1m bars', async () => {
+    const savedBuckets = [];
+    const nowMs = Date.UTC(2026, 11, 24, 18, 40, 30); // mid-minute at 18:40:30Z
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Error, Promise, Uint8Array,
+        db: {},
+        TVPartitionPlan: {
+            normalizeBaseRes: () => '1',
+            policyForRes: () => ({ mode: 'yearly' }),
+            splitBarsByPartition: (_r, bars) => { savedBuckets.push(bars); return new Map(); },
+        },
+        TVBarCache: { getResolutionIntervalSec: () => 60 },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/tv_bar_cache/partition_store.js', sandbox);
+    await sandbox.TVPartitionStore.saveBars('MT5@TEST', 'XAUUSD', '1', [
+        { time: Date.UTC(2026, 11, 24, 18, 38, 0), open: 1, high: 2, low: 1, close: 2, volume: 100 }, // closed
+        { time: Date.UTC(2026, 11, 24, 18, 40, 0), open: 1, high: 2, low: 1, close: 2, volume: 50 },  // forming!
+    ], { nowMs });
+    assert.equal(savedBuckets.length, 1);
+    assert.equal(savedBuckets[0].length, 1);
+    assert.equal(savedBuckets[0][0].time, Date.UTC(2026, 11, 24, 18, 38, 0));
+});
+
+test('TVMarketClosedBadge shows Paused countdown for learned daily breaks', () => {
+    const nowMs = Date.UTC(2026, 11, 24, 22, 8, 0);
+    const reopenMs = Date.UTC(2026, 11, 24, 22, 16, 0);
+    const sandbox = vm.createContext({
+        console, Date, Math, Number, String, Boolean, Array, Map, Set, Object, RegExp, Intl,
+        TVMarketState: {
+            resolve: () => ({
+                state: 'closed', isOpen: false, officialOpen: true, mismatch: true,
+                dailyBreak: true, reopenUtcMs: reopenMs, brokerTickMs: nowMs - 180000,
+                reason: 'Daily maintenance break — resumes 22:16 UTC', session: '24x7', timezone: 'Etc/UTC', broker: 'MT5',
+            }),
+        },
+    });
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    loadScript('features/market_closed_badge.js', sandbox);
+    const info = sandbox.TVMarketClosedBadge.buildStatusContent('DERIV:BTCUSD', { isOpen: true, session: '24x7', timezone: 'Etc/UTC' }, nowMs, 'Etc/UTC');
+    assert.equal(info.title, 'Paused');
+    assert.equal(info.label, 'Paused · 8m');
+});

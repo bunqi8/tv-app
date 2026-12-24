@@ -582,19 +582,15 @@
                 const resMinutes = getResolutionMinutes(resolution);
 
                 if (resolved.isDwm) {
-                    // DWM files store daily bars: time is midnight UTC
-                    finalBars = dedup.map(b => {
-                        const d = new Date(b.time * 1000);
-                        d.setUTCHours(0, 0, 0, 0);
-                        return {
-                            time: d.getTime(),
-                            open: b.open,
-                            high: b.high,
-                            low: b.low,
-                            close: b.close,
-                            volume: b.volume
-                        };
-                    });
+                    // Align broker-midnight daily bars (e.g. 22:00Z / 21:00Z -> next UTC day, 00:00Z -> same day)
+                    finalBars = dedup.map(b => ({
+                        time: Math.floor((b.time * 1000 + 43200000) / 86400000) * 86400000,
+                        open: b.open,
+                        high: b.high,
+                        low: b.low,
+                        close: b.close,
+                        volume: b.volume
+                    }));
                 } else if (resMinutes === 1) {
                     // Exact 1m bars: time is true UTC
                     finalBars = dedup.map(b => ({
