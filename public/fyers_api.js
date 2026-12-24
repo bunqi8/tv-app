@@ -1872,7 +1872,7 @@ class FyersEngine {
         const cached=await new Promise(r=>{const q=db.transaction('history','readonly').objectStore('history').get(cacheKey);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null);});
         if(cached&&Date.now()-cached.timestamp<60000)return cached.data;
         const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${fmtIst(from)}&range_to=${fmtIst(to)}`;
-        const saveBars=c=>{const b=c.map(x=>({time:x[0]*1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));db.transaction('history','readwrite').objectStore('history').put({cacheKey,data:b,timestamp:Date.now()});return b;};
+        const saveBars=c=>{const b=c.map(x=>({time:x[0]*1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));if(!window.TVBarCache){try{db.transaction('history','readwrite').objectStore('history').put({cacheKey,data:b,timestamp:Date.now()});}catch(_){}}return b;};
         try {
             const res = await fetch(url, { headers: { 'Authorization': this.token } });
             const data = await res.json();

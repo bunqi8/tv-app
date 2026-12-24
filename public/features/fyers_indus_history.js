@@ -512,7 +512,9 @@
                 const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution, normSym) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                 const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin, marketClosed }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
-                let hadError = false, errorMsg = '', expiredRecoveredBars = [];
+                let hadError = false, errorMsg = '', expiredRecoveredBars = [], derivedBars = [];
+                const _rRaw = String(resolution || '').trim();
+                const _isBaseTf = global.TVCacheHub?.isBaseTF ? global.TVCacheHub.isBaseTF(_rRaw) : (!(_rRaw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(_rRaw)) && /^(1|1m|D|1D|5S|1S|\d*T)$/i.test(_rRaw.replace(/\s+/g, '')));
 
                 if ((canIndus || api.token) && gaps.length > 0) {
                     const sortedRanges = (existing.ranges || []).slice().sort((a, b) => a.start - b.start);
@@ -621,7 +623,8 @@
                             }
 
                             if (startEpoch !== null && bc?.getClearEpoch && bc.getClearEpoch() !== startEpoch) { isEnd = true; break; }
-                            if (bc && (chunkHttp200 || chunkBars.length > 0)) {
+                            if (!_isBaseTf && chunkBars.length > 0) derivedBars = derivedBars.concat(chunkBars);
+                            if (bc && _isBaseTf && (chunkHttp200 || chunkBars.length > 0)) {
                                 if (chunkHttp200 && usedEndpoint !== 'indus_30d_cap' && bc.recordCallAttempt) {
                                     const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
                                     const gotFromSec = chunkBars.length ? Math.floor(Number(chunkBars[0].time) / 1000) : 0;
@@ -633,6 +636,7 @@
                                 }
                                 if (startEpoch !== null && bc?.getClearEpoch && bc.getClearEpoch() !== startEpoch) { isEnd = true; break; }
                                 await bc.saveBars('FYERS', normSym, resolution, chunkBars, { fromSec: verifiedStartSec, toSec: coverageToSec, isEnd: chunkIsEnd, verifiedHttp200: chunkHttp200, maxBarsInChunk: 50000 });
+                                if (chunkBars.length > 0 && global.TVPartitionStore?.saveBars) global.TVPartitionStore.saveBars('FYERS', normSym, resolution, chunkBars, { complete: true }).catch(() => {});
                             }
                             if (chunkIsEnd) { isEnd = true; break; }
                             curTo = nextJumpToSec > 0 ? Math.min(curFrom, nextJumpToSec) : (verifiedStartSec > curFrom ? verifiedStartSec : curFrom);
@@ -653,6 +657,12 @@
                     const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                     const nextBarTimeSec = bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(finalRead.allBars, from) : 0;
                     if (finalRead.bars.length > 0) return { data: finalRead.bars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '', fetchHadError: hadError, fetchErrorMsg: errorMsg };
+                    if (derivedBars.length > 0) {
+                        const dm = new Map();
+                        for (const b of derivedBars) { const bt = Number(b?.time || 0); if (bt >= from * 1000 && bt <= to * 1000) dm.set(bt, b); }
+                        const ds = Array.from(dm.values()).sort((a, b) => a.time - b.time);
+                        if (ds.length > 0) return { data: ds, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '', fetchHadError: hadError, fetchErrorMsg: errorMsg };
+                    }
                     if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd, nextBarTimeSec, invalidSymbol: false, hadError: false, errorMsg: '' };
                     return { data: [], isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError, errorMsg };
                 }

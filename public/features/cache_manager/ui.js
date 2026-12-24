@@ -104,6 +104,10 @@
     }
 
     async function fillSeriesGaps(broker, symbol, res) {
+        if (global.TVCacheHub?.fillGaps) {
+            const out = await global.TVCacheHub.fillGaps(broker, symbol, res, { manual: true });
+            return { gapsFound: out?.total || 0, gapsFilled: out?.filled || 0, error: out?.error || '' };
+        }
         const bc = global.TVBarCache;
         if (!bc) return { gapsFound: 0, gapsFilled: 0 };
         const rep = bc.getSeriesReport ? bc.getSeriesReport(await bc.getMeta(broker, symbol, res)) : null;
@@ -208,7 +212,8 @@
 
     async function render(modal, fr, ctx) {
         const bc = global.TVBarCache;
-        const items = bc ? await bc.listAllCaches() : [];
+        const hub = global.TVCacheHub;
+        const items = hub?.listUnifiedSeries ? await hub.listUnifiedSeries() : (bc ? await bc.listAllCaches() : []);
         const target = getCurrentChartTarget();
         const chartMatch = matchSeriesForChart(items, target);
         if (!STATE.selectedKey || !items.some((x) => x.key === STATE.selectedKey)) {
@@ -226,6 +231,9 @@
         const filtered = items.filter((x) => {
             if (STATE.filter === 'issues' && !x.internalGaps.length && !x.failedSpans.length) return false;
             if (STATE.filter === 'legacy' && isBaseTF(x.res)) return false;
+            if (STATE.filter === 'fyers' && !String(x.broker || '').toUpperCase().startsWith('FYERS')) return false;
+            if (STATE.filter === 'mt5' && !String(x.broker || '').toUpperCase().startsWith('MT5')) return false;
+            if (STATE.filter === 'v3' && x.engine !== 'v3') return false;
             if (STATE.filter === 'current' && target.bareSymbol && !(x.symbol === target.fullSymbol || x.symbol === target.bareSymbol || x.symbol.endsWith(`:${target.bareSymbol}`))) return false;
             if ((STATE.filter === 'intraday' || STATE.filter === 'daily' || STATE.filter === 'seconds') && x.tier !== STATE.filter) return false;
             return !q || `${x.symbol} ${x.broker} ${x.res} ${fmtRes(x.res)}`.toLowerCase().includes(q);
@@ -276,6 +284,7 @@
                     </div>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <button id="tv-cm-fill-gaps" data-cm-action="fill-gaps" type="button" class="${todos.length ? 'fr-btn-pri' : 'fr-btn-sm'}">Fill Gaps (${todos.length})</button>
+                        ${(isBaseTF(sel.res) && sel.engine !== 'v3' && sel.barCount >= 1000 && global.TVCacheHub?.migrateToV3) ? `<button id="tv-cm-mig-v3" type="button" class="fr-btn-pri" title="Non-destructively split into v3 OPFS/IDB partitions (1m yearly, 1D forever, 5S 30d, 1T daily)">→ v3 ${esc(sel.policy === 'yearly' ? 'Yearly' : (sel.policy === 'rolling_30d' ? '30d' : (sel.policy === 'daily' ? 'Daily' : 'Single')))}</button>` : ''}
                         <button id="tv-cm-reset-cov" type="button" class="fr-btn-sm" title="Keep bars but clear range flags so next load re-checks gaps">Reset Flags</button>
                         <button id="tv-cm-del-sel" type="button" class="fr-btn-sm" style="color:var(--fr-err);">Delete</button>
                     </div>
@@ -306,9 +315,12 @@
         const rowsHtml = filtered.length ? filtered.map((it) => {
             const h = healthInfo(it), ws = it.wasteStats || {}, todos = it.internalGaps.length + it.failedSpans.length;
             const tfBadge = isBaseTF(it.res) ? `<span class="tv-cm-p info">${esc(fmtRes(it.res))}</span>` : `<span class="tv-cm-p warn">${esc(fmtRes(it.res))} (Legacy)</span>`;
+            const engBadge = it.engine === 'v3'
+                ? ` <span class="tv-cm-p ok" style="font-size:9.5px;padding:1px 5px;" title="${esc(it.policyLabel || 'v3')}">${esc(String(it.storage || 'opfs').toUpperCase())} v3${it.v3?.partCount ? ` · ${it.v3.partCount}p` : ''}</span>`
+                : (it.engine === 'v2+delta' ? ` <span class="tv-cm-p info" style="font-size:9.5px;padding:1px 5px;">+${Number(it.deltaBars || 0).toLocaleString()} Δ</span>` : '');
             return `<tr class="cm-row ${it.key === STATE.selectedKey ? 'active' : ''}" data-cm-select="${esc(it.key)}">
                 <td><div style="font-weight:700;">${esc(it.symbol)}</div><div style="font-size:10px;color:var(--fr-mut);">${esc(it.broker)} · ${esc(it.tier)}</div></td>
-                <td>${tfBadge}<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;">${esc(retentionLabel(it))}</div></td>
+                <td>${tfBadge}${engBadge}<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;">${esc(retentionLabel(it))}</div></td>
                 <td style="white-space:nowrap;">${it.spanStartSec ? `${esc(fmtIst(it.spanStartSec))} → ${esc(fmtIst(it.spanEndSec))}` : '—'}<div style="font-size:10px;color:var(--fr-mut);">${it.spanStartSec ? fmtDur(it.spanEndSec - it.spanStartSec) : ''}</div></td>
                 <td style="white-space:nowrap;"><strong>${it.barCount.toLocaleString()}</strong> <span style="color:var(--fr-mut);">bars</span><div style="font-size:10px;color:var(--fr-mut);">${fmtBytes(it.compressedBytes)} · ${esc(fmtCodec(it.codec))}</div></td>
                 <td><span class="tv-cm-p ${h.cls}">${esc(h.label)}</span></td>
@@ -317,9 +329,9 @@
             </tr>`;
         }).join('') : `<tr><td colspan="7" style="padding:18px;text-align:center;color:var(--fr-mut);">No cached tickers match current filter.</td></tr>`;
 
-        modal.innerHTML = `${CSS}<div class="fr-hd"><span>Cache &amp; Gap Manager — Base-TF Engine</span>
-            <div style="display:flex;gap:6px;"><button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${ctx.sizeBtnLabel}</button><button id="tv-fr-btn-close-inspector" type="button" class="fr-btn-sm">Close</button></div></div>
-            ${ctx.crashHtml || ''}${ctx.tabsRibbonHtml}<div class="tv-cm-wrap">
+        const ahOn = global.TVGapAutoHeal?.isAutoHealEnabled ? global.TVGapAutoHeal.isAutoHealEnabled() : true;
+        const hdHtml = ctx.embedded ? '' : `<div class="fr-hd"><span>Cache &amp; Gap Manager — Unified v3 Engine</span><div style="display:flex;gap:6px;"><button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${ctx.sizeBtnLabel}</button><button id="tv-fr-btn-close-inspector" type="button" class="fr-btn-sm">Close</button></div></div>${ctx.crashHtml || ''}${ctx.tabsRibbonHtml}`;
+        modal.innerHTML = `${CSS}${hdHtml}<div class="tv-cm-wrap">
             <div class="tv-cm-tool tv-cm-bar">
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                     <span class="tv-cm-p">${items.length} Series</span>
@@ -328,6 +340,7 @@
                     ${totalDups ? `<span class="tv-cm-p err">${totalDups} Dup Calls</span>` : ''}${chartPill}
                 </div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    <button id="tv-cm-ah-toggle" type="button" class="tv-cm-p ${ahOn ? 'ok' : ''}" style="cursor:pointer;">Auto-Heal: ${ahOn ? 'ON' : 'OFF'}</button>
                     <button id="tv-cm-refresh" type="button" class="fr-btn-sm">↻ Refresh</button>
                     ${legacySeries.length ? `<button id="tv-cm-clean-legacy" type="button" class="fr-btn-pri">Clean ${legacySeries.length} Legacy TF (${fmtBytes(legacyBytes)})</button>` : ''}
                     <button id="tv-cm-prune" type="button" class="fr-btn-sm">Prune Expired</button>
@@ -338,7 +351,7 @@
             <div class="tv-cm-scroll">${renderInspector(selected)}
                 <div class="tv-cm-bar">
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        ${[['all', `All (${items.length})`], ['current', 'Active Chart'], ['issues', `Gaps/Failed (${gapSeries.length})`], ...(legacySeries.length ? [['legacy', `Legacy (${legacySeries.length})`]] : []), ['intraday', '1m Intraday'], ['daily', '1D Permanent'], ['seconds', '5S (30d)']].map(([k, l]) =>
+                        ${[['all', `All (${items.length})`], ['current', 'Active Chart'], ['fyers', 'FYERS'], ['mt5', 'MT5'], ['v3', 'v3 OPFS'], ['issues', `Gaps/Failed (${gapSeries.length})`], ...(legacySeries.length ? [['legacy', `Legacy (${legacySeries.length})`]] : []), ['intraday', '1m Yearly'], ['daily', '1D Forever'], ['seconds', '5S (30d)']].map(([k, l]) =>
                             `<button type="button" class="fr-chip ${STATE.filter === k ? 'active' : ''}" data-cm-filter="${k}">${l}</button>`).join('')}
                     </div>
                     <input id="tv-cm-search" type="text" class="tv-cm-inp" value="${esc(STATE.search)}" placeholder="Search symbol, broker, TF…" style="width:190px;" />
@@ -360,19 +373,21 @@
         modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { STATE.selectedKey = b.getAttribute('data-cm-select') || ''; redraw(); }; });
         const parseKey = (k) => parseCacheKey(k, items);
         modal.querySelectorAll('[data-cm-fill]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-fill')); runBusy(`Filling gaps for ${t.symbol} (${fmtRes(t.res)})…`, () => fillSeriesGaps(t.broker, t.symbol, t.res)); }; });
-        modal.querySelectorAll('[data-cm-del]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-del')); runBusy(`Deleting ${t.symbol} (${fmtRes(t.res)})…`, () => bc.deleteSeries(t.broker, t.symbol, t.res)); }; });
+        modal.querySelectorAll('[data-cm-del]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-del')); runBusy(`Deleting ${t.symbol} (${fmtRes(t.res)})…`, () => hub?.deleteSeries ? hub.deleteSeries(t.broker, t.symbol, t.res) : bc.deleteSeries(t.broker, t.symbol, t.res)); }; });
+        document.getElementById('tv-cm-ah-toggle')?.addEventListener('click', () => { global.TVGapAutoHeal?.setAutoHealEnabled?.(!(global.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true)); redraw(); });
         document.getElementById('tv-cm-refresh')?.addEventListener('click', () => { STATE.confirmAll = 0; redraw(); });
-        document.getElementById('tv-cm-clean-legacy')?.addEventListener('click', () => runBusy(`Removing ${legacySeries.length} legacy non-base TF caches…`, () => purgeLegacyNonBaseSeries(bc, items)));
-        document.getElementById('tv-cm-prune')?.addEventListener('click', () => runBusy('Pruning expired (>7d unused / >30d 5S) caches…', () => bc.pruneStaleCaches(Date.now())));
+        document.getElementById('tv-cm-clean-legacy')?.addEventListener('click', () => runBusy(`Removing ${legacySeries.length} legacy non-base TF caches…`, () => hub?.cleanLegacyDerived ? hub.cleanLegacyDerived() : purgeLegacyNonBaseSeries(bc, items)));
+        document.getElementById('tv-cm-prune')?.addEventListener('click', () => runBusy('Pruning expired (>7d unused / >30d 5S/1T) caches…', () => hub?.pruneExpired ? hub.pruneExpired(Date.now()) : bc.pruneStaleCaches(Date.now())));
         document.getElementById('tv-cm-clear-all')?.addEventListener('click', () => {
             if (!STATE.confirmAll) { STATE.confirmAll = 1; redraw(); return; }
-            STATE.confirmAll = 0; runBusy('Flushing bar cache (Saved Strategy Accounts kept safe)…', () => bc.clearAllCaches());
+            STATE.confirmAll = 0; runBusy('Flushing bar cache (Saved Strategy Accounts kept safe)…', () => hub?.flushAll ? hub.flushAll() : bc.clearAllCaches());
         });
         global.TVStrategySnapshotUI?.bindSavedAccountsStorage?.(modal, redraw);
         if (selected) {
             modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Filling gaps for ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res)); });
+            document.getElementById('tv-cm-mig-v3')?.addEventListener('click', () => runBusy(`Migrating ${selected.symbol} (${fmtRes(selected.res)}) to v3 OPFS partitions…`, () => hub.migrateToV3(selected.broker, selected.symbol, selected.res)));
             document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Resetting range flags for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res)));
-            document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => runBusy(`Deleting ${selected.symbol}…`, () => bc.deleteSeries(selected.broker, selected.symbol, selected.res)));
+            document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => runBusy(`Deleting ${selected.symbol}…`, () => hub?.deleteSeries ? hub.deleteSeries(selected.broker, selected.symbol, selected.res) : bc.deleteSeries(selected.broker, selected.symbol, selected.res)));
             const parseDate = (id, eod) => { const v = document.getElementById(id)?.value; const d = v ? Date.parse(`${v}T${eod ? '23:59:59' : '00:00:00'}+05:30`) : NaN; return Number.isFinite(d) ? Math.floor(d / 1000) : 0; };
             const doManual = (force) => { const fSec = parseDate('tv-cm-from', false), tSec = Math.min(nowSec, parseDate('tv-cm-to', true) || nowSec); if (tSec > fSec) runBusy(`${force ? 'Force-refreshing' : 'Fetching'} ${selected.symbol}…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force)); };
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
@@ -391,6 +406,10 @@
         const col = head.indexOf(':');
         return col >= 0 ? { broker: head.slice(0, col), symbol: head.slice(col + 1), res } : { broker: 'FYERS', symbol: head, res };
     }
-    const open = () => global.TVFlightRecorder?.openInspectorModal?.('cache');
-    global.TVCacheManagerUI = { render, open, parseCacheKey, fillSeriesGaps, fetchRangeForSeries, resToBaseTF, isBaseTF, getCurrentChartTarget, matchSeriesForChart, purgeLegacyNonBaseSeries };
+    const renderEmbedded = (host) => render(host, global.TVFlightRecorder || { closeInspectorModal: () => {} }, { embedded: true, crashHtml: '', tabsRibbonHtml: '', sizeBtnLabel: '' });
+    const open = () => {
+        if (global.DatasetTimingManager?.showModal) return global.DatasetTimingManager.showModal('cache');
+        return global.TVFlightRecorder?.openInspectorModal?.('cache');
+    };
+    global.TVCacheManagerUI = { render, renderEmbedded, open, parseCacheKey, fillSeriesGaps, fetchRangeForSeries, resToBaseTF, isBaseTF, getCurrentChartTarget, matchSeriesForChart, purgeLegacyNonBaseSeries };
 })(typeof window !== 'undefined' ? window : globalThis);

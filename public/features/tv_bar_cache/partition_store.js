@@ -310,6 +310,46 @@
         return { ok: written > 0, key, policy: pol.mode, partsWritten: written, totalBars, totalBytes, storage: man?.storage || 'idb' };
     }
 
+    async function saveBars(broker, symbol, res, bars, opts = {}) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes || !Array.isArray(bars) || !bars.length) return { ok: false, skipped: !normRes };
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') db = await root._tvWaitForDuckDB(8000);
+        if (!db) return { ok: false, error: 'DuckDB unavailable' };
+        const brk = String(broker || '').toUpperCase(), sym = String(symbol || '').toUpperCase();
+        const key = `${brk}:${sym}::${normRes}`;
+        const nowMs = Number(opts.nowMs || Date.now());
+        const buckets = plan.splitBarsByPartition(normRes, bars, nowMs);
+        let written = 0, totalBytes = 0;
+        for (const [pid, incBars] of buckets.entries()) {
+            const man = await getManifest(key);
+            const existingMeta = man?.partitions?.[pid];
+            let merged = incBars;
+            if (existingMeta) {
+                const oldBytes = await getChunkBytes(key, pid, existingMeta.storage || man?.storage);
+                if (oldBytes) {
+                    const oldBars = await decodeChunkWithDuck(db, oldBytes, existingMeta.price_scale, null, null).catch(() => []);
+                    const map = new Map();
+                    for (const b of oldBars) map.set(Number(b.time), b);
+                    for (const b of incBars) map.set(Number(b.time), b);
+                    merged = Array.from(map.values()).sort((a, b) => a.time - b.time);
+                }
+            }
+            if (plan.policyForRes(normRes)?.mode === 'rolling_30d') {
+                const cutoff = nowMs - plan.ROLLING_30D_MS;
+                merged = merged.filter((b) => Number(b.time) >= cutoff);
+            }
+            if (!merged.length) continue;
+            const enc = await encodePartitionParquet(db, merged, plan.safeDirToken(key), pid);
+            if (!enc.u8) continue;
+            const sealed = plan.isPartitionSealed(normRes, pid, nowMs, 0, Boolean(opts.complete !== false));
+            const wr = await writeRawChunk(brk, sym, normRes, pid, enc.u8, { bars: enc.bars, minMs: enc.minMs, maxMs: enc.maxMs, codec: enc.codec, priceScale: enc.priceScale, state: sealed ? 'sealed' : 'open' });
+            if (wr.ok) { written++; totalBytes += wr.bytes; }
+        }
+        return { ok: written > 0, partsWritten: written, totalBytes, policy: plan.policyForRes(normRes)?.mode || '' };
+    }
+
     async function deleteSeries(key) {
         const man = await getManifest(key);
         if (man?.partitions) {
@@ -322,7 +362,7 @@
     const api = {
         DB_NAME, OPFS_ROOT, sha256Hex,
         getManifest, putManifest, listManifests, summarizeManifest,
-        writeRawChunk, readBars, migrateLegacySeries, deleteSeries,
+        writeRawChunk, saveBars, readBars, migrateLegacySeries, deleteSeries,
     };
     if (root) root.TVPartitionStore = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

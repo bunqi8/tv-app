@@ -93,19 +93,19 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/ui.js'), 'utf8'), sb);
 
-    // Seed two disjoint covered islands [now-40d..now-25d] and [now-15d..now-5d] leaving bounded gap [now-25d..now-15d]
+    // Seed two disjoint covered islands [now-40d..now-25d] and [now-15d..now-5d] leaving bounded gap [now-25d..now-15d] on base TF '1'
     const sym = 'NSE:INFY-EQ';
-    await sb.TVBarCache.saveBars('FYERS', sym, '5', [{ time: (nowSec - 35 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 10 }], { fromSec: nowSec - 40 * 86400, toSec: nowSec - 25 * 86400, verifiedHttp200: true });
-    await sb.TVBarCache.saveBars('FYERS', sym, '5', [{ time: (nowSec - 10 * 86400) * 1000, open: 110, high: 111, low: 109, close: 110, volume: 10 }], { fromSec: nowSec - 15 * 86400, toSec: nowSec - 5 * 86400, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', sym, '1', [{ time: (nowSec - 35 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 10 }], { fromSec: nowSec - 40 * 86400, toSec: nowSec - 25 * 86400, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', sym, '1', [{ time: (nowSec - 10 * 86400) * 1000, open: 110, high: 111, low: 109, close: 110, volume: 10 }], { fromSec: nowSec - 15 * 86400, toSec: nowSec - 5 * 86400, verifiedHttp200: true });
 
     // 1. Failing HTTP 500 on interior gap leaves gap open AND records failedSpan; requested span stays strictly bounded [now-25d..now-15d] (no 1y expansion!)
-    const rFail = await sb.FyersAPI.getDeepHistory(sym, '5', nowSec - 25 * 86400, nowSec - 15 * 86400);
+    const rFail = await sb.FyersAPI.getDeepHistory(sym, '1', nowSec - 25 * 86400, nowSec - 15 * 86400);
     assert.equal(rFail.hadError, true);
     const hitUrl = new URL(reqs.find((u) => u.includes('/api/fyers-relay/history')));
     assert.equal(Number(hitUrl.searchParams.get('from')), nowSec - 25 * 86400);
     assert.equal(Number(hitUrl.searchParams.get('to')), nowSec - 15 * 86400);
 
-    let meta = await sb.TVBarCache.getMeta('FYERS', sym, '5');
+    let meta = await sb.TVBarCache.getMeta('FYERS', sym, '1');
     let rep = sb.TVBarCache.getSeriesReport(meta);
     assert.equal(rep.internalGaps.length, 1);
     assert.equal(rep.failedSpans.length, 1);
@@ -114,9 +114,9 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
 
     // 2. Retry via CacheManagerUI.fillSeriesGaps -> HTTP 200 no_data closes BOTH internalGap and failedSpan cleanly WITHOUT setting isEnd=true!
     gapShouldFail = false;
-    const fillRes = await sb.TVCacheManagerUI.fillSeriesGaps('FYERS', sym, '5');
+    const fillRes = await sb.TVCacheManagerUI.fillSeriesGaps('FYERS', sym, '1');
     assert.equal(fillRes.gapsFilled >= 1, true);
-    rep = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '5'));
+    rep = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '1'));
     assert.equal(rep.internalGaps.length, 0);
     assert.equal(rep.failedSpans.length, 0);
     assert.equal(rep.isEndReached, false);
@@ -127,9 +127,9 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
     assert.equal(rep.wasteStats.duplicateCalls, 0);
 
     // 3. Partial overlap vs full duplicate overlap tracked accurately in wasteStats
-    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '5', { ok: true, status: 200, fromSec: nowSec - 45 * 86400, toSec: nowSec - 35 * 86400, outcome: 'ok', barsCount: 10, reason: 'scroll_back', endpoint: 'indus' });
-    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '5', { ok: true, status: 200, fromSec: nowSec - 35 * 86400, toSec: nowSec - 25 * 86400, outcome: 'ok', barsCount: 10, reason: 'live_tail', endpoint: 'indus' });
-    const repOv = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '5'));
+    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '1', { ok: true, status: 200, fromSec: nowSec - 45 * 86400, toSec: nowSec - 35 * 86400, outcome: 'ok', barsCount: 10, reason: 'scroll_back', endpoint: 'indus' });
+    await sb.TVBarCache.recordCallAttempt('FYERS', sym, '1', { ok: true, status: 200, fromSec: nowSec - 35 * 86400, toSec: nowSec - 25 * 86400, outcome: 'ok', barsCount: 10, reason: 'live_tail', endpoint: 'indus' });
+    const repOv = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '1'));
     assert.equal(repOv.callHistory[1].coverageState, 'partial');
     assert.equal(repOv.callHistory[1].overlapPct, 50);
     assert.equal(repOv.callHistory[0].coverageState, 'duplicate');
@@ -140,10 +140,10 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
     // 4. listAllCaches, resetSeriesCoverage, deleteSeries work cleanly
     const list1 = await sb.TVBarCache.listAllCaches();
     assert.equal(list1.length, 1);
-    await sb.TVBarCache.resetSeriesCoverage('FYERS', sym, '5', { fromSec: nowSec - 25 * 86400, toSec: nowSec - 15 * 86400 });
-    const repReset = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '5'));
+    await sb.TVBarCache.resetSeriesCoverage('FYERS', sym, '1', { fromSec: nowSec - 25 * 86400, toSec: nowSec - 15 * 86400 });
+    const repReset = sb.TVBarCache.getSeriesReport(await sb.TVBarCache.getMeta('FYERS', sym, '1'));
     assert.equal(repReset.internalGaps.length, 1);
-    await sb.TVBarCache.deleteSeries('FYERS', sym, '5');
+    await sb.TVBarCache.deleteSeries('FYERS', sym, '1');
     assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
 });
 

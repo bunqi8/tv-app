@@ -295,19 +295,19 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     assert.equal(cachedRes5s.data.length, 1);
     assert.equal(indusCalls.length, 1);
 
-    // Verify 1-year full prefetch expansion for Intraday via getHistory
-    const intraBars = await sb.FyersAPI.getHistory('NSE:NIFTY26DECFUT', '5', nowSec - 86400, nowSec - 60);
+    // Verify 1-year full prefetch expansion for Intraday base TF ('1') via getHistory
+    const intraBars = await sb.FyersAPI.getHistory('NSE:NIFTY26DECFUT', '1', nowSec - 86400, nowSec - 60);
     assert.equal(intraBars.length, 1);
     const uIntra = new URL(indusCalls[1]);
     assert.equal(Number(uIntra.searchParams.get('to')) - Number(uIntra.searchParams.get('from')), 365 * 86400);
     // Scroll back 6 months later -> ZERO extra API calls!
-    const intraScrolled = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5', nowSec - 200 * 86400, nowSec - 190 * 86400);
+    const intraScrolled = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '1', nowSec - 200 * 86400, nowSec - 190 * 86400);
     assert.equal(indusCalls.length, 2);
     assert.ok(Array.isArray(intraScrolled.data));
 
-    // Backup official Data API kicks in cleanly ONLY when Indus fails
+    // Backup official Data API kicks in cleanly ONLY when Indus fails (use uncached symbol)
     indusShouldFail = true;
-    const backupRes = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '1', nowSec - 7200, nowSec - 3600);
+    const backupRes = await sb.FyersAPI.getDeepHistory('NSE:SBIN-EQ', '1', nowSec - 7200, nowSec - 3600);
     assert.equal(backupCalls, 1);
     assert.equal(backupRes.data[0].close, 25540);
 });
