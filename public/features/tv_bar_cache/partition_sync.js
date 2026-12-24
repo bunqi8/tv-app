@@ -1,10 +1,9 @@
 /* Resumable Parallel Partition Sync Client (`window.TVPartitionSync`).
- * Consumes `/api/history/partitions/manifest` and `/api/history/partitions/chunk`
- * from `mt5-bridge-server`, strictly locked to the matched `MT5@<SERVER>` account
- * (never falls back to FYERS or another server).
- * - Diffs local vs remote SHA-256 so unchanged sealed partitions transfer 0 bytes.
- * - Downloads up to 3 chunks concurrently with per-chunk SHA-256 check + immediate
- *   manifest checkpointing (disconnects resume at the exact next missing partition). */
+ * Consumes `/export_partition_manifest` (via MT5 WebSocket RPC `get_partition_manifest`
+ * FIRST, HTTP fallback only if WS is unavailable) and streams binary Parquet chunks
+ * via HTTP `FileResponse` (`/api/history/partitions/chunk`) so 5 MB files never block
+ * live order/tick WebSocket frames.
+ * Strictly locked to the matched `MT5@<SERVER>` account (never FYERS or another server). */
 (function (root) {
     'use strict';
 
@@ -12,10 +11,48 @@
     const MAX_CHUNK_RETRIES = 2;
 
     async function fetchJson(url, headers, signal) {
-        const resp = await fetch(url, { method: 'GET', headers, signal });
-        if (!resp) return { ok: false, status: 0, error: 'Network error' };
-        if (!resp.ok) return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
-        return { ok: true, status: resp.status, data: await resp.json() };
+        if (signal?.aborted) return { ok: false, aborted: true, status: 0, error: 'Aborted' };
+        try {
+            const resp = await fetch(url, { method: 'GET', headers, signal });
+            if (!resp) return { ok: false, status: 0, error: 'Network error' };
+            if (!resp.ok) return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
+            return { ok: true, status: resp.status, data: await resp.json() };
+        } catch (err) {
+            if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true, status: 0, error: 'Aborted' };
+            return { ok: false, status: 0, error: String(err?.message || err) };
+        }
+    }
+
+    async function fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, signal) {
+        if (signal?.aborted) return { ok: false, aborted: true, status: 0, error: 'Aborted' };
+        const api = root.MT5API;
+        // 1. Prefer WebSocket RPC whenever the matched endpoint socket is open
+        if (api && typeof api.wsRequest === 'function') {
+            const ep = (target.endpointId && api.endpoints?.find?.((e) => String(e.id) === String(target.endpointId)))
+                || (target.accountId && api.getEndpointForAccount?.(target.accountId))
+                || api.getActiveEndpoint?.();
+            const ws = ep?.id && api.wsSockets?.get?.(ep.id);
+            if (ws && ws.readyState === 1) {
+                try {
+                    const wsRes = await api.wsRequest(ep.id, {
+                        action: 'get_partition_manifest',
+                        symbol: sym,
+                        resolution: normRes,
+                        from_ts: Number(fromSec || 0),
+                        to_ts: Number(toSec || 0),
+                        account_id: target.accountId || null,
+                    }, 12000);
+                    if (signal?.aborted) return { ok: false, aborted: true, status: 0, error: 'Aborted' };
+                    if (wsRes && wsRes.success && Array.isArray(wsRes.partitions)) {
+                        return { ok: true, status: 200, transport: 'ws', data: wsRes };
+                    }
+                } catch (_) {}
+            }
+        }
+        // 2. HTTP fallback only when WebSocket is disconnected or older bridge lacks WS action
+        const manUrl = `${target.base}/api/history/partitions/manifest?symbol=${encodeURIComponent(sym)}&resolution=${encodeURIComponent(normRes)}&from_ts=${Number(fromSec || 0)}&to_ts=${Number(toSec || 0)}&account_id=${encodeURIComponent(target.accountId || '')}`;
+        const hRes = await fetchJson(manUrl, target.headers, signal);
+        return hRes.ok ? { ...hRes, transport: 'http' } : hRes;
     }
 
     async function downloadOneChunk(target, sym, res, p, signal) {
@@ -42,7 +79,7 @@
                 if (!wr.ok) throw new Error(wr.error || 'Chunk write failed');
                 return { ok: true, bars, bytes: wr.bytes, partId: p.part_id, storage: wr.storage };
             } catch (err) {
-                if (signal?.aborted) return { ok: false, aborted: true };
+                if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true };
                 if (attempt >= MAX_CHUNK_RETRIES) return { ok: false, error: String(err?.message || err), partId: p.part_id };
                 await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
             }
@@ -51,12 +88,17 @@
     }
 
     async function syncSeriesPartitions(target, sym, res, fromSec, toSec, opts = {}) {
+        if (opts.signal?.aborted) {
+            return { handled: true, aborted: true, downloaded: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
+        }
         const plan = root.TVPartitionPlan, store = root.TVPartitionStore;
         if (!plan || !store || !target?.base) return { handled: false, fallbackReason: 'Partition modules unavailable' };
         const normRes = plan.normalizeBaseRes(res);
         if (!normRes) return { handled: false, fallbackReason: `Derived TF '${res}' skipped` };
-        const manUrl = `${target.base}/api/history/partitions/manifest?symbol=${encodeURIComponent(sym)}&resolution=${encodeURIComponent(normRes)}&from_ts=${Number(fromSec || 0)}&to_ts=${Number(toSec || 0)}&account_id=${encodeURIComponent(target.accountId || '')}`;
-        const mResp = await fetchJson(manUrl, target.headers, opts.signal);
+        const mResp = await fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, opts.signal);
+        if (mResp.aborted) {
+            return { handled: true, aborted: true, downloaded: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
+        }
         if (!mResp.ok) {
             return { handled: false, fallbackReason: mResp.status === 404 ? 'HTTP 404' : (mResp.error || 'Manifest error') };
         }
@@ -70,10 +112,10 @@
             if (p.state === 'sealed' && loc.state === 'sealed') {
                 return Boolean(p.sha256 && loc.sha256 && p.sha256 !== loc.sha256);
             }
-            return true; // open partition always refreshes
+            return true;
         });
         const total = todo.length;
-        if (!total) return { handled: true, skipped: true, downloaded: 0, barsCount: 0, totalPartitions: remote.partitions.length, policy: remote.policy };
+        if (!total) return { handled: true, skipped: true, manifestTransport: mResp.transport, downloaded: 0, barsCount: 0, totalPartitions: remote.partitions.length, policy: remote.policy };
 
         let done = 0, totalBars = 0, totalBytes = 0, aborted = false;
         const errors = [];
@@ -92,13 +134,13 @@
         };
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
         return {
-            handled: true, aborted, downloaded: done - errors.length,
+            handled: true, aborted, manifestTransport: mResp.transport, downloaded: done - errors.length,
             totalToDownload: total, totalPartitions: remote.partitions.length,
             barsCount: totalBars, bytes: totalBytes, policy: remote.policy, errors,
         };
     }
 
-    const api = { CONCURRENCY, syncSeriesPartitions };
+    const api = { CONCURRENCY, fetchManifestWsFirst, syncSeriesPartitions };
     if (root) root.TVPartitionSync = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

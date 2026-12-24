@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isCJ';
+    const VER = '20261224isCK';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -129,7 +129,7 @@
                 root.TVLazyLoadFeature(`${BASE}strategy_chrome.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_plan.js?v=20261224pp1`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_store.js?v=20261224ps1`, { immediate: true }),
-                root.TVLazyLoadFeature(`features/tv_bar_cache/partition_sync.js?v=20261224psy1`, { immediate: true }),
+                root.TVLazyLoadFeature(`features/tv_bar_cache/partition_sync.js?v=20261224psy2`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/parquet_delta.js?v=20261224pd2`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/gap_auto_heal.js?v=20261224gah3`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}range_cache_math.js?v=${VER}`, { immediate: true }),

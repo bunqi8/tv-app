@@ -74,3 +74,33 @@ test('partition_store, partition_sync, and wiring match contracts', () => {
     assert.ok(php.includes('syncSeriesPartitions'));
     assert.ok(rca.includes('data-rcb-part-mig') && rca.includes('5S (30d)') && rca.includes('1T (Daily)'));
 });
+
+test('partition_sync handles pre-aborted AbortSignal cleanly and uses WebSocket RPC first for manifest', async () => {
+    const PSY = require('../public/features/tv_bar_cache/partition_sync.js');
+    globalThis.TVPartitionPlan = PP;
+    globalThis.TVPartitionStore = { getManifest: async () => null };
+    const ac = new AbortController();
+    ac.abort();
+    const ab = await PSY.syncSeriesPartitions({ base: 'https://example.invalid', headers: {}, brokerNs: 'MT5@TEST' }, 'XAUUSD', '1D', 0, 1000, { signal: ac.signal });
+    assert.equal(ab.handled, true);
+    assert.equal(ab.aborted, true);
+
+    const prevMt5 = globalThis.MT5API;
+    let wsCalled = false;
+    globalThis.MT5API = {
+        endpoints: [{ id: 'ep1' }],
+        wsSockets: new Map([['ep1', { readyState: 1 }]]),
+        wsRequest: async (_id, payload) => {
+            wsCalled = payload.action === 'get_partition_manifest';
+            return { success: true, policy: 'single_forever', partitions: [] };
+        },
+    };
+    try {
+        const res = await PSY.fetchManifestWsFirst({ base: 'https://example.invalid', endpointId: 'ep1', headers: {}, accountId: 'a1' }, 'XAUUSD', 'D', 0, 1000);
+        assert.equal(wsCalled, true);
+        assert.equal(res.transport, 'ws');
+        assert.equal(res.ok, true);
+    } finally {
+        globalThis.MT5API = prevMt5;
+    }
+});

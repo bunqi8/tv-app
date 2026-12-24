@@ -161,6 +161,7 @@
             base,
             headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' },
             accountId: accId,
+            endpointId: ep?.id || '',
             brokerNs
         };
     }
