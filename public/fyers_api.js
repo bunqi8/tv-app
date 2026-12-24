@@ -2051,7 +2051,7 @@ class FyersEngine {
                 headers: { 'Authorization': this.token }
             });
             const data = await res.json();
-            if (data.s === 'ok' && data.marketStatus) return data.marketStatus;
+            if ((data.s === 'ok' || data.code === 200) && Array.isArray(data.marketStatus)) return data.marketStatus;
             return null;
         } catch(e) {
             console.error('Market Status Error:', e);
@@ -2308,7 +2308,8 @@ class FyersEngine {
             }
         });
 
-        // 3. Dispatch to WatchlistUI
+        // 3. Dispatch to MarketState & WatchlistUI
+        window.TVMarketState?.recordFyersTick?.(symbol, tick.ltp, tick.tt || tick.last_traded_time || 0);
         if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
             window.WatchlistUI.onLivePrice(symbol, tick.ltp, tick.open, tick.chp);
             const bare = symbol.split(':').pop().toUpperCase();

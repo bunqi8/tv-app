@@ -5130,6 +5130,8 @@
                 ask: ask > 0 ? ask : bid,
                 last: Number(quoteObj.last || quoteObj.close || bid || ask || 0),
                 time: Number(quoteObj.time || Date.now()),
+                broker_tick_ms: +(quoteObj.broker_tick_ms || quoteObj.market_state?.broker_tick_ms || 0),
+                market_state: quoteObj.market_state || null,
                 updatedAt: Date.now(),
                 market_open: typeof quoteObj.market_open === 'boolean' ? quoteObj.market_open : null,
                 trade_mode: quoteObj.trade_mode != null ? Number(quoteObj.trade_mode) : null,
@@ -5188,6 +5190,7 @@
             const msgSym = tickMsg && tickMsg.symbol ? String(tickMsg.symbol).split(':').pop().toUpperCase().trim() : '';
             if (msgSym && tickMsg) {
                 this._recordLiveQuote(msgSym, { ...tickMsg, endpointId }, tickMsg.account_id ? String(tickMsg.account_id) : '');
+                window.TVMarketState?.recordMt5State?.(msgSym, tickMsg);
             }
             let deliveredToChart = false;
             this.tickListeners.forEach((info, cb) => {
@@ -5479,6 +5482,8 @@
                             } else if (msg.type === 'tick') {
                                 msg.endpointId = ep.id;
                                 this._dispatchTickToListeners(msg, ep.id);
+                            } else if (msg.type === 'market_state') {
+                                window.TVMarketState?.onMt5Msg?.(this, msg);
                             } else if (msg.type === 'positions') {
                                 ep.status = 'online'; this._resetEndpointBackoff(ep);
                                 const newPositions = Array.isArray(msg.positions) ? msg.positions : [];

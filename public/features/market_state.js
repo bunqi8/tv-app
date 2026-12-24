@@ -1,0 +1,308 @@
+/* Universal Multi-Broker Market State Engine (`window.TVMarketState`).
+ * Unifies official schedule timing vs real broker tick activity across:
+ *   - MT5 (all prop-firm & demo servers via backend `market_state` + `broker_tick_ms`)
+ *   - FYERS (NSE/BSE/MCX via `marketStatus` API + per-exchange peer canary ticks)
+ *   - Paper / future brokers (falls back cleanly to `getMarketStatus`)
+ * Zero `<head>` impact, O(1)-bounded (`<= 150` symbols), zero `localStorage` writes. */
+(function (root) {
+    'use strict';
+
+    const MAX_ENTRIES = 150;
+    const FYERS_STATUS_TTL_MS = 5 * 60 * 1000;
+    const LIVE_FRESH_MS = 90 * 1000;
+    const EARLY_CLOSE_FREEZE_MS = 180 * 1000;
+
+    const _mt5BySym = new Map();     // bareSym -> record
+    const _fyersBySym = new Map();   // normSym -> { brokerTickMs, lastPrice, updatedAt }
+    const _fyersCanary = new Map();  // exch ('NSE'|'BSE'|'MCX') -> { brokerTickMs, updatedAt, sym }
+    let _fyersExchStatus = {};       // exch -> { isOpen, rawStatus, fetchedAt }
+    let _fyersStatusInFlight = false;
+    let _fyersLastPollAt = 0;
+
+    const normBare = (s) => String(s || '').split(':').pop().toUpperCase().trim();
+    const normExch = (s) => {
+        const u = String(s || '').toUpperCase().trim();
+        if (u.startsWith('MCX:') || /CRUDE|GOLD|SILVER|NATGAS|COPPER|ZINC/.test(u)) return 'MCX';
+        if (u.startsWith('BSE:') || /SENSEX|BANKEX/.test(u)) return 'BSE';
+        if (u.startsWith('NSE:') || /-(INDEX|EQ|FUT|CE|PE)$/.test(u) || /NIFTY/.test(u)) return 'NSE';
+        return '';
+    };
+    const isIndianSym = (s) => Boolean(normExch(s));
+
+    function _capPut(map, k, v) {
+        map.delete(k);
+        while (map.size >= MAX_ENTRIES) {
+            const old = map.keys().next().value;
+            if (old === undefined) break;
+            map.delete(old);
+        }
+        map.set(k, v);
+    }
+
+    function recordMt5State(rawSym, msg) {
+        if (!rawSym || !msg || typeof msg !== 'object') return null;
+        const bare = normBare(rawSym);
+        if (!bare) return null;
+        const ms = msg.market_state && typeof msg.market_state === 'object' ? msg.market_state : null;
+        const prev = _mt5BySym.get(bare) || null;
+        const bTick = Number(ms?.broker_tick_ms ?? msg.broker_tick_ms ?? msg.time_msc ?? prev?.brokerTickMs ?? 0);
+        const rec = {
+            broker: 'MT5',
+            symbol: bare,
+            accountId: msg.account_id ? String(msg.account_id) : (prev?.accountId || ''),
+            state: String(ms?.state || (msg.market_open === false ? 'closed' : (prev?.state || 'live'))),
+            officialOpen: typeof ms?.official_open === 'boolean' ? ms.official_open : (typeof msg.official_market_open === 'boolean' ? msg.official_market_open : (prev?.officialOpen ?? true)),
+            liveOpen: typeof ms?.live_open === 'boolean' ? ms.live_open : (typeof msg.market_open === 'boolean' ? msg.market_open : (prev?.liveOpen ?? true)),
+            mismatch: Boolean(ms?.mismatch ?? false),
+            reason: String(ms?.reason || prev?.reason || ''),
+            brokerTickMs: bTick > 0 ? bTick : 0,
+            serverNowMs: Number(ms?.server_now_ms ?? msg.server_now_ms ?? Date.now()),
+            tickAgeSec: ms?.tick_age_sec != null ? Number(ms.tick_age_sec) : null,
+            peerLive: Boolean(ms?.peer_live ?? prev?.peerLive ?? false),
+            quoteSeq: Number(ms?.quote_seq ?? msg.quote_seq ?? prev?.quoteSeq ?? 0),
+            session: String(ms?.session || prev?.session || ''),
+            correction: String(ms?.correction || prev?.correction || ''),
+            receivedAt: Date.now(),
+        };
+        if (rec.state === 'live' && rec.correction) rec.correction = '';
+        _capPut(_mt5BySym, bare, rec);
+        if (prev && (prev.state !== rec.state || prev.mismatch !== rec.mismatch)) {
+            try { root.dispatchEvent?.(new CustomEvent('tv_market_state_changed', { detail: rec })); } catch (_) {}
+        }
+        return rec;
+    }
+
+    function recordFyersTick(rawSym, price, tickTsRaw = 0, nowMs = Date.now()) {
+        const u = String(rawSym || '').toUpperCase().trim();
+        const exch = normExch(u);
+        if (!exch) return null;
+        const tsNum = Number(tickTsRaw || 0);
+        const tickMs = tsNum > 0 ? (tsNum < 1e11 ? tsNum * 1000 : tsNum) : nowMs;
+        const prev = _fyersBySym.get(u) || null;
+        const pNum = Number(price || 0);
+        const moved = !prev || prev.lastPrice !== pNum || (tsNum > 0 && tickMs !== prev.brokerTickMs);
+        const effTickMs = moved ? tickMs : (prev?.brokerTickMs || tickMs);
+        const rec = { broker: 'FYERS', exchange: exch, symbol: u, lastPrice: pNum, brokerTickMs: effTickMs, updatedAt: nowMs, everMoved: Boolean(moved || prev?.everMoved) };
+        _capPut(_fyersBySym, u, rec);
+        if (moved && (/INDEX|FUT$/i.test(u) || exch === 'MCX' && !/(CE|PE)$/.test(u))) {
+            _fyersCanary.set(exch, { brokerTickMs: effTickMs, updatedAt: nowMs, sym: u });
+        }
+        return rec;
+    }
+
+    const FYERS_EXCH_MAP = { '10': 'NSE', '11': 'MCX', '12': 'BSE', NSE: 'NSE', MCX: 'MCX', BSE: 'BSE' };
+    const FYERS_SEG_MAP = { '10': 'CM', '11': 'FO', '12': 'CD', '20': 'COM', CM: 'CM', EQ: 'CM', FO: 'FO', DERIV: 'FO', CD: 'CD', COM: 'COM' };
+
+    function _fyersSegForSym(u) {
+        if (u.startsWith('MCX:')) return 'COM';
+        if (/(FUT|CE|PE)$/.test(u)) return 'FO';
+        return 'CM';
+    }
+
+    function updateFyersExchangeStatus(statusList, nowMs = Date.now()) {
+        if (!Array.isArray(statusList)) return;
+        for (const row of statusList) {
+            if (!row || typeof row !== 'object') continue;
+            const exch = FYERS_EXCH_MAP[String(row.exchange ?? row.exch ?? '').toUpperCase().trim()] || '';
+            if (!exch) continue;
+            const mType = String(row.market_type || 'NORMAL').toUpperCase().trim();
+            if (mType && mType !== 'NORMAL') continue;
+            const seg = FYERS_SEG_MAP[String(row.segment ?? '').toUpperCase().trim()] || '';
+            const rawSt = String(row.status ?? row.marketStatus ?? '').toUpperCase().trim();
+            if (!rawSt) continue;
+            const isOpen = rawSt === 'OPEN';
+            const entry = { isOpen, rawStatus: rawSt, marketType: mType || 'NORMAL', fetchedAt: nowMs };
+            if (seg) _fyersExchStatus[`${exch}:${seg}`] = entry;
+            if (!seg || seg === 'CM' || seg === 'COM' || !_fyersExchStatus[exch]) _fyersExchStatus[exch] = entry;
+        }
+    }
+
+    async function pollFyersMarketStatus(force = false) {
+        if (_fyersStatusInFlight) return _fyersExchStatus;
+        if (!force && (Date.now() - _fyersLastPollAt) < FYERS_STATUS_TTL_MS) return _fyersExchStatus;
+        if (typeof document !== 'undefined' && document.hidden) return _fyersExchStatus;
+        const fApi = root.FyersAPI;
+        if (!fApi?.token || typeof fApi.checkMarketStatus !== 'function') return _fyersExchStatus;
+        _fyersStatusInFlight = true;
+        _fyersLastPollAt = Date.now();
+        try {
+            const list = await fApi.checkMarketStatus();
+            if (Array.isArray(list) && list.length) updateFyersExchangeStatus(list);
+        } catch (_) {} finally {
+            _fyersStatusInFlight = false;
+        }
+        return _fyersExchStatus;
+    }
+
+    function fmtTimeInTz(ms, tzId) {
+        const n = Number(ms || 0);
+        if (!(n > 0)) return '';
+        try {
+            const opts = { hour: '2-digit', minute: '2-digit', hour12: false };
+            if (tzId) opts.timeZone = tzId;
+            const parts = new Intl.DateTimeFormat('en-US', opts).formatToParts(new Date(n));
+            const h = (parts.find((p) => p.type === 'hour') || {}).value || '00';
+            const m = (parts.find((p) => p.type === 'minute') || {}).value || '00';
+            return `${h === '24' ? '00' : h}:${m}`;
+        } catch (_) { return new Date(n).toISOString().slice(11, 16); }
+    }
+
+    function resolve(rawSym, officialMkt = null, opts = {}) {
+        const nowMs = Number(opts.nowMs || Date.now());
+        const base = officialMkt || (typeof root.getMarketStatus === 'function' ? root.getMarketStatus(rawSym) : null) || {};
+        const officialOpen = base.officialOpen !== undefined ? Boolean(base.officialOpen) : Boolean(base.isOpen !== false);
+        const session = String(base.session || '');
+        const timezone = String(base.timezone || (isIndianSym(rawSym) ? 'Asia/Kolkata' : 'Etc/UTC'));
+        const officialReason = String(base.officialReason || base.reason || (officialOpen ? 'Scheduled Open' : 'Scheduled Closed'));
+
+        if (isIndianSym(rawSym)) {
+            const u = String(rawSym || '').toUpperCase().trim();
+            const exch = normExch(u);
+            const seg = _fyersSegForSym(u);
+            const fRec = _fyersBySym.get(u) || _fyersBySym.get(`${exch}:${normBare(u)}`) || null;
+            const exSt = _fyersExchStatus[`${exch}:${seg}`] || _fyersExchStatus[exch] || null;
+            const exFresh = exSt && (nowMs - exSt.fetchedAt) < (FYERS_STATUS_TTL_MS * 2);
+            const can = _fyersCanary.get(exch) || null;
+            const canAge = can ? Math.max(0, nowMs - can.brokerTickMs) : Infinity;
+            const tickAge = fRec ? Math.max(0, nowMs - fRec.brokerTickMs) : Infinity;
+            let state = officialOpen ? 'live' : 'closed';
+            let mismatch = false;
+            let reason = officialReason;
+            if (exFresh && exSt.isOpen === false) {
+                state = 'closed';
+                mismatch = officialOpen;
+                reason = officialOpen ? `Exchange closed (${exch}: ${exSt.rawStatus || 'holiday/halt'})` : officialReason;
+            } else if (officialOpen && fRec) {
+                if (tickAge <= LIVE_FRESH_MS) { state = 'live'; reason = 'Live FYERS ticks'; }
+                else if (canAge <= LIVE_FRESH_MS) { state = 'quiet'; reason = `Open — no recent trades (${exch} live)`; }
+                else if (tickAge >= EARLY_CLOSE_FREEZE_MS && exFresh && exSt.isOpen) { state = 'offline'; mismatch = true; reason = 'Exchange open — no live ticks'; }
+            }
+            return {
+                state,
+                isOpen: state === 'live' || state === 'quiet',
+                officialOpen,
+                officialReason,
+                mismatch,
+                reason,
+                session: session || (exch === 'MCX' ? '0900-2355:23456' : '0915-1530:23456'),
+                timezone: 'Asia/Kolkata',
+                broker: 'FYERS',
+                brokerTickMs: fRec?.brokerTickMs || 0,
+                tickAgeSec: Number.isFinite(tickAge) ? Math.round(tickAge / 1000) : null,
+                correction: '',
+            };
+        }
+
+        // MT5 & global instruments
+        const bare = normBare(rawSym);
+        const rec = _mt5BySym.get(bare) || null;
+        const mktConnected = root.MT5API ? Boolean(root.MT5API.isConnected !== false && root.MT5API.getActiveEndpoint?.()?.status !== 'offline') : true;
+        if (!mktConnected && root.MT5API) {
+            return {
+                state: 'offline',
+                isOpen: false,
+                officialOpen,
+                officialReason,
+                mismatch: officialOpen,
+                reason: 'MT5 bridge disconnected',
+                session: session || rec?.session || '',
+                timezone,
+                broker: 'MT5',
+                brokerTickMs: rec?.brokerTickMs || 0,
+                tickAgeSec: rec?.brokerTickMs ? Math.round(Math.max(0, nowMs - rec.brokerTickMs) / 1000) : null,
+                correction: '',
+            };
+        }
+        if (rec && (nowMs - rec.receivedAt) < 120_000) {
+            return {
+                state: rec.state,
+                isOpen: rec.liveOpen,
+                officialOpen: rec.officialOpen,
+                officialReason: rec.officialOpen ? 'Scheduled Open' : 'Outside MT5 session',
+                mismatch: rec.mismatch,
+                reason: rec.reason || officialReason,
+                session: session || rec.session || '',
+                timezone,
+                broker: 'MT5',
+                brokerTickMs: rec.brokerTickMs,
+                tickAgeSec: rec.tickAgeSec != null ? rec.tickAgeSec : (rec.brokerTickMs ? Math.round(Math.max(0, nowMs - rec.brokerTickMs) / 1000) : null),
+                peerLive: rec.peerLive,
+                correction: rec.correction,
+            };
+        }
+        return {
+            state: officialOpen ? 'live' : 'closed',
+            isOpen: officialOpen,
+            officialOpen,
+            officialReason,
+            mismatch: false,
+            reason: officialReason,
+            session,
+            timezone,
+            broker: 'MT5',
+            brokerTickMs: rec?.brokerTickMs || 0,
+            tickAgeSec: null,
+            correction: '',
+        };
+    }
+
+    function getTvDataStatus(rawSym, fallbackClosed = false) {
+        const st = resolve(rawSym, fallbackClosed ? { isOpen: false } : null);
+        if (st.state === 'closed') return 'endofday';
+        if (st.state === 'offline') return 'delayed_streaming';
+        return 'streaming';
+    }
+
+    function getTvCorrections(rawSym) {
+        const bare = normBare(rawSym);
+        return _mt5BySym.get(bare)?.correction || '';
+    }
+
+    function onMt5Msg(mt5Api, msg) {
+        const s = msg?.symbol ? String(msg.symbol).split(':').pop().toUpperCase().trim() : '';
+        if (!s) return;
+        try { recordMt5State(s, msg); } catch (_) {}
+        const q = mt5Api?._liveQuotesBySymbol?.get?.(s);
+        if (q) {
+            q.market_open = Boolean(msg.market_open);
+            q.market_state = msg.market_state || q.market_state;
+            q.broker_tick_ms = Number(msg.broker_tick_ms || q.broker_tick_ms || 0);
+            q.stateUpdatedAt = Date.now();
+        }
+        root.TVMarketClosedBadge?.refresh?.();
+    }
+
+    function mt5Status(liveQ, defaultSession, mktCat, cleanBroker) {
+        if (!liveQ || (typeof liveQ.market_open !== 'boolean' && !liveQ.market_state)) return null;
+        if ((Date.now() - Math.max(Number(liveQ.updatedAt || 0), Number(liveQ.stateUpdatedAt || 0))) >= 20000) return null;
+        const ms = liveQ.market_state && typeof liveQ.market_state === 'object' ? liveQ.market_state : null;
+        const liveOpen = ms && typeof ms.live_open === 'boolean' ? ms.live_open : Boolean(liveQ.market_open);
+        const offOpen = ms && typeof ms.official_open === 'boolean' ? ms.official_open : liveOpen;
+        return {
+            isOpen: liveOpen,
+            officialOpen: offOpen,
+            mismatch: Boolean(ms?.mismatch),
+            state: ms?.state || (liveOpen ? 'live' : 'closed'),
+            brokerTickMs: Number(ms?.broker_tick_ms || liveQ.broker_tick_ms || 0),
+            session: defaultSession,
+            timezone: 'Etc/UTC',
+            market: mktCat,
+            reason: ms?.reason || (liveOpen ? 'Market Open - MT5 Live' : `Market Closed (${cleanBroker || 'MT5'} Session)`),
+        };
+    }
+
+    function mt5SymbolPatch(cleanSym, fallbackClosed = false) {
+        const c = getTvCorrections(cleanSym);
+        return { data_status: getTvDataStatus(cleanSym, fallbackClosed), ...(c ? { corrections: c } : {}) };
+    }
+
+    const api = {
+        LIVE_FRESH_MS, EARLY_CLOSE_FREEZE_MS,
+        recordMt5State, recordFyersTick, updateFyersExchangeStatus, pollFyersMarketStatus,
+        onMt5Msg, mt5Status, mt5SymbolPatch,
+        resolve, getTvDataStatus, getTvCorrections, fmtTimeInTz,
+        _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersLastPollAt = 0; },
+    };
+    if (root) root.TVMarketState = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

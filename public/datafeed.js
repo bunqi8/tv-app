@@ -310,15 +310,8 @@ window.getMarketStatus = function(symbol) {
         if (symInfo && Number(symInfo.trade_mode) === 0) {
             return { isOpen: false, session: defaultSession, timezone: 'Etc/UTC', market: mktCat, reason: 'Trading Disabled (MT5)' };
         }
-        if (liveQ && typeof liveQ.market_open === 'boolean' && (Date.now() - Number(liveQ.updatedAt || 0)) < 20000) {
-            return {
-                isOpen: liveQ.market_open,
-                session: defaultSession,
-                timezone: 'Etc/UTC',
-                market: mktCat,
-                reason: liveQ.market_open ? 'Market Open - MT5 Live' : `Market Closed (${cleanBroker || 'MT5'} Session)`
-            };
-        }
+        const _ms = window.TVMarketState?.mt5Status?.(liveQ, defaultSession, mktCat, cleanBroker);
+        if (_ms) return _ms;
         if (symInfo && typeof symInfo.market_open === 'boolean' && (Date.now() - Number(symInfo._fetchedAt || 0)) < 60000) {
             return {
                 isOpen: symInfo.market_open,
@@ -1396,6 +1389,7 @@ const Datafeed = {
                     seconds_multipliers: ['1', '5'],
                     volume_precision: 2,
                     data_status: 'streaming',
+                    ...window.TVMarketState?.mt5SymbolPatch?.(cleanSym, isExplicitClosed),
                     earliest_time: earliestSec,
                     earliest_time_ms: earliestMs,
                     earliest_date: earliestDate
@@ -1476,7 +1470,7 @@ const Datafeed = {
             has_seconds: true,
             seconds_multipliers: ['5'],
             volume_precision: 0,
-            data_status: 'streaming',
+            data_status: window.TVMarketState?.getTvDataStatus?.(`${exchange}:${actualName}`, !isLive) || 'streaming',
         };
         setTimeout(() => onSymbolResolvedCallback(window.FyersUiSpecs?.resolveTvIndianSymbolInfo ? window.FyersUiSpecs.resolveTvIndianSymbolInfo(symbolInfo) : symbolInfo));
     },
