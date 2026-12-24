@@ -57,3 +57,14 @@ test('TVPaperAccountModalNormalExtras renders Live+Replay by default and unlocks
     const bpSrc = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
     assert.ok(bpSrc.includes("startsWith('paper_temp_') ? 'Account' : 'Rules'"), 'Rules button must say Account for Strategy Accounts');
 });
+
+test('UX polish guards: USD hides FYERS taxes, Save disables when clean, Strategy modal offers Full Rerun, pin owner uses accountIds', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_account_modal.js'), 'utf8');
+    const stratSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_account_modal/strategy_modal.js'), 'utf8');
+    const phpSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_history_prefetch.js'), 'utf8');
+    assert.ok(modalSrc.includes('isInr ? [') && modalSrc.includes("if (vals.currency !== 'INR' && vals.feeMode !== 'custom_lot')"), 'FYERS taxes must hide on non-INR accounts');
+    assert.ok(modalSrc.includes("${dirty ? '' : 'disabled'}") && modalSrc.includes('saveKeepBtn.disabled = !d'), 'Save button must disable when clean');
+    assert.ok(modalSrc.includes('Ledgers &amp; Replay Mode') && modalSrc.includes('Wipe All Ledgers'), 'Scope & Wipe labels must be unambiguous');
+    assert.ok(stratSrc.includes('data-sm-rerun') && stratSrc.includes('↻ Full Rerun') && stratSrc.includes('Copy Rules to Manual Paper'), 'Strategy modal must expose Full Rerun on warnings and clarify Copy Rules');
+    assert.ok(phpSrc.includes('pinInfo?.accountIds'), 'coverage table pin chip must read accountIds (not nonexistent owners)');
+});

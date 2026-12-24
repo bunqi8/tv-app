@@ -87,38 +87,46 @@
             const targetPill = [bm.symbol, bm.res ? `${bm.res}${/^\d+$/.test(bm.res) ? 'm' : ''}` : '', bm.brokerLabel || bm.server, cur].filter(Boolean).join(' · ');
             const totalSigs = rows.reduce((s, r) => s + Number(r.hl?.signalCount || 0) + Number(r.tv?.signalCount || 0), 0);
 
+            const fmtSpan = (m) => {
+                const a = Number(m?.barSource?.anchorStartMs || 0), b = Number(m?.barSource?.lastBarMs || 0);
+                return (a > 0 && b > 0) ? `${new Date(a).getUTCFullYear()}→${new Date(b).getUTCFullYear()}` : '';
+            };
             const renderOverview = () => `
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Bound Strategy &amp; Target</span><span class="pm-pill ok">Paper Only · No Broker Orders</span></div>
                     <div class="pm-kv">
-                        <div class="pm-kv-box"><span>Strategy Script</span><strong title="${esc(stratName)}">${esc(stratName)}</strong></div>
+                        <div class="pm-kv-box span2"><span>Strategy Script</span><strong title="${esc(stratName)}">${esc(stratName)}</strong></div>
                         <div class="pm-kv-box"><span>Symbol / TF</span><strong>${esc([bm.symbol || '—', bm.res ? `${bm.res}${/^\d+$/.test(bm.res) ? 'm' : ''}` : ''].filter(Boolean).join(' · '))}</strong></div>
-                        <div class="pm-kv-box"><span>Broker / Feed</span><strong>${esc(bm.brokerLabel || bm.server || 'Default')}</strong></div>
-                        <div class="pm-kv-box"><span>Currency / Mode</span><strong>${esc(cur)} · MT5 Hedge</strong></div>
+                        <div class="pm-kv-box"><span>Feed / Currency</span><strong>${esc([bm.brokerLabel || bm.server || 'Default', cur].filter(Boolean).join(' · '))}</strong></div>
                     </div>
                     <div class="pm-seg">
                         <button type="button" class="pm-btn pri sm" data-sm-act="open-strat">Open Strategy Tab</button>
                         <button type="button" class="pm-btn sm" data-sm-act="open-chains">Open Chains</button>
                         <button type="button" class="pm-btn sm" data-sm-act="toggle-plot">${plotEntry?.plotEnabled ? 'Unplot from Chart' : 'Plot on Chart'}</button>
-                        ${!isTabAct ? `<button type="button" class="pm-btn sm ok" data-sm-act="activate">Use on Tab</button>` : ''}
+                        ${!isTabAct ? `<button type="button" class="pm-btn sm ok" data-sm-act="activate">Use on Tab</button>` : `<span class="pm-pill ok" style="padding:4px 8px;">✓ Active on Tab</span>`}
                     </div>
                 </div>
                 <div class="pm-sec">
-                    <div class="pm-sec-t"><span>Isolated Ledgers (3 Modes × HL / TV)</span><span style="font-size:10px;text-transform:none;font-weight:600;">Saved safely even if bar cache is flushed</span></div>
+                    <div class="pm-sec-t"><span>Saved Ledgers · 3 Modes</span><span style="font-size:10px;text-transform:none;font-weight:600;">Preserved even if bar cache is flushed</span></div>
                     ${rows.map((r) => {
                         const renderSide = (src, title, meta) => {
                             const has = Boolean(meta);
                             const eq = has ? fmtCur(meta.summary?.endingEquity, cur) : '—';
-                            const sigs = has ? `${Number(meta.signalCount || 0).toLocaleString()} sigs` : 'No snapshot';
-                            const sz = has ? fmtBytes(meta.sizeBytes) : '';
-                            const note = [sigs, sz, meta?.barSource?.sourceRes || ''].filter(Boolean).join(' · ');
+                            const netPnl = has ? Number(meta.summary?.netProfit) : NaN;
+                            const pnlHtml = Number.isFinite(netPnl) && netPnl !== 0 ? `<span style="font-size:10.5px;font-weight:700;color:${netPnl > 0 ? '#059669' : '#dc2626'};">(${netPnl > 0 ? '+' : ''}${esc(fmtCur(netPnl, cur))})</span>` : '';
+                            const sigs = has ? `${Number(meta.signalCount || 0).toLocaleString()} sigs` : 'No snapshot yet';
+                            const openPos = has && Number(meta.summary?.openPosCount || 0) > 0 ? `${meta.summary.openPosCount} open` : '';
+                            const note = [fmtSpan(meta), sigs, openPos, has ? fmtBytes(meta.sizeBytes) : '', meta?.barSource?.sourceRes || ''].filter(Boolean).join(' · ');
+                            const needsRerun = has && (meta.syncState === 'deep_warmup' || meta.syncState === 'modified');
+                            const emptyLbl = src === 'tv_chart' ? 'Grab TV' : (r.key === 'live' ? 'Start Live' : (r.key === 'replay' ? 'Start Replay' : 'Run'));
                             return `<div class="pm-lrow">
                                 <div class="pm-lrow-info">
-                                    <div class="pm-lrow-title"><span class="pm-pill ${src === 'tv_chart' ? 'ok' : 'acc'}">${esc(r.badge)} · ${src === 'tv_chart' ? 'TV' : 'HL'}</span><span>${esc(title)}</span><strong>${esc(eq)}</strong>${has ? syncBadge(meta.syncState) : ''}</div>
+                                    <div class="pm-lrow-title"><span class="pm-pill ${src === 'tv_chart' ? 'ok' : 'acc'}">${esc(r.badge)} · ${src === 'tv_chart' ? 'TV' : 'HL'}</span><span>${esc(title)}</span><strong>${esc(eq)}</strong>${pnlHtml}${has ? syncBadge(meta.syncState) : ''}</div>
                                     <div class="pm-lrow-sub">${esc(note)}</div>
                                 </div>
                                 <div class="pm-seg">
-                                    <button type="button" class="pm-btn sm" data-sm-open="${esc(r.runMode)}" data-sm-src="${src}">Open</button>
+                                    ${needsRerun ? `<button type="button" class="pm-btn sm pri" data-sm-rerun="${esc(r.runMode)}" data-sm-src="${src}" title="Recompute all cached bars to clear ${esc(meta.syncState)} warning">↻ Full Rerun</button>` : ''}
+                                    <button type="button" class="pm-btn sm" data-sm-open="${esc(r.runMode)}" data-sm-src="${src}">${has ? 'Open' : emptyLbl}</button>
                                     ${has ? `<button type="button" class="pm-btn sm danger" data-sm-clear="${esc(r.runMode)}" data-sm-src="${src}" data-sm-lbl="${esc(`${r.label} (${src === 'tv_chart' ? 'TV' : 'HL'})`)}">Clear</button>` : ''}
                                 </div>
                             </div>`;
@@ -133,13 +141,14 @@
                     <div class="pm-sec-t"><span>Quick Actions</span></div>
                     <div class="pm-seg">
                         <button type="button" class="pm-btn pri" data-sm-act="open-strat">Open Strategy Controls</button>
-                        <button type="button" class="pm-btn strat" data-sm-act="promote">Save Copy to Manual Paper</button>
+                        <button type="button" class="pm-btn strat" data-sm-act="promote">Copy Rules to Manual Paper</button>
                         <button type="button" class="pm-btn" data-sm-act="export">Export Summary JSON</button>
                     </div>
-                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.4;">Strategy accounts use isolated IndexedDB snapshots (${esc(totalSigs.toLocaleString())} signals · ${esc(fmtBytes(totalBytes))}) rather than manual Paper deposits or localStorage rules.</div>
+                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.4;">"Copy Rules to Manual Paper" creates a fresh blank manual Paper account (does not copy ${esc(totalSigs.toLocaleString())} strategy signals). Snapshots use IndexedDB (${esc(fmtBytes(totalBytes))}) separately from bar cache.</div>
                 </div>
                 <div class="pm-sec danger">
                     <div class="pm-sec-t"><span style="color:#dc2626;">Danger Zone</span></div>
+                    <div style="font-size:11px;color:var(--pm-mut);line-height:1.35;">Deleting this strategy account removes only its saved snapshot (${esc(fmtBytes(totalBytes))}). Your downloaded OHLCV bar cache stays completely untouched.</div>
                     <div class="pm-seg">
                         ${btRow.hl ? `<button type="button" class="pm-btn warn" data-sm-clear="backtest" data-sm-src="headless" data-sm-lbl="Backtest (HL)">Clear Backtest HL</button>` : ''}
                         ${btRow.tv ? `<button type="button" class="pm-btn warn" data-sm-clear="backtest" data-sm-src="tv_chart" data-sm-lbl="Backtest (TV)">Clear Backtest TV</button>` : ''}
@@ -212,6 +221,18 @@
                         const a = document.createElement('a'); a.href = url; a.download = `strategy-${String(acc.id).slice(0, 40)}.json`; a.click();
                         setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }
+                };
+            });
+            overlay.querySelectorAll('[data-sm-rerun]').forEach((b) => {
+                b.onclick = () => {
+                    const rm = b.getAttribute('data-sm-rerun') || 'backtest';
+                    const src = b.getAttribute('data-sm-src') || 'headless';
+                    const br = root.TVStrategyTesterBridge;
+                    if (root.TVBrokerPanel) { root.TVBrokerPanel.inspectedPaperAccountId = acc.id; root.TVBrokerPanel.renderOrPatch?.('paper', true); }
+                    br?.setSignalSource?.(stratName, src);
+                    root.TVPaperStrategyTabs?.openSubTab?.('strategy');
+                    if (rm === 'backtest' && src === 'headless') br?.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true });
+                    close();
                 };
             });
             overlay.querySelectorAll('[data-sm-open]').forEach((b) => {

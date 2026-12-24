@@ -152,27 +152,30 @@
 
         const renderKpis = () => {
             if (!isEdit) return '';
+            const scNow = engine.getActiveScope ? engine.getActiveScope(acc.id) : 'main';
+            const scLbl = scNow === 'replay' ? 'Replay' : (scNow === 'backtest' ? 'Backtest' : 'Live');
             const sum = getSummary() || {};
             const cnt = getOpenCounts();
             const fPnl = Number(sum.floatingPnl || 0);
-            const pnlCol = fPnl >= 0 ? '#089981' : '#f23645';
+            const pnlCol = fPnl >= 0 ? '#059669' : '#dc2626';
             return `
                 <div class="pm-kpis">
+                    <div class="pm-kpi"><span>Active Ledger</span><strong style="color:${scNow === 'replay' ? '#d97706' : (scNow === 'backtest' ? '#2563eb' : '#059669')};">${scLbl}</strong></div>
                     <div class="pm-kpi"><span>Balance</span><strong>${escHtml(fmtMoney(sum.balance || vals.initialBalance, vals.currency))}</strong></div>
                     <div class="pm-kpi"><span>Equity</span><strong>${escHtml(fmtMoney(sum.equity || sum.balance || vals.initialBalance, vals.currency))}</strong></div>
                     <div class="pm-kpi"><span>U.PnL</span><strong style="color:${pnlCol};">${fPnl >= 0 ? '+' : ''}${escHtml(fmtMoney(fPnl, vals.currency))}</strong></div>
                     <div class="pm-kpi"><span>Open / Ord</span><strong>${cnt.pos}P · ${cnt.ord}O</strong></div>
-                    <div class="pm-kpi"><span>Pinned Cache</span><strong style="color:#8b5cf6;">${pinRows.length} ticker${pinRows.length === 1 ? '' : 's'}</strong></div>
                 </div>
             `;
         };
 
         const renderRulesTab = () => {
             const presets = curPresets(vals.currency);
+            const isInr = String(vals.currency || '').toUpperCase() === 'INR';
             const execCards = [
-                { id: 'mt5', t: 'MT5 Hedging', s: 'Independent tickets · SL/TP per ticket' },
-                { id: 'hybrid', t: 'Hybrid 1-Way', s: 'Same-direction · Mergeable TP/SL' },
-                { id: 'fyers', t: 'FYERS Netting', s: 'Merged 0→0 average position' }
+                { id: 'mt5', t: 'MT5 Hedging', s: 'Independent tickets · Forex/Gold' },
+                { id: 'hybrid', t: 'Hybrid 1-Way', s: 'Same-dir · Mergeable TP/SL' },
+                { id: 'fyers', t: 'FYERS Netting', s: 'Merged avg pos · Indian Eq/F&O' }
             ];
             return `
                 <div class="pm-sec">
@@ -189,7 +192,7 @@
                             </div>
                         </div>
                         <div>
-                            <label class="pm-lbl" for="tv-pm-initbal">Reset / Starting Balance</label>
+                            <label class="pm-lbl" for="tv-pm-initbal">Starting Balance <span style="font-weight:400;">(used on Reset)</span></label>
                             <input id="tv-pm-initbal" class="pm-in" type="number" step="100" min="0" value="${escHtml(vals.initialBalance)}">
                             <div class="pm-seg" style="margin-top:5px;">
                                 ${presets.map((p) => `<button type="button" class="pm-chip" data-pm-bal="${p.v}" style="height:22px;padding:0 7px;font-size:10.5px;">${p.l}</button>`).join('')}
@@ -221,11 +224,12 @@
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Brokerage &amp; Taxes Structure</span></div>
                     <div class="pm-seg">
-                        ${[
-                            { id: 'custom_lot', t: 'Custom $/Lot' },
+                        ${(isInr ? [
+                            { id: 'custom_lot', t: 'Custom ₹/Lot' },
                             { id: 'fyers_standard', t: 'FYERS Standard' },
                             { id: 'fyers_prime', t: 'FYERS Prime' }
-                        ].map((f) => `<button type="button" class="pm-chip ${vals.feeMode === f.id ? 'active' : ''}" data-pm-fee="${f.id}">${f.t}</button>`).join('')}
+                        ] : [{ id: 'custom_lot', t: `Custom ${vals.currency}/Lot` }]).map((f) => `<button type="button" class="pm-chip ${vals.feeMode === f.id ? 'active' : ''}" data-pm-fee="${f.id}">${f.t}</button>`).join('')}
+                        ${!isInr ? `<span style="font-size:10.5px;color:var(--pm-mut);">FYERS STT/GST rates appear automatically for INR accounts.</span>` : ''}
                     </div>
                     ${vals.feeMode === 'custom_lot'
                         ? `<div style="display:flex;align-items:center;gap:8px;"><label class="pm-lbl" style="margin:0;white-space:nowrap;">Commission per lot</label><input id="tv-pm-comm" class="pm-in" type="number" step="0.5" min="0" value="${escHtml(vals.commissionPerLot)}" style="max-width:140px;"></div>`
@@ -252,10 +256,12 @@
             return `
                 ${eligHtml}
                 <div class="pm-sec">
-                    <div class="pm-sec-t"><span>Bar Replay Trading Permission</span></div>
+                    <div class="pm-sec-t"><span>Ledgers &amp; Replay Mode</span></div>
                     <div class="pm-grid2">
                         ${repCards.map((c) => `<button type="button" class="pm-rcard ${vals.replayPermission === c.id ? 'active' : ''}" data-pm-rep="${c.id}"><strong>${c.t}</strong><small>${c.s}</small></button>`).join('')}
                     </div>
+                    ${isEdit && (vals.replayPermission === 'live_only' || vals.replayPermission === 'forward_only') && ((engine._hotCache?.[`${acc.id}::replay`]?.positions?.length || 0) + (engine._hotCache?.[`${acc.id}::replay`]?.orders?.length || 0) > 0)
+                        ? `<div class="pm-note warn">⚠ Existing open Replay trades remain saved, but new Replay orders will be blocked.</div>` : ''}
                 </div>
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Tradable Ticker Restriction</span></div>
@@ -345,7 +351,7 @@
                         </div>
                     </div>
                     ${progHtml}
-                    ${php && php.renderCoverageTableHtml ? php.renderCoverageTableHtml(pfCovRows, pfCovTicker || pfCustomTicker, pfGapExpKey) : ''}
+                    ${php && php.renderCoverageTableHtml ? php.renderCoverageTableHtml(pfCovRows, pfCovTicker || pfCustomTicker, pfGapExpKey, acc.id) : ''}
                     ${pinHtml}
                 </div>
             `;
@@ -369,24 +375,27 @@
                     <span style="display:flex;gap:6px;justify-content:flex-end;"><button type="button" class="pm-btn" data-pm-conf="cancel">Cancel</button><button type="button" class="pm-btn danger-solid" data-pm-conf="archive">Archive Account</button></span>
                    </div>`
                 : '';
+            const scAct = engine.getActiveScope ? engine.getActiveScope(acc.id) : 'main';
+            const scActLbl = scAct === 'replay' ? 'Replay' : (scAct === 'backtest' ? 'BT' : 'Live');
+            const isTabActNow = typeof engine.getTabAccountId === 'function' && String(engine.getTabAccountId()) === String(acc.id) && engine.isTabPaperMode?.();
             const ledgersSec = root.TVPaperAccountModalNormalExtras?.renderLedgersSectionHtml ? root.TVPaperAccountModalNormalExtras.renderLedgersSectionHtml(acc, engine, fmtMoney) : '';
             return `
                 ${ledgersSec}
                 <div class="pm-sec">
                     <div class="pm-sec-t"><span>Quick Actions</span></div>
                     <div class="pm-seg">
-                        <button type="button" class="pm-btn pri" data-pm-act="activate" ${!elig.ok ? `disabled title="${escHtml(elig.reason || 'Scope locked')}"` : ''}>${elig.ok ? 'Set Active on Tab' : '🔒 Scope Locked'}</button>
+                        ${isTabActNow ? `<span class="pm-pill ok" style="padding:6px 10px;">✓ Active on This Tab</span>` : `<button type="button" class="pm-btn pri" data-pm-act="activate" ${!elig.ok ? `disabled title="${escHtml(elig.reason || 'Scope locked')}"` : ''}>${elig.ok ? 'Set Active on Tab' : '🔒 Scope Locked'}</button>`}
                         <button type="button" class="pm-btn" data-pm-act="duplicate">Duplicate Rules</button>
                         <button type="button" class="pm-btn" data-pm-act="export">Export JSON</button>
                     </div>
                 </div>
                 <div class="pm-sec">
-                    <div class="pm-sec-t"><span>Balance Adjustments</span><span>Current: <strong style="color:var(--pm-fg);">${escHtml(fmtMoney(balNow, vals.currency))}</strong></span></div>
+                    <div class="pm-sec-t"><span>Balance Adjustments (${scActLbl})</span><span>Current (${scActLbl}): <strong style="color:var(--pm-fg);">${escHtml(fmtMoney(balNow, vals.currency))}</strong></span></div>
                     <div class="pm-seg">
                         ${deltas.map((d) => `<button type="button" class="pm-chip" data-pm-delta="${d}" style="color:${d >= 0 ? '#089981' : '#d97706'};">${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString()}</button>`).join('')}
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <input id="tv-pm-amt" class="pm-in" type="number" step="100" placeholder="Custom amount" style="flex:1 1 130px;">
+                        <input id="tv-pm-amt" class="pm-in" type="number" step="100" placeholder="Custom amount (${scActLbl})" style="flex:1 1 130px;">
                         <button type="button" class="pm-btn ok" id="tv-pm-dep">+ Add</button>
                         <button type="button" class="pm-btn warn" id="tv-pm-wdr">− Remove</button>
                         <button type="button" class="pm-btn" id="tv-pm-setbal">Set Exact</button>
@@ -395,8 +404,8 @@
                 <div class="pm-sec danger">
                     <div class="pm-sec-t"><span style="color:#dc2626;">Maintenance &amp; Danger Zone</span></div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button type="button" class="pm-btn" id="tv-pm-reset">↺ Reset Balance</button>
-                        <button type="button" class="pm-btn warn" id="tv-pm-wipe">Clean Wipe History</button>
+                        <button type="button" class="pm-btn" id="tv-pm-reset">↺ Reset ${scActLbl} Ledger</button>
+                        <button type="button" class="pm-btn warn" id="tv-pm-wipe">Wipe All Ledgers</button>
                         ${canDelete ? `<button type="button" class="pm-btn danger" id="tv-pm-del" style="margin-left:auto;">Archive Account</button>` : `<span style="margin-left:auto;font-size:11px;color:var(--pm-mut);align-self:center;">Last required account</span>`}
                     </div>
                     ${confBox}
@@ -495,7 +504,7 @@
                         <span id="tv-pm-dirty" style="font-size:11px;color:${dirty ? '#d97706' : (lastSavedAt ? '#089981' : 'var(--pm-mut)')};">${dirty ? '● Unsaved changes' : (lastSavedAt ? `✓ Saved ${lastSavedAt}` : (isEdit ? 'Ctrl+S save · Ctrl+Enter close' : 'Creates & activates on this tab'))}</span>
                         <div style="display:flex;gap:8px;">
                             <button type="button" class="pm-btn" id="tv-pm-cancel">${isEdit ? 'Close' : 'Cancel'}</button>
-                            ${isEdit ? `<button type="button" class="pm-btn ok" id="tv-pm-save-keep" ${dirty ? '' : 'style="opacity:.78;"'}>Save</button>` : ''}
+                            ${isEdit ? `<button type="button" class="pm-btn ok" id="tv-pm-save-keep" ${dirty ? '' : 'disabled'}>Save</button>` : ''}
                             <button type="button" class="pm-btn pri" id="tv-pm-save">${isEdit ? 'Save & Close' : 'Create & Activate'}</button>
                         </div>
                     </div>
@@ -504,9 +513,10 @@
 
             const updateDirtyLabel = () => {
                 const el = overlay.querySelector('#tv-pm-dirty');
-                if (!el) return;
                 const d = isDirty();
-                el.style.color = d ? '#d97706' : (lastSavedAt ? '#089981' : 'var(--pm-mut)');
+                if (saveKeepBtn) saveKeepBtn.disabled = !d;
+                if (!el) return;
+                el.style.color = d ? '#d97706' : (lastSavedAt ? '#059669' : 'var(--pm-mut)');
                 el.textContent = d ? '● Unsaved changes' : (lastSavedAt ? `✓ Saved ${lastSavedAt}` : (isEdit ? 'Ctrl+S save · Ctrl+Enter close' : 'Creates & activates on this tab'));
             };
 
@@ -522,7 +532,8 @@
                 b.onclick = () => {
                     syncValsFromDom();
                     vals.currency = b.getAttribute('data-pm-cur');
-                    if (!isEdit && vals.currency === 'INR' && vals.feeMode === 'custom_lot') vals.feeMode = 'fyers_standard';
+                    if (vals.currency !== 'INR' && vals.feeMode !== 'custom_lot') vals.feeMode = 'custom_lot';
+                    else if (!isEdit && vals.currency === 'INR' && vals.feeMode === 'custom_lot') vals.feeMode = 'fyers_standard';
                     render();
                 };
             });
@@ -576,7 +587,7 @@
                     const stratCfg = root.TVIndicatorStrategy?.getConfigSync?.(acc.id);
                     btn.textContent = stratCfg && stratCfg.enabled
                         ? `⚡ Strategy: ${stratCfg.indicatorName || 'Active'} (Edit…)`
-                        : '⚡ Open Indicator Strategy…';
+                        : '⚡ Bind Strategy to This Account (Unlocks BT)…';
                     btn.onclick = () => {
                         syncValsFromDom();
                         if (root.TVIndicatorStrategy && typeof root.TVIndicatorStrategy.openModal === 'function') {
