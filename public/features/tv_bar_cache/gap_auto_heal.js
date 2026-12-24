@@ -283,9 +283,32 @@
         if (_inFlight.has(key)) return { ok: false, busy: true, filled: 0, total: 0, error: 'Gap heal already running' };
         _inFlight.add(key);
         try {
-            const rep = bc.getSeriesReport(await bc.getMeta(broker, symbol, res));
-            const rawGaps = normalizeGaps([...(rep?.internalGaps || []), ...(rep?.failedSpans || [])]);
+            const readUnifiedGaps = async () => {
+                const rawRep = bc.getSeriesReport(await bc.getMeta(broker, symbol, res));
+                const hubList = root.TVCacheHub?.listUnifiedSeries ? await root.TVCacheHub.listUnifiedSeries().catch(() => []) : [];
+                const uHit = hubList.find((x) => x && x.key === key) || null;
+                return normalizeGaps([...(uHit?.internalGaps || rawRep?.internalGaps || []), ...(uHit?.failedSpans || rawRep?.failedSpans || [])]);
+            };
+            let rawGaps = await readUnifiedGaps();
             if (!rawGaps.length) return { ok: true, filled: 0, total: 0, remainingGaps: 0, error: '' };
+            // Verify against existing OPFS v3 partitions first (restores lost meta.ranges with 0 network waste & real sub-gap detection)
+            if (root.TVCacheHub?.verifyPartitionRangeMeta) {
+                let restored = 0;
+                const refined = [];
+                for (const g of rawGaps) {
+                    const chk = await root.TVCacheHub.verifyPartitionRangeMeta(broker, symbol, res, g.from, g.to).catch(() => ({ verified: false }));
+                    if (chk?.verified) { restored++; continue; }
+                    if (Array.isArray(chk?.subGaps) && chk.subGaps.length) { for (const sg of chk.subGaps) refined.push(sg); continue; }
+                    refined.push(g);
+                }
+                if (restored > 0) {
+                    try { root.dispatchEvent?.(new CustomEvent('tv_bar_cache_updated', { detail: { broker, symbol, res, restoredMeta: restored } })); } catch (_) {}
+                    rawGaps = normalizeGaps(refined);
+                    if (!rawGaps.length) return { ok: true, filled: restored, total: restored, remainingGaps: 0, restoredFromOpfs: restored, error: '' };
+                } else {
+                    rawGaps = normalizeGaps(refined);
+                }
+            }
             for (const g of rawGaps) {
                 if (opts.maxGapSec > 0 && (g.to - g.from) > opts.maxGapSec) {
                     setDiag(gapSig(broker, symbol, res, g.from, g.to), { state: 'too_large', lastError: `Gap exceeds ${fmtDuration(opts.maxGapSec)} auto-heal cap — click Fill manually`, source: 'auto' });
@@ -303,8 +326,8 @@
                 filled += r.filled; total += r.total; totalBars += Number(r.totalBars || 0);
                 if (r.error) errors.push(r.error);
             }
-            const afterRep = bc.getSeriesReport(await bc.getMeta(broker, symbol, res));
-            return { ok: errors.length === 0 && (afterRep?.internalGaps?.length || 0) === 0, filled, total, totalBars, remainingGaps: afterRep?.internalGaps?.length || 0, error: errors[0] || '', errors };
+            const afterGaps = await readUnifiedGaps();
+            return { ok: errors.length === 0 && afterGaps.length === 0, filled, total, totalBars, remainingGaps: afterGaps.length, error: errors[0] || '', errors };
         } finally { _inFlight.delete(key); }
     }
 

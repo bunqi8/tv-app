@@ -165,6 +165,35 @@
         return { ok: false, error: 'Gap healer unavailable' };
     }
 
+    async function verifyPartitionRangeMeta(broker, symbol, res, fromSec, toSec) {
+        const ps = root.TVPartitionStore, bc = root.TVBarCache;
+        if (!ps?.getManifest || !ps?.readBars || !bc?.saveBars || !(toSec > fromSec)) return { verified: false };
+        const brk = String(broker || '').toUpperCase(), sym = String(symbol || '').toUpperCase();
+        const key = bc.makeSeriesKey ? bc.makeSeriesKey(brk, sym, res) : `${brk}:${sym}::${res}`;
+        const man = await ps.getManifest(key).catch(() => null);
+        if (!man?.partitions || !Object.keys(man.partitions).length) return { verified: false };
+        const rd = await ps.readBars(brk, sym, res, fromSec, toSec).catch(() => null);
+        const bars = Array.isArray(rd?.bars) ? rd.bars : [];
+        if (bars.length < 2) return { verified: false, bars: bars.length };
+        const stepMs = String(res || '').toUpperCase() === 'D' ? 86400000 : 60000;
+        const maxAllowedGapMs = stepMs >= 86400000 ? 7 * 86400000 : 4.5 * 86400000;
+        const firstSec = Math.floor(bars[0].time / 1000), lastSec = Math.ceil(bars[bars.length - 1].time / 1000);
+        if (firstSec > fromSec + Math.ceil(maxAllowedGapMs / 1000) || lastSec < toSec - Math.ceil(maxAllowedGapMs / 1000)) {
+            return { verified: false, bars: bars.length, reason: 'edge_gap' };
+        }
+        const subGaps = [];
+        for (let i = 1; i < bars.length; i++) {
+            const diff = Number(bars[i].time) - Number(bars[i - 1].time);
+            if (diff > maxAllowedGapMs) subGaps.push({ from: Math.floor(bars[i - 1].time / 1000), to: Math.ceil(bars[i].time / 1000) });
+        }
+        if (subGaps.length) return { verified: false, bars: bars.length, subGaps };
+        // Truly contiguous inside OPFS: restore missing meta.ranges record with zero network call!
+        const meta = await bc.getMeta?.(brk, sym, res).catch(() => null);
+        if (!meta) return { verified: false };
+        await bc.saveBars(brk, sym, res, [], { fromSec: Math.min(fromSec, firstSec), toSec: Math.max(toSec, lastSec), verifiedHttp200: true, isEnd: false });
+        return { verified: true, bars: bars.length, fromSec: Math.min(fromSec, firstSec), toSec: Math.max(toSec, lastSec) };
+    }
+
     async function deleteSeries(broker, symbol, res) {
         const bc = root.TVBarCache;
         const key = bc?.makeSeriesKey ? bc.makeSeriesKey(broker, symbol, res) : `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${res}`;
@@ -204,7 +233,7 @@
         return true;
     }
 
-    const api = { isBaseTF, policyForRes, friendlyBrokerName, findMt5AccId, listUnifiedSeries, fillGaps, deleteSeries, cleanLegacyDerived, migrateToV3, pruneExpired, flushAll };
+    const api = { isBaseTF, policyForRes, friendlyBrokerName, findMt5AccId, listUnifiedSeries, fillGaps, verifyPartitionRangeMeta, deleteSeries, cleanLegacyDerived, migrateToV3, pruneExpired, flushAll };
     if (root) root.TVCacheHub = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

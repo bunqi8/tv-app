@@ -157,3 +157,41 @@ test('Re-dl avoids destructive resetSeriesCoverage, run_cache falls back to list
         delete globalThis.TVPartitionStore;
     }
 });
+
+test('verifyPartitionRangeMeta restores contiguous OPFS range meta and surfaces real sub-gaps', async () => {
+    const restoredCalls = [];
+    const baseMs = Date.UTC(2026, 0, 1, 0, 0);
+    globalThis.TVBarCache = {
+        makeSeriesKey: (b, s, r) => `${b}:${s}::${r}`,
+        getMeta: async () => ({ key: 'MT5@5ERS:XAUUSD::1', ranges: [] }),
+        saveBars: async (...args) => { restoredCalls.push(args); },
+    };
+    globalThis.TVPartitionStore = {
+        getManifest: async () => ({ partitions: { '2026': { state: 'open' } } }),
+        readBars: async () => ({
+            bars: [
+                { time: baseMs },
+                { time: baseMs + 2 * 86400000 },
+                { time: baseMs + 4 * 86400000 },
+            ],
+        }),
+    };
+    try {
+        const okRes = await HUB.verifyPartitionRangeMeta('MT5@5ERS', 'XAUUSD', '1', baseMs / 1000, (baseMs + 4 * 86400000) / 1000);
+        assert.equal(okRes.verified, true);
+        assert.equal(restoredCalls.length, 1);
+
+        globalThis.TVPartitionStore.readBars = async () => ({
+            bars: [
+                { time: baseMs },
+                { time: baseMs + 10 * 86400000 },
+            ],
+        });
+        const gapRes = await HUB.verifyPartitionRangeMeta('MT5@5ERS', 'XAUUSD', '1', baseMs / 1000, (baseMs + 10 * 86400000) / 1000);
+        assert.equal(gapRes.verified, false);
+        assert.equal(gapRes.subGaps.length, 1);
+    } finally {
+        delete globalThis.TVBarCache;
+        delete globalThis.TVPartitionStore;
+    }
+});
