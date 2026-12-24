@@ -190,22 +190,62 @@
         return parts.join(' ');
     }
 
+    function fmtShortAttempt(diag, call, nowMs = Date.now()) {
+        const parts = [];
+        const ts = Number(diag?.lastAtMs || call?.atMs || 0);
+        if (ts > 0) parts.push(`Last: ${new Date(ts + 19800000).toISOString().slice(11, 19)} IST`);
+        const st = Number(diag?.lastStatus || call?.status || 0);
+        if (st > 0) parts.push(`HTTP ${st}`);
+        const bars = Number(diag?.lastBarsFetched ?? call?.bars ?? 0);
+        if (bars > 0 || call) parts.push(`${bars.toLocaleString()} bars`);
+        const ep = String(diag?.lastEndpoint || call?.endpoint || '');
+        if (ep) parts.push(ep);
+        if (diag?.attempts > 0) parts.push(`Retries ${diag.attempts}/${diag.maxAttempts || 2}`);
+        if (diag?.nextRetryMs > nowMs) parts.push(`Cooldown ${Math.ceil((diag.nextRetryMs - nowMs) / 1000)}s`);
+        return parts.join(' · ');
+    }
+
     function renderGapDetailRowHtml(r, busyKey) {
         const gah = root.TVGapAutoHeal;
         const gaps = Array.isArray(r.gaps) ? r.gaps : [];
         if (!gaps.length) return '';
+        const ranges = Array.isArray(r.ranges) ? r.ranges : [];
+        const res = r.rawRes || r.res || '1';
         const items = gaps.slice(0, 12).map((g) => {
-            const info = gah?.formatGapWindow ? gah.formatGapWindow(g) : { fromSec: Math.floor(g.fromMs / 1000), toSec: Math.ceil(g.toMs / 1000), durLabel: `${Math.round((g.toMs - g.fromMs) / 60000)}m`, fromLabel: new Date(g.fromMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z', toLabel: new Date(g.toMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z' };
-            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 6px;border-radius:5px;background:var(--sp-bg);border:1px solid var(--sp-bd);font-size:10px;font-variant-numeric:tabular-nums;">
-                <span><b>${esc(info.durLabel)}</b> · ${esc(info.fromLabel)} → ${esc(info.toLabel)}</span>
-                <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 7px;" data-rcb-fill-one="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}" data-rcb-from="${info.fromSec}" data-rcb-to="${info.toSec}"${busyKey === r.key ? ' disabled' : ''}>Fill</button>
+            const info = gah?.formatGapWindow ? gah.formatGapWindow(g, res) : { fromSec: Math.floor(g.fromMs / 1000), toSec: Math.ceil(g.toMs / 1000), durLabel: `${Math.round((g.toMs - g.fromMs) / 60000)}m`, estMissingBars: Math.max(1, Math.round((g.toMs - g.fromMs) / 60000)), autoEligible: true, fromLabel: new Date(g.fromMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z', toLabel: new Date(g.toMs).toISOString().slice(0, 16).replace('T', ' ') + 'Z' };
+            const prevR = ranges.filter((rg) => rg && rg.end <= info.fromSec + 5).slice(-1)[0] || null;
+            const nextR = ranges.find((rg) => rg && rg.start >= info.toSec - 5) || null;
+            const gapType = prevR && nextR ? 'Interior gap' : (prevR ? 'Trailing gap' : (nextR ? 'Leading gap' : 'Uncovered span'));
+            const diag = gah?.getGapDiagnostic ? gah.getGapDiagnostic(r.broker, r.symbol, res, g) : null;
+            const call = gah?.getMatchingCallInfo ? gah.getMatchingCallInfo(r, info.fromSec, info.toSec) : null;
+            const stMap = { healing: ['Healing…', 'acc'], healed: ['Healed', 'ok'], save_failed: ['Save Failed', 'warn'], deferred: ['Deferred', 'warn'], backoff: ['Cooldown', 'warn'], offline: ['Server Offline', 'warn'], too_large: ['Manual Only (>14d)', 'warn'], truncated: ['Truncated', 'warn'], empty: ['Empty Response', 'warn'], failed: ['Heal Failed', 'warn'] };
+            const [stLbl, stCls] = diag && stMap[diag.state] ? stMap[diag.state] : (call?.outcome === 'save_failed' ? ['Save Failed', 'warn'] : (call?.outcome === 'save_deferred' ? ['Deferred', 'warn'] : (info.autoEligible ? ['Auto-Eligible (≤14d)', 'ok'] : ['Manual Only (>14d)', 'warn'])));
+            const why = String(diag?.lastError || (call && !call.ok ? (call.error || call.outcome) : '') || (call?.outcome === 'ok' && call?.completeness === 'full' ? `Server returned ${Number(call.bars || 0).toLocaleString()} bars (HTTP ${call.status || 200}), but range stayed uncovered — click Fill to retry via delta patch` : '')).trim();
+            const attLine = fmtShortAttempt(diag, call);
+            const ctxParts = [];
+            if (prevR && gah?.fmtUtcIst) ctxParts.push(`Before: ${gah.fmtUtcIst(prevR.end)}`);
+            if (nextR && gah?.fmtUtcIst) ctxParts.push(`After: ${gah.fmtUtcIst(nextR.start)}`);
+            return `<div style="display:flex;flex-direction:column;gap:3px;padding:5px 7px;border-radius:6px;background:var(--sp-bg);border:1px solid var(--sp-bd);font-size:10px;font-variant-numeric:tabular-nums;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <b>${esc(info.durLabel)}</b>
+                        <span style="color:var(--sp-mut);">~${Number(info.estMissingBars || 0).toLocaleString()} bars missing</span>
+                        <span class="tvrcb-chip" style="height:17px;padding:0 5px;">${esc(gapType)}</span>
+                        <span class="tvrcb-chip ${stCls}" style="height:17px;padding:0 5px;">${esc(stLbl)}</span>
+                    </span>
+                    <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 8px;" data-rcb-fill-one="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(res)}" data-rcb-from="${info.fromSec}" data-rcb-to="${info.toSec}"${busyKey === r.key ? ' disabled' : ''}>${diag?.attempts > 0 ? 'Retry' : 'Fill'}</button>
+                </div>
+                <div>${esc(info.fromLabel)} → ${esc(info.toLabel)}</div>
+                ${ctxParts.length ? `<div style="color:var(--sp-mut);font-size:9.5px;">${esc(ctxParts.join(' · '))}</div>` : ''}
+                ${attLine ? `<div style="color:var(--sp-mut);font-size:9.5px;">${esc(attLine)}</div>` : ''}
+                ${why ? `<div style="color:var(--sp-warn);font-size:9.5px;font-weight:600;white-space:normal;word-break:break-word;">Reason: ${esc(why)}</div>` : ''}
             </div>`;
         }).join('');
         return `<tr class="is-gaprow"><td colspan="7" style="background:rgba(245,158,11,.06);padding:6px 8px;">
-            <div style="display:flex;flex-direction:column;gap:4px;">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="display:flex;flex-direction:column;gap:5px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <span style="font-size:10px;font-weight:700;color:var(--sp-warn);">Missing Intervals (${gaps.length}${gaps.length > 12 ? ', showing newest 12' : ''}) — verified full chunk or market-closed 200 OK required to close</span>
-                    <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 8px;" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(r.rawRes)}"${busyKey === r.key ? ' disabled' : ''}>Fill All</button>
+                    <button type="button" class="tvsp-rbtn accent" style="height:20px;padding:0 8px;" data-rcb-fill="${esc(r.key)}" data-rcb-brk="${esc(r.broker)}" data-rcb-sym="${esc(r.symbol)}" data-rcb-tf="${esc(res)}"${busyKey === r.key ? ' disabled' : ''}>Fill All</button>
                 </div>
                 ${items}
             </div>

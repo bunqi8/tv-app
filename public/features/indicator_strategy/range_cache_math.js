@@ -190,8 +190,13 @@
                         endMs: rsp.endMs,
                         barCount: Number(m.barCount || 0),
                         compressedBytes: Number(m.compressedBytes || 0),
+                        deltaBars: Number(m.deltaBars || 0),
+                        deltaBytes: Number(m.deltaBytes || 0),
                         gapCount: gArr.length,
                         gaps: gArr,
+                        ranges: Array.isArray(m.ranges) ? m.ranges : [],
+                        lastCall: m.lastCall || null,
+                        callHistory: Array.isArray(m.callHistory) ? m.callHistory : [],
                         isSelectedSource: Boolean(effective && m.key === effective.key),
                         ttlLabel: String(m.ttlInfo?.label || ''),
                     };

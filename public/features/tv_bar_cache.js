@@ -321,18 +321,6 @@
         return out;
     }
 
-    function calcSpanOverlapSec(ranges = [], fromSec = 0, toSec = 0) {
-        const f = Math.floor(Number(fromSec)), t = Math.ceil(Number(toSec));
-        if (!(t > f)) return 0;
-        let cov = 0;
-        for (const r of mergeCoverageRanges(ranges)) {
-            if (r.end <= f) continue;
-            if (r.start >= t) break;
-            cov += Math.max(0, Math.min(t, r.end) - Math.max(f, r.start));
-        }
-        return Math.min(t - f, cov);
-    }
-
     async function gzipBytes(u8, mode) {
         const StreamCtor = mode === 'compress' ? global.CompressionStream : global.DecompressionStream;
         if (typeof StreamCtor !== 'function') return null;
@@ -455,8 +443,15 @@
             }
             let existingBars = getHotBars(key);
             if (!existingBars) {
+                if (existingMeta && existingMeta.tier !== 'seconds' && String(existingMeta.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) {
+                    if (cleanIncoming.length > 0 && cleanIncoming.length < 150000) {
+                        if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd1', { immediate: true }).catch(() => {});
+                        if (global.TVParquetDelta?.saveIntoDelta) { const dr = await global.TVParquetDelta.saveIntoDelta({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbGet, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch); if (!dr?.tooLargeForDelta) return dr; }
+                    }
+                    const existingBlobLg = await idbGet(BLOB_STORE, key);
+                    if (existingBlobLg && String(existingBlobLg.codec || '').startsWith('parquet')) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261223pmg6', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlobLg, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
+                }
                 const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
-                if (existingBlob && existingMeta.tier !== 'seconds' && String(existingBlob.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) { if (!global.TVParquetMerge && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_merge.js?v=20261223pmg6', { immediate: true }).catch(() => {}); return global.TVParquetMerge?.saveBarsIntoLargeParquet ? global.TVParquetMerge.saveBarsIntoLargeParquet({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, existingBlob, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) : { saved: existingMeta.barCount, codec: existingMeta.codec, ranges: existingMeta.ranges || [], confirmedDb: false, refusedOom: true }; }
                 existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
             }
 
@@ -515,7 +510,7 @@
         let bars = getHotBars(key), partialRead = false, readFailed = false, readError = '';
         const fMs = fromSec != null ? Number(fromSec) * 1000 : null, tMs = toSec != null ? Number(toSec) * 1000 : null;
         if (!bars) {
-            const reg = _pqReg.get(key), uAt = Number(meta.updatedAt || 0), hasPr = Boolean(global.TVParquetRead?.hasRegistered?.(key, uAt)), reuseVfs = Boolean((hasPr || (reg && reg.updatedAt === uAt)) && fMs != null && tMs != null && meta.tier !== 'seconds' && opts.needAll !== true);
+            const reg = _pqReg.get(key), uAt = Number(meta.baseUpdatedAt || meta.updatedAt || 0), hasPr = Boolean(global.TVParquetRead?.hasRegistered?.(key, uAt)), reuseVfs = Boolean((hasPr || (reg && reg.updatedAt === uAt)) && fMs != null && tMs != null && meta.tier !== 'seconds' && opts.needAll !== true);
             const blob = reuseVfs ? { codec: meta.codec || 'parquet_zstd', payload: new Uint8Array([80, 65, 82, 49]), updatedAt: uAt } : await idbGet(BLOB_STORE, key);
             const canPushdown = Boolean(blob && String(blob.codec || '').startsWith('parquet') && fMs != null && tMs != null && Number(meta.schemaVer || 0) >= SCHEMA_VER && meta.tier !== 'seconds' && opts.needAll !== true);
             if (canPushdown) {
@@ -525,7 +520,12 @@
             } else {
                 bars = blob ? await decodeBars(blob, key, null, null, uAt, Number(meta.barCount || 0)) : [];
                 if (!bars.length && _lastPqErr) { readFailed = true; readError = _lastPqErr; }
-                if (bars.length > 0) setHotBars(key, bars);
+                if (bars.length > 0 && !(Number(meta.deltaBars || 0) > 0)) setHotBars(key, bars);
+            }
+            if (Number(meta.deltaBars || 0) > 0) {
+                if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd1', { immediate: true }).catch(() => {});
+                if (global.TVParquetDelta?.mergeIntoRead) bars = await global.TVParquetDelta.mergeIntoRead(idbGet, BLOB_STORE, key, meta, bars, fMs, tMs, sliceBarsByMs);
+                if (bars.length > 0 && readFailed) { readFailed = false; readError = ''; }
             }
         }
         let ranges = meta.ranges || [];
@@ -631,7 +631,7 @@
             const expiresAtMs = Math.min(idleExp, secExp), remainingMs = Math.max(0, expiresAtMs - nowMs), hrs = Math.floor(remainingMs / 3600000);
             ttlInfo = { neverExpires: false, expiresAtMs, remainingMs, label: remainingMs <= 0 ? 'Expired (Pending Clean)' : (hrs >= 24 ? `${Math.floor(hrs / 24)}d ${hrs % 24}h left` : `${hrs}h left`) };
         }
-        return { key: meta.key, broker: meta.broker, symbol: meta.symbol, res: meta.res, tier: meta.tier, barCount: Number(meta.barCount || 0), codec: meta.codec || 'none', compressedBytes: Number(meta.compressedBytes || 0), earliestMs: Number(meta.earliestMs || 0), latestMs: Number(meta.latestMs || 0), spanStartSec, spanEndSec, ranges, internalGaps, failedSpans, isEndReached: ranges.some((r) => Boolean(r.isEnd)), lastCall: meta.lastCallStatus || null, wasteStats: meta.wasteStats || { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0 }, callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [], updatedAt: Number(meta.updatedAt || 0), ttlInfo };
+        return { key: meta.key, broker: meta.broker, symbol: meta.symbol, res: meta.res, tier: meta.tier, barCount: Number(meta.barCount || 0), deltaBars: Number(meta.deltaBars || 0), deltaBytes: Number(meta.deltaBytes || 0), codec: meta.codec || 'none', compressedBytes: Number(meta.compressedBytes || 0), earliestMs: Number(meta.earliestMs || 0), latestMs: Number(meta.latestMs || 0), spanStartSec, spanEndSec, ranges, internalGaps, failedSpans, isEndReached: ranges.some((r) => Boolean(r.isEnd)), lastCall: meta.lastCallStatus || null, wasteStats: meta.wasteStats || { totalCalls: 0, newCalls: 0, partialCalls: 0, duplicateCalls: 0, totalReqSec: 0, totalOverlapSec: 0 }, callHistory: Array.isArray(meta.callHistory) ? meta.callHistory.slice().reverse() : [], updatedAt: Number(meta.updatedAt || 0), ttlInfo };
     }
     async function listAllCaches(nowMs = Date.now()) {
         await hydrateMeta();
@@ -663,11 +663,11 @@
         });
     }
     async function deleteSeries(broker, symbol, res) {
-        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); await clearLegacyFyersDb(broker, symbol, res);
-        return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]); });
+        const key = makeSeriesKey(broker, symbol, res); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); global.TVParquetDelta?.evict?.(key); await clearLegacyFyersDb(broker, symbol, res);
+        return withKeyLock(key, async () => { _metaCache.delete(key); _hotBars.delete(key); return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key: `${key}#delta` }]); });
     }
     async function clearAllCaches() {
-        _clearEpoch++; _metaCache.clear(); _hotBars.clear(); _pqReg.clear(); global.TVParquetRead?.clear?.();
+        _clearEpoch++; _metaCache.clear(); _hotBars.clear(); _pqReg.clear(); global.TVParquetRead?.clear?.(); global.TVParquetDelta?.evict?.('');
         if (global._barsCache && typeof global._barsCache === 'object') for (const k of Object.keys(global._barsCache)) delete global._barsCache[k];
         if (global.BarLimitManager?.resetCounts) try { global.BarLimitManager.resetCounts(); } catch (_) {}
         const db = await openDb();
@@ -681,8 +681,8 @@
             const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
             if (!meta) return false;
             if (opts && opts.purgeBars) {
-                _metaCache.delete(key); _hotBars.delete(key);
-                return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }]);
+                _metaCache.delete(key); _hotBars.delete(key); global.TVParquetDelta?.evict?.(key);
+                return await idbPutMany([{ store: META_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key }, { store: BLOB_STORE, op: 'delete', key: `${key}#delta` }]);
             }
             let nextRanges = [];
             if (opts && Number.isFinite(opts.fromSec) && Number.isFinite(opts.toSec)) {

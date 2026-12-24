@@ -194,10 +194,20 @@
         return global.TVGapAutoHeal?.isBaseCacheTF ? global.TVGapAutoHeal.isBaseCacheTF(c) : (c === '1' || c === 'D' || c === '5S' || c === '1S' || c === '1T');
     }
 
+    const _lastSaveErrByKey = new Map();
+    function setSaveErr(brokerNs, cleanSym, resolution, info) {
+        const mk = metaKey(brokerNs, cleanSym, resolution);
+        if (!info) { _lastSaveErrByKey.delete(mk); return; }
+        _lastSaveErrByKey.set(mk, { ...info, atMs: Date.now() });
+    }
+    function getLastSaveError(brokerNs, cleanSym, resolution) {
+        return _lastSaveErrByKey.get(metaKey(brokerNs, cleanSym, resolution)) || null;
+    }
+
     async function persistFetchOutcome(bc, brokerNs, cleanSym, resolution, reqFrom, reqTo, count, liveBars, meta) {
-        if (!bc || typeof bc.saveBars !== 'function') return;
+        if (!bc || typeof bc.saveBars !== 'function') return { confirmedDb: false, reason: 'Cache unavailable' };
         // Strict base-TF write gate: never persist derived intraday (2m-4H) or W/M series
-        if (!isBaseCacheTF(resolution)) return;
+        if (!isBaseCacheTF(resolution)) return { confirmedDb: false, skippedDerived: true };
         const bars = Array.isArray(liveBars) ? liveBars : [];
         const safeCount = Math.max(50, Number(count) || 500);
         const actualFrom = bars.length ? Math.floor(Number(bars[0].time) / 1000) : 0;
@@ -215,12 +225,11 @@
                         endpoint, error: meta.error || meta.status, completeness: 'failed'
                     }).catch(() => {});
                 }
-                return;
+                return { confirmedDb: false, reason: meta.error || meta.status };
             }
             if (bars.length === 0) {
                 if (meta.status === 'no_data' && meta.verifiedEmpty === true) {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', '');
-                    // Record audit BEFORE saveBars so overlapPct reflects prior DB coverage (never falsely 100% duplicate!)
                     if (typeof bc.recordCallAttempt === 'function') {
                         await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                             ok: true, outcome: 'no_data', status: 200,
@@ -228,9 +237,11 @@
                             endpoint, completeness: 'verified_empty'
                         }).catch(() => {});
                     }
-                    await bc.saveBars(brokerNs, cleanSym, resolution, [], {
+                    const sv = await bc.saveBars(brokerNs, cleanSym, resolution, [], {
                         fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
-                    }).catch(() => {});
+                    }).catch((e) => ({ confirmedDb: false, reason: String(e?.message || e) }));
+                    setSaveErr(brokerNs, cleanSym, resolution, sv && sv.confirmedDb === false ? { error: sv.reason || 'Empty range save unconfirmed', deferred: Boolean(sv.deferredByRead) } : null);
+                    return sv;
                 } else {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', meta.error || 'Unverified empty response');
                     if (typeof bc.recordCallAttempt === 'function') {
@@ -241,14 +252,12 @@
                         }).catch(() => {});
                     }
                 }
-                return;
+                return { confirmedDb: false, reason: meta.error || 'Unverified empty response' };
             }
-            // Partial/truncated response: persist bars for speed, mark coverage ONLY for the received tail!
             const isTrunc = Boolean(meta.truncated || meta.complete === false);
             setOutcome(brokerNs, cleanSym, resolution, 'ok', '');
             const covFrom = isTrunc ? actualFrom : reqFrom;
             const covTo = isTrunc ? actualTo : reqTo;
-            // Record audit BEFORE saveBars so overlapPct measures true DB overlap, not the range we are about to save!
             if (typeof bc.recordCallAttempt === 'function') {
                 await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
                     ok: !isTrunc, outcome: isTrunc ? 'truncated' : 'ok', status: 200,
@@ -256,12 +265,25 @@
                     barsCount: bars.length, endpoint, completeness: isTrunc ? 'truncated' : 'full'
                 }).catch(() => {});
             }
-            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
+            const sv = await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
                 fromSec: covFrom, toSec: covTo, isEnd: false,
                 verifiedHttp200: Boolean(covTo > covFrom),
                 maxBarsInChunk: isTrunc ? Math.max(1, bars.length + 1) : 50000
-            }).catch(() => {});
-            return;
+            }).catch((e) => ({ confirmedDb: false, reason: String(e?.message || e) }));
+            if (sv && sv.confirmedDb === false) {
+                const sErr = String(sv.reason || (sv.deferredByRead ? 'Deferred: cache read or chart busy' : (sv.refusedOom ? 'Parquet merge OOM / refused' : 'Cache write unconfirmed'))).slice(0, 180);
+                setSaveErr(brokerNs, cleanSym, resolution, { error: sErr, deferred: Boolean(sv.deferredByRead), refusedOom: Boolean(sv.refusedOom), barsCount: bars.length, endpoint });
+                if (typeof bc.recordCallAttempt === 'function') {
+                    await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                        ok: false, outcome: sv.deferredByRead ? 'save_deferred' : 'save_failed', status: 200,
+                        fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
+                        barsCount: bars.length, endpoint, error: sErr, completeness: 'save_failed'
+                    }).catch(() => {});
+                }
+            } else {
+                setSaveErr(brokerNs, cleanSym, resolution, null);
+            }
+            return sv;
         }
 
         // Legacy bridge fallback (no completeness envelope): never mark empty or possibly-capped results complete
@@ -269,12 +291,19 @@
             const maybeCapped = bars.length >= safeCount;
             const covFrom = maybeCapped ? actualFrom : reqFrom;
             const covTo = maybeCapped ? actualTo : reqTo;
-            await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
+            const sv = await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
                 fromSec: covFrom, toSec: covTo, isEnd: false,
                 verifiedHttp200: !maybeCapped && covTo > covFrom,
                 maxBarsInChunk: safeCount
-            }).catch(() => {});
+            }).catch((e) => ({ confirmedDb: false, reason: String(e?.message || e) }));
+            if (sv && sv.confirmedDb === false) {
+                setSaveErr(brokerNs, cleanSym, resolution, { error: String(sv.reason || 'Cache write unconfirmed').slice(0, 180), deferred: Boolean(sv.deferredByRead), barsCount: bars.length, endpoint });
+            } else {
+                setSaveErr(brokerNs, cleanSym, resolution, null);
+            }
+            return sv;
         }
+        return { confirmedDb: false, reason: 'Empty response' };
     }
 
     function readMt5Hot(acc, symbol, res, fromSec, toSec, opts = {}) {
@@ -480,7 +509,7 @@
     const api = {
         sanitizeServerToken, cleanSymToken, resolveMt5Account,
         getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
-        getLastOutcome, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
+        getLastOutcome, getLastSaveError, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
         shouldSkipHttpTickPoll, persistFetchOutcome, readMt5Hot, wrapMt5Api
     };
     global.TVMt5BarCache = api;

@@ -260,7 +260,9 @@
                 ? `<button type="button" class="tvrcb-chip warn click" data-rcb-gap-exp="${esc(r.key)}" title="Click to inspect exact missing timestamps">${r.gapCount} gap${r.gapCount > 1 ? 's' : ''} ${isExp ? '▾' : '▸'}</button>`
                 : '<span style="color:var(--sp-ok);font-weight:700;">Full</span>';
             const subGap = (isExp && rca?.renderGapDetailRowHtml) ? rca.renderGapDetailRowHtml(r, _fillingKey) : '';
-            return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Legacy derived TF — generated automatically from 1m / 1D">derived</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}</td><td>${healthHtml}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
+            const deltaBarsTxt = Number(r.deltaBars || 0) > 0 ? ` <span style="color:var(--sp-acc);font-size:9.5px;" title="Delta sidecar bars merged cleanly on read (+no full Parquet rewrite)">(+${Number(r.deltaBars).toLocaleString()} Δ)</span>` : '';
+            const deltaSizeTxt = Number(r.deltaBytes || 0) > 0 ? ` + ${esc(M.fmtBytes(r.deltaBytes))} Δ` : '';
+            return `<tr class="${r.isActiveSource ? 'is-sel' : ''}${isOther ? ' is-other' : ''}"><td><b>${esc(M.brokerShortLabel(r.broker))}</b> <span style="color:var(--sp-mut);">${esc(r.symbol)}</span></td><td>${esc(r.res)}${r.isActiveSource ? ' <span class="tvrcb-chip acc" style="height:16px;padding:0 5px;">used</span>' : ''}${isDerived ? ' <span class="tvrcb-chip warn" style="height:16px;padding:0 5px;" title="Legacy derived TF — generated automatically from 1m / 1D">derived</span>' : ''}</td><td>${esc(M.fmtSpanRange(r.startMs, r.endMs))}</td><td class="tvrcb-num">${r.barCount.toLocaleString()}${deltaBarsTxt}</td><td class="tvrcb-num">${esc(M.fmtBytes(r.compressedBytes))}${deltaSizeTxt}</td><td>${healthHtml}${r.ttlLabel ? ` · <span style="color:var(--sp-mut);">${esc(r.ttlLabel)}</span>` : ''}</td><td class="tvrcb-acts"><span class="tvrcb-acts-in">${rca?.renderRowActionsHtml ? rca.renderRowActionsHtml(r, activeFeed, _fillingKey, isOther) : ''}</span></td></tr>${subGap}`;
         };
         const sepHtml = (showOther && otherRows.length) ? `<tr class="is-sep"><td colspan="7">Other Cached Servers (Read-Only Here — Start New Run to Test)</td></tr>${otherRows.map((r) => rowHtml(r, true)).join('')}` : '';
         const drawerHtml = (!isTvOnly && _drawerOpen)
@@ -372,7 +374,10 @@
         const derivedForAct = boundForAct.filter((r) => root.TVRangeCacheActions?.isBaseTF ? !root.TVRangeCacheActions.isBaseTF(r.rawRes || r.res) : !['1', 'D', '5S', '1S', '1T'].includes(String(r.rawRes || r.res || '').toUpperCase()));
         root.TVRangeCacheActions?.wireDrawerActions?.(el, { accId, stratName: name, bridge, sym, broker: activeBrk, res, derivedRows: derivedForAct, onRefresh: (f) => rerun(Boolean(f)), onSetBusyKey: (k) => { _fillingKey = k; } });
         if (!isTvOnly && root.TVGapAutoHeal?.scheduleAutoHeal && boundForAct.some((r) => r.gapCount > 0)) {
-            root.TVGapAutoHeal.scheduleAutoHeal(boundForAct, { onHealed: () => { _cacheMemo.ts = 0; rerun(true); } });
+            root.TVGapAutoHeal.scheduleAutoHeal(boundForAct, {
+                onStatus: (msg, tone) => { root.TVRangeCacheActions?.setStatus?.(msg, tone || ''); renderInto(el, _lastCtx, false); },
+                onHealed: () => { _cacheMemo.ts = 0; rerun(true); },
+            });
         }
         el.querySelector('#tvrcb-catchup-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();

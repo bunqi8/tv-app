@@ -74,7 +74,7 @@ test('strict base-TF write gate and drawer gap/derived controls are wired', () =
     const tbc = fs.readFileSync('public/features/tv_bar_cache.js', 'utf8');
     const rca = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
     const rcb = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
-    assert.ok(mw.includes('if (!isBaseCacheTF(resolution)) return;'));
+    assert.ok(mw.includes('if (!isBaseCacheTF(resolution)) return'));
     assert.ok(tbc.includes("_cRes === '1' || _cRes === 'D' || _cRes === '5S'"));
     assert.ok(rca.includes('tvrcb-clean-derived') && rca.includes('tvrcb-ah-toggle') && rca.includes('renderGapDetailRowHtml'));
     assert.ok(rcb.includes('data-rcb-gap-exp') && rcb.includes('scheduleAutoHeal') && rcb.includes('tv_bar_cache_updated'));
@@ -100,6 +100,34 @@ test('matchSymbolCaches preserves gaps on every row so expandable gap inspector 
             assert.ok(html.includes('is-gaprow') && html.includes('8h 30m') && html.includes('2026-12-23 13:18Z') && html.includes('18:48 IST'), `gap detail html missing for ${row.key}`);
         }
         assert.equal(allRows.find((r) => r.rawRes === '5').ttlLabel, '6d left');
+    } finally {
+        globalThis.TVGapAutoHeal = prevGah;
+    }
+});
+
+test('gap inspector renders missing bar estimate, gap type, surrounding ranges, and save_failed reason', () => {
+    const RCA = require('../public/features/indicator_strategy/range_cache_actions.js');
+    const prevGah = globalThis.TVGapAutoHeal;
+    globalThis.TVGapAutoHeal = GAH;
+    try {
+        const f = Date.parse('2026-12-23T13:18:55Z') / 1000;
+        const t = Date.parse('2026-12-23T21:49:00Z') / 1000;
+        const row = {
+            key: 'MT5@FIVEPERCENTONLINE-REAL:XAUUSD::1',
+            broker: 'MT5@FIVEPERCENTONLINE-REAL',
+            symbol: 'XAUUSD',
+            res: '1', rawRes: '1',
+            gaps: [{ fromMs: f * 1000, toMs: t * 1000 }],
+            ranges: [{ start: f - 86400, end: f }, { start: t, end: t + 3600 }],
+            callHistory: [{ atMs: Date.now(), fromSec: f, toSec: t, status: 200, ok: false, outcome: 'save_failed', bars: 511, endpoint: 'mt5_ws_copy_rates_range', error: 'Out of Memory Error' }],
+        };
+        const html = RCA.renderGapDetailRowHtml(row, '');
+        assert.ok(html.includes('~510 bars missing'));
+        assert.ok(html.includes('Interior gap'));
+        assert.ok(html.includes('Save Failed'));
+        assert.ok(html.includes('Out of Memory Error'));
+        assert.ok(html.includes('Before:') && html.includes('After:'));
+        assert.ok(html.includes('511 bars') && html.includes('mt5_ws_copy_rates_range'));
     } finally {
         globalThis.TVGapAutoHeal = prevGah;
     }
