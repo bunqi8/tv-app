@@ -110,7 +110,7 @@ test('FYERS numeric exchange/segment marketStatus handles NORMAL CLOSE mismatch 
     assert.equal(nseRes.state, 'closed');
     assert.equal(nseRes.officialOpen, true);
     assert.equal(nseRes.mismatch, true);
-    assert.match(nseRes.reason, /NSE: CLOSE/);
+    assert.match(nseRes.reason, /NSE[: ]+CLOSE/);
 
     // MCX option illiquid while MCX futures canary ticks -> quiet!
     ms.recordFyersTick('MCX:CRUDEOIL27JANFUT', 5800, Math.floor((nowMs - 3000) / 1000), nowMs);

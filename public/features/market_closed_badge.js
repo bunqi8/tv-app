@@ -246,8 +246,18 @@
         const tickAge = _fmtAge(resolved.tickAgeSec);
         const lastTickLabel = tickHm ? `${tickHm}${tzLabel ? ` ${tzLabel}` : ''}${tickAge ? ` (${tickAge})` : ''}` : (tickAge || 'No tick yet');
 
+        const mh = globalScope.TVMarketHolidays;
+        const todayEntry = mh?.getDateInfo ? mh.getDateInfo(sym, nowMs, effMkt.session, effMkt.timezone) : null;
+        const todayLabel = todayEntry?.isHoliday
+            ? `Holiday · ${todayEntry.holidayName}`
+            : (todayEntry?.isEarlyClose ? todayEntry.holidayName : 'Normal session');
+        const nextHol = mh?.getNextHoliday ? mh.getNextHoliday(sym, nowMs, effMkt.session, effMkt.timezone) : null;
+        const nextHolLabel = nextHol
+            ? `${nextHol.name} · ${nextHol.dayName} ${nextHol.ymd.slice(6, 8)}/${nextHol.ymd.slice(4, 6)} (${nextHol.daysAway}d)`
+            : '';
+
         let cd = '', opensAt = '', openMs = null;
-        if (resolved.state === 'closed' && (!resolved.mismatch || resolved.holidaysSet)) {
+        if ((resolved.state === 'closed' || resolved.state === 'preopen' || resolved.state === 'postclose') && (!resolved.mismatch || resolved.holidaysSet)) {
             openMs = computeNextOpenMs(effMkt, nowMs);
             cd = openMs ? formatCountdown(openMs - nowMs) : '';
             const opensBase = openMs ? formatLocalOpen(openMs, effTz) : '';
@@ -268,6 +278,21 @@
             label = 'Open · Quiet';
             title = 'Open — No recent trades';
             liveLabel = `Quiet · Last ${lastTickLabel}`;
+        } else if (resolved.state === 'preopen') {
+            dotColor = '#0ea5e9';
+            label = 'Pre-Open';
+            title = 'Pre-Open session';
+            liveLabel = resolved.phaseLabel || 'Pre-Open';
+        } else if (resolved.state === 'auction') {
+            dotColor = '#f59e0b';
+            label = 'Closing Auction';
+            title = 'Closing Auction (CAS)';
+            liveLabel = resolved.phaseLabel || 'Auction';
+        } else if (resolved.state === 'postclose') {
+            dotColor = '#94a3b8';
+            label = cd ? `Post-Close · ${cd}` : 'Post-Close';
+            title = resolved.phaseLabel || 'Post-Close session';
+            liveLabel = resolved.phaseLabel || 'Post-Close';
         } else if (resolved.state === 'closed') {
             dotColor = resolved.mismatch ? '#f59e0b' : '#94a3b8';
             const holTag = resolved.holidayName && !resolved.mismatch;
@@ -287,12 +312,12 @@
         const reason = String(resolved.reason || effMkt.reason || title).trim();
         const tooltip = mismatchNote ? `${title} · ${mismatchNote}` : (opensAt ? `${title} · Opens ${opensAt}` : `${title}${sessionLabel ? ` · ${sessionLabel}` : ''}`);
         return {
-            state: resolved.state,
+            sym, mkt: effMkt, state: resolved.state,
             mismatch: Boolean(resolved.mismatch),
             officialOpen: Boolean(resolved.officialOpen),
             broker: String(resolved.broker || ''),
             dotColor, label, shortLabel: label, title,
-            officialLabel, liveLabel, mismatchNote, lastTickLabel,
+            officialLabel, liveLabel, mismatchNote, lastTickLabel, todayLabel, nextHolLabel,
             countdown: cd, opensAt, reason, sessionLabel, tzLabel, tooltip, openMs,
             correction: String(resolved.correction || ''),
         };
@@ -431,6 +456,14 @@
             }
             #tv-mkt-closed-popover .tv-mcp-meta > span:first-child { opacity: 0.65; white-space: nowrap; }
             #tv-mkt-closed-popover .tv-mcp-meta > span:last-child { text-align: right; }
+            #tv-mkt-closed-popover .tv-mcp-cal-btn {
+                display: block; width: 100%; margin-top: 9px; padding: 6px 8px;
+                border-radius: 6px; border: 1px solid rgba(41,98,255,0.28);
+                background: rgba(41,98,255,0.08); color: #2962ff;
+                font: 600 12px/16px -apple-system,"system-ui",Roboto,sans-serif;
+                cursor: pointer; text-align: center;
+            }
+            #tv-mkt-closed-popover .tv-mcp-cal-btn:hover { background: rgba(41,98,255,0.16); }
         `;
         (idoc.head || idoc.documentElement).appendChild(st);
     }
@@ -454,14 +487,32 @@
             : (info.opensAt ? `<div class="tv-mcp-sub">Reopens ${_esc(info.opensAt)}</div>` : '');
         const corrRow = info.correction
             ? `<div class="tv-mcp-meta"><span>Correction</span><span>${_esc(info.correction)}</span></div>` : '';
+        const todayRow = info.todayLabel
+            ? `<div class="tv-mcp-meta"><span>Today</span><span>${_esc(info.todayLabel)}</span></div>` : '';
+        const nextRow = info.nextHolLabel
+            ? `<div class="tv-mcp-meta"><span>Next holiday</span><span>${_esc(info.nextHolLabel)}</span></div>` : '';
         pop.innerHTML = `<div class="tv-mcp-head"><span class="tv-mcp-head-l"><span class="tv-mcp-dot" style="background:${_esc(info.dotColor)}"></span><span>${_esc(info.title)}</span></span>${brokerTag}</div>`
             + warnBox
             + reopenSub
             + `<div class="tv-mcp-div"></div>`
             + `<div class="tv-mcp-meta"><span>Official schedule</span><span>${_esc(info.officialLabel)}</span></div>`
             + `<div class="tv-mcp-meta"><span>Live data feed</span><span>${_esc(info.liveLabel)}</span></div>`
-            + corrRow
-            + `<div class="tv-mcp-meta"><span>Detail</span><span>${_esc(info.reason)}</span></div>`;
+            + todayRow + nextRow + corrRow
+            + `<div class="tv-mcp-meta"><span>Detail</span><span>${_esc(info.reason)}</span></div>`
+            + `<button type="button" class="tv-mcp-cal-btn">View holiday calendar →</button>`;
+        const calBtn = pop.querySelector('.tv-mcp-cal-btn');
+        if (calBtn) {
+            calBtn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                _closePopover(_getIframeDoc());
+                const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt);
+                if (globalScope.TVHolidayCalendarModal) openModal();
+                else if (typeof globalScope.TVLazyLoadFeature === 'function') {
+                    globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm1', { immediate: true }).then(openModal).catch(() => {});
+                }
+            };
+        }
     }
 
     function _togglePopover(idoc, btn) {
@@ -530,7 +581,7 @@
             const ext = typeof ch?.symbolExt === 'function' ? ch.symbolExt() : null;
             const sym = ext?.full_name || ch?.symbol?.() || '';
             if (/^(NSE|BSE|MCX):/i.test(sym) && globalScope.TVMarketState?.pollFyersMarketStatus) {
-                globalScope.TVMarketState.pollFyersMarketStatus();
+                globalScope.TVMarketState.pollFyersMarketStatus(false, sym);
             }
             const mkt = (sym && typeof globalScope.getMarketStatus === 'function') ? globalScope.getMarketStatus(sym) : null;
             const info = buildStatusContent(sym, mkt, Date.now());

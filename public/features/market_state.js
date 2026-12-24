@@ -8,16 +8,17 @@
     'use strict';
 
     const MAX_ENTRIES = 150;
-    const FYERS_STATUS_TTL_MS = 5 * 60 * 1000;
+    const FYERS_STATUS_TTL_MS = 15 * 60 * 1000;
     const LIVE_FRESH_MS = 90 * 1000;
     const EARLY_CLOSE_FREEZE_MS = 180 * 1000;
 
     const _mt5BySym = new Map();     // bareSym -> record
     const _fyersBySym = new Map();   // normSym -> { brokerTickMs, lastPrice, updatedAt }
     const _fyersCanary = new Map();  // exch ('NSE'|'BSE'|'MCX') -> { brokerTickMs, updatedAt, sym }
-    let _fyersExchStatus = {};       // exch -> { isOpen, rawStatus, fetchedAt }
+    let _fyersExchStatus = {};       // exch(:seg) -> { isOpen, phase, rawStatus, fetchedAt }
     let _fyersStatusInFlight = false;
     let _fyersLastPollAt = 0;
+    let _fyersConfirmedClosedExch = new Set(); // skip repeat REST polling once CLOSED until forced / session change
 
     const normBare = (s) => String(s || '').split(':').pop().toUpperCase().trim();
     const normExch = (s) => {
@@ -99,6 +100,15 @@
         return 'CM';
     }
 
+    function _classifyFyersPhase(rawSt) {
+        const s = String(rawSt || '').toUpperCase().trim();
+        if (s === 'OPEN') return { isOpen: true, phase: 'live', label: 'Open' };
+        if (s.startsWith('PREOPEN')) return { isOpen: false, phase: 'preopen', label: 'Pre-Open' };
+        if (s.startsWith('CAS_') && s !== 'CAS_END' || s === 'CTS_CLOSE') return { isOpen: false, phase: 'auction', label: 'Closing Auction' };
+        if (s.startsWith('POSTCLOSE')) return { isOpen: false, phase: 'postclose', label: s === 'POSTCLOSE_CLOSED' ? 'Closed (Post-Close)' : 'Post-Close' };
+        return { isOpen: false, phase: 'closed', label: s || 'Closed' };
+    }
+
     function updateFyersExchangeStatus(statusList, nowMs = Date.now()) {
         if (!Array.isArray(statusList)) return;
         for (const row of statusList) {
@@ -110,19 +120,42 @@
             const seg = FYERS_SEG_MAP[String(row.segment ?? '').toUpperCase().trim()] || '';
             const rawSt = String(row.status ?? row.marketStatus ?? '').toUpperCase().trim();
             if (!rawSt) continue;
-            const isOpen = rawSt === 'OPEN';
-            const entry = { isOpen, rawStatus: rawSt, marketType: mType || 'NORMAL', fetchedAt: nowMs };
-            if (seg) _fyersExchStatus[`${exch}:${seg}`] = entry;
+            const ph = _classifyFyersPhase(rawSt);
+            const entry = { isOpen: ph.isOpen, phase: ph.phase, phaseLabel: ph.label, rawStatus: rawSt, marketType: mType || 'NORMAL', fetchedAt: nowMs };
+            if (seg) {
+                _fyersExchStatus[`${exch}:${seg}`] = entry;
+                if (ph.phase === 'closed' || rawSt === 'POSTCLOSE_CLOSED') _fyersConfirmedClosedExch.add(`${exch}:${seg}`);
+                else _fyersConfirmedClosedExch.delete(`${exch}:${seg}`);
+            }
             if (!seg || seg === 'CM' || seg === 'COM' || !_fyersExchStatus[exch]) _fyersExchStatus[exch] = entry;
         }
     }
 
-    async function pollFyersMarketStatus(force = false) {
+    async function pollFyersMarketStatus(force = false, activeSym = '') {
         if (_fyersStatusInFlight) return _fyersExchStatus;
-        if (!force && (Date.now() - _fyersLastPollAt) < FYERS_STATUS_TTL_MS) return _fyersExchStatus;
         if (typeof document !== 'undefined' && document.hidden) return _fyersExchStatus;
         const fApi = root.FyersAPI;
         if (!fApi?.token || typeof fApi.checkMarketStatus !== 'function') return _fyersExchStatus;
+        if (!force) {
+            const nowMs = Date.now();
+            // WebSocket-first: if live ticks are actively flowing on this symbol or exchange canary, skip REST polling entirely!
+            if (activeSym) {
+                const u = String(activeSym || '').toUpperCase().trim();
+                const exch = normExch(u);
+                const seg = _fyersSegForSym(u);
+                const fRec = _fyersBySym.get(u) || _fyersBySym.get(`${exch}:${normBare(u)}`) || null;
+                const can = _fyersCanary.get(exch) || null;
+                if (fRec && fRec.everMoved && (nowMs - fRec.brokerTickMs) <= LIVE_FRESH_MS) return _fyersExchStatus;
+                if (can && (nowMs - can.brokerTickMs) <= LIVE_FRESH_MS) return _fyersExchStatus;
+                // Already confirmed CLOSED for this exchange: don't spam REST until TTL * 4 (1h) unless forced or holiday ends.
+                const exKey = `${exch}:${seg}`;
+                const st = _fyersExchStatus[exKey] || _fyersExchStatus[exch];
+                if (_fyersConfirmedClosedExch.has(exKey) && st && (nowMs - st.fetchedAt) < (FYERS_STATUS_TTL_MS * 4)) {
+                    return _fyersExchStatus;
+                }
+            }
+            if ((nowMs - _fyersLastPollAt) < FYERS_STATUS_TTL_MS) return _fyersExchStatus;
+        }
         _fyersStatusInFlight = true;
         _fyersLastPollAt = Date.now();
         try {
@@ -182,19 +215,27 @@
             const canAge = can ? Math.max(0, nowMs - can.brokerTickMs) : Infinity;
             const tickAge = fRec ? Math.max(0, nowMs - fRec.brokerTickMs) : Infinity;
             let state = officialOpen ? 'live' : 'closed';
+            let phase = state;
+            let phaseLabel = '';
             let mismatch = false;
             let reason = officialReason;
             if (exFresh && exSt.isOpen === false) {
-                state = 'closed';
-                mismatch = officialOpen;
-                reason = officialOpen ? `Exchange closed (${exch}: ${exSt.rawStatus || 'holiday/halt'})` : officialReason;
+                phase = exSt.phase || 'closed';
+                phaseLabel = exSt.phaseLabel || '';
+                state = (phase === 'preopen' || phase === 'auction' || phase === 'postclose') ? phase : 'closed';
+                mismatch = officialOpen && phase === 'closed';
+                reason = officialOpen
+                    ? `${exch} ${exSt.phaseLabel || exSt.rawStatus || 'Closed'}`
+                    : (phase !== 'closed' ? `${exch} ${exSt.phaseLabel}` : officialReason);
             } else if (officialOpen && fRec) {
-                if (tickAge <= LIVE_FRESH_MS) { state = 'live'; reason = 'Live FYERS ticks'; }
-                else if (canAge <= LIVE_FRESH_MS) { state = 'quiet'; reason = `Open — no recent trades (${exch} live)`; }
-                else if (tickAge >= EARLY_CLOSE_FREEZE_MS && exFresh && exSt.isOpen) { state = 'offline'; mismatch = true; reason = 'Exchange open — no live ticks'; }
+                if (tickAge <= LIVE_FRESH_MS) { state = 'live'; phase = 'live'; reason = 'Live FYERS ticks (WS)'; }
+                else if (canAge <= LIVE_FRESH_MS) { state = 'quiet'; phase = 'quiet'; reason = `Open — no recent trades (${exch} live via WS)`; }
+                else if (tickAge >= EARLY_CLOSE_FREEZE_MS && exFresh && exSt.isOpen) { state = 'offline'; phase = 'offline'; mismatch = true; reason = 'Exchange open — no live ticks'; }
             }
             return {
                 state,
+                phase,
+                phaseLabel,
                 isOpen: state === 'live' || state === 'quiet',
                 officialOpen,
                 officialReason,
@@ -272,7 +313,7 @@
 
     function getTvDataStatus(rawSym, fallbackClosed = false) {
         const st = resolve(rawSym, fallbackClosed ? { isOpen: false } : null);
-        if (st.state === 'closed') return 'endofday';
+        if (st.state === 'closed' || st.state === 'preopen' || st.state === 'auction' || st.state === 'postclose') return 'endofday';
         if (st.state === 'offline') return 'delayed_streaming';
         return 'streaming';
     }
@@ -340,7 +381,7 @@
         recordMt5State, recordFyersTick, updateFyersExchangeStatus, pollFyersMarketStatus,
         onMt5Msg, mt5Status, mt5SymbolPatch, patchFySymbol,
         resolve, getTvDataStatus, getTvCorrections, fmtTimeInTz,
-        _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersLastPollAt = 0; },
+        _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersConfirmedClosedExch.clear(); _fyersLastPollAt = 0; },
     };
     if (root) root.TVMarketState = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

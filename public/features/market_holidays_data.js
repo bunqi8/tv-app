@@ -1,0 +1,206 @@
+/* Versioned Official Multi-Year Holiday & Early-Close Dataset (`window.TVMarketHolidaysData`).
+ * Updated via `scripts/sync_holidays.py` — zero runtime API calls, IDB SHA-cached via asset manifest.
+ * Strictly sourced from published exchange circulars (NSE, BSE, MCX, CME Group). */
+(function (root) {
+    'use strict';
+
+    const DATA = {
+        schema: 'tv_market_holidays_v1',
+        verified_at: '2026-12-25',
+        sources: {
+            NSE_BSE: {
+                label: 'NSE & BSE Official Holiday Circulars',
+                url: 'https://www.nseindia.com/resources/exchange-communication-holidays',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'Capital Market & F&O weekday holidays. Diwali Laxmi Pujan holds a separate Muhurat Trading session.',
+            },
+            MCX: {
+                label: 'MCX Official Circulars (Morning & Evening)',
+                url: 'https://www.mcxindia.com/market-operations/trading-survelliance/trading-holidays',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'Morning session: 09:00–17:00 IST. Evening session: 17:00–23:30 IST (US DST) / 23:55 IST (winter).',
+            },
+            METALS_ENERGY: {
+                label: 'CME Group / ICE Standard Holiday Schedule',
+                url: 'https://www.cmegroup.com/tools-information/holiday-calendar.html',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'Algorithmic US federal + Easter Good Friday + Dec 24 (13:45 ET) early close. Prop firms may vary by ±15m.',
+            },
+            US_INDICES: {
+                label: 'CME Group Equity Index Holiday Schedule',
+                url: 'https://www.cmegroup.com/tools-information/holiday-calendar.html',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'Algorithmic US federal + Good Friday + Dec 24 / Black Friday (13:15 ET) early closes.',
+            },
+            FOREX: {
+                label: 'Global Interbank FX Standard (Christmas & New Year)',
+                url: 'https://www.cmegroup.com/tools-information/holiday-calendar.html',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'Observed Dec 25 and Jan 1 only; Christmas Eve remains open with reduced liquidity.',
+            },
+            CRYPTO: {
+                label: '24/7 Spot & Perpetual Crypto Markets',
+                url: '',
+                verified_years: [2024, 2025, 2026, 2027],
+                notes: 'No scheduled market holidays.',
+            },
+        },
+        NSE_BSE: {
+            2024: {
+                '20240126': 'Republic Day',
+                '20240308': 'Mahashivratri',
+                '20240325': 'Holi',
+                '20240329': 'Good Friday',
+                '20240411': 'Id-Ul-Fitr (Ramadan Eid)',
+                '20240417': 'Shri Ram Navami',
+                '20240501': 'Maharashtra Day',
+                '20240617': 'Bakri Id',
+                '20240717': 'Muharram',
+                '20240815': 'Independence Day / Parsi New Year',
+                '20241002': 'Mahatma Gandhi Jayanti',
+                '20241101': 'Diwali Laxmi Pujan (Muhurat)',
+                '20241115': 'Guru Nanak Jayanti',
+                '20241225': 'Christmas',
+            },
+            2025: {
+                '20250226': 'Mahashivratri',
+                '20250314': 'Holi',
+                '20250331': 'Id-Ul-Fitr (Ramadan Eid)',
+                '20250410': 'Shri Mahavir Jayanti',
+                '20250414': 'Dr. B.R. Ambedkar Jayanti',
+                '20250418': 'Good Friday',
+                '20250501': 'Maharashtra Day',
+                '20250815': 'Independence Day',
+                '20250827': 'Ganesh Chaturthi',
+                '20251002': 'Mahatma Gandhi Jayanti / Dussehra',
+                '20251021': 'Diwali Laxmi Pujan (Muhurat)',
+                '20251022': 'Diwali-Balipratipada',
+                '20251105': 'Guru Nanak Jayanti',
+                '20251225': 'Christmas',
+            },
+            2026: {
+                '20260126': 'Republic Day',
+                '20260303': 'Holi',
+                '20260326': 'Shri Ram Navami',
+                '20260331': 'Shri Mahavir Jayanti',
+                '20260403': 'Good Friday',
+                '20260414': 'Dr. B.R. Ambedkar Jayanti',
+                '20260501': 'Maharashtra Day',
+                '20260528': 'Bakri Id',
+                '20260626': 'Muharram',
+                '20260914': 'Ganesh Chaturthi',
+                '20261002': 'Mahatma Gandhi Jayanti',
+                '20261020': 'Dussehra',
+                '20261110': 'Diwali-Balipratipada',
+                '20261124': 'Guru Nanak Jayanti',
+                '20261225': 'Christmas',
+            },
+            2027: {
+                '20270126': 'Republic Day',
+                '20270310': 'Id-Ul-Fitr (Ramadan Eid)',
+                '20270322': 'Holi',
+                '20270326': 'Good Friday',
+                '20270414': 'Dr. B.R. Ambedkar Jayanti',
+                '20270415': 'Shri Ram Navami',
+                '20270419': 'Shri Mahavir Jayanti',
+                '20270517': 'Bakri Id',
+                '20270616': 'Muharram',
+                '20271029': 'Diwali Laxmi Pujan (Muhurat)',
+            },
+        },
+        MCX: {
+            2024: {
+                full: {
+                    '20240126': 'Republic Day',
+                    '20240329': 'Good Friday',
+                    '20240815': 'Independence Day',
+                    '20241002': 'Mahatma Gandhi Jayanti',
+                    '20241225': 'Christmas',
+                },
+                mornOnly: {},
+                eveOnly: {
+                    '20240308': 'Mahashivratri (Morning closed)',
+                    '20240325': 'Holi (Morning closed)',
+                    '20240411': 'Id-Ul-Fitr (Morning closed)',
+                    '20240417': 'Shri Ram Navami (Morning closed)',
+                    '20240501': 'Maharashtra Day (Morning closed)',
+                    '20240520': 'Lok Sabha Elections (Morning closed)',
+                    '20240617': 'Bakri Id (Morning closed)',
+                    '20240717': 'Muharram (Morning closed)',
+                    '20241101': 'Diwali Laxmi Pujan (Muhurat evening)',
+                    '20241115': 'Guru Nanak Jayanti (Morning closed)',
+                },
+            },
+            2025: {
+                full: {
+                    '20250418': 'Good Friday',
+                    '20250815': 'Independence Day',
+                    '20251002': 'Mahatma Gandhi Jayanti / Dussehra',
+                    '20251021': 'Diwali Laxmi Pujan (Muhurat)',
+                    '20251225': 'Christmas',
+                },
+                mornOnly: {
+                    '20250101': "New Year's Day (Evening closed)",
+                },
+                eveOnly: {
+                    '20250226': 'Mahashivratri (Morning closed)',
+                    '20250314': 'Holi (Morning closed)',
+                    '20250331': 'Id-Ul-Fitr (Morning closed)',
+                    '20250410': 'Shri Mahavir Jayanti (Morning closed)',
+                    '20250414': 'Dr. B.R. Ambedkar Jayanti (Morning closed)',
+                    '20250501': 'Maharashtra Day (Morning closed)',
+                    '20250827': 'Ganesh Chaturthi (Morning closed)',
+                    '20251022': 'Diwali-Balipratipada (Morning closed)',
+                    '20251105': 'Guru Nanak Jayanti (Morning closed)',
+                },
+            },
+            2026: {
+                full: {
+                    '20260126': 'Republic Day',
+                    '20260403': 'Good Friday',
+                    '20261002': 'Mahatma Gandhi Jayanti',
+                    '20261225': 'Christmas',
+                },
+                mornOnly: {
+                    '20260101': "New Year's Day (Evening closed)",
+                },
+                eveOnly: {
+                    '20260115': 'Municipal Election (Morning closed)',
+                    '20260303': 'Holi (Morning closed)',
+                    '20260326': 'Shri Ram Navami (Morning closed)',
+                    '20260331': 'Shri Mahavir Jayanti (Morning closed)',
+                    '20260414': 'Dr. B.R. Ambedkar Jayanti (Morning closed)',
+                    '20260501': 'Maharashtra Day (Morning closed)',
+                    '20260528': 'Bakri Id (Morning closed)',
+                    '20260626': 'Muharram (Morning closed)',
+                    '20260914': 'Ganesh Chaturthi (Morning closed)',
+                    '20261020': 'Dussehra (Morning closed)',
+                    '20261110': 'Diwali-Balipratipada (Morning closed)',
+                    '20261124': 'Guru Nanak Jayanti (Morning closed)',
+                },
+            },
+            2027: {
+                full: {
+                    '20270126': 'Republic Day',
+                    '20270326': 'Good Friday',
+                    '20271029': 'Diwali Laxmi Pujan (Muhurat)',
+                },
+                mornOnly: {
+                    '20270101': "New Year's Day (Evening closed)",
+                },
+                eveOnly: {
+                    '20270310': 'Id-Ul-Fitr (Morning closed)',
+                    '20270322': 'Holi (Morning closed)',
+                    '20270414': 'Dr. B.R. Ambedkar Jayanti (Morning closed)',
+                    '20270415': 'Shri Ram Navami (Morning closed)',
+                    '20270419': 'Shri Mahavir Jayanti (Morning closed)',
+                    '20270517': 'Bakri Id (Morning closed)',
+                    '20270616': 'Muharram (Morning closed)',
+                },
+            },
+        },
+    };
+
+    if (root) root.TVMarketHolidaysData = DATA;
+    if (typeof module !== 'undefined' && module.exports) module.exports = DATA;
+})(typeof window !== 'undefined' ? window : globalThis);

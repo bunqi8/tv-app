@@ -7,19 +7,21 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function loadStack() {
+function loadStack(extra = {}) {
     let lsWrites = 0;
     const ctx = {
-        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date, RegExp, Intl,
+        console, Math, Number, String, Boolean, Array, Object, Set, Map, Date, RegExp, Intl, Promise,
         setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1,
         CustomEvent: class CustomEvent { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
         dispatchEvent: () => {},
         localStorage: { setItem: () => { lsWrites++; }, getItem: () => null },
         MT5API: { isConnected: true, getActiveEndpoint: () => ({ status: 'online' }) },
+        ...extra,
     };
     ctx.window = ctx;
     ctx.globalThis = ctx;
     vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_holidays_data.js'), 'utf8'), ctx, { filename: 'market_holidays_data.js' });
     vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_holidays.js'), 'utf8'), ctx, { filename: 'market_holidays.js' });
     vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_state.js'), 'utf8'), ctx, { filename: 'market_state.js' });
     vm.runInContext(fs.readFileSync(path.join(REPO, 'public/features/market_closed_badge.js'), 'utf8'), ctx, { filename: 'market_closed_badge.js' });
@@ -98,4 +100,60 @@ test('NSE and MCX official 2026 holidays skip Christmas Dec 25 to Mon 28 Dec', (
     const mcxUi = badge.buildStatusContent('MCX:CRUDEOILM27JAN7600CE', { isOpen: false, session: '0900-2355:23456', timezone: 'Asia/Kolkata' }, friNightMs, 'Asia/Kolkata');
     assert.equal(mcxUi.openMs, Date.UTC(2026, 11, 28, 3, 30, 0)); // Mon 28 Dec 09:00 IST
     assert.match(mcxUi.opensAt, /Mon.*09:00 AM/i);
+    assert.match(mcxUi.nextHolLabel, /New Year's Day.*01\/01/);
+});
+
+test('multi-year 2024-2027 verified lists provide upcoming, history, and source meta', () => {
+    const { mh } = loadStack();
+    const nowMs = Date.UTC(2026, 11, 25, 6, 0, 0);
+    const nseList = mh.getHolidaysList('NSE:NIFTY50-INDEX', { nowMs, tz: 'Asia/Kolkata' });
+    assert.equal(nseList.meta.isYearVerified(2024), true);
+    assert.equal(nseList.meta.isYearVerified(2027), true);
+    assert.equal(nseList.meta.isYearVerified(2030), false);
+    assert.ok(nseList.history.length >= 40);
+    assert.ok(nseList.upcoming.some((e) => e.ymd === '20270126'));
+    assert.equal(nseList.todayEntry?.name, 'Christmas');
+    const nextNse = mh.getNextHoliday('NSE:NIFTY50-INDEX', nowMs, '0915-1530:23456', 'Asia/Kolkata');
+    assert.equal(nextNse.ymd, '20270126');
+
+    const mcxList = mh.getHolidaysList('MCX:CRUDEOILM27JAN7600CE', { nowMs, tz: 'Asia/Kolkata' });
+    assert.ok(mcxList.history.some((e) => e.ymd === '20240520')); // 2024 Lok Sabha election morning close
+    assert.ok(mcxList.upcoming.some((e) => e.ymd === '20271029'));
+});
+
+test('FYERS marketStatus is WebSocket-first, caches confirmed CLOSED, and maps PREOPEN/CAS/POSTCLOSE phases', async () => {
+    let apiCalls = 0;
+    const fyersMock = {
+        token: 'dummy',
+        checkMarketStatus: async () => {
+            apiCalls++;
+            return [
+                { exchange: 10, segment: 10, market_type: 'NORMAL', status: 'PREOPEN' },
+                { exchange: 12, segment: 10, market_type: 'NORMAL', status: 'CAS_START' },
+                { exchange: 11, segment: 20, market_type: 'NORMAL', status: 'POSTCLOSE_CLOSED' },
+            ];
+        },
+    };
+    const { ms, badge } = loadStack({ FyersAPI: fyersMock, document: { hidden: false } });
+
+    // Live WS ticks flowing -> ZERO REST calls!
+    ms.recordFyersTick('NSE:NIFTY50-INDEX', 24000, Math.floor(Date.now() / 1000), Date.now());
+    await ms.pollFyersMarketStatus(false, 'NSE:NIFTY50-INDEX');
+    assert.equal(apiCalls, 0);
+
+    // Force check populates phases
+    await ms.pollFyersMarketStatus(true, 'NSE:NIFTY50-INDEX');
+    assert.equal(apiCalls, 1);
+
+    // MCX is confirmed POSTCLOSE_CLOSED -> repeat non-forced check skips REST!
+    await ms.pollFyersMarketStatus(false, 'MCX:CRUDEOILM27JAN7600CE');
+    assert.equal(apiCalls, 1);
+
+    const nseUi = badge.buildStatusContent('NSE:NIFTY50-INDEX', { isOpen: false, session: '0915-1530:23456', timezone: 'Asia/Kolkata' }, Date.now(), 'Asia/Kolkata');
+    assert.equal(nseUi.state, 'preopen');
+    assert.equal(nseUi.label, 'Pre-Open');
+
+    const bseUi = badge.buildStatusContent('BSE:SENSEX-INDEX', { isOpen: false, session: '0915-1530:23456', timezone: 'Asia/Kolkata' }, Date.now(), 'Asia/Kolkata');
+    assert.equal(bseUi.state, 'auction');
+    assert.equal(bseUi.label, 'Closing Auction');
 });
