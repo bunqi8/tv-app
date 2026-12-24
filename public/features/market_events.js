@@ -140,13 +140,17 @@
         for (const ev of _state.events) {
             const t = Number(ev.time_utc_ms || 0);
             if (!(t > 0)) continue;
-            if (win === 'upcoming' && t < (nowMs - 30 * 60000)) continue;
+            const isHol = ev.type === 'holiday';
+            if (win === 'upcoming') {
+                if (isHol && ev.date_ymd) {
+                    if (String(ev.date_ymd) < new Date(nowMs).toISOString().slice(0, 10)) continue;
+                } else if (t < (nowMs - 30 * 60000)) continue;
+            }
             if (win === 'past' && (t >= nowMs || t < (nowMs - PAST_WINDOW_MS))) continue;
             if (curs && curs.size) {
                 const ec = String(ev.currency || '').toUpperCase().trim();
                 if (ec && !curs.has(ec)) continue;
             }
-            const isHol = ev.type === 'holiday';
             if (priority === 'holiday' || priority === 'holidays') { if (!isHol) continue; }
             else if (priority === 'high') { if (isHol || ev.importance !== 'high') continue; }
             else if (priority === 'moderate' || priority === 'medium') { if (isHol || ev.importance !== 'moderate') continue; }

@@ -333,7 +333,7 @@
             if (root.TVMarketEvents?.onWsRev) root.TVMarketEvents.onWsRev(calRev, mt5Api);
             else if (!_evLoadStarted && typeof root.TVLazyLoadFeature === 'function') {
                 _evLoadStarted = true;
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me1', { immediate: true })
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me2', { immediate: true })
                     .then(() => root.TVMarketEvents?.onWsRev?.(calRev, mt5Api))
                     .catch(() => { _evLoadStarted = false; });
             }

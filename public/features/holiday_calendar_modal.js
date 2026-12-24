@@ -25,8 +25,8 @@
                 root.TVLazyLoadFeature('features/holiday_calendar/styles.js?v=20261225hcs5', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/calendar_view.js?v=20261225hcv3', { immediate: true }),
                 root.TVLazyLoadFeature('features/holiday_calendar/list_view.js?v=20261225hcl3', { immediate: true }),
-                root.TVLazyLoadFeature('features/market_events.js?v=20261225me1', { immediate: true }),
-                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce1', { immediate: true }),
+                root.TVLazyLoadFeature('features/market_events.js?v=20261225me2', { immediate: true }),
+                root.TVLazyLoadFeature('features/holiday_calendar/events_view.js?v=20261225hce2', { immediate: true }),
             ]).catch(() => { _partsPromise = null; });
             return _partsPromise;
         }

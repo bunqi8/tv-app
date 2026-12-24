@@ -514,7 +514,7 @@
             const openModal = () => globalScope.TVHolidayCalendarModal?.open?.(info.sym, info.mkt, tabName ? { tab: tabName } : null);
             if (globalScope.TVHolidayCalendarModal) openModal();
             else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcm9', { immediate: true }).then(openModal).catch(() => {});
+                globalScope.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcma', { immediate: true }).then(openModal).catch(() => {});
             }
         };
         const evEl = pop.querySelector('.tv-mcp-ev');
@@ -529,7 +529,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
@@ -659,7 +659,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }
@@ -688,7 +688,7 @@
         if (globalScope.TVMarketEvents?.ensureLoaded) {
             globalScope.TVMarketEvents.ensureLoaded(globalScope.MT5API);
         } else if (typeof globalScope.TVLazyLoadFeature === 'function') {
-            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me1')
+            globalScope.TVLazyLoadFeature('features/market_events.js?v=20261225me2')
                 .then(() => globalScope.TVMarketEvents?.ensureLoaded?.(globalScope.MT5API))
                 .catch(() => {});
         }

@@ -116,7 +116,7 @@
         const groups = [];
         const byDay = new Map();
         for (const ev of rows) {
-            const dk = _dateKeyInTz(ev.time_utc_ms, tz);
+            const dk = (ev.type === 'holiday' && ev.date_ymd) ? String(ev.date_ymd) : _dateKeyInTz(ev.time_utc_ms, tz);
             if (!byDay.has(dk)) {
                 const g = { dk, label: _fmtDayHeading(dk, todayDash, tmrDash, tz), items: [] };
                 byDay.set(dk, g);
