@@ -279,7 +279,8 @@
                     norm = root.TVStrategyStreamLoader.aggregateBars(norm, aggArg, { symbol: sym });
                 }
                 const barMs = resToMs(res);
-                if (norm.length && norm[0].time <= (fromSec * 1000) + barMs * 8) {
+                const breakTolMs = Math.max(barMs * 8, resToMs(res) < DAY_MS ? 4 * 3600000 : 3 * DAY_MS);
+                if (norm.length && (rd?.covered || norm[0].time <= (fromSec * 1000) + breakTolMs)) {
                     return { ok: true, source: aggArg ? `cache(${readRes}→${res})` : 'cache', bars: norm, reason: '' };
                 }
             }

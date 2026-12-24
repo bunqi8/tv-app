@@ -213,10 +213,12 @@ test('verifyOverlapAndMerge skips cold warmup prefix via verifyStartMs and fetch
     assert.equal(badRes.mismatchCount, 1);
     const prevBc = globalThis.TVBarCache;
     let seenSym = '';
-    globalThis.TVBarCache = { readBars: async (_b, s) => { seenSym = s; return { bars: [] }; } };
+    globalThis.TVBarCache = { readBars: async (_b, s) => { seenSym = s; return { bars: [{ time: t0 + 3900000, open: 1, high: 1, low: 1, close: 1 }], covered: false }; } };
     try {
-        await SS.fetchDeltaBars({ symbol: 'DERIV:XAUUSD', res: '5', sourceRes: '5m from 1m', broker: 'MT5@DERIV-DEMO', fromSec: Math.floor(t0 / 1000), toSec: Math.floor(t0 / 1000) + 600 });
+        const hit = await SS.fetchDeltaBars({ symbol: 'DERIV:XAUUSD', res: '5', sourceRes: '5m from 1m', broker: 'MT5@DERIV-DEMO', fromSec: Math.floor(t0 / 1000), toSec: Math.floor(t0 / 1000) + 4200 });
         assert.equal(seenSym, 'XAUUSD');
+        assert.equal(hit.ok, true);
+        assert.equal(hit.source, 'cache(1→5)');
     } finally {
         globalThis.TVBarCache = prevBc;
     }

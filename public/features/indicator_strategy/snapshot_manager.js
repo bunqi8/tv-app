@@ -290,9 +290,30 @@
                 });
                 if (merged.ok) {
                     const newEndMs = Number(fetched.bars[fetched.bars.length - 1].time || lastBarMs);
+                    const nextLastMs = Math.max(lastBarMs, newEndMs);
+                    const nextBarsEval = Number(meta.barSource?.barsEvaluated || 0) + Math.max(0, fetched.bars.filter((b) => b.time > lastBarMs).length);
+                    const nextStartMs = Number(meta.barSource?.anchorStartMs || meta.info?.startMs || 0);
+                    const nextInfo = { ...(meta.info || {}), startMs: nextStartMs, endMs: nextLastMs, barsCount: nextBarsEval };
+                    let nextSummary = meta.summary || null;
+                    try {
+                        const fpPol = parseFingerprintSimPolicy(meta.fingerprint);
+                        const simCu = M.simulateSignals(meta.strategyName, merged.merged, {
+                            ...fpPol, symbol: meta.symbol || '', contractSize: Number(pinned.contractSize || 0),
+                            pipUnit: Number(pinned.pipUnit || 0.01), initialCapital: Math.max(10, Number(meta.initialCapital || 100000)),
+                            fixedLots: Math.max(0.0001, Number(pinned.fixedLots || 0.01)), commissionPerLot: Math.max(0, Number(pinned.commissionPerLot ?? 0)),
+                            spreadPips: Math.max(0, Number(pinned.spreadPips ?? 0)), slippagePips: Math.max(0, Number(pinned.slippagePips ?? 0)),
+                            swapPerLotPerDay: Number(pinned.swapPerLotPerDay ?? 0), swapTzOffsetSec: Number(pinned.swapTzOffsetSec ?? 0),
+                            rangePreset: 'default', isLiveEnd: true,
+                            barWindow: nextStartMs > 0 ? { startMs: nextStartMs, endMs: nextLastMs, barsCount: nextBarsEval } : null,
+                        });
+                        if (simCu?.summary) nextSummary = { endingEquity: Number(simCu.summary.endingEquity ?? meta.initialCapital ?? 100000), netProfit: Number(simCu.summary.netProfit || 0), openPosCount: Array.isArray(simCu.openChains) ? simCu.openChains.filter((c) => Number(c?.openQty) > 0).length : 0, winRate: Number(simCu.summary.winRate || 0) };
+                    } catch (_) {}
                     const nextMeta = {
                         ...meta,
-                        barSource: { ...meta.barSource, lastBarMs: Math.max(lastBarMs, newEndMs), barsEvaluated: Number(meta.barSource?.barsEvaluated || 0) + Math.max(0, fetched.bars.filter((b) => b.time > lastBarMs).length) },
+                        barSource: { ...meta.barSource, lastBarMs: nextLastMs, barsEvaluated: nextBarsEval },
+                        info: nextInfo,
+                        summary: nextSummary,
+                        newBarsHint: 0,
                         syncState: 'synced',
                         syncNote: `Synced via ${fetched.source} (+${merged.addedCount} new signal${merged.addedCount === 1 ? '' : 's'}, overlap matched ${merged.matchedOverlap})`,
                         lastCatchUpAt: Date.now(),
