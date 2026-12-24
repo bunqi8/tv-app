@@ -130,4 +130,7 @@ test('partialRange contract wired across runner, tester_bridge, panel_ui, and in
     assert.ok(bridge.includes('startSec: opts.startSec'));
     assert.ok(panel.includes('tv-rcb-mount'));
     assert.ok(idx.includes('range_cache_math.js') && idx.includes('range_cache_bar.js'));
+    const rcb = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
+    assert.ok(rcb.includes('bm?.symbol || tInfo.stratSym || buf?.targetSym'));
+    assert.ok(rcb.includes('isChartMismatch'));
 });
