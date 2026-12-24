@@ -94,12 +94,13 @@
             .tvsp-tf-lbl { display:inline-flex; align-items:center; gap:4px; margin-left:auto; font-size:10.5px; font-weight:700; color:var(--sp-mut); }
             .tvsp-tf-lbl select { height:23px; padding:0 5px; border-radius:5px; border:1px solid var(--sp-bd2); background:var(--sp-inp); color:var(--sp-fg); font-size:11px; font-weight:700; cursor:pointer; }
             .tvsp-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin-top:auto; }
-            .tvsp-kpi { padding:5px 7px; border-radius:6px; background:var(--sp-inp); border:1px solid var(--sp-bd); min-width:0; }
+            .tvsp-kpi { padding:5px 5px; border-radius:6px; background:var(--sp-inp); border:1px solid var(--sp-bd); min-width:0; }
             .tvsp-kpi .kl { font-size:9.5px; color:var(--sp-mut); font-weight:600; }
-            .tvsp-kpi .kv { font-size:11.5px; color:var(--sp-fg); font-weight:700; font-variant-numeric:tabular-nums; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .tvsp-kpi .kv { font-size:10.5px; letter-spacing:-0.01em; color:var(--sp-fg); font-weight:700; font-variant-numeric:tabular-nums; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
             .tvsp-fgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 8px; align-items:end; }
             .tvsp-field { display:flex; flex-direction:column; gap:3px; min-width:0; }
             .tvsp-field > span { font-size:10.5px; color:var(--sp-mut); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .tvsp-field > span.tvsp-lbl-flex { display:flex; align-items:center; justify-content:space-between; gap:4px; overflow:visible; }
             .tvsp-field input, .tvsp-field select {
                 height:28px; padding:0 8px; border:1px solid var(--sp-bd2); border-radius:6px;
                 background:var(--sp-inp); color:var(--sp-fg); font-size:11.5px; font-variant-numeric:tabular-nums;
@@ -271,7 +272,7 @@
         const lotVal = m.opts._sizingCustom ? Number(m.opts.fixedLots || bd.defaultLots || 0.01) : Number(bd.defaultLots || m.opts.fixedLots || 0.01);
         const commVal = m.opts._sizingCustom ? Number(m.opts.commissionPerLot || 0) : Number(bd.commissionPerLot || m.opts.commissionPerLot || 0);
         const spreadVal = m.opts._sizingCustom ? Number(m.opts.spreadPips || 0) : Number(m.pinnedSpread ?? m.opts.spreadPips ?? 0);
-        const liveSpreadBtn = bd.liveSpreadPips > 0 ? `<button type="button" id="tvss-use-live-spread" class="tvsp-live-chip" data-live-sp="${esc(bd.liveSpreadPips)}" title="Pin current live ask−bid spread (${esc(bd.liveSpreadPips)}p) for this backtest">Use live (${esc(bd.liveSpreadPips)}p)</button>` : '';
+        const liveSpreadBtn = bd.liveSpreadPips > 0 ? `<button type="button" id="tvss-use-live-spread" class="tvsp-live-chip" data-live-sp="${esc(bd.liveSpreadPips)}" title="Pin current live ask−bid spread (${esc(bd.liveSpreadPips)}p) for this backtest">Live ${esc(bd.liveSpreadPips)}p</button>` : '';
         const specSrc = String(bd.source || 'inferred');
         const specIsReal = specSrc !== 'inferred';
         const slipVal = m.opts._sizingCustom ? Number(m.opts.slippagePips || 0) : Number(bd.slippagePips || m.opts.slippagePips || 0);
@@ -344,7 +345,7 @@
                             <label class="tvsp-field"><span>Initial Capital (${esc(curSym)})</span><input id="tvss-cap" type="number" min="10" step="100" value="${Number(m.opts.initialCapital || 100000)}" /></label>
                             <label class="tvsp-field"><span>${esc(sizeLabel)} (min ${esc(bd.minLot || 0.01)})</span><input id="tvss-lots" type="number" min="${esc(bd.minLot || 0.0001)}" step="${esc(bd.lotStep || 0.01)}" value="${esc(lotVal)}" /></label>
                             <label class="tvsp-field"><span>Comm / Lot (${esc(curSym)})</span><input id="tvss-comm" type="number" min="0" step="0.5" value="${esc(commVal)}" /></label>
-                            <label class="tvsp-field"><span>Pinned Spread (p)${liveSpreadBtn}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
+                            <label class="tvsp-field"><span class="tvsp-lbl-flex"><span>Spread (p)</span>${liveSpreadBtn}</span><input id="tvss-spread" type="number" min="0" step="0.1" value="${esc(spreadVal)}" /></label>
                             <label class="tvsp-field"><span title="Adverse slippage applied on BOTH entry &amp; exit (e.g. 70p on XAUUSD = +0.70 Buy, -0.70 Sell)">Slippage / Side (p)</span><input id="tvss-slip" type="number" min="0" step="0.5" value="${esc(slipVal)}" /></label>
                             <label class="tvsp-field"><span title="Avg overnight swap per 1.00 lot/day (e.g. $1 per 0.01 lot/day = 100 here; negative = credit)">Swap / Lot / Day (${esc(curSym)})</span><input id="tvss-swap" type="number" step="1" value="${esc(swapVal)}" /></label>
                         </div>
