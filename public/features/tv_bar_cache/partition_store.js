@@ -326,7 +326,7 @@
         const closedBars = opts.allowForming
             ? bars
             : (root.TVBarCacheTabSync?.filterClosedBars
-                ? root.TVBarCacheTabSync.filterClosedBars(bars, ivSec, nowSec, skew)
+                ? root.TVBarCacheTabSync.filterClosedBars(bars, ivSec, nowSec, skew, { broker: brk, symbol: sym, res: normRes })
                 : bars.filter((b) => { const rt = Number(b?.time ?? b?.t ?? 0); if (!(rt > 0)) return false; const os = rt >= 1e10 ? Math.floor(rt / 1000) : Math.floor(rt); return (os + ivSec + skew) <= nowSec; }));
         if (!closedBars.length) return { ok: false, skipped: true, reason: 'only_forming_bars' };
         const buckets = plan.splitBarsByPartition(normRes, closedBars, nowMs);

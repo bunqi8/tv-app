@@ -428,7 +428,7 @@
         return withKeyLock(key, async () => {
             if (opEpoch !== _clearEpoch) return { saved: 0, codec: 'none', confirmedDb: false, abortedByFlush: true };
             const existingMeta = await idbGet(META_STORE, key) || _metaCache.get(key), _iv = getResolutionIntervalSec(res), _ns = Math.floor(nowMs / 1000);
-            const _rawInc = sanitizeBars(newBars), _skew = Math.min(10, Math.floor(_iv / 6)), cleanIncoming = global.TVBarCacheTabSync?.filterClosedBars ? global.TVBarCacheTabSync.filterClosedBars(_rawInc, _iv, _ns, _skew) : _rawInc.filter((b) => Math.floor(b.time / 1000) + _iv + _skew <= _ns);
+            const _rawInc = sanitizeBars(newBars), _skew = Math.min(10, Math.floor(_iv / 6)), cleanIncoming = global.TVBarCacheTabSync?.filterClosedBars ? global.TVBarCacheTabSync.filterClosedBars(_rawInc, _iv, _ns, _skew, { broker, symbol, res }) : _rawInc.filter((b) => Math.floor(b.time / 1000) + _iv + _skew <= _ns);
             let newRange = null;
             if (coverageInfo && coverageInfo.verifiedHttp200 === true && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
                 newRange = computeSafeCoveredRange({ reqFromSec: coverageInfo.fromSec, reqToSec: coverageInfo.toSec, bars: cleanIncoming, isEnd: Boolean(coverageInfo.isEnd), intervalSec: getResolutionIntervalSec(res), maxBarsInChunk: Number(coverageInfo.maxBarsInChunk || 4500), nowSec: Math.floor(nowMs / 1000) });

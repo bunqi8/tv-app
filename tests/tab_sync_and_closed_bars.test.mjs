@@ -31,6 +31,22 @@ test('filterClosedBars strips unfinished forming candles for intraday, daily, an
     assert.equal(kept1d[0].time, (nowSec - 86400 * 2) * 1000);
 });
 
+test('filterClosedBars honors Fyers NSE/BSE (15:35 IST) and MCX (00:00 IST) daily session closes without relaxing MT5', () => {
+    const d24 = Date.UTC(2026, 11, 24, 0, 0, 0);
+    const bar = [{ time: d24, open: 25490.45, high: 25496.25, low: 25253, close: 25280.4, volume: 201792784 }];
+    // At 2026-12-24T23:12Z (2026-12-25 04:42 IST): NSE Dec 24 is already closed since 10:00Z!
+    const preDawnIst = Math.floor(Date.UTC(2026, 11, 24, 23, 12, 0) / 1000);
+    assert.equal(ts.filterClosedBars(bar, 86400, preDawnIst, 10, { broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: 'D' }).length, 1);
+    // Mid-session at 2026-12-24T08:00Z (13:30 IST): still forming -> dropped
+    const midSession = Math.floor(Date.UTC(2026, 11, 24, 8, 0, 0) / 1000);
+    assert.equal(ts.filterClosedBars(bar, 86400, midSession, 10, { broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: 'D' }).length, 0);
+    // MCX at 15:00Z (20:30 IST): still open -> dropped; at 19:00Z (00:30 IST): closed -> kept
+    assert.equal(ts.filterClosedBars(bar, 86400, Math.floor(Date.UTC(2026, 11, 24, 15, 0, 0) / 1000), 10, { broker: 'FYERS', symbol: 'MCX:CRUDEOIL', res: 'D' }).length, 0);
+    assert.equal(ts.filterClosedBars(bar, 86400, Math.floor(Date.UTC(2026, 11, 24, 19, 0, 0) / 1000), 10, { broker: 'FYERS', symbol: 'MCX:CRUDEOIL', res: 'D' }).length, 1);
+    // MT5 still enforces full 86400s bar span
+    assert.equal(ts.filterClosedBars(bar, 86400, preDawnIst, 10, { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: 'D' }).length, 0);
+});
+
 test('withCrossTabLock acquires exclusive Web Lock scoped strictly per broker/server/symbol/res', async () => {
     const origNav = globalThis.navigator;
     const requested = [];

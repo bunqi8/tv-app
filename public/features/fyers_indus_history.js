@@ -512,7 +512,7 @@
                 const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution, normSym) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
                 const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin, marketClosed }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
-                let hadError = false, errorMsg = '', expiredRecoveredBars = [], derivedBars = [];
+                let hadError = false, errorMsg = '', expiredRecoveredBars = [], derivedBars = [], liveFetchedBars = [];
                 const _rRaw = String(resolution || '').trim();
                 const _isBaseTf = global.TVCacheHub?.isBaseTF ? global.TVCacheHub.isBaseTF(_rRaw) : (!(_rRaw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(_rRaw)) && /^(1|1m|D|1D|5S|1S|\d*T)$/i.test(_rRaw.replace(/\s+/g, '')));
 
@@ -624,6 +624,7 @@
 
                             if (startEpoch !== null && bc?.getClearEpoch && bc.getClearEpoch() !== startEpoch) { isEnd = true; break; }
                             if (!_isBaseTf && chunkBars.length > 0) derivedBars = derivedBars.concat(chunkBars);
+                            if (_isBaseTf && chunkBars.length > 0) liveFetchedBars = liveFetchedBars.concat(chunkBars);
                             if (bc && _isBaseTf && (chunkHttp200 || chunkBars.length > 0)) {
                                 if (chunkHttp200 && usedEndpoint !== 'indus_30d_cap' && bc.recordCallAttempt) {
                                     const apiFromSec = usedEndpoint === 'data' ? Math.min(curFrom, verifiedStartSec) : curFrom;
@@ -656,7 +657,9 @@
                 if (bc) {
                     const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                     const nextBarTimeSec = bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(finalRead.allBars, from) : 0;
-                    if (finalRead.bars.length > 0) return { data: finalRead.bars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '', fetchHadError: hadError, fetchErrorMsg: errorMsg };
+                    let outBars = finalRead.bars || [];
+                    if (liveFetchedBars.length > 0) { const lm = new Map(); for (const b of outBars) lm.set(Number(b.time), b); for (const b of liveFetchedBars) { const bt = Number(b?.time || 0); if (bt >= from * 1000 && bt <= to * 1000) lm.set(bt, b); } outBars = Array.from(lm.values()).sort((a, b) => a.time - b.time); }
+                    if (outBars.length > 0) return { data: outBars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '', fetchHadError: hadError, fetchErrorMsg: errorMsg };
                     if (derivedBars.length > 0) {
                         const dm = new Map();
                         for (const b of derivedBars) { const bt = Number(b?.time || 0); if (bt >= from * 1000 && bt <= to * 1000) dm.set(bt, b); }

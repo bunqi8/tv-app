@@ -20,9 +20,18 @@
     const _waiters = new Map();     // fetchKey -> Array<resolve>
     const _onUpdateCbs = new Set();
 
-    function filterClosedBars(bars, intervalSec, nowSec = Math.floor(Date.now() / 1000), skewMarginSec = 0) {
-        if (!Array.isArray(bars) || !bars.length) return [];
+    function barCloseOffsetSec(broker, symbol, res, intervalSec) {
         const iv = Math.max(1, Number(intervalSec) || 60);
+        if (String(broker || '').toUpperCase() === 'FYERS' && /^\d*D$/i.test(String(res || '').trim())) {
+            // Fyers stamps daily bars at 00:00Z: MCX closes <=23:55 IST (18:25Z), NSE/BSE <=15:30 IST (10:00Z)
+            return /^MCX:/i.test(String(symbol || '').trim()) ? 66600 : 36300;
+        }
+        return iv;
+    }
+
+    function filterClosedBars(bars, intervalSec, nowSec = Math.floor(Date.now() / 1000), skewMarginSec = 0, opts = null) {
+        if (!Array.isArray(bars) || !bars.length) return [];
+        const iv = opts ? barCloseOffsetSec(opts.broker, opts.symbol, opts.res, intervalSec) : Math.max(1, Number(intervalSec) || 60);
         const now = Number(nowSec);
         const skew = Math.max(0, Number(skewMarginSec) || 0);
         if (!Number.isFinite(now)) return bars.slice();
@@ -193,7 +202,7 @@
 
     const api = {
         TAB_ID, CHANNEL_NAME,
-        filterClosedBars, spansOverlap, hasPeerFetching,
+        barCloseOffsetSec, filterClosedBars, spansOverlap, hasPeerFetching,
         claimFetch, releaseFetch, waitIfOtherTabFetching,
         notifySeriesUpdated, onSeriesUpdated, withCrossTabLock, closeChannel
     };
