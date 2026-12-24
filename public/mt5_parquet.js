@@ -582,9 +582,9 @@
                 const resMinutes = getResolutionMinutes(resolution);
 
                 if (resolved.isDwm) {
-                    // Align broker-midnight daily bars (e.g. 22:00Z / 21:00Z -> next UTC day, 00:00Z -> same day)
+                    // Keep raw UTC session-open epoch from MT5 (matches broker daily boundary & TV countdown)
                     finalBars = dedup.map(b => ({
-                        time: Math.floor((b.time * 1000 + 43200000) / 86400000) * 86400000,
+                        time: b.time * 1000,
                         open: b.open,
                         high: b.high,
                         low: b.low,

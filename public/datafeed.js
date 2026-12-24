@@ -1337,9 +1337,13 @@ const Datafeed = {
                 }
 
                 const desc = info && info.description ? info.description : cleanSym;
-                const sessionStr = (info && info.session)
+                const rawSess = (info && info.session)
                     ? info.session
                     : ((mkt && mkt.session) ? mkt.session : '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6');
+                const offSec = Number((info && info.broker_offset_sec) || 0);
+                const sessionStr = (rawSess === '24x7' && offSec !== 0)
+                    ? (() => { const m = ((Math.round(-offSec / 60) % 1440) + 1440) % 1440, hm = `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`; return `${hm}-${hm}:1234567`; })()
+                    : rawSess;
                 const tzStr = (info && info.timezone) ? info.timezone : (mkt ? mkt.timezone : 'Etc/UTC');
                 const isExplicitClosed = Boolean((info && info.market_open === false) || (mkt && mkt.isOpen === false));
                 const nowUtc = new Date();
@@ -2221,8 +2225,7 @@ const Datafeed = {
                                   String(resolution).toUpperCase().includes('W') || 
                                   String(resolution).toUpperCase().includes('M');
                     const validBars = mt5Bars
-                        .filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close))
-                        .map(b => isDwm ? { ...b, time: Math.floor((Number(b.time) + 43200000) / 86400000) * 86400000 } : b);
+                        .filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
                     validBars.sort((a, b) => a.time - b.time);
 
                     if (validBars.length > 0) {
@@ -2664,7 +2667,7 @@ const Datafeed = {
                           String(resolution).toUpperCase().includes('W') || 
                           String(resolution).toUpperCase().includes('M');
 
-            const alignTime = (t) => isDwm ? Math.floor((Number(t) + 43200000) / 86400000) * 86400000 : t;
+            const alignTime = (t) => t;
 
             // Retrieve or recover authoritative lastBar for this subscription
             if (!window._tvLastBar) window._tvLastBar = {};
@@ -2764,7 +2767,7 @@ const Datafeed = {
                 let barTime;
                 if (isDwm) {
                     const _offMs = Number(tick.broker_offset_sec || 0) * 1000;
-                    barTime = Math.floor((tickTime + _offMs) / 86400000) * 86400000;
+                    barTime = Math.floor((tickTime + _offMs) / 86400000) * 86400000 - _offMs;
                 } else {
                     barTime = Math.floor(tickTime / tfMs) * tfMs;
                 }
