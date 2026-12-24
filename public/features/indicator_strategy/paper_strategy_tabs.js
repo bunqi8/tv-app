@@ -688,7 +688,7 @@
             syncActiveTabHighlight(slot);
         }
         injectPnlDiagnostics();
-        if (_activeSub && _lastStratName !== stratName) {
+        if (_activeSub && (_lastStratName !== stratName || !slot.querySelector(`#${PANE_ID}`))) {
             _lastStratName = stratName;
             renderPane(stratName);
         } else {

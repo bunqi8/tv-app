@@ -131,4 +131,6 @@ test('paper_accounts defaults to all_isolated with safe one-time migration and l
     if (fs.existsSync(feHtml)) {
         assert.ok(!fs.readFileSync(feHtml, 'utf8').includes('paper_mode_scopes.js'), 'zero <head> bytes in index.html');
     }
+    const pstSrc = fs.readFileSync(path.join(ROOT, 'public/features/indicator_strategy/paper_strategy_tabs.js'), 'utf8');
+    assert.ok(pstSrc.includes('!slot.querySelector(`#${PANE_ID}`)'), 'paper_strategy_tabs must re-render #tv-pst-pane after broker_panel full redraw');
 });
