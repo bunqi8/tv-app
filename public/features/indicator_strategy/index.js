@@ -8,7 +8,7 @@
     'use strict';
 
     const BASE = 'features/indicator_strategy/';
-    const VER = '20261224isBI';
+    const VER = '20261224isBJ';
     let _readyPromise = null;
     const _earlySignals = [];
     const MAX_EARLY_SIGNALS = 5000;
@@ -107,6 +107,9 @@
                 root.TVLazyLoadFeature(`${BASE}tester_math.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}headless_pine.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}temp_paper.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}snapshot_store.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}snapshot_sync.js?v=${VER}`, { immediate: true }),
+                root.TVLazyLoadFeature(`${BASE}snapshot_manager.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}tab_session.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}lifecycle.js?v=${VER}`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}parity_audit.js?v=${VER}`, { immediate: true }),
@@ -142,6 +145,7 @@
             ]);
             await root.TVIndicatorStrategyStore?.hydrate?.();
             await root.TVLiveSession?.hydrateSessions?.();
+            await root.TVStrategySnapshotManager?.hydrateSavedAccountsIntoPaper?.();
             root.TVIndicatorStrategyRunner?.bindReplayListener?.();
             root.TVStrategyTesterBridge?.init?.();
             root.TVStrategyPlotController?.init?.();

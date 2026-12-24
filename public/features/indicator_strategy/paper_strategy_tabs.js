@@ -215,11 +215,12 @@
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'csv' ? 'active' : ''}" data-pst-cv="csv" title="Upload any two exported Chain CSV files to diff them side by side">CSV Diff</button>
                     </div>
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
+                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
                     ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
                 <div class="tv-pst-grp">
-                    ${runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : ''}
+                    ${runMode === 'backtest' && !isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="catch-up" title="Fast delta sync: fetch only new bars since last saved snapshot (works even if cache was cleared)">↻ Catch Up</button><button type="button" class="tv-pst-btn" data-pst-act="run" title="Full recompute over All Cached bars (replaces saved snapshot)">↻ Full Rerun</button>' : (runMode === 'backtest' ? '<button type="button" class="tv-pst-btn" data-pst-act="run">⟳ Run All</button>' : '')}
                     ${isTvOnly ? '<button type="button" class="tv-pst-btn" data-pst-act="load-older" style="color:#1d4ed8;border-color:rgba(37,99,235,0.35);" title="Scroll chart left to load older candles &amp; signals">« Load Older</button>' : ''}
                     ${(isTvOnly && findChartStudy(stratName)) ? '<button type="button" class="tv-pst-btn" data-pst-act="grab-tv" title="Re-run plotted TradingView study on currently loaded chart bars to grab BUY/SELL/SL signals">⟳ Grab Chart Signals</button>' : ''}
                     ${root.TVChunkRecorder?.isRecording?.()
@@ -318,7 +319,15 @@
         pane.querySelector('[data-pst-act="grab-tv"]')?.addEventListener('click', () => {
             if (triggerChartSignalRescan(stratName)) root.FyersAPI?.showToast?.('Grabbing plotted TV Chart signals…', 'info', 2000);
         });
-        pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }));
+        pane.querySelector('[data-pst-act="catch-up"]')?.addEventListener('click', () => br.runAllCachedForStrategy?.(stratName, { force: true }).then(() => renderPane(stratName)));
+        pane.querySelector('[data-pst-act="run"]')?.addEventListener('click', async () => {
+            const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId();
+            if (root.TVStrategySnapshotStore?.getMetaSync?.(aidNow) && root.TVStrategyLifecycle?.confirmModal) {
+                const ok = await root.TVStrategyLifecycle.confirmModal({ title: 'Run Full Rerun?', body: 'This recomputes all cached bars from scratch and replaces the saved snapshot history.', confirmLabel: 'Full Rerun' });
+                if (!ok) return;
+            }
+            br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true }).then(() => renderPane(stratName));
+        });
         pane.querySelector('[data-pst-act="toggle-ov"]')?.addEventListener('click', () => { root.TVChainOverlay?.toggle?.(); renderPane(stratName); });
         pane.querySelector('[data-pst-act="parity"]')?.addEventListener('click', () => br.openParityAudit?.(stratName));
         pane.querySelector('[data-pst-act="pick-start"]')?.addEventListener('click', () => { ls?.startSelectBarOnChart?.(stratName, runMode, () => { _chainsPage = 0; renderPane(stratName); }); });

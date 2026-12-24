@@ -32,13 +32,22 @@
         return parts.length ? parts.join('_') : '';
     }
 
-    function getTempAccountId(strategyName, combo = null) {
+    function getTempAccountId(strategyName, combo = null, signalSource = '') {
+        const st = root.TVStrategySnapshotStore;
+        if (signalSource && st?.makeAccountId) return st.makeAccountId(strategyName, signalSource, combo);
         const suffix = comboSlug(combo);
         return suffix ? `${TEMP_PREFIX}${slugKey(strategyName).slice(0, 18)}_${suffix}` : `${TEMP_PREFIX}${slugKey(strategyName)}`;
     }
 
     function isTempAccountId(accountId) {
         return String(accountId || '').startsWith(TEMP_PREFIX);
+    }
+
+    function isPersistentSandboxId(accountId) {
+        const st = root.TVStrategySnapshotStore;
+        if (st?.isPersistentSandboxId) return st.isPersistentSandboxId(accountId);
+        const s = String(accountId || '');
+        return s.startsWith('paper_temp_hl_') || s.startsWith('paper_temp_tv_');
     }
 
     function getPaper() {
@@ -49,7 +58,10 @@
         const pt = getPaper();
         if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return null;
         const combo = opts.combo || ((opts.symbol || opts.res) ? { symbol: opts.symbol, res: opts.res, broker: opts.broker || opts.server } : null);
-        const id = opts.accountId && isTempAccountId(opts.accountId) ? String(opts.accountId) : getTempAccountId(strategyName, combo);
+        const id = opts.accountId && isTempAccountId(opts.accountId) ? String(opts.accountId) : getTempAccountId(strategyName, combo, opts.signalSource || '');
+        const persist = isPersistentSandboxId(id);
+        const src = (opts.signalSource || (id.startsWith('paper_temp_tv_') ? 'tv_chart' : (id.startsWith('paper_temp_hl_') ? 'headless' : '')));
+        const srcTag = src === 'tv_chart' ? ' [TV]' : (src === 'headless' ? ' [HL]' : '');
         const shortName = String(strategyName || 'Strategy').trim().slice(0, 20);
         const comboLbl = combo && (combo.symbol || combo.res)
             ? ` (${String(combo.symbol || '').split(':').pop().toUpperCase()}${combo.res ? ` ${String(combo.res).toUpperCase()}` : ''})`
@@ -60,8 +72,10 @@
         if (!acc) {
             acc = {
                 id,
-                name: `\u{1F9EA} Temp: ${shortName}${comboLbl}`,
+                name: `${persist ? '\u{1F4BE}' : '\u{1F9EA}'} ${persist ? '' : 'Temp: '}${shortName}${comboLbl}${srcTag}`,
                 ephemeral: true,
+                persistentSandbox: persist,
+                signalSource: src || undefined,
                 strategyName: String(strategyName || '').trim(),
                 currency,
                 initialBalance,
@@ -82,6 +96,8 @@
             pt._meta.accounts.push(acc);
         } else {
             acc.ephemeral = true;
+            if (persist) acc.persistentSandbox = true;
+            if (src) acc.signalSource = src;
             acc.executionMode = 'mt5';
             acc.currency = currency;
             acc.initialBalance = initialBalance;
@@ -304,15 +320,17 @@
         return false;
     }
 
-    function removeAllTempAccounts(strategyName, extraIds = null) {
+    function removeAllTempAccounts(strategyName, extraIds = null, opts = {}) {
         const pt = getPaper();
         if (!pt || !pt._meta || !Array.isArray(pt._meta.accounts)) return 0;
+        const includePersistent = Boolean(opts && opts.includePersistent);
         const want = String(strategyName || '').trim().toLowerCase();
         const slug = slugKey(strategyName);
         const ids = new Set();
-        if (extraIds) for (const id of extraIds) if (isTempAccountId(id)) ids.add(String(id));
+        if (extraIds) for (const id of extraIds) if (isTempAccountId(id) && (includePersistent || !isPersistentSandboxId(id))) ids.add(String(id));
         for (const a of pt._meta.accounts) {
             if (!a || !isTempAccountId(a.id)) continue;
+            if (!includePersistent && (a.persistentSandbox || isPersistentSandboxId(a.id))) continue;
             const byName = want && String(a.strategyName || '').trim().toLowerCase() === want;
             const bySlug = slug && (a.id === `${TEMP_PREFIX}${slug}` || a.id.startsWith(`${TEMP_PREFIX}${slug.slice(0, 18)}_`));
             if (byName || bySlug) ids.add(a.id);
@@ -339,6 +357,7 @@
         TEMP_PREFIX,
         getTempAccountId,
         isTempAccountId,
+        isPersistentSandboxId,
         ensureTempAccount,
         syncSimResult,
         computeStats,

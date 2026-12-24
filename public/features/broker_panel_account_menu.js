@@ -204,17 +204,23 @@
             const hasStrategy = Boolean(stratName);
             const plotEntry = hasStrategy ? (root.TVStrategyPlotController?.getEntry?.(id) || null) : null;
             const isTempAcc = Boolean(a.ephemeral || id.startsWith('paper_temp_'));
+            const srcKind = String(a.signalSource || root.TVStrategySnapshotStore?.parseSourceFromAccountId?.(id) || '');
+            const isPersistentStrat = Boolean(a.persistentSandbox || root.TVStrategySnapshotStore?.isPersistentSandboxId?.(id));
+            const snapMeta = isPersistentStrat ? (root.TVStrategySnapshotStore?.getMetaSync?.(id) || null) : null;
+            if (snapMeta?.sizeBytes && root.TVStrategySnapshotStore?.formatBytes) subParts.push(root.TVStrategySnapshotStore.formatBytes(snapMeta.sizeBytes));
             const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
-            const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${id}`.toLowerCase();
+            const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${srcKind} ${id}`.toLowerCase();
             return {
                 id, name: rawName, sub: subParts.join(' · ') || brokerKey.toUpperCase(),
                 eq, eqText: fmtMoney(eq, sym), posCnt, ordCnt,
                 isActive, isSelected, locked, lockReason: paperElig.reason || '',
-                online, hasStrategy, stratName, isTempAcc, isPlotted: Boolean(plotEntry?.plotEnabled),
+                online, hasStrategy, stratName, isTempAcc, isPersistentStrat, srcKind,
+                isPlotted: Boolean(plotEntry?.plotEnabled),
                 dotColor, searchBlob,
             };
         });
         items.sort((a, b) => {
+            if (a.isPersistentStrat !== b.isPersistentStrat) return a.isPersistentStrat ? 1 : -1;
             if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
             if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
             const aRun = (a.posCnt > 0 || a.ordCnt > 0) ? 1 : 0;
@@ -288,7 +294,7 @@
                 </div>` : ''}
             </div>
             <div class="tv-bam-list"></div>
-            ${brokerKey === 'paper' ? `<div class="tv-bam-ft"><span style="font-size:10px;color:var(--tv-bam-mut,#64748b);">Paper Simulator</span><button type="button" class="tv-bam-qa tv-bam-launch" style="height:22px;padding:0 8px;color:#2563eb;border-color:rgba(37,99,235,0.4);">+ Test Strategy</button></div>` : ''}
+            ${brokerKey === 'paper' ? `<div class="tv-bam-ft"><span style="font-size:10px;color:var(--tv-bam-mut,#64748b);">${(() => { const tot = root.TVStrategySnapshotStore?.getTotalSizeBytes?.() || 0; return tot > 0 ? `Saved snapshots: ${root.TVStrategySnapshotStore.formatBytes(tot)}` : 'Paper Simulator'; })()}</span><button type="button" class="tv-bam-qa tv-bam-launch" style="height:22px;padding:0 8px;color:#2563eb;border-color:rgba(37,99,235,0.4);">+ Test Strategy</button></div>` : ''}
         `;
         document.body.appendChild(pop);
         _activePop = pop;
@@ -306,12 +312,16 @@
                 return;
             }
             if (kbdIdx >= vis.length) kbdIdx = 0;
-            listEl.innerHTML = vis.map((it, i) => `
-                <div class="tv-bam-row${it.isSelected ? ' is-sel' : ''}${it.locked ? ' is-lock' : ''}${i === kbdIdx ? ' is-kbd' : ''}" data-id="${esc(it.id)}" role="option" aria-selected="${it.isSelected ? 'true' : 'false'}" title="${esc(it.locked ? it.lockReason : it.name)}">
+            listEl.innerHTML = vis.map((it, i) => {
+                const showStratHdr = brokerKey === 'paper' && it.isPersistentStrat && (i === 0 || !vis[i - 1].isPersistentStrat);
+                const hdr = showStratHdr ? `<div style="padding:5px 8px 3px;font-size:9.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:${isDarkTheme() ? '#94a3b8' : '#64748b'};opacity:.85;">Strategy Accounts (Saved)</div>` : '';
+                const srcBadge = it.isPersistentStrat && it.srcKind ? `<span class="tv-bam-pill" style="${it.srcKind === 'tv_chart' ? 'background:rgba(8,153,129,0.14);color:#047857;' : 'background:rgba(37,99,235,0.14);color:#1d4ed8;'}">${it.srcKind === 'tv_chart' ? 'TV' : 'HL'}</span>` : '';
+                return `${hdr}<div class="tv-bam-row${it.isSelected ? ' is-sel' : ''}${it.locked ? ' is-lock' : ''}${i === kbdIdx ? ' is-kbd' : ''}" data-id="${esc(it.id)}" role="option" aria-selected="${it.isSelected ? 'true' : 'false'}" title="${esc(it.locked ? it.lockReason : it.name)}">
                     <div class="tv-bam-top">
                         <div class="tv-bam-left">
                             <span class="tv-bam-dot" style="background:${it.dotColor};"></span>
                             <span class="tv-bam-rn">${esc(it.name)}</span>
+                            ${srcBadge}
                             ${it.isActive ? (isChartMatch ? '<span class="tv-bam-pill tv-bam-pill-act">ACTIVE</span>' : '<span class="tv-bam-pill tv-bam-pill-lock">DEFAULT</span>') : ''}
                             ${it.hasStrategy ? `<span class="tv-bam-pill tv-bam-pill-strat" title="Indicator Strategy: ${esc(it.stratName)}">⚡</span>` : ''}
                             ${it.locked ? '<span class="tv-bam-pill tv-bam-pill-lock">🔒 Locked</span>' : ''}
@@ -323,11 +333,11 @@
                         <span class="tv-bam-badges">
                             ${it.posCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-pos">${it.posCnt} pos</span>` : ''}
                             ${it.ordCnt > 0 ? `<span class="tv-bam-pill tv-bam-pill-ord">${it.ordCnt} ord</span>` : ''}
-                            ${it.hasStrategy ? `<span class="tv-bam-acts"><button type="button" class="tv-bam-qa" data-qa="plot" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPlotted ? 'Unplot from chart (keeps data)' : 'Plot on chart'}">${it.isPlotted ? 'Unplot' : 'Plot'}</button><button type="button" class="tv-bam-qa dan" data-qa="remove" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isTempAcc ? 'Remove temp strategy' : 'Pause or detach strategy'}">✕</button></span>` : ''}
+                            ${it.hasStrategy ? `<span class="tv-bam-acts"><button type="button" class="tv-bam-qa" data-qa="plot" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPlotted ? 'Unplot from chart (keeps data)' : 'Plot on chart'}">${it.isPlotted ? 'Unplot' : 'Plot'}</button><button type="button" class="tv-bam-qa dan" data-qa="remove" data-id="${esc(it.id)}" data-strat="${esc(it.stratName)}" title="${it.isPersistentStrat ? 'Detach or delete saved strategy account' : (it.isTempAcc ? 'Remove temp strategy' : 'Pause or detach strategy')}">✕</button></span>` : ''}
                         </span>
                     </div>
-                </div>
-            `).join('');
+                </div>`;
+            }).join('');
             listEl.querySelectorAll('[data-qa]').forEach((btn) => {
                 btn.onclick = async (e) => {
                     e.stopPropagation();

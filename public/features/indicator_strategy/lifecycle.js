@@ -307,6 +307,33 @@
         }
 
         const snap = captureSnapshot(name, aid);
+        const isPersistent = Boolean(root.TVStrategySnapshotStore?.isPersistentSandboxId?.(aid));
+        if (isPersistent && !opts.action) {
+            const meta = root.TVStrategySnapshotStore?.getMetaSync?.(aid);
+            const sz = root.TVStrategySnapshotStore?.formatBytes?.(meta?.sizeBytes || 0) || '';
+            const choice = opts.skipConfirm ? 'delete' : await confirmModal({
+                title: `Manage saved "${name}" [${meta?.signalSource === 'tv_chart' ? 'TV' : 'HL'}]`,
+                body: `This strategy account is saved locally${sz ? ` (${sz} · ${Number(meta?.signalCount || 0).toLocaleString()} signals)` : ''}.\nDetaching keeps all historical trades safe across reloads and cache clears.`,
+                buttons: [
+                    { id: 'cancel', label: 'Cancel' },
+                    { id: 'detach', label: 'Detach & Keep Saved' },
+                    { id: 'delete', label: 'Delete Account', cls: 'dan' },
+                ],
+            });
+            if (choice === 'cancel') return { ok: false, cancelled: true };
+            if (choice === 'detach') {
+                root.TVStrategyPlotController?.unregister?.(aid, true);
+                root.TVStratTabSession?.removeTabStrategy?.(name, aid);
+                root.TVStrategyTesterBridge?.closeStrategy?.(name, { skipCleanup: true });
+                root.FyersAPI?.showToast?.(`Detached "${name}" — saved snapshot kept in Strategy Accounts`, 'info', 3400);
+                return { ok: true, detachedPersistent: true };
+            }
+            await root.TVStrategySnapshotManager?.deleteStrategyAccount?.(aid);
+            root.TVStratTabSession?.cleanupTempStrategy?.(name, aid);
+            root.TVStrategyTesterBridge?.closeStrategy?.(name, { skipCleanup: true });
+            root.FyersAPI?.showToast?.(`Deleted saved "${name}" account`, 'info', 2600);
+            return { ok: true, deletedPersistent: true };
+        }
         const liveWarn = !opts.skipConfirm && hasActiveLiveOrReplayTrades(name, aid);
         if (liveWarn) {
             const ok = await confirmModal({
