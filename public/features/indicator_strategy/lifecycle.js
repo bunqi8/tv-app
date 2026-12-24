@@ -309,11 +309,14 @@
         const snap = captureSnapshot(name, aid);
         const isPersistent = Boolean(root.TVStrategySnapshotStore?.isPersistentSandboxId?.(aid));
         if (isPersistent && !opts.action) {
-            const meta = root.TVStrategySnapshotStore?.getMetaSync?.(aid);
-            const sz = root.TVStrategySnapshotStore?.formatBytes?.(meta?.sizeBytes || 0) || '';
+            const led = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(aid) || { hl: null, tv: null };
+            const totalSz = Number(led.hl?.sizeBytes || 0) + Number(led.tv?.sizeBytes || 0);
+            const totalSigs = Number(led.hl?.signalCount || 0) + Number(led.tv?.signalCount || 0);
+            const sz = root.TVStrategySnapshotStore?.formatBytes?.(totalSz) || '';
+            const srcDesc = [led.hl ? 'HL' : '', led.tv ? 'TV' : ''].filter(Boolean).join(' + ') || 'HL/TV';
             const choice = opts.skipConfirm ? 'delete' : await confirmModal({
-                title: `Manage saved "${name}" [${meta?.signalSource === 'tv_chart' ? 'TV' : 'HL'}]`,
-                body: `This strategy account is saved locally${sz ? ` (${sz} · ${Number(meta?.signalCount || 0).toLocaleString()} signals)` : ''}.\nDetaching keeps all historical trades safe across reloads and cache clears.`,
+                title: `Manage saved "${name}"`,
+                body: `Unified strategy account (${srcDesc}${sz ? ` · ${sz} · ${totalSigs.toLocaleString()} signals` : ''}).\nDetaching keeps both internal ledgers safe across reloads and cache clears.`,
                 buttons: [
                     { id: 'cancel', label: 'Cancel' },
                     { id: 'detach', label: 'Detach & Keep Saved' },

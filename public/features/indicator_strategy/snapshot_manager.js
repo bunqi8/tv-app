@@ -21,13 +21,15 @@
 
     function getAccountId(strategyName, signalSource = 'headless', combo = null) {
         const st = getStore();
-        if (st?.makeAccountId) return st.makeAccountId(strategyName, signalSource, combo);
+        if (st?.makeCanonicalAccountId) return st.makeCanonicalAccountId(strategyName, combo);
         return getTemp()?.getTempAccountId?.(strategyName, combo) || '';
     }
 
-    function getPinnedFees(accountId) {
+    function getPinnedFees(accountId, signalSource = 'headless') {
         if (!accountId) return null;
-        return _pinnedByAccount.get(String(accountId)) || getStore()?.getMetaSync?.(accountId)?.fingerprint?.pinnedFees || null;
+        const st = getStore();
+        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(accountId, signalSource) : `${accountId}::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
+        return _pinnedByAccount.get(lKey) || st?.getMetaSync?.(accountId, signalSource)?.fingerprint?.pinnedFees || null;
     }
 
     function buildCurrentSpecAndSizing(sym, viewOpts = {}, explicitAccount = null) {
@@ -56,31 +58,42 @@
         const tp = getTemp();
         const pt = root.PaperTrading;
         if (!st || !tp || !pt?._meta?.accounts) return [];
-        const metas = await st.hydrateMetas();
+        await st.hydrateMetas();
+        const groups = st.listAccountsSync ? st.listAccountsSync() : [];
         let added = 0;
-        for (const m of metas) {
-            if (!m || !m.accountId || !st.isPersistentSandboxId(m.accountId)) continue;
-            if (m.fingerprint?.pinnedFees) _pinnedByAccount.set(m.accountId, m.fingerprint.pinnedFees);
-            const acc = tp.ensureTempAccount(m.strategyName || 'Strategy', {
-                accountId: m.accountId,
-                signalSource: m.signalSource || st.parseSourceFromAccountId(m.accountId),
-                combo: { symbol: m.symbol, res: m.res, broker: m.broker },
-                currency: m.currency || 'USD',
-                initialBalance: Number(m.initialCapital || 100000),
+        for (const g of groups) {
+            if (!g || !g.accountId) continue;
+            if (g.hl?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::hl`, g.hl.fingerprint.pinnedFees);
+            if (g.tv?.fingerprint?.pinnedFees) _pinnedByAccount.set(`${g.accountId}::tv`, g.tv.fingerprint.pinnedFees);
+            const activeMeta = g.hl || g.tv;
+            const acc = tp.ensureTempAccount(g.strategyName || 'Strategy', {
+                accountId: g.accountId,
+                combo: { symbol: g.symbol, res: g.res, broker: g.broker },
+                currency: g.currency || 'USD',
+                initialBalance: Number(g.initialCapital || 100000),
             });
             if (acc) {
                 acc.persistentSandbox = true;
-                acc.signalSource = m.signalSource || st.parseSourceFromAccountId(m.accountId) || 'headless';
-                acc.snapshotSizeBytes = Number(m.sizeBytes || 0);
-                acc.snapshotSignalCount = Number(m.signalCount || 0);
-                acc.snapshotSyncState = m.syncState || 'synced';
+                acc.hasHlLedger = Boolean(g.hl);
+                acc.hasTvLedger = Boolean(g.tv);
+                acc.snapshotSizeBytes = Number(g.sizeBytes || 0);
+                acc.snapshotSyncState = activeMeta?.syncState || 'synced';
+                if (activeMeta?.summary?.endingEquity != null && !pt._hotCache?.[`${g.accountId}::main`]) {
+                    if (!pt._hotCache) pt._hotCache = {};
+                    pt._hotCache[`${g.accountId}::main`] = {
+                        scopeKey: `${g.accountId}::main`, accountId: g.accountId, scope: 'main',
+                        balance: Number(activeMeta.summary.endingEquity), initialBalance: Number(g.initialCapital || 100000),
+                        positions: Array(Number(activeMeta.summary.openPosCount || 0)).fill(null).map((_, i) => ({ ticket: i + 1, symbol: g.symbol || '', lots: 0 })),
+                        orders: [], nextTicket: 900001, updatedAt: Date.now(), _stubOnly: true,
+                    };
+                }
                 added++;
             }
         }
         if (added > 0 && typeof pt.notifyListeners === 'function') {
             try { pt.notifyListeners(); } catch (_) {}
         }
-        return metas;
+        return groups;
     }
 
     async function saveRunSnapshot(opts = {}) {
@@ -92,9 +105,10 @@
         const res = String(opts.res || opts.resolution || '5').trim();
         const broker = String(opts.broker || '').trim();
         const combo = { symbol: sym, res, broker };
-        const accountId = (opts.accountId && st.isPersistentSandboxId(opts.accountId))
+        const accountId = (opts.accountId && st.isUnifiedStrategyId?.(opts.accountId))
             ? opts.accountId
-            : st.makeAccountId(opts.strategyName, src, combo);
+            : st.makeCanonicalAccountId(opts.strategyName, combo);
+        const lKey = st.makeLedgerKey(accountId, src);
         const signals = Array.isArray(opts.signals) ? opts.signals : [];
         const code = opts.code || getHp()?.findLocalScriptSource?.(opts.strategyName) || '';
         const defs = opts.defs || (code ? (getHp()?.parseScriptInputsMeta?.(code) || []) : []);
@@ -118,7 +132,13 @@
             spec,
             barSource,
         });
-        _pinnedByAccount.set(accountId, fp.pinnedFees);
+        _pinnedByAccount.set(lKey, fp.pinnedFees);
+        const sum = opts.simResult?.summary ? {
+            endingEquity: Number(opts.simResult.summary.endingEquity ?? opts.viewOpts?.initialCapital ?? 100000),
+            netProfit: Number(opts.simResult.summary.netProfit || 0),
+            openPosCount: Array.isArray(opts.simResult.openChains) ? opts.simResult.openChains.filter((c) => Number(c?.openQty) > 0).length : 0,
+            winRate: Number(opts.simResult.summary.winRate || 0),
+        } : (st.getMetaSync(accountId, src)?.summary || null);
         const meta = {
             accountId,
             strategyName: String(opts.strategyName).trim(),
@@ -130,23 +150,24 @@
             initialCapital: Number(opts.viewOpts?.initialCapital || 100000),
             fingerprint: fp,
             barSource,
+            summary: sum,
             info: opts.info || null,
             syncState: opts.syncState || 'synced',
-            syncNote: opts.syncNote || `Saved ${src === 'tv_chart' ? 'TV Chart' : 'Headless'} snapshot (${signals.length.toLocaleString()} signals)`,
+            syncNote: opts.syncNote || `Saved ${src === 'tv_chart' ? 'TV Chart' : 'Headless'} ledger (${signals.length.toLocaleString()} signals)`,
             lastCatchUpAt: Date.now(),
         };
-        await st.saveSnapshot(accountId, meta, signals);
-        // Ensure account stub reflects latest metadata
+        await st.saveSnapshot(accountId, meta, signals, src);
+        const ledgers = st.getAccountLedgersSync?.(accountId) || { hl: null, tv: null };
         const tp = getTemp();
-        const acc = tp?.ensureTempAccount?.(meta.strategyName, { accountId, signalSource: src, combo, currency: meta.currency, initialBalance: meta.initialCapital });
+        const acc = tp?.ensureTempAccount?.(meta.strategyName, { accountId, combo, currency: meta.currency, initialBalance: meta.initialCapital });
         if (acc) {
             acc.persistentSandbox = true;
-            acc.signalSource = src;
-            acc.snapshotSizeBytes = Number(st.getMetaSync(accountId)?.sizeBytes || 0);
-            acc.snapshotSignalCount = signals.length;
+            acc.hasHlLedger = Boolean(ledgers.hl);
+            acc.hasTvLedger = Boolean(ledgers.tv);
+            acc.snapshotSizeBytes = Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0);
             acc.snapshotSyncState = meta.syncState;
         }
-        return st.getMetaSync(accountId) || meta;
+        return st.getMetaSync(accountId, src) || meta;
     }
 
     async function catchUpHeadlessSnapshot(accountId, opts = {}) {
@@ -155,16 +176,17 @@
         const hp = getHp();
         const M = getM();
         if (!st || !sy || !hp || !M) return { ok: false, reason: 'deps_missing' };
-        if (_catchUpInFlight.has(accountId)) return { ok: false, reason: 'busy' };
-        _catchUpInFlight.add(accountId);
+        const lKey = st.makeLedgerKey ? st.makeLedgerKey(accountId, 'headless') : `${accountId}::hl`;
+        if (_catchUpInFlight.has(lKey)) return { ok: false, reason: 'busy' };
+        _catchUpInFlight.add(lKey);
         try {
-            const snap = await st.loadSnapshot(accountId);
+            const snap = await st.loadSnapshot(accountId, 'headless');
             if (!snap || !snap.meta) return { ok: false, reason: 'no_snapshot' };
             const { meta, signals: savedSignals } = snap;
             if (meta.signalSource !== 'headless') return { ok: true, skipped: true, reason: 'tv_chart_account', meta, signals: savedSignals };
             const code = hp.findLocalScriptSource?.(meta.strategyName) || '';
             if (!code) {
-                st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: 'Local script missing — showing frozen snapshot' });
+                st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: 'Local script missing — showing frozen snapshot' }, 'headless');
                 return { ok: false, reason: 'no_code', meta, signals: savedSignals };
             }
             const defs = hp.parseScriptInputsMeta?.(code) || [];
@@ -188,15 +210,15 @@
             const diff = sy.diffFingerprints(meta.fingerprint, curFp);
             if (diff.changed && !opts.ignoreFingerprint) {
                 const note = `Modified (${diff.reasons.join(', ')}) — history kept frozen until Full Rerun`;
-                st.updateMetaStatus(accountId, { syncState: 'modified', syncNote: note });
-                return { ok: false, modified: true, reasons: diff.reasons, meta: st.getMetaSync(accountId), signals: savedSignals };
+                st.updateMetaStatus(accountId, { syncState: 'modified', syncNote: note }, 'headless');
+                return { ok: false, modified: true, reasons: diff.reasons, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
             }
             const lastBarMs = Number(meta.barSource?.lastBarMs || (savedSignals[savedSignals.length - 1]?.time || 0));
             const barMs = sy.resToMs(meta.res);
             const nowMs = Date.now();
             if (!opts.force && lastBarMs > 0 && (nowMs - lastBarMs) < Math.max(60000, barMs)) {
-                st.updateMetaStatus(accountId, { syncState: 'synced', syncNote: `Up to date (${savedSignals.length.toLocaleString()} signals)` });
-                return { ok: true, addedCount: 0, meta: st.getMetaSync(accountId), signals: savedSignals };
+                st.updateMetaStatus(accountId, { syncState: 'synced', syncNote: `Up to date (${savedSignals.length.toLocaleString()} signals)` }, 'headless');
+                return { ok: true, addedCount: 0, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
             }
             const warmInfo = getWarmup()?.estimateStrategyWarmup?.(code, effInputs) || { recommendedBars: 200 };
             const tpPol = viewOpts.coverFeesInTp || viewOpts.tpMode === 'manual' || viewOpts.slMode === 'manual' ? viewOpts : null;
@@ -206,22 +228,21 @@
                 : null;
 
             let lastFail = null;
-            // Stage 0: estimated warmup; Stage 1: auto-widen 30d; Stage 2: auto-widen 90d
             for (let stage = 0; stage <= 2; stage++) {
                 const win = sy.computeDeltaWindow({ lastBarMs, res: meta.res, recommendedBars: warmInfo.recommendedBars, nowMs, widenStage: stage });
-                st.updateMetaStatus(accountId, { syncState: stage === 0 ? 'fetching_gap' : 'catching_up', syncNote: `Fetching delta from ${new Date(win.fromMs).toISOString().slice(0, 10)} (${win.widenDays ? `${win.widenDays}d warmup` : `${win.warmupBars}b warmup`})…` });
-                opts.onStatus?.(st.getMetaSync(accountId));
+                st.updateMetaStatus(accountId, { syncState: stage === 0 ? 'fetching_gap' : 'catching_up', syncNote: `Fetching delta from ${new Date(win.fromMs).toISOString().slice(0, 10)} (${win.widenDays ? `${win.widenDays}d warmup` : `${win.warmupBars}b warmup`})…` }, 'headless');
+                opts.onStatus?.(st.getMetaSync(accountId, 'headless'));
                 const fetched = await sy.fetchDeltaBars({ symbol: meta.symbol, res: meta.res, broker: meta.broker, fromSec: win.fromSec, toSec: win.toSec, estimatedBars: win.estimatedBars });
                 if (!fetched.ok || !fetched.bars.length) {
-                    st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: `Offline / gap unavailable (${fetched.reason}) — showing saved snapshot` });
-                    return { ok: false, offline: true, reason: fetched.reason, meta: st.getMetaSync(accountId), signals: savedSignals };
+                    st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: `Offline / gap unavailable (${fetched.reason}) — showing saved snapshot` }, 'headless');
+                    return { ok: false, offline: true, reason: fetched.reason, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
                 }
                 const evalRes = typeof hp.runScriptOnBarsAsync === 'function'
                     ? await hp.runScriptOnBarsAsync(meta.strategyName, fetched.bars, { symbol: meta.symbol, code, inputs: effInputs, tpPolicy: tpPol, feeCtx, chunkSize: 12000 })
                     : hp.runScriptOnBars(meta.strategyName, fetched.bars, { symbol: meta.symbol, code, inputs: effInputs, tpPolicy: tpPol, feeCtx });
                 if (!evalRes?.ok) {
-                    st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: evalRes?.error || 'Delta evaluation failed' });
-                    return { ok: false, reason: evalRes?.error || 'eval_error', meta: st.getMetaSync(accountId), signals: savedSignals };
+                    st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: evalRes?.error || 'Delta evaluation failed' }, 'headless');
+                    return { ok: false, reason: evalRes?.error || 'eval_error', meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
                 }
                 const deltaSigs = [];
                 for (const raw of (evalRes.signals || [])) {
@@ -244,22 +265,40 @@
                         syncNote: `Synced via ${fetched.source} (+${merged.addedCount} new signal${merged.addedCount === 1 ? '' : 's'}, overlap matched ${merged.matchedOverlap})`,
                         lastCatchUpAt: Date.now(),
                     };
-                    await st.saveSnapshot(accountId, nextMeta, merged.merged);
-                    return { ok: true, addedCount: merged.addedCount, matchedOverlap: merged.matchedOverlap, source: fetched.source, meta: st.getMetaSync(accountId), signals: merged.merged };
+                    await st.saveSnapshot(accountId, nextMeta, merged.merged, 'headless');
+                    return { ok: true, addedCount: merged.addedCount, matchedOverlap: merged.matchedOverlap, source: fetched.source, meta: st.getMetaSync(accountId, 'headless'), signals: merged.merged };
                 }
                 lastFail = merged;
             }
             const note = `Deep history needed — overlap mismatched (${lastFail?.mismatchCount || 1} diff) after 90d warmup. Click Full Rerun.`;
-            st.updateMetaStatus(accountId, { syncState: 'deep_warmup', syncNote: note });
-            return { ok: false, deepWarmup: true, reason: 'overlap_mismatch', meta: st.getMetaSync(accountId), signals: savedSignals };
+            st.updateMetaStatus(accountId, { syncState: 'deep_warmup', syncNote: note }, 'headless');
+            return { ok: false, deepWarmup: true, reason: 'overlap_mismatch', meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
         } finally {
-            _catchUpInFlight.delete(accountId);
+            _catchUpInFlight.delete(lKey);
         }
+    }
+
+    async function deleteLedger(accountId, signalSource = 'headless') {
+        const st = getStore();
+        const aid = st?.parseAccountIdFromLedgerKey ? st.parseAccountIdFromLedgerKey(accountId) : String(accountId || '');
+        const lKey = st?.makeLedgerKey ? st.makeLedgerKey(aid, signalSource) : `${aid}::${signalSource === 'tv_chart' ? 'tv' : 'hl'}`;
+        _pinnedByAccount.delete(lKey);
+        await st?.deleteLedger?.(aid, signalSource);
+        const ledgers = st?.getAccountLedgersSync?.(aid) || { hl: null, tv: null };
+        const acc = root.PaperTrading?._meta?.accounts?.find?.((a) => a && a.id === aid);
+        if (acc) {
+            acc.hasHlLedger = Boolean(ledgers.hl);
+            acc.hasTvLedger = Boolean(ledgers.tv);
+            acc.snapshotSizeBytes = Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0);
+        }
+        return true;
     }
 
     async function deleteStrategyAccount(accountId) {
         const aid = String(accountId || '').trim();
         if (!aid) return false;
+        _pinnedByAccount.delete(`${aid}::hl`);
+        _pinnedByAccount.delete(`${aid}::tv`);
         _pinnedByAccount.delete(aid);
         await getStore()?.deleteSnapshot?.(aid);
         getTemp()?.removeTempAccount?.(aid);
@@ -273,6 +312,7 @@
         hydrateSavedAccountsIntoPaper,
         saveRunSnapshot,
         catchUpHeadlessSnapshot,
+        deleteLedger,
         deleteStrategyAccount,
     };
     if (root) root.TVStrategySnapshotManager = api;

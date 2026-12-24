@@ -612,7 +612,7 @@
                 if (chosenMode !== 'backtest' && existingTempId && root.TVStrategyLifecycle?.hasActiveLiveOrReplayTrades?.(stratName, existingTempId)) {
                     const okReplace = await root.TVStrategyLifecycle.confirmModal({
                         title: `Replace running "${stratName}"?`,
-                        body: `An existing Temp ${chosenMode === 'replay' ? 'Replay' : 'Live'} session already exists for ${baseSym} ${nRes}. Starting fresh will clear its simulated trades.`,
+                        body: `An existing ${chosenMode === 'replay' ? 'Replay' : 'Live'} session already exists for ${baseSym} ${nRes}. Starting fresh will clear its simulated trades.`,
                         confirmLabel: 'Start Fresh',
                         danger: true,
                     });
@@ -620,7 +620,7 @@
                 }
                 if (chosenMode !== 'backtest' && tp.removeTempAccount) tp.removeTempAccount(stratName, combo);
                 const cur = br?.resolveDisplayCurrency?.(stratName) || 'USD';
-                const acc = tp.ensureTempAccount(stratName, { currency: cur, initialBalance: 100000, combo });
+                const acc = tp.ensureTempAccount(stratName, { accountId: existingTempId || undefined, currency: cur, initialBalance: 100000, combo });
                 paperAccId = acc?.id || existingTempId || '';
             }
             if (br?.setSignalSource) br.setSignalSource(stratName, srcVal);

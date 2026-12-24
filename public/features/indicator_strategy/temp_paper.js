@@ -34,7 +34,7 @@
 
     function getTempAccountId(strategyName, combo = null, signalSource = '') {
         const st = root.TVStrategySnapshotStore;
-        if (signalSource && st?.makeAccountId) return st.makeAccountId(strategyName, signalSource, combo);
+        if (st?.makeCanonicalAccountId) return st.makeCanonicalAccountId(strategyName, combo);
         const suffix = comboSlug(combo);
         return suffix ? `${TEMP_PREFIX}${slugKey(strategyName).slice(0, 18)}_${suffix}` : `${TEMP_PREFIX}${slugKey(strategyName)}`;
     }
@@ -47,7 +47,7 @@
         const st = root.TVStrategySnapshotStore;
         if (st?.isPersistentSandboxId) return st.isPersistentSandboxId(accountId);
         const s = String(accountId || '');
-        return s.startsWith('paper_temp_hl_') || s.startsWith('paper_temp_tv_');
+        return s.startsWith('paper_temp_strat_') || s.startsWith('paper_temp_hl_') || s.startsWith('paper_temp_tv_');
     }
 
     function getPaper() {
@@ -60,9 +60,7 @@
         const combo = opts.combo || ((opts.symbol || opts.res) ? { symbol: opts.symbol, res: opts.res, broker: opts.broker || opts.server } : null);
         const id = opts.accountId && isTempAccountId(opts.accountId) ? String(opts.accountId) : getTempAccountId(strategyName, combo, opts.signalSource || '');
         const persist = isPersistentSandboxId(id);
-        const src = (opts.signalSource || (id.startsWith('paper_temp_tv_') ? 'tv_chart' : (id.startsWith('paper_temp_hl_') ? 'headless' : '')));
-        const srcTag = src === 'tv_chart' ? ' [TV]' : (src === 'headless' ? ' [HL]' : '');
-        const shortName = String(strategyName || 'Strategy').trim().slice(0, 20);
+        const shortName = String(strategyName || 'Strategy').trim().slice(0, 26);
         const comboLbl = combo && (combo.symbol || combo.res)
             ? ` (${String(combo.symbol || '').split(':').pop().toUpperCase()}${combo.res ? ` ${String(combo.res).toUpperCase()}` : ''})`
             : '';
@@ -72,10 +70,9 @@
         if (!acc) {
             acc = {
                 id,
-                name: `${persist ? '\u{1F4BE}' : '\u{1F9EA}'} ${persist ? '' : 'Temp: '}${shortName}${comboLbl}${srcTag}`,
+                name: `${shortName}${comboLbl}`,
                 ephemeral: true,
                 persistentSandbox: persist,
-                signalSource: src || undefined,
                 strategyName: String(strategyName || '').trim(),
                 currency,
                 initialBalance,
@@ -97,7 +94,7 @@
         } else {
             acc.ephemeral = true;
             if (persist) acc.persistentSandbox = true;
-            if (src) acc.signalSource = src;
+            acc.name = `${shortName}${comboLbl}`;
             acc.executionMode = 'mt5';
             acc.currency = currency;
             acc.initialBalance = initialBalance;

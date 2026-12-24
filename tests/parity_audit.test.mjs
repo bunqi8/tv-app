@@ -304,7 +304,8 @@ test('Signal Source toggle isolates TV Chart Only from Headless and summarizeSig
     const tbSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/tester_bridge.js'), 'utf8');
     assert.ok(tbSrc.includes('getSignalSource') && tbSrc.includes('setSignalSource') && tbSrc.includes('opts.compareOnly'), 'tester_bridge must gate headless via signalSource and support compareOnly');
     const spuiSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/strategy_panel_ui.js'), 'utf8');
-    assert.ok(spuiSrc.includes('data-src="tv_chart"') && spuiSrc.includes('data-src="headless"') && spuiSrc.includes('tv-pst-compare-btn'), 'Strategy tab must expose Headless/TV Chart toggle and Compare button');
+    const syncSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/snapshot_sync.js'), 'utf8');
+    assert.ok(spuiSrc.includes('renderLedgerCardsHtml') && spuiSrc.includes('tv-pst-compare-btn') && syncSrc.includes("card('headless'") && syncSrc.includes("card('tv_chart'") && syncSrc.includes('data-src="${src}"'), 'Strategy tab must expose Headless/TV Chart internal ledger cards and Compare button');
     const paSrc = fs.readFileSync(path.resolve('public/features/indicator_strategy/parity_audit.js'), 'utf8');
     assert.ok(paSrc.includes('TV Chart Rendered') && paSrc.includes('Headless Internal') && paSrc.includes('tv-parity-run-hl'), 'Parity Audit modal must render side-by-side comparison and snapshot button');
 });

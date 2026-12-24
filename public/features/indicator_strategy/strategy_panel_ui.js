@@ -161,8 +161,28 @@
             .tvsp-prog.is-done .tvsp-prog-fill { background:#059669; animation:none; }
             .tvsp-prog.is-err .tvsp-prog-fill { background:#dc2626; animation:none; }
             .tvsp-prog-meta { flex-shrink:0; font-size:10.5px; font-weight:700; opacity:.9; white-space:nowrap; }
+            .tvsp-lgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:6px; }
+            .tvsp-lcard {
+                border:1px solid var(--sp-bd); border-radius:9px; background:var(--sp-card);
+                padding:8px 10px; display:flex; flex-direction:column; gap:5px; cursor:pointer;
+                transition:border-color .12s, background-color .12s, box-shadow .12s; min-width:0;
+            }
+            .tvsp-lcard:hover { border-color:var(--sp-bd2); background:var(--sp-hov); }
+            .tvsp-lcard.is-hl.is-act { border-color:#2563eb; background:var(--sp-acc-bg); box-shadow:inset 3px 0 0 #2563eb; }
+            .tvsp-lcard.is-tv.is-act { border-color:#059669; background:var(--sp-ok-bg); box-shadow:inset 3px 0 0 #059669; }
+            .tvsp-ltop { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+            .tvsp-ltit { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:var(--sp-fg); white-space:nowrap; }
+            .tvsp-ldot { width:7px; height:7px; border-radius:50%; background:var(--sp-mut); flex-shrink:0; }
+            .tvsp-lcard.is-hl.is-act .tvsp-ldot { background:#2563eb; }
+            .tvsp-lcard.is-tv.is-act .tvsp-ldot { background:#059669; }
+            .tvsp-ltag { font-size:9px; font-weight:800; padding:1px 5px; border-radius:999px; background:#2563eb; color:#fff; letter-spacing:.03em; }
+            .tvsp-lcard.is-tv .tvsp-ltag { background:#059669; }
+            .tvsp-leq { font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--sp-fg); }
+            .tvsp-lmid { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+            .tvsp-lsub { font-size:10px; color:var(--sp-mut); font-weight:600; font-variant-numeric:tabular-nums; }
+            .tvsp-lacts { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:1px; }
             @media (max-width:960px) { .tvsp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-            @media (max-width:640px) { .tvsp-grid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
+            @media (max-width:640px) { .tvsp-grid, .tvsp-lgrid { grid-template-columns:1fr; } .tvsp-kpis { grid-template-columns:repeat(2,1fr); } }
         `;
         document.head.appendChild(st);
     }
@@ -197,6 +217,9 @@
             ? '<span class="tvsp-pill warn" title="Plot the study on chart so TradingView emits signals">⚠ Study hidden</span>' : '';
         const warnCombo = (!m.comboOk && m.boundLbl)
             ? `<button type="button" class="tvsp-pill warn" id="tv-pst-jump-bound" title="Switch chart to bound symbol &amp; timeframe">⚠ ${esc(m.boundLbl)} ↗</button>` : '';
+        const ledgerCardsHtml = root.TVStrategySnapshotSync?.renderLedgerCardsHtml
+            ? root.TVStrategySnapshotSync.renderLedgerCardsHtml({ hlMeta: m.hlMeta || null, tvMeta: m.tvMeta || null, activeSource: m.srcMode || 'headless', curSym: m.curSym || '$', isRunning: Boolean(m.isRunning) })
+            : '';
         return `
             <div class="tvsp-topbar">
                 <div class="tvsp-grp">
@@ -206,21 +229,17 @@
                         <button type="button" class="live ${m.runMode === 'live' ? 'active' : ''}" data-rm="live">● Live</button>
                         <button type="button" class="replay ${m.runMode === 'replay' ? 'active' : ''}" data-rm="replay">▶ Replay</button>
                     </div>
-                    <span class="tvsp-lbl-inline" style="margin-left:4px;">Source</span>
-                    <div class="tvsp-seg">
-                        <button type="button" class="${m.srcMode === 'headless' ? 'active' : ''}" data-src="headless">Headless</button>
-                        <button type="button" class="${m.srcMode === 'tv_chart' ? 'active' : ''}" data-src="tv_chart">TV Chart</button>
-                    </div>
                     <span class="tvsp-pill ok" title="Strategies execute strictly in Paper accounts only — real MT5/Fyers orders are blocked">Paper Only</span>
                     ${warnStudy}${warnCombo}
                 </div>
                 <div class="tvsp-grp">
                     ${m.runMode === 'replay' && !m.isReplayActive ? '<button type="button" class="tvsp-btn sm" id="tv-pst-start-replay">Open Replay</button>' : ''}
-                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="Compare TradingView Chart vs Headless signals">Compare</button>
+                    <button type="button" class="tvsp-btn sm" id="tv-pst-compare-btn" title="Compare TradingView Chart vs Headless signals">Compare HL vs TV</button>
                     <button type="button" class="tvsp-btn sm" id="tv-pst-plot-toggle" title="${m.chartStudy ? 'Remove indicator from chart (keeps strategy data &amp; results running; separate from Overlay)' : 'Plot this strategy indicator on the chart'}">${m.chartStudy ? 'Unplot' : 'Plot on Chart'}</button>
-                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Remove temp strategy and its temp Paper account'}">${m.isTemp === false ? '✕ Detach' : '✕ Remove'}</button>
+                    <button type="button" class="tvsp-btn sm danger" id="tv-pst-close-test" title="${m.isTemp === false ? 'Pause or detach strategy from this saved Paper account (history kept)' : 'Detach or delete saved strategy account'}">${m.isTemp === false ? '✕ Detach' : '✕ Manage'}</button>
                 </div>
             </div>
+            ${ledgerCardsHtml}
         `;
     }
 

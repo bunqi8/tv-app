@@ -284,7 +284,7 @@
             const sm = root.TVStrategySnapshotManager, wantBroker = opts.broker || buf.targetBroker || '';
             const snapAid = sm?.getAccountId?.(buf.name, 'headless', { symbol: sym, res, broker: wantBroker }) || '';
             if (!opts.compareOnly && snapAid) buf.tempAccountId = snapAid;
-            if (sm && !opts.compareOnly && !opts.bypassCache && !opts.forceFull && snapAid && root.TVStrategySnapshotStore?.getMetaSync?.(snapAid)) {
+            if (sm && !opts.compareOnly && !opts.bypassCache && !opts.forceFull && snapAid && root.TVStrategySnapshotStore?.getMetaSync?.(snapAid, 'headless')) {
                 const cu = await sm.catchUpHeadlessSnapshot(snapAid, { viewOpts: getViewOpts(buf.name), force: Boolean(opts.force), onStatus: (m) => { if (m?.syncNote) setProgress(65, m.syncNote, { busy: true, sym, res }); } });
                 if (isCancelled()) return null;
                 if (cu && Array.isArray(cu.signals) && (cu.ok || cu.modified || cu.deepWarmup || cu.offline)) {
@@ -343,9 +343,9 @@
             buf.cachedInfo = { barsCount: barsCnt, startMs: loaded.rangeStartMs || evalRes.rangeStartMs || 0, endMs: loaded.rangeEndMs || evalRes.rangeEndMs || 0, sourceNote: loaded.aggTo ? `${loaded.aggTo}m from 1m` : String(loaded.sourceRes || res), resolution: normRes(res), broker: loaded.broker || '', isAllCached: true, error: '' };
             if (!opts.compareOnly && getSignalSource(buf.name) !== 'tv_chart') { buf.headlessActive = true; buf.signals = headSorted.slice(); buf.seen = new Set(freshKeys); }
             if (rc && cacheKey) rc.set(cacheKey, { signals: headSorted, keys: freshKeys, info: buf.cachedInfo });
-            if (sm && !opts.compareOnly && snapAid) sm.saveRunSnapshot({ accountId: snapAid, strategyName: buf.name, signalSource: 'headless', sym, res, broker: loaded.broker || wantBroker, code, defs: scriptDefs, inputs: effInputs, tpPolicy: tpPol, viewOpts: getViewOpts(buf.name), signals: headSorted, info: buf.cachedInfo }).catch(() => {});
             if (sym) _lastSymbol = sym;
-            ensureStrategyTabVisible(buf.name); recalculate(buf.name); finishedOk = true;
+            ensureStrategyTabVisible(buf.name); const freshSim = recalculate(buf.name); finishedOk = true;
+            if (sm && !opts.compareOnly && snapAid) sm.saveRunSnapshot({ accountId: snapAid, strategyName: buf.name, signalSource: 'headless', sym, res, broker: loaded.broker || wantBroker, code, defs: scriptDefs, inputs: effInputs, tpPolicy: tpPol, viewOpts: getViewOpts(buf.name), signals: headSorted, simResult: freshSim, info: buf.cachedInfo }).catch(() => {});
             setProgress(100, `✓ Done · ${barsCnt.toLocaleString()} bars · ${evalRes.signals.length.toLocaleString()} signals`, { done: true, sym, res });
             return buf.cachedInfo;
         } catch (err) {
@@ -574,7 +574,7 @@
         if (!buf || !buf.signals.length || root.TVStratTabSession?.isDismissed?.(buf.name)) return null;
         const simSym = buf.targetSym || resolveChartTarget().symbol || _lastSymbol || '';
         const markPx = getMarkPrice(simSym);
-        const bd = root.TVBrokerDefaults?.resolveFromWindow?.(simSym, null) || null, pin = root.TVStrategySnapshotManager?.getPinnedFees?.(buf.tempAccountId) || null;
+        const bd = root.TVBrokerDefaults?.resolveFromWindow?.(simSym, null) || null, srcNow = getSignalSource(buf.name), pin = root.TVStrategySnapshotManager?.getPinnedFees?.(buf.tempAccountId, srcNow) || null;
         const simCs = Number((pin && pin.contractSize) || (bd && bd.contractSize) || getPaper()?.getSymbolSpec?.(simSym)?.contractSize || 0);
         const effLots = opts._sizingCustom ? Math.max(0.0001, Number(opts.fixedLots) || 0.01) : Math.max(0.0001, Number((pin && pin.fixedLots) || (bd && bd.defaultLots) || opts.fixedLots || 0.01));
         const effComm = opts._sizingCustom ? Math.max(0, Number(opts.commissionPerLot) || 0) : Math.max(0, Number((pin && pin.commissionPerLot) ?? (bd && bd.commissionPerLot) ?? opts.commissionPerLot ?? 0));
@@ -584,13 +584,13 @@
         const swapTzOffsetSec = Number((pin && pin.swapTzOffsetSec) ?? (bd && bd.swapTzOffsetSec) ?? 0);
         const barWindow = (buf.cachedInfo && buf.cachedInfo.startMs > 0) ? { startMs: buf.cachedInfo.startMs, endMs: buf.cachedInfo.endMs, barsCount: buf.cachedInfo.barsCount } : null;
         const res = M.simulateSignals(buf.name, buf.signals, { ...opts, symbol: simSym, contractSize: simCs, pipUnit: (pin && pin.pipUnit) || (bd && bd.pipUnit) || 0.01, initialCapital: Math.max(10, Number(opts.initialCapital) || 100000), fixedLots: effLots, commissionPerLot: effComm, spreadPips: effSpread, slippagePips: effSlip, swapPerLotPerDay: effSwap, swapTzOffsetSec, markPrice: markPx, barWindow });
-        const tp = getTempPaper(), srcNow = getSignalSource(buf.name), curRm = String(opts.runMode || 'backtest').toLowerCase();
+        const tp = getTempPaper(), curRm = String(opts.runMode || 'backtest').toLowerCase();
         const combo = { symbol: simSym, res: buf.targetRes || resolveChartTarget().resolution, broker: buf.targetBroker || (buf.cachedInfo?.broker || '') };
         const dstAid = root.TVStrategySnapshotManager?.getAccountId?.(buf.name, srcNow, combo) || buf.tempAccountId;
         if (dstAid) buf.tempAccountId = dstAid;
         if (tp && res && curRm === 'backtest' && !root.TVStratTabSession?.isDismissed?.(buf.name)) {
             tp.syncSimResult(buf.name, res, { accountId: dstAid, signalSource: srcNow, combo, symbol: simSym || 'BTCUSD', currency: resolveDisplayCurrency(buf.name), initialBalance: Math.max(10, Number(opts.initialCapital) || 100000), markPrice: markPx });
-            if (srcNow === 'tv_chart' && buf.chartSignals.length && root.TVStrategySnapshotManager) root.TVStrategySnapshotManager.saveRunSnapshot({ accountId: dstAid, strategyName: buf.name, signalSource: 'tv_chart', sym: simSym, res: combo.res, broker: combo.broker, viewOpts: opts, signals: buf.chartSignals, info: { startMs: buf.chartSignals[0].time, endMs: buf.chartSignals[buf.chartSignals.length - 1].time, barsCount: buf.chartSignals.length } }).catch(() => {});
+            if (srcNow === 'tv_chart' && buf.chartSignals.length && root.TVStrategySnapshotManager) root.TVStrategySnapshotManager.saveRunSnapshot({ accountId: dstAid, strategyName: buf.name, signalSource: 'tv_chart', sym: simSym, res: combo.res, broker: combo.broker, viewOpts: opts, signals: buf.chartSignals, simResult: res, info: { startMs: buf.chartSignals[0].time, endMs: buf.chartSignals[buf.chartSignals.length - 1].time, barsCount: buf.chartSignals.length } }).catch(() => {});
         } else if (curRm !== 'backtest') { root.TVLiveSession?.syncLiveCatchUp?.(buf.name); }
         return res;
     }

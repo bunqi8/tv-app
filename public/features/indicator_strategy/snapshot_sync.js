@@ -314,6 +314,36 @@
         return `<span class="tv-pst-pill" data-snap-chip="${srcBadge}" style="background:${bg};color:${fg};border-color:${bd};" title="${String(title).replace(/"/g, '&quot;')}">${extra}</span>`;
     }
 
+    function renderLedgerCardsHtml({ hlMeta = null, tvMeta = null, activeSource = 'headless', curSym = '$', isRunning = false } = {}) {
+        const fmt = (v) => {
+            const n = Number(v);
+            if (!Number.isFinite(n)) return '—';
+            const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+            return `${n < 0 ? '−' : ''}${curSym}${abs}`;
+        };
+        const fmtSz = (b) => root.TVStrategySnapshotStore?.formatBytes ? root.TVStrategySnapshotStore.formatBytes(b || 0) : '';
+        const card = (src, title, meta, actionsHtml) => {
+            const isAct = activeSource === src;
+            const eq = meta?.summary?.endingEquity;
+            const posCnt = Number(meta?.summary?.openPosCount || 0);
+            const sigs = Number(meta?.signalCount || 0);
+            const chip = meta ? renderStatusChipHtml(meta, { label: meta.syncState === 'synced' ? `● Saved · ${fmtSz(meta.sizeBytes)}` : undefined })
+                : `<span class="tv-pst-pill" style="opacity:.75;">Empty · Click to run</span>`;
+            const sub = meta ? `${sigs.toLocaleString()} sigs${posCnt ? ` · ${posCnt} open` : ''}` : (src === 'headless' ? 'All Cached + delta catch-up' : 'TradingView plotted study signals');
+            return `<div class="tvsp-lcard${isAct ? ' is-act' : ''}${src === 'tv_chart' ? ' is-tv' : ' is-hl'}" data-src="${src}" role="button" tabindex="0">
+                <div class="tvsp-ltop">
+                    <span class="tvsp-ltit"><span class="tvsp-ldot"></span>${title}${isAct ? '<span class="tvsp-ltag">ACTIVE</span>' : ''}</span>
+                    <span class="tvsp-leq">${eq != null ? fmt(eq) : '—'}</span>
+                </div>
+                <div class="tvsp-lmid">${chip}<span class="tvsp-lsub">${sub}</span></div>
+                <div class="tvsp-lacts">${actionsHtml}</div>
+            </div>`;
+        };
+        const hlActs = `<button type="button" class="tvsp-btn sm" data-lcard-act="catch-up"${isRunning ? ' disabled' : ''}>↻ Catch Up</button><button type="button" class="tvsp-btn sm" data-lcard-act="full-rerun"${isRunning ? ' disabled' : ''}>↻ Full Rerun</button>${hlMeta ? '<button type="button" class="tvsp-btn sm danger" data-lcard-act="clear-hl" title="Clear Headless ledger only">Clear</button>' : ''}`;
+        const tvActs = `<button type="button" class="tvsp-btn sm" data-lcard-act="grab-tv">Grab Chart</button>${tvMeta ? '<button type="button" class="tvsp-btn sm danger" data-lcard-act="clear-tv" title="Clear TV Chart ledger only">Clear</button>' : ''}`;
+        return `<div class="tvsp-lgrid">${card('headless', 'Headless (HL)', hlMeta, hlActs)}${card('tv_chart', 'TV Chart (TV)', tvMeta, tvActs)}</div>`;
+    }
+
     const api = {
         fnv1a,
         resToMs,
@@ -324,6 +354,7 @@
         normalizeBarsMs,
         fetchDeltaBars,
         renderStatusChipHtml,
+        renderLedgerCardsHtml,
     };
     if (root) root.TVStrategySnapshotSync = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

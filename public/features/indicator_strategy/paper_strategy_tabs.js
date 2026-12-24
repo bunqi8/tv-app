@@ -215,7 +215,8 @@
                         <button type="button" class="tv-pst-mode-btn ${_chainsView === 'csv' ? 'active' : ''}" data-pst-cv="csv" title="Upload any two exported Chain CSV files to diff them side by side">CSV Diff</button>
                     </div>
                     <span class="tv-pst-pill" style="${pillStyle}">${esc(spanTxt)}</span>
-                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
+                    <div class="tv-pst-mode-seg" title="Switch internal ledger (Headless vs TV Chart) inside this account"><button type="button" class="tv-pst-mode-btn ${!isTvOnly ? 'active' : ''}" data-pst-src="headless">HL</button><button type="button" class="tv-pst-mode-btn ${isTvOnly ? 'active' : ''}" data-pst-src="tv_chart">TV</button></div>
+                    ${(() => { const aidNow = br.getBuffer?.(stratName)?.tempAccountId || getInspectedAccountId(); const mSnap = root.TVStrategySnapshotStore?.getMetaSync?.(aidNow, isTvOnly ? 'tv_chart' : 'headless'); return (mSnap && root.TVStrategySnapshotSync?.renderStatusChipHtml) ? root.TVStrategySnapshotSync.renderStatusChipHtml(mSnap) : ''; })()}
                     ${isLiveOrRep && sess ? '<button type="button" class="tv-pst-btn" data-pst-act="pick-start" title="Click any candle on chart to set start point (scroll freely)">Pick Start Bar</button><button type="button" class="tv-pst-btn" data-pst-act="reset-start" title="Move LIVE START line to NOW and hide older signals">↺ Start from Now</button>' : ''}
                     ${isLiveOrRep && (filtered.hiddenCount > 0 || sess?.showPreStart) ? `<button type="button" class="tv-pst-btn" data-pst-act="toggle-pre">${sess?.showPreStart ? 'Hide Pre-Start' : `Show Pre-Start (${filtered.hiddenCount})`}</button>` : ''}
                 </div>
@@ -293,6 +294,7 @@
             });
         }
         pane.querySelectorAll('[data-pst-cv]').forEach((b) => b.onclick = () => { _chainsView = b.getAttribute('data-pst-cv'); renderPane(stratName); });
+        pane.querySelectorAll('[data-pst-src]').forEach((b) => b.onclick = () => { br.setSignalSource?.(stratName, b.getAttribute('data-pst-src')); renderPane(stratName); });
         pane.querySelector('[data-pst-act="rec-cancel"]')?.addEventListener('click', () => { root.TVChunkRecorder?.cancel?.(); });
         pane.querySelector('[data-pst-act="rec-tv"]')?.addEventListener('click', () => {
             const cr = root.TVChunkRecorder;
@@ -384,13 +386,13 @@
             ? true
             : runner.checkStrategyCombo(cfgNow, { indicatorName: stratName, symbol: curSym, resolution: curRes, broker: feedNow.broker, server: feedNow.server });
         const boundLbl = [cfgNow?.boundSymbol, cfgNow?.boundRes, cfgNow?.boundServer].filter(Boolean).join(' · ');
-        const spui = root.TVStrategyPanelUI;
+        const spui = root.TVStrategyPanelUI, bufNow = br.getBuffer?.(stratName), ledgers = root.TVStrategySnapshotStore?.getAccountLedgersSync?.(bufNow?.tempAccountId || accId) || { hl: null, tv: null };
         spui?.injectStyles?.();
         const topWrap = document.createElement('div');
         topWrap.className = `tvsp-root${isDarkTheme ? ' is-dark' : ''}`;
         topWrap.style.marginBottom = '8px';
         topWrap.innerHTML = spui?.renderTopBarHtml
-            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp })
+            ? spui.renderTopBarHtml({ runMode: mode, srcMode, isTvOnly: srcMode === 'tv_chart', chartStudy, isReplayActive, comboOk, boundLbl, isTemp, hlMeta: ledgers.hl, tvMeta: ledgers.tv, curSym: br.resolveDisplayCurrency?.(stratName) === 'INR' ? '₹' : '$', isRunning: Boolean(bufNow?.cachedBusy) })
             : '';
         const bodyWrap = document.createElement('div');
         pane.innerHTML = '';
@@ -417,26 +419,34 @@
             };
         });
         modeBar.querySelectorAll('[data-src]').forEach((b) => {
-            b.onclick = () => {
+            b.onclick = (e) => {
+                if (e?.target?.closest?.('[data-lcard-act]')) return;
                 const nextSrc = b.getAttribute('data-src');
                 if (nextSrc === (br.getSignalSource?.(stratName) || 'headless')) return;
-                // Update button state immediately in place to prevent double-render tab twitching
-                modeBar.querySelectorAll('[data-src]').forEach((el) => el.classList.toggle('active', el.getAttribute('data-src') === nextSrc));
+                modeBar.querySelectorAll('[data-src]').forEach((el) => el.classList.toggle('is-act', el.getAttribute('data-src') === nextSrc));
                 if (nextSrc === 'tv_chart') root.TVBacktestAutoSync?.unregister?.(stratName);
-                const bufNow = br.getBuffer?.(stratName);
-                const needGrab = nextSrc === 'tv_chart' && !(bufNow?.chartSignals?.length) && Boolean(findChartStudy(stratName));
-                root.FyersAPI?.showToast?.(
-                    nextSrc === 'tv_chart'
-                        ? (needGrab ? 'Source: TV Chart Only — grabbing plotted chart signals…' : 'Source: TradingView Chart Only (zero headless calculation)')
-                        : 'Source: Headless (All Cached bars)',
-                    'info',
-                    2400
-                );
-                setTimeout(() => {
-                    br.setSignalSource?.(stratName, nextSrc);
-                    if (needGrab) triggerChartSignalRescan(stratName);
-                    scheduleRenderPane(stratName);
-                }, 0);
+                const bufCur = br.getBuffer?.(stratName);
+                const needGrab = nextSrc === 'tv_chart' && !(bufCur?.chartSignals?.length) && Boolean(findChartStudy(stratName));
+                root.FyersAPI?.showToast?.(nextSrc === 'tv_chart' ? (needGrab ? 'Switched to TV Chart ledger — grabbing plotted signals…' : 'Switched to TV Chart ledger') : 'Switched to Headless ledger', 'info', 2200);
+                setTimeout(() => { br.setSignalSource?.(stratName, nextSrc); if (needGrab) triggerChartSignalRescan(stratName); scheduleRenderPane(stratName); }, 0);
+            };
+        });
+        modeBar.querySelectorAll('[data-lcard-act]').forEach((btn) => {
+            btn.onclick = async (e) => {
+                e.stopPropagation();
+                const act = btn.getAttribute('data-lcard-act'), aidNow = bufNow?.tempAccountId || accId;
+                if (act === 'catch-up') { br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { force: true }); }
+                else if (act === 'full-rerun') {
+                    if (ledgers.hl && root.TVStrategyLifecycle?.confirmModal && !(await root.TVStrategyLifecycle.confirmModal({ title: 'Run Full Rerun (HL)?', body: 'Recomputes all cached bars from scratch and replaces the saved Headless ledger.', confirmLabel: 'Full Rerun' }))) return;
+                    br.setSignalSource?.(stratName, 'headless'); await br.runAllCachedForStrategy?.(stratName, { force: true, forceFull: true, bypassCache: true });
+                } else if (act === 'grab-tv') { br.setSignalSource?.(stratName, 'tv_chart'); triggerChartSignalRescan(stratName); }
+                else if (act === 'clear-hl' || act === 'clear-tv') {
+                    const src = act === 'clear-tv' ? 'tv_chart' : 'headless';
+                    await root.TVStrategySnapshotManager?.deleteLedger?.(aidNow, src);
+                    if (bufNow) { if (src === 'tv_chart') { bufNow.chartSignals = []; bufNow.chartSeen = new Set(); } else { bufNow.headlessSignals = []; bufNow.headlessActive = false; } if (br.getSignalSource?.(stratName) === src) { bufNow.signals = []; bufNow.seen = new Set(); } }
+                    br.recalculate?.(stratName);
+                }
+                renderPane(stratName);
             };
         });
         modeBar.querySelector('#tv-pst-compare-btn')?.addEventListener('click', () => br.openParityAudit?.(stratName));

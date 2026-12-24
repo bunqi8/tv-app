@@ -5,25 +5,28 @@
  * from `TVBarCache`, so deleting bar cache NEVER deletes saved strategy accounts
  * or executed historical trades.
  *
- * Separate persistent account IDs (still under `paper_temp_*` so `paper_accounts.js`
- * never blasts `localStorage` / cross-tab `StorageEvent` Tag 14 IPC):
- *   - Headless:     `paper_temp_hl_<slug>_<combo>`
- *   - TV Chart Only:`paper_temp_tv_<slug>_<combo>`
+ * Unified Account Model (1 Paper Account row per strategy + symbol + TF):
+ *   - Canonical account ID: `paper_temp_strat_<stratSlug>_<bareSym>_<normRes>`
+ *   - Two isolated internal ledgers inside IDB per account:
+ *       `${accountId}::hl` (Headless)
+ *       `${accountId}::tv` (TV Chart Only)
+ *   - Auto-migrates & deduplicates legacy `paper_temp_hl_*` / `paper_temp_tv_*` keys.
  */
 (function (root) {
     'use strict';
 
     const DB_NAME = 'tv_strategy_snapshots_v1';
-    const DB_VER = 1;
+    const DB_VER = 2;
     const META_STORE = 'meta';
     const CHUNK_STORE = 'chunks';
     const CHUNK_SIZE = 10000;
-    const PREFIX_HL = 'paper_temp_hl_';
-    const PREFIX_TV = 'paper_temp_tv_';
+    const PREFIX_STRAT = 'paper_temp_strat_';
+    const PREFIX_HL_LEGACY = 'paper_temp_hl_';
+    const PREFIX_TV_LEGACY = 'paper_temp_tv_';
 
     let _dbPromise = null;
     let _hydrated = false;
-    const _metaCache = new Map(); // accountId -> meta
+    const _metaCache = new Map(); // ledgerKey (`${accountId}::hl|tv`) -> meta
 
     function slugKey(name, maxLen = 18) {
         return String(name || 'strategy')
@@ -33,39 +36,105 @@
             .slice(0, maxLen) || 'strategy';
     }
 
-    function comboSlug(combo) {
-        if (!combo || typeof combo !== 'object') return '';
-        const sym = String(combo.symbol || '').trim().split(':').pop().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 12);
-        const res = String(combo.res || combo.resolution || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 6);
-        const rawB = String(combo.broker || combo.server || '').trim().toLowerCase().replace(/^mt5@/, '').replace(/[^a-z0-9]+/g, '').slice(0, 10);
-        return [rawB, sym, res].filter(Boolean).join('_');
+    function normSymSlug(symbol) {
+        return String(symbol || '').trim().split(':').pop().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 12);
     }
 
+    function normResSlug(res) {
+        const u = String(res || '').trim().toUpperCase();
+        if (u === '1D' || u === 'D1' || u === 'DAY' || u === 'DAILY') return 'd';
+        if (u === '1W' || u === 'W1' || u === 'WEEK' || u === 'WEEKLY') return 'w';
+        if (u === '1MO' || u === '1MN' || u === 'MN1' || u === 'MN' || u === 'MONTH' || u === 'MONTHLY') return 'm';
+        const mMin = /^(\d+)\s*M$/.exec(u);
+        if (mMin) return mMin[1];
+        const mHr = /^(\d+)\s*H$/.exec(u);
+        if (mHr) return String(Number(mHr[1]) * 60);
+        return u.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 6);
+    }
+
+    function normSource(src) {
+        return String(src || '').toLowerCase() === 'tv_chart' || String(src || '').toLowerCase() === 'tv' ? 'tv_chart' : 'headless';
+    }
+
+    function srcShort(src) {
+        return normSource(src) === 'tv_chart' ? 'tv' : 'hl';
+    }
+
+    function makeCanonicalAccountId(strategyName, combo = null) {
+        const sym = normSymSlug(combo && (combo.symbol || combo.sym));
+        const res = normResSlug(combo && (combo.res || combo.resolution));
+        const parts = [sym, res].filter(Boolean);
+        const s = slugKey(strategyName, parts.length ? 18 : 26);
+        return parts.length ? `${PREFIX_STRAT}${s}_${parts.join('_')}` : `${PREFIX_STRAT}${s}`;
+    }
+
+    // Back-compat alias (accepts old 3-arg signature but always returns canonical 1-row ID)
     function makeAccountId(strategyName, signalSource = 'headless', combo = null) {
-        const src = String(signalSource || '').toLowerCase() === 'tv_chart' ? 'tv' : 'hl';
-        const prefix = src === 'tv' ? PREFIX_TV : PREFIX_HL;
-        const suffix = comboSlug(combo);
-        const s = slugKey(strategyName, suffix ? 18 : 26);
-        return suffix ? `${prefix}${s}_${suffix}` : `${prefix}${s}`;
+        return makeCanonicalAccountId(strategyName, combo);
     }
 
-    function parseSourceFromAccountId(accountId) {
-        const id = String(accountId || '');
-        if (id.startsWith(PREFIX_TV)) return 'tv_chart';
-        if (id.startsWith(PREFIX_HL)) return 'headless';
-        return '';
+    function parseAccountIdFromLedgerKey(key) {
+        const s = String(key || '');
+        const idx = s.indexOf('::');
+        return idx > 0 ? s.slice(0, idx) : s;
+    }
+
+    function makeLedgerKey(accountId, signalSource = 'headless') {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        return `${aid}::${srcShort(signalSource)}`;
+    }
+
+    function isLegacySplitId(accountId) {
+        const s = String(accountId || '');
+        return s.startsWith(PREFIX_HL_LEGACY) || s.startsWith(PREFIX_TV_LEGACY);
+    }
+
+    function isUnifiedStrategyId(accountId) {
+        return String(accountId || '').startsWith(PREFIX_STRAT);
     }
 
     function isPersistentSandboxId(accountId) {
-        return Boolean(parseSourceFromAccountId(accountId));
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        return isUnifiedStrategyId(aid) || isLegacySplitId(aid);
+    }
+
+    function parseSourceFromAccountId(accountId) {
+        const s = String(accountId || '');
+        if (s.endsWith('::tv') || s.startsWith(PREFIX_TV_LEGACY)) return 'tv_chart';
+        if (s.endsWith('::hl') || s.startsWith(PREFIX_HL_LEGACY)) return 'headless';
+        return '';
+    }
+
+    function compactSignal(sig) {
+        if (!sig || typeof sig !== 'object') return sig;
+        const out = {
+            time: Number(sig.time || 0),
+            action: String(sig.action || ''),
+            price: Number(sig.price || 0),
+        };
+        if (sig.chainId) out.chainId = String(sig.chainId);
+        if (sig.tag) out.tag = String(sig.tag);
+        if (Number(sig.qty) > 0) out.qty = Number(sig.qty);
+        if (Number(sig.sl) > 0) out.sl = Number(sig.sl);
+        if (Number(sig.tp) > 0) out.tp = Number(sig.tp);
+        if (Number(sig.beTrigger) > 0) out.beTrigger = Number(sig.beTrigger);
+        if (sig.replaceChain) out.replaceChain = true;
+        if (sig.legOnly) out.legOnly = true;
+        if (sig.symbol) out.symbol = String(sig.symbol);
+        return out;
     }
 
     function estimateSizeBytes(meta, signals = []) {
         let metaLen = 0;
         try { metaLen = JSON.stringify(meta || {}).length; } catch (_) { metaLen = 512; }
         const n = Array.isArray(signals) ? signals.length : Number(meta?.signalCount || 0);
-        // Compact signal row ~140 bytes serialized in IndexedDB structured clone
-        return Math.max(0, metaLen + n * 140);
+        // Sample real compact JSON size when rows are in memory
+        let avg = 72;
+        if (Array.isArray(signals) && signals.length) {
+            const sample = signals.slice(0, Math.min(32, signals.length)).map(compactSignal);
+            try { avg = Math.max(40, Math.round(JSON.stringify(sample).length / sample.length)); } catch (_) {}
+        }
+        return Math.max(0, metaLen + n * avg);
     }
 
     function formatBytes(bytes) {
@@ -110,21 +179,96 @@
         });
     }
 
+    function pickBetterMeta(a, b) {
+        if (!a) return b;
+        if (!b) return a;
+        const aSig = Number(a.signalCount || 0), bSig = Number(b.signalCount || 0);
+        const aEnd = Number(a.barSource?.lastBarMs || 0), bEnd = Number(b.barSource?.lastBarMs || 0);
+        const aUp = Number(a.updatedAt || 0), bUp = Number(b.updatedAt || 0);
+        if (aEnd !== bEnd) return aEnd > bEnd ? a : b;
+        if (aSig !== bSig) return aSig > bSig ? a : b;
+        return aUp >= bUp ? a : b;
+    }
+
+    async function migrateLegacyKeysIfNeeded(db, rows) {
+        const legacyRows = rows.filter((r) => r && r.accountId && isLegacySplitId(r.accountId));
+        if (!legacyRows.length) return rows;
+        const byTarget = new Map();
+        const toDelete = [];
+        for (const r of legacyRows) {
+            const src = r.signalSource || parseSourceFromAccountId(r.accountId) || 'headless';
+            const canonId = makeCanonicalAccountId(r.strategyName || 'Strategy', { symbol: r.symbol, res: r.res });
+            const lKey = makeLedgerKey(canonId, src);
+            const prevBest = byTarget.get(lKey);
+            const chosen = pickBetterMeta(prevBest ? prevBest.meta : null, r);
+            if (chosen === r) {
+                if (prevBest) toDelete.push(prevBest.oldKey);
+                byTarget.set(lKey, { oldKey: r.accountId, canonId, lKey, src, meta: r });
+            } else {
+                toDelete.push(r.accountId);
+            }
+        }
+        // Migrate winning legacy entries cleanly into canonical keys & prune duplicates
+        for (const item of byTarget.values()) {
+            const loaded = await loadSnapshotRaw(db, item.oldKey);
+            if (loaded && loaded.meta) {
+                const compactRows = (loaded.signals || []).map(compactSignal);
+                const newMeta = { ...loaded.meta, accountId: item.canonId, ledgerKey: item.lKey, signalSource: item.src, persistentSandbox: true };
+                await saveSnapshot(item.canonId, newMeta, compactRows, item.src);
+            }
+            toDelete.push(item.oldKey);
+        }
+        for (const oldId of new Set(toDelete)) {
+            await deleteRawKey(db, oldId);
+        }
+        return getAllFromStore(db, META_STORE);
+    }
+
     async function hydrateMetas() {
         if (_hydrated) return listMetasSync();
         const db = await openDb();
         _hydrated = true;
         if (!db) return [];
-        const rows = await getAllFromStore(db, META_STORE);
+        let rows = await getAllFromStore(db, META_STORE);
+        if (rows.some((r) => r && isLegacySplitId(r.accountId))) {
+            rows = await migrateLegacyKeysIfNeeded(db, rows);
+        }
         _metaCache.clear();
         for (const r of rows) {
-            if (r && r.accountId) _metaCache.set(String(r.accountId), r);
+            if (!r || !r.accountId) continue;
+            const k = r.ledgerKey || makeLedgerKey(r.accountId, r.signalSource || 'headless');
+            _metaCache.set(k, { ...r, ledgerKey: k });
         }
         return listMetasSync();
     }
 
-    function getMetaSync(accountId) {
-        return _metaCache.get(String(accountId || '')) || null;
+    function getMetaSync(accountId, signalSource = '') {
+        const s = String(accountId || '');
+        if (!s) return null;
+        if (signalSource) return _metaCache.get(makeLedgerKey(s, signalSource)) || null;
+        return _metaCache.get(s) || _metaCache.get(makeLedgerKey(s, 'headless')) || _metaCache.get(makeLedgerKey(s, 'tv_chart')) || null;
+    }
+
+    function getAccountLedgersSync(accountId) {
+        const aid = parseAccountIdFromLedgerKey(accountId);
+        return {
+            hl: _metaCache.get(`${aid}::hl`) || null,
+            tv: _metaCache.get(`${aid}::tv`) || null,
+        };
+    }
+
+    function listAccountsSync() {
+        const map = new Map();
+        for (const m of _metaCache.values()) {
+            if (!m || !m.accountId) continue;
+            const aid = parseAccountIdFromLedgerKey(m.accountId);
+            if (!map.has(aid)) map.set(aid, { accountId: aid, strategyName: m.strategyName, symbol: m.symbol, res: m.res, broker: m.broker, currency: m.currency || 'USD', initialCapital: Number(m.initialCapital || 100000), hl: null, tv: null, sizeBytes: 0, updatedAt: 0 });
+            const g = map.get(aid);
+            if (normSource(m.signalSource) === 'tv_chart') g.tv = m; else g.hl = m;
+            g.sizeBytes += Number(m.sizeBytes || 0);
+            g.updatedAt = Math.max(g.updatedAt, Number(m.updatedAt || 0));
+        }
+        return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
     }
 
     function listMetasSync() {
@@ -137,11 +281,23 @@
         return sum;
     }
 
-    function deleteAccountChunksInTx(store, accountId) {
+    function deleteRawKey(db, rawKey) {
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
+                tx.objectStore(META_STORE).delete(rawKey);
+                deleteAccountChunksInTx(tx.objectStore(CHUNK_STORE), rawKey);
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = tx.onabort = () => resolve(false);
+            } catch (_) { resolve(false); }
+        });
+    }
+
+    function deleteAccountChunksInTx(store, ledgerKey) {
         return new Promise((resolve) => {
             try {
                 const idx = store.index('byAccount');
-                const req = idx.openKeyCursor(IDBKeyRange.only(accountId));
+                const req = idx.openKeyCursor(IDBKeyRange.only(ledgerKey));
                 req.onsuccess = () => {
                     const cur = req.result;
                     if (!cur) { resolve(true); return; }
@@ -153,45 +309,50 @@
         });
     }
 
-    async function saveSnapshot(accountId, meta = {}, signals = null) {
-        const aid = String(accountId || '').trim();
+    async function saveSnapshot(accountId, meta = {}, signals = null, signalSource = '') {
+        const aid = parseAccountIdFromLedgerKey(accountId);
         if (!aid || !isPersistentSandboxId(aid)) return false;
-        const prev = _metaCache.get(aid) || {};
+        const src = normSource(signalSource || meta.signalSource || parseSourceFromAccountId(accountId));
+        const lKey = makeLedgerKey(aid, src);
+        const prev = _metaCache.get(lKey) || {};
         const hasSigs = Array.isArray(signals);
-        const chunkCount = hasSigs ? Math.ceil(signals.length / CHUNK_SIZE) : Number(prev.chunkCount || 0);
-        const signalCount = hasSigs ? signals.length : Number(meta.signalCount ?? prev.signalCount ?? 0);
+        const compactRows = hasSigs ? signals.map(compactSignal) : null;
+        const chunkCount = hasSigs ? Math.ceil(compactRows.length / CHUNK_SIZE) : Number(prev.chunkCount || 0);
+        const signalCount = hasSigs ? compactRows.length : Number(meta.signalCount ?? prev.signalCount ?? 0);
         const rec = {
             ...prev,
             ...meta,
             accountId: aid,
-            signalSource: meta.signalSource || parseSourceFromAccountId(aid) || 'headless',
+            ledgerKey: lKey,
+            signalSource: src,
             persistentSandbox: true,
             signalCount,
             chunkCount,
             updatedAt: Date.now(),
         };
-        rec.sizeBytes = estimateSizeBytes(rec, hasSigs ? signals : null);
-        _metaCache.set(aid, rec);
+        rec.sizeBytes = estimateSizeBytes(rec, hasSigs ? compactRows : null);
+        _metaCache.set(lKey, rec);
         const db = await openDb();
         if (!db) return false;
         return new Promise((resolve) => {
             try {
                 const stores = hasSigs ? [META_STORE, CHUNK_STORE] : [META_STORE];
                 const tx = db.transaction(stores, 'readwrite');
-                tx.objectStore(META_STORE).put(rec);
+                // Key stored in META_STORE uses `accountId` field as keyPath -> use ledgerKey for unified entries!
+                tx.objectStore(META_STORE).put({ ...rec, accountId: lKey, baseAccountId: aid });
                 if (hasSigs) {
                     const cs = tx.objectStore(CHUNK_STORE);
                     const oldChunks = Number(prev.chunkCount || 0);
                     for (let i = 0; i < chunkCount; i++) {
                         const start = i * CHUNK_SIZE;
                         cs.put({
-                            key: `${aid}#${i}`,
-                            accountId: aid,
+                            key: `${lKey}#${i}`,
+                            accountId: lKey,
                             idx: i,
-                            rows: signals.slice(start, start + CHUNK_SIZE),
+                            rows: compactRows.slice(start, start + CHUNK_SIZE),
                         });
                     }
-                    for (let i = chunkCount; i < oldChunks; i++) cs.delete(`${aid}#${i}`);
+                    for (let i = chunkCount; i < oldChunks; i++) cs.delete(`${lKey}#${i}`);
                 }
                 tx.oncomplete = () => resolve(true);
                 tx.onerror = tx.onabort = () => resolve(false);
@@ -199,23 +360,19 @@
         });
     }
 
-    async function loadSnapshot(accountId) {
-        const aid = String(accountId || '').trim();
-        if (!aid) return null;
-        const db = await openDb();
-        if (!db) return null;
+    async function loadSnapshotRaw(db, rawKey) {
         const meta = await new Promise((resolve) => {
             try {
                 const tx = db.transaction(META_STORE, 'readonly');
-                const req = tx.objectStore(META_STORE).get(aid);
+                const req = tx.objectStore(META_STORE).get(rawKey);
                 req.onsuccess = () => resolve(req.result || null);
                 req.onerror = () => resolve(null);
             } catch (_) { resolve(null); }
         });
         if (!meta) return null;
-        _metaCache.set(aid, meta);
+        const normMeta = { ...meta, accountId: meta.baseAccountId || parseAccountIdFromLedgerKey(rawKey), ledgerKey: rawKey };
         const chunkCount = Math.max(0, Number(meta.chunkCount || 0));
-        if (!chunkCount) return { meta, signals: [] };
+        if (!chunkCount) return { meta: normMeta, signals: [] };
         const signals = [];
         const chunks = await new Promise((resolve) => {
             try {
@@ -224,7 +381,7 @@
                 const out = new Array(chunkCount);
                 let pending = chunkCount;
                 for (let i = 0; i < chunkCount; i++) {
-                    const req = cs.get(`${aid}#${i}`);
+                    const req = cs.get(`${rawKey}#${i}`);
                     req.onsuccess = () => { out[i] = req.result?.rows || []; if (--pending === 0) resolve(out); };
                     req.onerror = () => { out[i] = []; if (--pending === 0) resolve(out); };
                 }
@@ -234,52 +391,72 @@
             const rows = chunks[i];
             if (Array.isArray(rows)) for (let j = 0; j < rows.length; j++) signals.push(rows[j]);
         }
-        return { meta, signals };
+        return { meta: normMeta, signals };
+    }
+
+    async function loadSnapshot(accountId, signalSource = '') {
+        const db = await openDb();
+        if (!db) return null;
+        const lKey = signalSource ? makeLedgerKey(accountId, signalSource) : (String(accountId || '').includes('::') ? String(accountId) : makeLedgerKey(accountId, 'headless'));
+        const res = await loadSnapshotRaw(db, lKey);
+        if (res && res.meta) _metaCache.set(lKey, res.meta);
+        return res;
+    }
+
+    async function deleteLedger(accountId, signalSource = 'headless') {
+        const lKey = makeLedgerKey(accountId, signalSource);
+        _metaCache.delete(lKey);
+        const db = await openDb();
+        return db ? deleteRawKey(db, lKey) : true;
     }
 
     async function deleteSnapshot(accountId) {
-        const aid = String(accountId || '').trim();
+        const aid = parseAccountIdFromLedgerKey(accountId);
         if (!aid) return false;
-        _metaCache.delete(aid);
+        const keys = [`${aid}::hl`, `${aid}::tv`, aid];
+        for (const k of keys) _metaCache.delete(k);
         const db = await openDb();
         if (!db) return true;
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
-                tx.objectStore(META_STORE).delete(aid);
-                deleteAccountChunksInTx(tx.objectStore(CHUNK_STORE), aid);
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = tx.onabort = () => resolve(false);
-            } catch (_) { resolve(false); }
-        });
+        for (const k of keys) await deleteRawKey(db, k);
+        return true;
     }
 
-    function updateMetaStatus(accountId, patch = {}) {
-        const aid = String(accountId || '').trim();
-        const cur = _metaCache.get(aid);
+    function updateMetaStatus(accountId, patch = {}, signalSource = '') {
+        const lKey = signalSource ? makeLedgerKey(accountId, signalSource) : (String(accountId || '').includes('::') ? String(accountId) : makeLedgerKey(accountId, 'headless'));
+        const cur = _metaCache.get(lKey);
         if (!cur) return null;
         const next = { ...cur, ...patch, updatedAt: Date.now() };
-        _metaCache.set(aid, next);
-        saveSnapshot(aid, next, null).catch(() => {});
+        _metaCache.set(lKey, next);
+        saveSnapshot(parseAccountIdFromLedgerKey(lKey), next, null, next.signalSource).catch(() => {});
         return next;
     }
 
     const api = {
         DB_NAME,
         CHUNK_SIZE,
-        PREFIX_HL,
-        PREFIX_TV,
+        PREFIX_STRAT,
+        PREFIX_HL: PREFIX_STRAT,
+        PREFIX_TV: PREFIX_STRAT,
+        makeCanonicalAccountId,
         makeAccountId,
+        makeLedgerKey,
+        parseAccountIdFromLedgerKey,
         parseSourceFromAccountId,
+        isLegacySplitId,
+        isUnifiedStrategyId,
         isPersistentSandboxId,
+        compactSignal,
         estimateSizeBytes,
         formatBytes,
         hydrateMetas,
         getMetaSync,
+        getAccountLedgersSync,
+        listAccountsSync,
         listMetasSync,
         getTotalSizeBytes,
         saveSnapshot,
         loadSnapshot,
+        deleteLedger,
         deleteSnapshot,
         updateMetaStatus,
     };

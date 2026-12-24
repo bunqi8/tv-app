@@ -9,20 +9,29 @@ const mgr = require('../public/features/indicator_strategy/snapshot_manager.js')
 const tempPaper = require('../public/features/indicator_strategy/temp_paper.js');
 const brokerDefaults = require('../public/features/indicator_strategy/broker_defaults.js');
 
-test('separate persistent HL and TV account IDs per strategy + combo', () => {
-    const combo = { symbol: 'MT5:XAUUSD', res: '5', broker: 'FIVEPERCENTONLINE-REAL' };
-    const hlId = store.makeAccountId('Trendline Touch Retest', 'headless', combo);
-    const tvId = store.makeAccountId('Trendline Touch Retest', 'tv_chart', combo);
-    assert.ok(hlId.startsWith('paper_temp_hl_'));
-    assert.ok(tvId.startsWith('paper_temp_tv_'));
-    assert.notEqual(hlId, tvId);
-    assert.equal(store.parseSourceFromAccountId(hlId), 'headless');
-    assert.equal(store.parseSourceFromAccountId(tvId), 'tv_chart');
-    assert.equal(store.parseSourceFromAccountId('paper_temp_plain'), '');
-    assert.equal(store.isPersistentSandboxId(hlId), true);
-    assert.equal(store.isPersistentSandboxId(tvId), true);
+test('unified canonical account ID ignores broker variance and splits HL/TV internally via ledger keys', () => {
+    const combo1 = { symbol: 'MT5:XAUUSD', res: '5', broker: 'FIVEPERCENTONLINE-REAL' };
+    const combo2 = { symbol: 'XAUUSD', res: '5m', broker: '' };
+    const id1 = store.makeCanonicalAccountId('Trendline Touch Retest', combo1);
+    const id2 = store.makeCanonicalAccountId('Trendline Touch Retest', combo2);
+    assert.ok(id1.startsWith('paper_temp_strat_'));
+    assert.equal(id1, id2, 'broker string variance must NEVER create duplicate strategy accounts');
+    assert.equal(store.makeAccountId('Trendline Touch Retest', 'headless', combo1), id1);
+    assert.equal(store.makeAccountId('Trendline Touch Retest', 'tv_chart', combo2), id1);
+    const hlKey = store.makeLedgerKey(id1, 'headless');
+    const tvKey = store.makeLedgerKey(id1, 'tv_chart');
+    assert.equal(hlKey, `${id1}::hl`);
+    assert.equal(tvKey, `${id1}::tv`);
+    assert.equal(store.parseSourceFromAccountId(hlKey), 'headless');
+    assert.equal(store.parseSourceFromAccountId(tvKey), 'tv_chart');
+    assert.equal(store.isUnifiedStrategyId(id1), true);
+    assert.equal(store.isPersistentSandboxId(id1), true);
+    assert.equal(store.isLegacySplitId('paper_temp_hl_foo_xauusd_5'), true);
     assert.equal(store.isPersistentSandboxId('paper_temp_plain'), false);
     assert.equal(store.isPersistentSandboxId('paper_default'), false);
+    const c = store.compactSignal({ time: 1700000000000, action: 'BUY', chainId: 'C1', price: 3500, open: 3499, high: 3502, low: 3498, close: 3500, tag: 'entry' });
+    assert.equal(c.open, undefined, 'redundant OHLC must be stripped in compact snapshot rows');
+    assert.equal(c.price, 3500);
 });
 
 test('fingerprint detects code, inputs, TP policy, fees, broker spec, and bar source drift', () => {
@@ -153,7 +162,23 @@ test('renderStatusChipHtml renders HL/TV state badges and size', () => {
     assert.ok(tvHtml.includes('data-snap-chip="TV"'));
 });
 
-test('removeAllTempAccounts preserves persistent HL/TV accounts unless includePersistent is true', () => {
+test('renderLedgerCardsHtml renders unified HL and TV internal ledger cards with active indicator and actions', () => {
+    const html = sync.renderLedgerCardsHtml({
+        hlMeta: { signalSource: 'headless', syncState: 'synced', signalCount: 1500, sizeBytes: 120000, summary: { endingEquity: 94488.33, openPosCount: 2 } },
+        tvMeta: { signalSource: 'tv_chart', syncState: 'synced', signalCount: 80, sizeBytes: 8000, summary: { endingEquity: 100250, openPosCount: 0 } },
+        activeSource: 'headless',
+        curSym: '$',
+    });
+    assert.ok(html.includes('Headless (HL)'));
+    assert.ok(html.includes('TV Chart (TV)'));
+    assert.ok(html.includes('$94,488.33'));
+    assert.ok(html.includes('$100,250'));
+    assert.ok(html.includes('2 open'));
+    assert.ok(html.includes('data-lcard-act="catch-up"'));
+    assert.ok(html.includes('data-lcard-act="grab-tv"'));
+});
+
+test('removeAllTempAccounts preserves unified persistent strategy accounts unless includePersistent is true', () => {
     const prevPt = globalThis.PaperTrading;
     const prevSt = globalThis.TVStrategySnapshotStore;
     try {
@@ -166,21 +191,22 @@ test('removeAllTempAccounts preserves persistent HL/TV accounts unless includePe
             _statsCache: new Map(),
             notifyListeners() {},
         };
-        const hl = tempPaper.ensureTempAccount('My Strat', { signalSource: 'headless', symbol: 'XAUUSD', res: '5' });
-        const tv = tempPaper.ensureTempAccount('My Strat', { signalSource: 'tv_chart', symbol: 'XAUUSD', res: '5' });
+        const unified = tempPaper.ensureTempAccount('My Strat', { accountId: store.makeCanonicalAccountId('My Strat', { symbol: 'XAUUSD', res: '5' }), symbol: 'XAUUSD', res: '5' });
         const tmp = tempPaper.ensureTempAccount('My Strat', { symbol: 'XAUUSD', res: '5' });
-        assert.ok(hl.id.startsWith('paper_temp_hl_'));
-        assert.ok(tv.id.startsWith('paper_temp_tv_'));
-        assert.ok(tmp.id.startsWith('paper_temp_my_strat'));
-        assert.equal(globalThis.PaperTrading._meta.accounts.length, 3);
+        assert.ok(unified.id.startsWith('paper_temp_strat_'));
+        assert.equal(unified.persistentSandbox, true);
+        assert.equal(globalThis.PaperTrading._meta.accounts.length, 1, 'ensureTempAccount returns unified canonical account instead of creating a duplicate temp row');
+        const legacyTmp = tempPaper.ensureTempAccount('Other', { accountId: 'paper_temp_legacy_other' });
+        assert.equal(globalThis.PaperTrading._meta.accounts.length, 2);
 
-        const removedDefault = tempPaper.removeAllTempAccounts('My Strat');
+        const removedDefault = tempPaper.removeAllTempAccounts('Other');
         assert.equal(removedDefault, 1);
-        assert.deepEqual(globalThis.PaperTrading._meta.accounts.map((a) => a.id).sort(), [hl.id, tv.id].sort());
+        assert.deepEqual(globalThis.PaperTrading._meta.accounts.map((a) => a.id), [unified.id]);
 
         const removedAll = tempPaper.removeAllTempAccounts('My Strat', null, { includePersistent: true });
-        assert.equal(removedAll, 2);
+        assert.equal(removedAll, 1);
         assert.equal(globalThis.PaperTrading._meta.accounts.length, 0);
+        void tmp; void legacyTmp;
     } finally {
         globalThis.PaperTrading = prevPt;
         globalThis.TVStrategySnapshotStore = prevSt;

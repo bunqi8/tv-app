@@ -154,7 +154,25 @@
     }
 
     function buildItems(brokerKey, snap) {
-        const accounts = (snap && Array.isArray(snap.accounts)) ? snap.accounts : [];
+        const rawAccounts = (snap && Array.isArray(snap.accounts)) ? snap.accounts : [];
+        const unifiedStrats = new Set();
+        for (const a of rawAccounts) {
+            if (a && String(a.id || '').startsWith('paper_temp_strat_') && a.strategyName) {
+                unifiedStrats.add(String(a.strategyName).trim().toLowerCase());
+            }
+        }
+        // Hide obsolete plain `paper_temp_*` duplicate whenever a unified strategy account exists for the same strategy
+        const accounts = brokerKey === 'paper'
+            ? rawAccounts.filter((a) => {
+                if (!a) return false;
+                const id = String(a.id || '');
+                if (id.startsWith('paper_temp_') && !id.startsWith('paper_temp_strat_') && !id.startsWith('paper_temp_hl_') && !id.startsWith('paper_temp_tv_')) {
+                    const nm = String(a.strategyName || '').trim().toLowerCase();
+                    if (nm && unifiedStrats.has(nm)) return false;
+                }
+                return true;
+            })
+            : rawAccounts;
         const targetId = snap && snap.targetAccount ? String(snap.targetAccount.id || snap.targetAccount.fy_id || '') : '';
         const sym = (snap && snap.currencySym) || '$';
         const items = accounts.map((a) => {
@@ -204,10 +222,14 @@
             const hasStrategy = Boolean(stratName);
             const plotEntry = hasStrategy ? (root.TVStrategyPlotController?.getEntry?.(id) || null) : null;
             const isTempAcc = Boolean(a.ephemeral || id.startsWith('paper_temp_'));
-            const srcKind = String(a.signalSource || root.TVStrategySnapshotStore?.parseSourceFromAccountId?.(id) || '');
-            const isPersistentStrat = Boolean(a.persistentSandbox || root.TVStrategySnapshotStore?.isPersistentSandboxId?.(id));
-            const snapMeta = isPersistentStrat ? (root.TVStrategySnapshotStore?.getMetaSync?.(id) || null) : null;
-            if (snapMeta?.sizeBytes && root.TVStrategySnapshotStore?.formatBytes) subParts.push(root.TVStrategySnapshotStore.formatBytes(snapMeta.sizeBytes));
+            const stStore = root.TVStrategySnapshotStore;
+            const isPersistentStrat = Boolean(a.persistentSandbox || stStore?.isPersistentSandboxId?.(id));
+            const ledgers = isPersistentStrat && stStore?.getAccountLedgersSync ? stStore.getAccountLedgersSync(id) : { hl: null, tv: null };
+            const hasHl = Boolean(a.hasHlLedger || ledgers.hl);
+            const hasTv = Boolean(a.hasTvLedger || ledgers.tv);
+            const srcKind = hasHl && hasTv ? 'hl_tv' : (hasTv ? 'tv_chart' : (hasHl ? 'headless' : String(a.signalSource || stStore?.parseSourceFromAccountId?.(id) || '')));
+            const totalSz = (Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0)) || Number(a.snapshotSizeBytes || 0);
+            if (isPersistentStrat && totalSz > 0 && stStore?.formatBytes) subParts.push(stStore.formatBytes(totalSz));
             const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
             const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${srcKind} ${id}`.toLowerCase();
             return {
@@ -315,7 +337,7 @@
             listEl.innerHTML = vis.map((it, i) => {
                 const showStratHdr = brokerKey === 'paper' && it.isPersistentStrat && (i === 0 || !vis[i - 1].isPersistentStrat);
                 const hdr = showStratHdr ? `<div style="padding:5px 8px 3px;font-size:9.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:${isDarkTheme() ? '#94a3b8' : '#64748b'};opacity:.85;">Strategy Accounts (Saved)</div>` : '';
-                const srcBadge = it.isPersistentStrat && it.srcKind ? `<span class="tv-bam-pill" style="${it.srcKind === 'tv_chart' ? 'background:rgba(8,153,129,0.14);color:#047857;' : 'background:rgba(37,99,235,0.14);color:#1d4ed8;'}">${it.srcKind === 'tv_chart' ? 'TV' : 'HL'}</span>` : '';
+                const srcBadge = it.isPersistentStrat && it.srcKind ? `<span class="tv-bam-pill" style="${it.srcKind === 'tv_chart' ? 'background:rgba(8,153,129,0.14);color:#047857;' : (it.srcKind === 'hl_tv' ? 'background:rgba(99,102,241,0.14);color:#4338ca;' : 'background:rgba(37,99,235,0.14);color:#1d4ed8;')}">${it.srcKind === 'hl_tv' ? 'HL·TV' : (it.srcKind === 'tv_chart' ? 'TV' : 'HL')}</span>` : '';
                 return `${hdr}<div class="tv-bam-row${it.isSelected ? ' is-sel' : ''}${it.locked ? ' is-lock' : ''}${i === kbdIdx ? ' is-kbd' : ''}" data-id="${esc(it.id)}" role="option" aria-selected="${it.isSelected ? 'true' : 'false'}" title="${esc(it.locked ? it.lockReason : it.name)}">
                     <div class="tv-bam-top">
                         <div class="tv-bam-left">
