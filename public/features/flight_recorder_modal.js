@@ -1325,11 +1325,12 @@
             console.error(`[FlightRecorder] 🚨🚨 CRITICAL CIRCUIT-BREAKER: Memory reached ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
             fr.recordError({ type: 'auto_heal_stage3_reload', message: `Critical Circuit-Breaker: Orderly session refresh triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
             try {
-                const raw = localStorage.getItem('tv_fr_session_current');
+                const ts = window.sessionStorage || localStorage;
+                const raw = ts.getItem('tv_fr_session_current');
                 if (raw) {
                     const sess = JSON.parse(raw);
                     sess.orderlyShutdown = true; sess.autoHealReload = true; sess.shutdownTime = now; sess.finalMem = mem;
-                    localStorage.setItem('tv_fr_session_current', JSON.stringify(sess));
+                    ts.setItem('tv_fr_session_current', JSON.stringify(sess));
                 }
             } catch (_) {}
             if (window.tvWidget && typeof window.tvWidget.saveChartToServer === 'function') { try { window.tvWidget.saveChartToServer(); } catch (_) {} }

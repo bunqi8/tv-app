@@ -167,7 +167,6 @@
                     if (this._pendingSlowBootReport) {
                         const pending = this._pendingSlowBootReport;
                         this._pendingSlowBootReport = null;
-            this._pendingCrashAutopsy = null;
                         this.saveSlowBootToIndexedDB(pending);
                     }
                 };
@@ -677,18 +676,19 @@
                     this.lastHeartbeatTime = snapshot.t;
                     this.timeline.push(snapshot);
                     if (this.timeline.length > TIMELINE_MAX_ITEMS) this.timeline.shift();
-                    // Persist timeline & session every 6th beat (~30s, or >=60s if hidden) to prevent cross-tab StorageEvent IPC storms
+                    // Persist session & timeline to per-tab sessionStorage (0 cross-tab StorageEvent IPC & 0 multi-tab collision)
                     this._tlBeat = (this._tlBeat || 0) + 1;
                     const hidden = typeof document !== 'undefined' && document.hidden;
                     if (this._tlBeat % (hidden ? 12 : 6) === 0) {
-                        localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
-                        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ sessionId: this.sessionId, startTime: this.startTime, lastHeartbeatTime: this.lastHeartbeatTime, orderlyShutdown: false, uptimeSec: Math.floor((this.lastHeartbeatTime - this.startTime) / 1000), finalMem: snapshot.mem, finalDom: snapshot.dom, finalCache: snapshot.cache, userAgent: navigator.userAgent }));
+                        const ts = this._tabStore();
+                        ts.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
+                        ts.setItem(STORAGE_KEY_SESSION, JSON.stringify({ sessionId: this.sessionId, startTime: this.startTime, lastHeartbeatTime: this.lastHeartbeatTime, orderlyShutdown: false, uptimeSec: Math.floor((this.lastHeartbeatTime - this.startTime) / 1000), finalMem: snapshot.mem, finalDom: snapshot.dom, finalCache: snapshot.cache, userAgent: navigator.userAgent }));
                     }
                     this.updateHUD(snapshot);
                     if (snapshot.mem) {
-                        if (snapshot.mem.pctOfLimit >= 82 || snapshot.mem.usedMB >= 3400) this.triggerStage3AutoReloadCircuitBreaker(snapshot.mem);
-                        else if (snapshot.mem.pctOfLimit >= 67 || snapshot.mem.usedMB >= 2800) this.triggerStage2DeepPurge(snapshot.mem);
-                        else if (snapshot.mem.pctOfLimit >= 52 || snapshot.mem.usedMB >= 2200) this.triggerStage1DefensivePurge(snapshot.mem);
+                        if (snapshot.mem.pctOfLimit >= 76 || snapshot.mem.usedMB >= 3200) this.triggerStage3AutoReloadCircuitBreaker(snapshot.mem);
+                        else if (snapshot.mem.pctOfLimit >= 58 || snapshot.mem.usedMB >= 2400) this.triggerStage2DeepPurge(snapshot.mem);
+                        else if (snapshot.mem.pctOfLimit >= 43 || snapshot.mem.usedMB >= 1800) this.triggerStage1DefensivePurge(snapshot.mem);
                         else if (snapshot.mem.usedMB >= 950 && window.TVMemoryDiagMath?.runSafeMemoryRelief) window.TVMemoryDiagMath.runSafeMemoryRelief('purge_all', window);
                     }
                 } catch (_) {}
@@ -717,12 +717,14 @@
         // 5. Shutdown & Crash Detection
         // ==========================================
 
+        _tabStore() { try { return window.sessionStorage || localStorage; } catch (_) { return localStorage; } }
+
         installShutdownHandlers() {
             const markOrderly = () => {
                 try {
                     this._flushLs();
-                    const raw = localStorage.getItem(STORAGE_KEY_SESSION);
-                    if (raw) { const sess = JSON.parse(raw); sess.orderlyShutdown = true; sess.shutdownTime = Date.now(); localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sess)); }
+                    const ts = this._tabStore(), raw = ts.getItem(STORAGE_KEY_SESSION);
+                    if (raw) { const sess = JSON.parse(raw); sess.orderlyShutdown = true; sess.shutdownTime = Date.now(); ts.setItem(STORAGE_KEY_SESSION, JSON.stringify(sess)); }
                 } catch (_) {}
             };
             window.addEventListener('beforeunload', markOrderly); window.addEventListener('pagehide', markOrderly);
@@ -730,53 +732,44 @@
 
         registerSessionStart() {
             try {
-                // Initialize clean buffers for new session
-                this.timeline = [];
-                this.errors = [];
-                const sessionData = {
-                    sessionId: this.sessionId,
-                    startTime: this.startTime,
-                    lastHeartbeatTime: this.lastHeartbeatTime,
-                    orderlyShutdown: false,
-                    uptimeSec: 0,
-                    userAgent: navigator.userAgent
-                };
-                localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sessionData));
-                localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify([]));
-                localStorage.setItem(STORAGE_KEY_ERRORS, JSON.stringify([]));
+                this.timeline = []; this.errors = [];
+                const ts = this._tabStore();
+                ts.setItem(STORAGE_KEY_SESSION, JSON.stringify({ sessionId: this.sessionId, startTime: this.startTime, lastHeartbeatTime: this.lastHeartbeatTime, orderlyShutdown: false, uptimeSec: 0, userAgent: navigator.userAgent }));
+                ts.setItem(STORAGE_KEY_TIMELINE, JSON.stringify([]));
+                // Prune legacy shared localStorage session/timeline keys that caused multi-tab false crash alerts.
+                try { localStorage.removeItem(STORAGE_KEY_SESSION); localStorage.removeItem(STORAGE_KEY_TIMELINE); } catch (_) {}
             } catch (_) {}
         }
 
         checkPreviousSessionCrash() {
             try {
-                const prevSessionRaw = localStorage.getItem(STORAGE_KEY_SESSION);
-                const prevTimelineRaw = localStorage.getItem(STORAGE_KEY_TIMELINE);
+                const ts = this._tabStore();
+                const prevSessionRaw = ts.getItem(STORAGE_KEY_SESSION);
+                const prevTimelineRaw = ts.getItem(STORAGE_KEY_TIMELINE);
                 const prevErrorsRaw = localStorage.getItem(STORAGE_KEY_ERRORS);
-
-                if (!prevSessionRaw) return;
+                if (!prevSessionRaw) {
+                    try {
+                        const saved = localStorage.getItem(STORAGE_KEY_LAST_CRASH);
+                        if (saved) {
+                            const parsed = JSON.parse(saved);
+                            const isLegacyFalsePos = parsed?.diagnosis?.verdict === 'SUMMARY' && (parsed.finalSnapshot?.mem?.pctOfLimit || 0) < 40 && (parsed.finalSnapshot?.recentErrorsCount || 0) === 0;
+                            if (isLegacyFalsePos) localStorage.removeItem(STORAGE_KEY_LAST_CRASH);
+                            else this._pendingCrashAutopsy = parsed;
+                        }
+                    } catch (_) {}
+                    return;
+                }
                 const prevSession = JSON.parse(prevSessionRaw);
                 const prevTimeline = prevTimelineRaw ? JSON.parse(prevTimelineRaw) : [];
                 const prevErrors = prevErrorsRaw ? JSON.parse(prevErrorsRaw) : [];
-
-                // Criteria for abnormal crash:
-                // 1. orderlyShutdown is FALSE (neither beforeunload nor pagehide ran)
-                // 2. Previous session ran for at least 30 seconds
-                // 3. Last heartbeat was recorded in the past
-                const wasAbnormal = prevSession.orderlyShutdown === false && 
-                                   (prevSession.uptimeSec && prevSession.uptimeSec >= 25);
-
+                const wasAbnormal = prevSession.orderlyShutdown === false && (prevSession.uptimeSec && prevSession.uptimeSec >= 25);
                 if (prevSession.autoHealReload) {
-                    const finalMB = prevSession.finalMem ? prevSession.finalMem.usedMB : '3400';
-                    console.log(`[FlightRecorder] ✓ Session successfully auto-healed after reaching ${finalMB} MB. Continuing streaming seamlessly.`);
-                    setTimeout(() => {
-                        this.showToast(`⚡ Session Auto-Healed: Memory refreshed cleanly at ${finalMB} MB.`);
-                    }, 2000);
+                    const finalMB = prevSession.finalMem ? prevSession.finalMem.usedMB : '3200';
+                    setTimeout(() => this.showToast(`⚡ Session Auto-Healed: Memory refreshed cleanly at ${finalMB} MB.`), 2000);
                     return;
                 }
-
                 if (wasAbnormal && prevTimeline.length > 0) {
                     const autopsy = this.generateAutopsyReport(prevSession, prevTimeline, prevErrors);
-                    // Store for pill badge & on-demand inspection (never auto-pop blocking overlay)
                     this._pendingCrashAutopsy = autopsy;
                     localStorage.setItem(STORAGE_KEY_LAST_CRASH, JSON.stringify(autopsy));
                     if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
