@@ -222,13 +222,14 @@
             #${MODAL_ID} .hce-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             #${MODAL_ID} .hce-refresh {
                 margin-left: auto; border: 1px solid var(--hc-line); background: var(--hc-bg); color: inherit;
-                border-radius: 7px; width: 28px; height: 26px; font-size: 14px; cursor: pointer; line-height: 1;
+                border-radius: 7px; width: 28px; height: 26px; padding: 0;
+                display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
             }
             #${MODAL_ID} .hce-refresh:hover { border-color: var(--hc-accent); color: var(--hc-accent); }
-            #${MODAL_ID} .hce-refresh:disabled { opacity: 0.65; cursor: wait; }
-            #${MODAL_ID} .hce-spin-ico { display: inline-block; transform-origin: center center; line-height: 1; }
+            #${MODAL_ID} .hce-refresh:disabled { opacity: 0.7; cursor: wait; }
+            #${MODAL_ID} .hce-spin-ico { display: block; transform-origin: 50% 50%; flex-shrink: 0; }
             #${MODAL_ID} .hce-refresh.spinning { color: var(--hc-accent); border-color: var(--hc-accent); }
-            #${MODAL_ID} .hce-refresh.spinning .hce-spin-ico { animation: hceSpin 0.8s linear infinite; }
+            #${MODAL_ID} .hce-refresh.spinning .hce-spin-ico { animation: hceSpin 0.85s linear infinite; }
             @keyframes hceSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
             #${MODAL_ID} .hce-chips { display: flex; gap: 5px; flex-wrap: wrap; }
             #${MODAL_ID} .hce-chip {

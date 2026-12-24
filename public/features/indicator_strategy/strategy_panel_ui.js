@@ -497,8 +497,16 @@
     }
     const DOCK_PROG_ID = 'tvsp-dock-prog';
     function cleanProgTitle(raw, busy) {
-        const s = String(raw || '').replace(/^\d+\/\d+\s+/, '').replace(/\s*\(\d+%\).*$/, '').replace(/…+$/, '').replace(/\.{3,}$/, '').trim();
-        return s || (busy ? 'Running backtest' : 'Done');
+        const s = String(raw || '')
+            .replace(/\s*[—–]\s*.*$/, '')
+            .replace(/^\d+\/\d+\s+/, '')
+            .replace(/\s*\(\d+%\).*$/, '')
+            .replace(/…+$/, '')
+            .replace(/\.{3,}$/, '')
+            .replace(/^✓\s*/, '')
+            .trim();
+        if (!s) return busy ? 'Running' : 'Done';
+        return s.length > 26 ? `${s.slice(0, 25)}…` : s;
     }
     function paintClosedDockProgress(show, pct, ms) {
         if (typeof document === 'undefined' || !document.body) return;
@@ -508,30 +516,46 @@
             if (el && el.style.display !== 'none') el.style.display = 'none';
             return;
         }
+        injectStyles();
+        const slot = document.getElementById('tv-dock-status-slot');
+        const inlineInDock = Boolean(slot);
         if (!el) {
             el = document.createElement('button');
             el.type = 'button';
             el.id = DOCK_PROG_ID;
-            el.style.cssText = 'position:fixed;right:14px;bottom:40px;z-index:2147482000;display:none;flex-direction:column;gap:5px;min-width:228px;max-width:calc(100vw - 28px);padding:7px 11px 8px;border-radius:10px;border:1px solid rgba(37,99,235,0.34);background:rgba(255,255,255,0.97);color:#0f172a;font:600 11px/1.2 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 20px rgba(15,23,42,.16);backdrop-filter:blur(10px);cursor:pointer;text-align:left;box-sizing:border-box;';
-            el.title = 'Click to open Strategy progress in Paper dock';
-            el.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;"><span class="tvsp-dp-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span><span class="tvsp-dp-meta" style="font:700 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.72;white-space:nowrap;font-variant-numeric:tabular-nums;"></span></div><div style="width:100%;height:3px;border-radius:999px;background:rgba(148,163,184,0.28);overflow:hidden;"><div class="tvsp-dp-bar" style="height:100%;border-radius:999px;background:#2563eb;width:0%;transition:width .18s ease-out;"></div></div>';
+            el.innerHTML = '<span class="tvsp-dp-ind"></span><span class="tvsp-dp-txt"></span><span class="tvsp-dp-meta"></span>';
             el.onclick = () => { try { root.TVBottomDock?.openTab?.('paper'); root.TVPaperStrategyTabs?.openSubTab?.('strategy'); } catch (_) {} };
-            document.body.appendChild(el);
+        }
+        if (inlineInDock) {
+            if (el.parentElement !== slot) slot.insertBefore(el, slot.firstChild);
+            el.style.cssText = 'position:relative;pointer-events:auto;display:inline-flex;align-items:center;gap:5px;height:22px;max-width:210px;padding:0 8px;border-radius:5px;border:1px solid;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;cursor:pointer;flex-shrink:1;min-width:0;white-space:nowrap;box-sizing:border-box;overflow:hidden;';
+        } else {
+            if (el.parentElement !== document.body) document.body.appendChild(el);
+            el.style.cssText = 'position:fixed;top:50px;right:12px;z-index:2147482000;display:inline-flex;align-items:center;gap:6px;height:26px;max-width:min(280px,calc(100vw - 24px));padding:0 10px;border-radius:999px;border:1px solid;font:600 11px/1 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 4px 14px rgba(15,23,42,.16);backdrop-filter:blur(8px);cursor:pointer;box-sizing:border-box;overflow:hidden;';
         }
         const dark = isDark();
-        const bg = dark ? 'rgba(22,27,38,0.95)' : 'rgba(255,255,255,0.97)';
-        const fg = dark ? '#e2e8f0' : '#0f172a';
-        const bd = _prog.error ? 'rgba(220,38,38,0.48)' : (_prog.done ? 'rgba(5,150,105,0.48)' : 'rgba(37,99,235,0.34)');
-        if (el.style.background !== bg) el.style.background = bg;
-        if (el.style.color !== fg) el.style.color = fg;
-        if (el.style.borderColor !== bd) el.style.borderColor = bd;
-        if (el.style.display !== 'flex') el.style.display = 'flex';
-        setTxt(el.querySelector('.tvsp-dp-txt'), cleanProgTitle(_prog.label, _prog.busy));
-        setTxt(el.querySelector('.tvsp-dp-meta'), _prog.busy ? `${pct}% · ${fmtElapsed(ms)}` : fmtElapsed(ms));
-        const bar = el.querySelector('.tvsp-dp-bar');
-        const bw = `${_prog.error ? 100 : pct}%`;
-        const bc = _prog.error ? '#dc2626' : (_prog.done ? '#059669' : 'linear-gradient(90deg,#2563eb,#0ea5e9)');
-        if (bar) { if (bar.style.width !== bw) bar.style.width = bw; if (bar.style.background !== bc) bar.style.background = bc; }
+        const isWarn = /deep history|modified|offline/i.test(_prog.label || '');
+        const bg = _prog.error ? (dark ? 'rgba(220,38,38,0.18)' : 'rgba(220,38,38,0.09)')
+            : (isWarn ? (dark ? 'rgba(217,119,6,0.18)' : 'rgba(217,119,6,0.1)')
+            : (_prog.done ? (dark ? 'rgba(5,150,105,0.18)' : 'rgba(5,150,105,0.09)')
+            : (dark ? 'rgba(37,99,235,0.18)' : 'rgba(37,99,235,0.09)')));
+        const fg = _prog.error ? (dark ? '#fca5a5' : '#b91c1c')
+            : (isWarn ? (dark ? '#fcd34d' : '#b45309')
+            : (_prog.done ? (dark ? '#6ee7b7' : '#047857')
+            : (dark ? '#93c5fd' : '#1d4ed8')));
+        const bd = _prog.error ? 'rgba(220,38,38,0.38)' : (isWarn ? 'rgba(217,119,6,0.38)' : (_prog.done ? 'rgba(5,150,105,0.36)' : 'rgba(37,99,235,0.34)'));
+        el.style.background = bg; el.style.color = fg; el.style.borderColor = bd;
+        el.title = (_prog.label || 'Strategy progress') + ' — Click to open Strategy tab';
+        const ind = el.querySelector('.tvsp-dp-ind');
+        if (ind) {
+            ind.style.cssText = _prog.busy
+                ? 'width:9px;height:9px;border:1.6px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvsp-spin .7s linear infinite;flex-shrink:0;display:inline-block;'
+                : 'width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0;display:inline-block;';
+        }
+        const txt = el.querySelector('.tvsp-dp-txt');
+        if (txt) { txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;'; setTxt(txt, cleanProgTitle(_prog.label, _prog.busy)); }
+        const meta = el.querySelector('.tvsp-dp-meta');
+        if (meta) { meta.style.cssText = 'font:700 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.8;white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0;'; setTxt(meta, _prog.busy ? `${pct}%` : fmtElapsed(ms)); }
     }
     function setTxt(node, val) { if (node && node.textContent !== val) node.textContent = val; }
     function paintProgressEl(el) {

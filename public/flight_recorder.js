@@ -1478,6 +1478,7 @@
         };
         const getHistory = () => (window.FlightRecorder && Array.isArray(window.FlightRecorder.notifications)) ? window.FlightRecorder.notifications : [];
         const clearHistory = () => { if (window.FlightRecorder && typeof window.FlightRecorder.clearNotifications === 'function') window.FlightRecorder.clearNotifications(); };
+        ensureStyles();
         window.TVNotify = { show, dismiss, hasGroup, placeBanner, ensureHub, getHistory, clearHistory };
     })();
 
@@ -1680,73 +1681,37 @@
             _openDetails() {
                 window.FlightRecorder?.toggleInspectorModal?.('boot');
             },
-            _syncNoticeBar(stateKey, msg, type, prio, durationMs, pct, isSpin) {
+            _syncNoticeBar(stateKey, msg) {
                 const notify = window.TVNotify;
-                if (!notify || typeof notify.show !== 'function' || this._nbDismissed || typeof document === 'undefined' || !document.body) return;
-                if (!document.getElementById('tv-bp-spin-css')) {
-                    const st = document.createElement('style'); st.id = 'tv-bp-spin-css';
-                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;display:inline-block}`;
-                    (document.head || document.documentElement).appendChild(st);
-                }
-                const existing = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
-                if (existing && this._nbKey === stateKey) {
-                    const txt = existing.querySelector('.tv-nb-text');
-                    if (txt) { txt.textContent = msg; txt.title = msg; }
-                    let fill = existing.querySelector('.tv-boot-nb-prog');
-                    if (isSpin) {
-                        if (!fill) { fill = document.createElement('div'); fill.className = 'tv-nb-progress tv-boot-nb-prog'; fill.style.background = '#2962ff'; existing.appendChild(fill); }
-                        fill.style.width = `${pct}%`;
-                    } else if (fill) fill.remove();
-                    return;
-                }
+                if (!notify?.show || this._nbDismissed || typeof document === 'undefined' || !document.body) return;
+                const ex = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
+                if (ex && this._nbKey === stateKey) { const t = ex.querySelector('.tv-nb-text'); if (t) { t.textContent = msg; t.title = msg; } return; }
                 this._nbKey = stateKey;
-                notify.show({
-                    id: 'boot_progress',
-                    replaceMessage: true,
-                    message: msg,
-                    type,
-                    priority: prio,
-                    durationMs,
-                    icon: isSpin ? ' ' : (type === 'error' ? '!' : '✓'),
-                    actions: [{ label: 'Details', primary: true, onClick: () => this._openDetails() }]
-                });
-                const bar = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
-                if (bar) {
-                    if (isSpin) {
-                        const ico = bar.querySelector('.tv-nb-ico');
-                        if (ico) ico.innerHTML = '<span class="tv-bp-spin"></span>';
-                        let fill = bar.querySelector('.tv-boot-nb-prog');
-                        if (!fill) { fill = document.createElement('div'); fill.className = 'tv-nb-progress tv-boot-nb-prog'; fill.style.background = '#2962ff'; bar.appendChild(fill); }
-                        fill.style.width = `${pct}%`;
-                    }
-                    const cls = bar.querySelector('.tv-nb-close');
-                    if (cls && !cls._tvBootHook) { cls._tvBootHook = 1; cls.addEventListener('click', () => { this._nbDismissed = true; }); }
-                }
+                notify.show({ id: 'boot_progress', replaceMessage: true, message: msg, type: 'error', priority: 'high', durationMs: 0, icon: '!', actions: [{ label: 'Details', primary: true, onClick: () => this._openDetails() }] });
+                const cls = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"] .tv-nb-close');
+                if (cls && !cls._tvBootHook) { cls._tvBootHook = 1; cls.addEventListener('click', () => { this._nbDismissed = true; }); }
+            },
+            _syncHudPill(s) {
+                const fr = window.FlightRecorder, lbl = document.getElementById('tv-fr-hud-mini-label'), dot = document.getElementById('tv-fr-hud-dot');
+                if (!fr?.hudPill || !lbl || fr._pendingCrashAutopsy) return;
+                if (this._readyHideTid) { clearTimeout(this._readyHideTid); this._readyHideTid = null; }
+                if (s.errCount > 0) { if (dot) dot.style.background = '#ef4444'; lbl.textContent = `Boot ${s.errCount} err`; lbl.style.display = 'inline'; fr.hudPill.title = `${s.errCount} module(s) failed — Click to inspect`; }
+                else if (s.ready) {
+                    if (dot) dot.style.background = '#089981'; lbl.textContent = `${s.secs}s OK`; lbl.style.display = 'inline'; fr.hudPill.title = `Loaded ${s.okMods} modules in ${s.secs}s`;
+                    this._readyHideTid = setTimeout(() => { this._readyHideTid = null; if (window.FlightRecorder?._pendingCrashAutopsy) return; const l = document.getElementById('tv-fr-hud-mini-label'); if (l && /s OK$/.test(l.textContent || '')) { l.textContent = ''; l.style.display = 'none'; window.FlightRecorder?._syncHudExpanded?.(); } }, 2200);
+                } else { if (dot) dot.style.background = '#2962ff'; lbl.textContent = `${s.doneSt}/${s.totalSt}`; lbl.style.display = 'inline'; fr.hudPill.title = `Loading ${s.activeLabel}… (${s.okMods}/${s.totalMods})`; }
+                fr._syncHudExpanded?.();
             },
             render() {
                 if (typeof document === 'undefined' || !document.body) {
-                    if (!this._scheduled) {
-                        this._scheduled = true;
-                        document?.addEventListener?.('DOMContentLoaded', () => { this._scheduled = false; this.render(); }, { once: true });
-                    }
+                    if (!this._scheduled) { this._scheduled = true; document?.addEventListener?.('DOMContentLoaded', () => { this._scheduled = false; this.render(); }, { once: true }); }
                     return;
                 }
                 const s = this.getSummary();
-                const pct = s.ready ? 100 : Math.min(96, Math.max(8, Math.round(((s.doneSt + s.okMods) / (s.totalSt + Math.max(1, s.totalMods))) * 100)));
-                if (s.errCount > 0) {
-                    this._syncNoticeBar(`err:${s.errCount}`, `Boot issues: ${s.errCount} module failed to load`, 'error', 'high', 0, 100, false);
-                } else if (s.ready) {
-                    this._syncNoticeBar('ready', `Everything loaded OK (${s.secs}s · ${s.okMods} modules)`, 'success', 'normal', 2800, 100, false);
-                } else {
-                    this._syncNoticeBar('loading', `Loading ${s.activeLabel}… (${s.doneSt}/${s.totalSt}${s.totalMods ? ` · ${s.okMods}/${s.totalMods}` : ''})`, 'info', 'low', 0, pct, true);
-                }
-                try {
-                    const fr = window.FlightRecorder;
-                    if (fr && fr.hudPill && typeof fr.updateHUD === 'function' && typeof fr.takeSnapshot === 'function') {
-                        fr.updateHUD(fr.takeSnapshot());
-                    }
-                    if (document.getElementById('tv-fr-inspector-modal')) window.dispatchEvent(new CustomEvent('tv_fr_logs_updated'));
-                } catch (_) {}
+                this._syncHudPill(s);
+                if (s.errCount > 0) this._syncNoticeBar(`err:${s.errCount}`, `Boot issues: ${s.errCount} module failed to load`);
+                else if (this._nbKey?.startsWith('err:')) { this._nbKey = ''; try { window.TVNotify?.dismiss?.('boot_progress'); } catch (_) {} }
+                try { const fr = window.FlightRecorder; if (fr?.hudPill && fr.updateHUD && fr.takeSnapshot) fr.updateHUD(fr.takeSnapshot()); if (document.getElementById('tv-fr-inspector-modal')) window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
             }
         };
         window.TVBootProgress = bp;

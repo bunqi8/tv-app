@@ -104,7 +104,7 @@
                     <button type="button" data-ev-win="upcoming"${evWindow === 'upcoming' ? ' class="active"' : ''}>Upcoming</button>
                     <button type="button" data-ev-win="past"${evWindow === 'past' ? ' class="active"' : ''}>Past 7d</button>
                 </div>
-                <button type="button" class="hce-refresh${st.loading ? ' spinning' : ''}" data-ev-refresh="1"${st.loading ? ' disabled' : ''} title="Force MT5 calendar refresh"><span class="hce-spin-ico">↻</span></button>
+                <button type="button" class="hce-refresh${st.loading ? ' spinning' : ''}" data-ev-refresh="1"${st.loading ? ' disabled' : ''} title="Force MT5 calendar refresh"><svg class="hce-spin-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 3.2v3.1h-3.1"/></svg></button>
             </div>
             <div class="hce-chips">${priBtns}</div>
         </div>`;

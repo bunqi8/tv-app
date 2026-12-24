@@ -12,7 +12,7 @@
   try { hasInd = (localStorage.getItem('tv_remote_indicators') || '').length > 20; } catch (_) {}
 
   const WAVE1_SCRIPTS = [
-    { src: 'flight_recorder.js?v=20261209cdn2' },
+    { src: 'flight_recorder.js?v=20261225frb1' },
     { src: 'bar_limit_ui.js?v=20261209tip1' },
     { src: 'mt5_parquet.js?v=20261223tk2' },
     { src: 'datafeed.js?v=20261223exp2' },
