@@ -1389,7 +1389,7 @@ const Datafeed = {
                     seconds_multipliers: ['1', '5'],
                     volume_precision: 2,
                     data_status: 'streaming',
-                    ...window.TVMarketState?.mt5SymbolPatch?.(cleanSym, isExplicitClosed),
+                    ...window.TVMarketState?.mt5SymbolPatch?.(cleanSym, isExplicitClosed, sessionStr, tzStr),
                     earliest_time: earliestSec,
                     earliest_time_ms: earliestMs,
                     earliest_date: earliestDate
@@ -1470,9 +1470,8 @@ const Datafeed = {
             has_seconds: true,
             seconds_multipliers: ['5'],
             volume_precision: 0,
-            data_status: window.TVMarketState?.getTvDataStatus?.(`${exchange}:${actualName}`, !isLive) || 'streaming',
         };
-        setTimeout(() => onSymbolResolvedCallback(window.FyersUiSpecs?.resolveTvIndianSymbolInfo ? window.FyersUiSpecs.resolveTvIndianSymbolInfo(symbolInfo) : symbolInfo));
+        setTimeout(() => onSymbolResolvedCallback(window.TVMarketState?.patchFySymbol ? window.TVMarketState.patchFySymbol(symbolInfo, !isLive) : (window.FyersUiSpecs?.resolveTvIndianSymbolInfo ? window.FyersUiSpecs.resolveTvIndianSymbolInfo(symbolInfo) : symbolInfo)));
     },
 
     // ==================================================================

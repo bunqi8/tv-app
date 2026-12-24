@@ -78,8 +78,11 @@
         const nowP = _tzParts(nowMs, tz);
         const baseUtc = Date.UTC(nowP.year, nowP.month - 1, nowP.day);
 
+        const holSet = mkt.holidaysSet instanceof Set
+            ? mkt.holidaysSet
+            : (mkt.session_holidays ? new Set(String(mkt.session_holidays).split(',').map((x) => x.trim()).filter(Boolean)) : null);
         // Session day `sDay` opens on `sDay - 1` when overnight-wrapped (e.g. 2305-2150:23456).
-        for (let dayOff = 0; dayOff <= 8; dayOff++) {
+        for (let dayOff = 0; dayOff <= 14; dayOff++) {
             const candDate = new Date(baseUtc + dayOff * 86400000);
             const cYear = candDate.getUTCFullYear();
             const cMonth = candDate.getUTCMonth() + 1;
@@ -87,6 +90,11 @@
             const cTvDay = candDate.getUTCDay() + 1;
             const sessionTvDay = spec.wrapsMidnight ? ((cTvDay % 7) + 1) : cTvDay;
             if (!spec.openDays.has(sessionTvDay)) continue;
+            if (holSet) {
+                const sDt = spec.wrapsMidnight ? new Date(baseUtc + (dayOff + 1) * 86400000) : candDate;
+                const sYmd = `${sDt.getUTCFullYear()}${String(sDt.getUTCMonth() + 1).padStart(2, '0')}${String(sDt.getUTCDate()).padStart(2, '0')}`;
+                if (holSet.has(sYmd)) continue;
+            }
             const openUtc = _zonedWallToUtcMs(cYear, cMonth, cDay, spec.openH, spec.openM, tz);
             if (openUtc > nowMs + 1000) return openUtc;
         }
@@ -230,7 +238,7 @@
                 tickAgeSec: null,
                 correction: '',
             };
-        const effMkt = { ...(mkt || {}), isOpen: resolved.isOpen, session: resolved.session || mkt?.session || '', timezone: resolved.timezone || mkt?.timezone || 'Etc/UTC', reason: resolved.reason || mkt?.reason || '' };
+        const effMkt = { ...(mkt || {}), isOpen: resolved.isOpen, session: resolved.session || mkt?.session || '', timezone: resolved.timezone || mkt?.timezone || 'Etc/UTC', reason: resolved.reason || mkt?.reason || '', holidaysSet: resolved.holidaysSet || mkt?.holidaysSet || null, session_holidays: resolved.session_holidays || mkt?.session_holidays || '' };
         const effTz = selectedTz || _resolveSelectedTz(effMkt);
         const tzLabel = effTz ? _offsetLabel(nowMs, effTz) : '';
         const sessionLabel = _sessionWindowLabel(effMkt, nowMs, effTz);
@@ -239,7 +247,7 @@
         const lastTickLabel = tickHm ? `${tickHm}${tzLabel ? ` ${tzLabel}` : ''}${tickAge ? ` (${tickAge})` : ''}` : (tickAge || 'No tick yet');
 
         let cd = '', opensAt = '', openMs = null;
-        if (resolved.state === 'closed' && !resolved.mismatch) {
+        if (resolved.state === 'closed' && (!resolved.mismatch || resolved.holidaysSet)) {
             openMs = computeNextOpenMs(effMkt, nowMs);
             cd = openMs ? formatCountdown(openMs - nowMs) : '';
             const opensBase = openMs ? formatLocalOpen(openMs, effTz) : '';
@@ -262,8 +270,9 @@
             liveLabel = `Quiet · Last ${lastTickLabel}`;
         } else if (resolved.state === 'closed') {
             dotColor = resolved.mismatch ? '#f59e0b' : '#94a3b8';
+            const holTag = resolved.holidayName && !resolved.mismatch;
             label = resolved.mismatch ? (tickHm ? `Paused · ${tickHm}` : 'Paused') : (cd ? `Closed · ${cd}` : 'Closed');
-            title = resolved.mismatch ? 'Market paused — Early close' : 'Market closed';
+            title = resolved.mismatch ? 'Market paused — Early close' : (holTag ? `Closed — ${resolved.holidayName}` : 'Market closed');
             liveLabel = resolved.brokerTickMs > 0 ? `Paused since ${lastTickLabel}` : 'Closed';
             if (resolved.mismatch) mismatchNote = `Official schedule says Open, but live feed paused${tickHm ? ` at ${tickHm}${tzLabel ? ` ${tzLabel}` : ''}` : ''}.`;
         } else {

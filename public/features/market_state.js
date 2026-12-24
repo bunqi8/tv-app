@@ -150,10 +150,26 @@
     function resolve(rawSym, officialMkt = null, opts = {}) {
         const nowMs = Number(opts.nowMs || Date.now());
         const base = officialMkt || (typeof root.getMarketStatus === 'function' ? root.getMarketStatus(rawSym) : null) || {};
-        const officialOpen = base.officialOpen !== undefined ? Boolean(base.officialOpen) : Boolean(base.isOpen !== false);
-        const session = String(base.session || '');
+        const calApi = root.TVMarketHolidays;
+        const baseSess = String(base.session || '');
         const timezone = String(base.timezone || (isIndianSym(rawSym) ? 'Asia/Kolkata' : 'Etc/UTC'));
-        const officialReason = String(base.officialReason || base.reason || (officialOpen ? 'Scheduled Open' : 'Scheduled Closed'));
+        const cal = calApi?.getCalendar ? calApi.getCalendar(rawSym, baseSess, timezone, nowMs) : null;
+        const dayInfo = calApi?.getDateInfo ? calApi.getDateInfo(rawSym, nowMs, baseSess, timezone) : null;
+        let officialOpen = base.officialOpen !== undefined ? Boolean(base.officialOpen) : Boolean(base.isOpen !== false);
+        let officialReason = String(base.officialReason || base.reason || (officialOpen ? 'Scheduled Open' : 'Scheduled Closed'));
+        const holFields = {
+            holidaysSet: cal?.holidaysSet || null,
+            session_holidays: cal?.session_holidays || '',
+            holidayName: dayInfo?.holidayName || '',
+        };
+        if (dayInfo?.isHoliday) {
+            officialOpen = false;
+            officialReason = `Holiday — ${dayInfo.holidayName}`;
+        } else if (dayInfo?.isAfterEarlyClose) {
+            officialOpen = false;
+            officialReason = `${dayInfo.holidayName}`;
+        }
+        const session = baseSess;
 
         if (isIndianSym(rawSym)) {
             const u = String(rawSym || '').toUpperCase().trim();
@@ -189,7 +205,8 @@
                 broker: 'FYERS',
                 brokerTickMs: fRec?.brokerTickMs || 0,
                 tickAgeSec: Number.isFinite(tickAge) ? Math.round(tickAge / 1000) : null,
-                correction: '',
+                correction: dayInfo?.correction || '',
+                ...holFields,
             };
         }
 
@@ -214,20 +231,26 @@
             };
         }
         if (rec && (nowMs - rec.receivedAt) < 120_000) {
+            const effOffOpen = (dayInfo?.isHoliday || dayInfo?.isAfterEarlyClose) ? false : rec.officialOpen;
+            const effMismatch = effOffOpen === rec.liveOpen ? false : rec.mismatch;
+            const effReason = (rec.state === 'closed' && (dayInfo?.isHoliday || dayInfo?.isAfterEarlyClose))
+                ? `${dayInfo.holidayName}${rec.brokerTickMs > 0 ? ` — last tick ${fmtTimeInTz(rec.brokerTickMs, 'Etc/UTC')} UTC` : ''}`
+                : (rec.reason || officialReason);
             return {
                 state: rec.state,
                 isOpen: rec.liveOpen,
-                officialOpen: rec.officialOpen,
-                officialReason: rec.officialOpen ? 'Scheduled Open' : 'Outside MT5 session',
-                mismatch: rec.mismatch,
-                reason: rec.reason || officialReason,
+                officialOpen: effOffOpen,
+                officialReason: effOffOpen ? 'Scheduled Open' : ((dayInfo?.isHoliday || dayInfo?.isAfterEarlyClose) ? dayInfo.holidayName : 'Outside MT5 session'),
+                mismatch: effMismatch,
+                reason: effReason,
                 session: session || rec.session || '',
                 timezone,
                 broker: 'MT5',
                 brokerTickMs: rec.brokerTickMs,
                 tickAgeSec: rec.tickAgeSec != null ? rec.tickAgeSec : (rec.brokerTickMs ? Math.round(Math.max(0, nowMs - rec.brokerTickMs) / 1000) : null),
                 peerLive: rec.peerLive,
-                correction: rec.correction,
+                correction: rec.correction || dayInfo?.correction || '',
+                ...holFields,
             };
         }
         return {
@@ -242,7 +265,8 @@
             broker: 'MT5',
             brokerTickMs: rec?.brokerTickMs || 0,
             tickAgeSec: null,
-            correction: '',
+            correction: dayInfo?.correction || '',
+            ...holFields,
         };
     }
 
@@ -291,15 +315,30 @@
         };
     }
 
-    function mt5SymbolPatch(cleanSym, fallbackClosed = false) {
-        const c = getTvCorrections(cleanSym);
-        return { data_status: getTvDataStatus(cleanSym, fallbackClosed), ...(c ? { corrections: c } : {}) };
+    function mt5SymbolPatch(cleanSym, fallbackClosed = false, sessionStr = '', tzStr = '') {
+        const cal = root.TVMarketHolidays?.getTvCalendarPatch?.(cleanSym, sessionStr, tzStr) || {};
+        const liveCorr = getTvCorrections(cleanSym);
+        const mergedCorr = liveCorr
+            ? (cal.corrections && !cal.corrections.includes(liveCorr) ? `${cal.corrections};${liveCorr}` : (cal.corrections || liveCorr))
+            : (cal.corrections || '');
+        return {
+            ...cal,
+            ...(mergedCorr ? { corrections: mergedCorr } : {}),
+            data_status: getTvDataStatus(cleanSym, fallbackClosed),
+        };
+    }
+
+    function patchFySymbol(symbolInfo, fallbackClosed = false) {
+        const fullSym = symbolInfo?.full_name || `${symbolInfo?.exchange || ''}:${symbolInfo?.name || ''}`;
+        const cal = root.TVMarketHolidays?.getTvCalendarPatch?.(fullSym, symbolInfo?.session || '', symbolInfo?.timezone || 'Asia/Kolkata') || {};
+        const out = { ...symbolInfo, ...cal, data_status: getTvDataStatus(fullSym, fallbackClosed) };
+        return root.FyersUiSpecs?.resolveTvIndianSymbolInfo ? root.FyersUiSpecs.resolveTvIndianSymbolInfo(out) : out;
     }
 
     const api = {
         LIVE_FRESH_MS, EARLY_CLOSE_FREEZE_MS,
         recordMt5State, recordFyersTick, updateFyersExchangeStatus, pollFyersMarketStatus,
-        onMt5Msg, mt5Status, mt5SymbolPatch,
+        onMt5Msg, mt5Status, mt5SymbolPatch, patchFySymbol,
         resolve, getTvDataStatus, getTvCorrections, fmtTimeInTz,
         _resetForTests: () => { _mt5BySym.clear(); _fyersBySym.clear(); _fyersCanary.clear(); _fyersExchStatus = {}; _fyersLastPollAt = 0; },
     };
