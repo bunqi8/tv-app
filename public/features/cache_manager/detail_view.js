@@ -10,7 +10,9 @@
 
     const SOURCE_LABELS = {
         mt5_ws_copy_rates_range: 'Live Range Sync',
+        mt5_ws_copy_rates_from: 'Recent Bars Sync',
         mt5_http_copy_rates_from_pos: 'Recent Bars Check',
+        mt5_http_copy_rates_from: 'Recent Bars Check',
         mt5_http_copy_rates_range: 'Range Download',
         indus: 'Fyers Web',
         data: 'Fyers Data API',

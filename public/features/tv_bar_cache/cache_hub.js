@@ -57,10 +57,10 @@
             const v2TotalBytes = Number(it.compressedBytes || 0) + Number(it.deltaBytes || 0);
             const totalBars = hasV3 ? Math.max(v2TotalBars, Number(sum.bars || 0)) : v2TotalBars;
             const totalBytes = hasV3 ? Math.max(v2TotalBytes, Number(sum.bytes || 0)) : v2TotalBytes;
-            const minCandidates = [it.earliestMs, sum?.minMs, it.spanStartSec ? it.spanStartSec * 1000 : 0].filter((v) => Number(v) > 0);
-            const effStartSec = minCandidates.length ? Math.floor(Math.min(...minCandidates) / 1000) : Number(it.spanStartSec || 0);
-            const effEndMs = Math.max(Number(it.latestMs || 0), Number(sum?.maxMs || 0), Number(it.spanEndSec || 0) * 1000);
-            const effEndSec = effEndMs > 0 ? Math.ceil(effEndMs / 1000) : Number(it.spanEndSec || 0);
+            const dataStartCandidates = [it.earliestMs, sum?.minMs].filter((v) => Number(v) > 0);
+            const effStartSec = dataStartCandidates.length ? Math.floor(Math.min(...dataStartCandidates) / 1000) : Number(it.spanStartSec || 0);
+            const dataEndMs = Math.max(Number(it.latestMs || 0), Number(sum?.maxMs || 0));
+            const effEndSec = dataEndMs > 0 ? Math.ceil(dataEndMs / 1000) : Number(it.spanEndSec || 0);
             return {
                 ...it,
                 friendlyBroker: friendlyBrokerName(it.broker),

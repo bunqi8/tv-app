@@ -1108,7 +1108,7 @@
 
             document.getElementById('dt-modal-close').onclick = closeModal;
             document.getElementById('dt-btn-cancel').onclick = closeModal;
-            const _mHub = (window.TVDtHubTabs?.mount ? Promise.resolve() : window.TVLazyLoadFeature?.('features/cache_manager/dt_hub_tabs.js?v=20261224dht3', { immediate: true })) || Promise.resolve();
+            const _mHub = (window.TVDtHubTabs?.mount ? Promise.resolve() : window.TVLazyLoadFeature?.('features/cache_manager/dt_hub_tabs.js?v=20261224dht4', { immediate: true })) || Promise.resolve();
             _mHub.then(() => window.TVDtHubTabs?.mount?.(modal, defaultTab)).catch(() => {});
 
             const clearSymbolOverrides = () => {

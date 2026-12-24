@@ -13,7 +13,7 @@ test('TVCacheHub merges v2, v2+delta, and v3-only OPFS series and deletes across
     globalThis.TVBarCache = {
         makeSeriesKey: (b, s, r) => `${b}:${s}::${r}`,
         listAllCaches: async () => [
-            { key: 'MT5@5ERS:XAUUSD::1', broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', tier: 'intraday', barCount: 7144783, deltaBars: 1000, compressedBytes: 90000000, earliestMs: Date.UTC(2004, 5, 11), latestMs: Date.UTC(2026, 11, 24), spanStartSec: Math.floor(Date.UTC(2026, 10, 24) / 1000), spanEndSec: Math.floor(Date.UTC(2026, 11, 24) / 1000), internalGaps: [], failedSpans: [], updatedAt: 200 },
+            { key: 'MT5@5ERS:XAUUSD::1', broker: 'MT5@5ERS', symbol: 'XAUUSD', res: '1', tier: 'intraday', barCount: 7144783, deltaBars: 1000, compressedBytes: 90000000, earliestMs: Date.UTC(2004, 5, 11), latestMs: Date.UTC(2026, 11, 24), spanStartSec: Math.floor(Date.UTC(1990, 0, 1) / 1000), spanEndSec: Math.floor(Date.UTC(2026, 11, 24) / 1000), internalGaps: [], failedSpans: [], updatedAt: 200 },
             { key: 'FYERS:NIFTY50-INDEX::5', broker: 'FYERS', symbol: 'NIFTY50-INDEX', res: '5', tier: 'intraday', barCount: 5000, compressedBytes: 90000, internalGaps: [], failedSpans: [], updatedAt: 100 },
         ],
         deleteSeries: async (b, s, r) => { deleted.push(`v2:${b}:${s}::${r}`); },
