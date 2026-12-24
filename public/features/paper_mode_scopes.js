@@ -31,7 +31,26 @@
         const p = String(perm || '').trim().toLowerCase();
         if (p === 'all_isolated' || p === 'both_isolated' || p === 'replay_dedicated') return p;
         if (p === 'forward_only' || p === 'live_only') return p;
-        return 'all_isolated';
+        return 'both_isolated';
+    }
+
+    function hasBacktestLedger(acc, pt = null, stratStore = null) {
+        if (!acc || !acc.id) return false;
+        const id = String(acc.id);
+        if (id.startsWith('paper_temp_')) return true;
+        if (String(acc.replayPermission || '').toLowerCase() === 'all_isolated') return true;
+        const store = stratStore || root.TVIndicatorStrategyStore;
+        const cfg = store?.getConfigSync?.(id);
+        if (cfg && cfg.indicatorName) return true;
+        if (pt) {
+            const hot = pt._hotCache?.[`${id}::backtest`];
+            if (hot && ((hot.positions?.length || 0) > 0 || (hot.orders?.length || 0) > 0)) return true;
+            const hist = pt._historyMemCache?.get?.(`${id}::backtest`);
+            if (Array.isArray(hist) && hist.length > 0) return true;
+            const st = pt._statsCache?.get?.(`${id}::backtest`);
+            if (st && Number(st.totalTrades || 0) > 0) return true;
+        }
+        return false;
     }
 
     function isMultiLedger(perm) {
@@ -58,15 +77,16 @@
         return 'Live';
     }
 
-    function getAllowedScopesForAccount(acc, hasReplayHot = false, hasBacktestHot = false) {
+    function getAllowedScopesForAccount(acc, hasReplayHot = false, hasBacktestHot = false, pt = null, stratStore = null) {
         if (!acc) return ['main'];
-        const p = String(acc.replayPermission || 'all_isolated').toLowerCase();
+        const p = String(acc.replayPermission || 'both_isolated').toLowerCase();
+        const showBt = Boolean(hasBacktestHot || hasBacktestLedger(acc, pt, stratStore));
         if (p === 'all_isolated') return ['main', 'replay', 'backtest'];
-        if (p === 'both_isolated') return hasBacktestHot ? ['main', 'replay', 'backtest'] : ['main', 'replay'];
-        if (p === 'replay_dedicated') return hasBacktestHot ? ['replay', 'backtest'] : ['replay'];
+        if (p === 'both_isolated') return showBt ? ['main', 'replay', 'backtest'] : ['main', 'replay'];
+        if (p === 'replay_dedicated') return showBt ? ['replay', 'backtest'] : ['replay'];
         const out = ['main'];
         if (hasReplayHot) out.push('replay');
-        if (hasBacktestHot) out.push('backtest');
+        if (showBt) out.push('backtest');
         return out;
     }
 
@@ -239,10 +259,16 @@
             return false;
         }
         injectStyles();
-        const curSc = (bp?.inspectedPaperScope === 'main' || bp?.inspectedPaperScope === 'replay' || bp?.inspectedPaperScope === 'backtest')
+        const scopes = hasBacktestLedger(acc, pt) ? ['main', 'replay', 'backtest'] : ['main', 'replay'];
+        let curSc = (bp?.inspectedPaperScope === 'main' || bp?.inspectedPaperScope === 'replay' || bp?.inspectedPaperScope === 'backtest')
             ? bp.inspectedPaperScope
             : (pt.getActiveScope?.(accId) || 'main');
-        const scopes = acc.replayPermission === 'all_isolated' ? ['main', 'replay', 'backtest'] : ['main', 'replay'];
+        // Safety: never strand user inside a hidden backtest scope with 0 data / no bound strategy
+        if (curSc === 'backtest' && !scopes.includes('backtest')) {
+            clearScopeOverride(accId);
+            if (bp) bp.inspectedPaperScope = 'main';
+            curSc = 'main';
+        }
         const sig = `${accId}|${curSc}|${scopes.map((s) => `${s}:${getScopeCount(pt, accId, s)}`).join(',')}`;
         if (existing && existing.getAttribute('data-pms-sig') === sig) return true;
         const el = existing || document.createElement('div');
@@ -310,6 +336,7 @@
     const api = {
         SS_KEY,
         normalizePermission,
+        hasBacktestLedger,
         isMultiLedger,
         toScopeId,
         scopeToRunMode,

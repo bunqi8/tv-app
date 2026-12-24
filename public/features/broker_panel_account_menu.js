@@ -187,8 +187,8 @@
                 if (a.currency) subParts.push(String(a.currency).toUpperCase());
                 if (a.boundServer) subParts.push(String(a.boundServer));
                 if (a.replayPermission === 'replay_dedicated' || a.replayPermission === 'replay_only') subParts.push('Replay Only');
-                else if (a.replayPermission === 'all_isolated') subParts.push('3 Ledgers');
-                else if (a.replayPermission === 'both_isolated') subParts.push('FWD+RPL');
+                else if (root.TVPaperModeScopes?.hasBacktestLedger?.(a, root.PaperTrading) || a.replayPermission === 'all_isolated') subParts.push('3 Ledgers');
+                else if (a.replayPermission === 'both_isolated') subParts.push('Live + Replay');
             } else if (brokerKey === 'mt5') {
                 if (a.server) subParts.push(a.server);
                 if (a.login) subParts.push(`#${a.login}`);
@@ -617,8 +617,8 @@
             _pcpLoading = Promise.all([
                 root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261221phpI', { immediate: true }),
-                root.TVLazyLoadFeature('features/broker_account_menu_details.js?v=20261224bamd1', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamC', { immediate: true })
+                root.TVLazyLoadFeature('features/broker_account_menu_details.js?v=20261224bamd2', { immediate: true }),
+                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamD', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);
             }).catch(() => { _pcpLoading = null; });

@@ -689,6 +689,7 @@
                 const curCfg = root.TVIndicatorStrategyStore.getConfigSync?.(paperAccId) || {};
                 await root.TVIndicatorStrategyStore.saveConfig(paperAccId, { ...curCfg, indicatorName: stratName, enabled: chosenMode !== 'backtest', runMode: chosenMode, strategyOnlyLock: true, boundSymbol: baseSym, boundRes: nRes, boundBroker: feed.broker || '', boundServer: feed.server || '' });
             }
+            if (accPick && accPick !== '__temp__' && accPick.startsWith('paper_') && chosenMode === 'backtest') root.TVPaperModeScopes?.switchPaperScope?.(paperAccId, 'backtest', { silent: true });
             if (chosenMode === 'backtest') root.TVLiveSession?.clearSession?.(stratName);
             else root.TVLiveSession?.startSession?.(stratName, chosenMode, startedAtMs, { drawMarker: false, awaitingReplayCut: Boolean(awaitingReplayCut && chosenMode === 'replay'), signalSource: srcVal, accountId: paperAccId, symbol, res: nRes, broker: feed.broker || '', server: feed.server || '' });
             if (paperAccId && pc?.register) {

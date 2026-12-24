@@ -493,7 +493,7 @@
             feeMode: 'custom_lot', // 'custom_lot' | 'fyers_standard' | 'fyers_prime'
             executionMode: 'hybrid',  // 'mt5' (hedging) | 'fyers' (netting) | 'hybrid' (one-way hedging)
             spreadPips: 0,
-            replayPermission: 'all_isolated', // 'all_isolated' | 'both_isolated' | 'forward_only' | 'replay_dedicated'
+            replayPermission: 'both_isolated', // 'both_isolated' (Live+Replay) | 'all_isolated' (+BT) | 'forward_only' | 'replay_dedicated'
             tickerMode: 'all', // 'all' | 'whitelist'
             allowedTickers: [],
             brokerBindMode: 'any_broker', // 'any_broker' | 'strict_broker_server'
@@ -512,12 +512,13 @@
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
-                    if (!parsed._vAllIsolatedDefault) {
+                    if (!parsed._vBothDefaultV2) {
                         for (const a of parsed.accounts) {
-                            if (a && !a.ephemeral && !String(a.id || '').startsWith('paper_temp_') && (a.replayPermission === 'forward_only' || a.replayPermission === 'live_only' || !a.replayPermission)) {
-                                a.replayPermission = 'all_isolated';
+                            if (a && !a.ephemeral && !String(a.id || '').startsWith('paper_temp_') && (a.replayPermission === 'forward_only' || a.replayPermission === 'live_only' || a.replayPermission === 'all_isolated' || !a.replayPermission)) {
+                                a.replayPermission = 'both_isolated';
                             }
                         }
+                        parsed._vBothDefaultV2 = true;
                         parsed._vAllIsolatedDefault = true;
                         try { localStorage.setItem(META_KEY, JSON.stringify(parsed)); } catch (_) {}
                     }
@@ -688,8 +689,13 @@
         if (!acc) return 'main';
         const ov = window.TVPaperModeScopes?.getScopeOverride?.(acc.id);
         if (ov && (ov === 'main' || ov === 'replay' || ov === 'backtest')) {
-            const p = String(acc.replayPermission || 'all_isolated');
-            if (p === 'all_isolated' || ov === 'main' || (ov === 'replay' && (p === 'both_isolated' || p === 'replay_dedicated'))) return ov;
+            const p = String(acc.replayPermission || 'both_isolated');
+            if (ov === 'main') return 'main';
+            if (ov === 'replay' && (p === 'both_isolated' || p === 'all_isolated' || p === 'replay_dedicated')) return 'replay';
+            if (ov === 'backtest') {
+                if (p === 'all_isolated' || window.TVPaperModeScopes?.hasBacktestLedger?.(acc, this)) return 'backtest';
+                window.TVPaperModeScopes?.clearScopeOverride?.(acc.id);
+            }
         }
         const isReplay = Boolean(
             (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive())
@@ -1431,7 +1437,7 @@
             if (mAcc && Number(mAcc.leverage) > 0) defLeverage = Math.max(1, Math.min(2000, Number(mAcc.leverage)));
             else defLeverage = defCurrency === 'INR' ? 5 : 100;
         }
-        const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'all_isolated');
+        const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'both_isolated');
         const defFeeMode = opts.defaultFeeMode || ((curFeed.brokerKey === 'fyers' || defCurrency === 'INR') ? 'fyers_standard' : 'custom_lot');
         const defExecMode = opts.defaultExecutionMode || 'hybrid';
         return {
@@ -1861,7 +1867,7 @@
         const tasks = [];
         for (const a of accs) {
             if (!a || !a.id) continue;
-            const scopes = a.replayPermission === 'all_isolated' ? ['main', 'replay', 'backtest'] : (a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main']);
+            const scopes = (a.replayPermission === 'all_isolated' || window.TVPaperModeScopes?.hasBacktestLedger?.(a, this)) ? ['main', 'replay', 'backtest'] : (a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main']);
             for (const sc of scopes) {
                 const key = `${a.id}::${sc}`;
                 if (this._hydratedScopes.has(key)) continue;
@@ -7059,7 +7065,7 @@
             feeMode: opts.feeMode || chartCtx.feeMode || 'custom_lot',
             executionMode: opts.executionMode || chartCtx.executionMode || 'hybrid',
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
-            replayPermission: opts.replayPermission || chartCtx.replayPermission || 'all_isolated',
+            replayPermission: opts.replayPermission || chartCtx.replayPermission || 'both_isolated',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
             allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
             brokerBindMode: bindMode,
@@ -7071,7 +7077,8 @@
         writeMetaRegistry(this._meta);
 
         const now = Date.now();
-        for (const sc of ['main', 'replay', 'backtest']) {
+        const initScopes = acc.replayPermission === 'all_isolated' ? ['main', 'replay', 'backtest'] : (acc.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main']);
+        for (const sc of initScopes) {
             const hot = this._ensureScopeHot(acc.id, sc);
             hot.balance = acc.initialBalance;
             hot.initialBalance = acc.initialBalance;
@@ -8226,7 +8233,7 @@
                     : (acc.replayPermission === 'all_isolated'
                         ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(5,150,105,0.16);color:#059669;font-size:9px;font-weight:700;">3 LEDGERS</span>'
                         : (acc.replayPermission === 'both_isolated'
-                            ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(14,165,233,0.18);color:#38bdf8;font-size:9px;font-weight:700;">FWD+RPL</span>'
+                            ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(14,165,233,0.18);color:#38bdf8;font-size:9px;font-weight:700;">LIVE+RPL</span>'
                             : ''));
                 const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`

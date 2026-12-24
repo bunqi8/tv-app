@@ -66,6 +66,11 @@ test('TVBrokerAccountMenuDetails builds per-ledger breakdown and keeps USD & INR
             return { equity: 100000, balance: 100000, floatingPnl: 0, openPositionsCount: 0, pendingOrdersCount: 0 };
         },
     };
+    const bd2 = BAMD.buildPaperBreakdown({ id: 'paper_default', currency: 'USD', replayPermission: 'both_isolated' }, pt, null, null);
+    assert.equal(bd2.kind, 'normal');
+    assert.equal(bd2.ledgers.length, 2);
+    assert.equal(bd2.ledgers[0].label, 'Live');
+    assert.equal(bd2.ledgers[1].label, 'Replay');
     const bd = BAMD.buildPaperBreakdown({ id: 'paper_default', currency: 'USD', replayPermission: 'all_isolated' }, pt, null, null);
     assert.equal(bd.kind, 'normal');
     assert.equal(bd.ledgers.length, 3);

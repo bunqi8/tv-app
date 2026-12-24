@@ -34,16 +34,26 @@ function makeMockPaper() {
     return pt;
 }
 
-test('TVPaperModeScopes normalizes permissions, defaults to all_isolated, and isolates tab-local overrides', () => {
-    assert.equal(PMS.normalizePermission(''), 'all_isolated');
+test('TVPaperModeScopes defaults manual accounts to both_isolated and unlocks BT contextually', () => {
+    assert.equal(PMS.normalizePermission(''), 'both_isolated');
     assert.equal(PMS.normalizePermission('all_isolated'), 'all_isolated');
     assert.equal(PMS.normalizePermission('both_isolated'), 'both_isolated');
     assert.equal(PMS.isMultiLedger('all_isolated'), true);
     assert.equal(PMS.isMultiLedger('both_isolated'), true);
     assert.equal(PMS.isMultiLedger('forward_only'), false);
-    assert.deepEqual(PMS.getAllowedScopesForAccount({ replayPermission: 'all_isolated' }), ['main', 'replay', 'backtest']);
-    assert.deepEqual(PMS.getAllowedScopesForAccount({ replayPermission: 'both_isolated' }), ['main', 'replay']);
-    assert.deepEqual(PMS.getAllowedScopesForAccount({ replayPermission: 'forward_only' }), ['main']);
+    // Plain manual Paper account -> Live + Replay only (no redundant empty BT)
+    assert.deepEqual(PMS.getAllowedScopesForAccount({ id: 'paper_default', replayPermission: 'both_isolated' }), ['main', 'replay']);
+    // Opt-in all_isolated -> all 3
+    assert.deepEqual(PMS.getAllowedScopesForAccount({ id: 'paper_default', replayPermission: 'all_isolated' }), ['main', 'replay', 'backtest']);
+    // Bound strategy -> automatically unlocks BT
+    assert.deepEqual(PMS.getAllowedScopesForAccount({ id: 'paper_default', replayPermission: 'both_isolated' }, false, false, null, { getConfigSync: (id) => id === 'paper_default' ? { indicatorName: 'EMA' } : null }), ['main', 'replay', 'backtest']);
+    // Existing backtest open positions OR closed history -> NEVER hides BT
+    assert.equal(PMS.hasBacktestLedger({ id: 'paper_default', replayPermission: 'both_isolated' }, { _hotCache: { 'paper_default::backtest': { positions: [{ ticket: 1 }], orders: [] } } }), true);
+    assert.equal(PMS.hasBacktestLedger({ id: 'paper_default', replayPermission: 'both_isolated' }, { _historyMemCache: new Map([['paper_default::backtest', [{ id: 1 }]]]) }), true);
+    assert.equal(PMS.hasBacktestLedger({ id: 'paper_default', replayPermission: 'both_isolated' }, { _hotCache: {}, _historyMemCache: new Map() }, { getConfigSync: () => null }), false);
+    // Strategy accounts always keep all 3 modes
+    assert.equal(PMS.hasBacktestLedger({ id: 'paper_temp_strat_x', replayPermission: 'both_isolated' }), true);
+    assert.deepEqual(PMS.getAllowedScopesForAccount({ id: 'paper_default', replayPermission: 'forward_only' }), ['main']);
 
     assert.equal(PMS.setScopeOverride('paper_default', 'backtest'), 'backtest');
     assert.equal(PMS.getScopeOverride('paper_default'), 'backtest');
@@ -119,13 +129,14 @@ test('TVTempPaper isolates Backtest, Live, and Replay ledgers inside 1 unified S
     assert.ok(pt._meta.accounts.find((a) => a.id === aid).replayPermission === 'all_isolated');
 });
 
-test('paper_accounts defaults to all_isolated with safe one-time migration and lazy loading', () => {
+test('paper_accounts defaults to both_isolated with safe _vBothDefaultV2 migration and lazy loading', () => {
     const paSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_accounts.js'), 'utf8');
     const modalSrc = fs.readFileSync(path.join(ROOT, 'public/features/paper_account_modal.js'), 'utf8');
     const mainSrc = fs.readFileSync(path.join(ROOT, 'public/main.js'), 'utf8');
-    assert.ok(paSrc.includes("replayPermission: 'all_isolated'"));
-    assert.ok(paSrc.includes('_vAllIsolatedDefault'));
-    assert.ok(modalSrc.includes("id: 'all_isolated'"));
+    assert.ok(paSrc.includes("replayPermission: 'both_isolated'"));
+    assert.ok(paSrc.includes('_vBothDefaultV2'));
+    assert.ok(paSrc.includes('hasBacktestLedger'));
+    assert.ok(modalSrc.includes("id: 'both_isolated'") && modalSrc.includes("id: 'all_isolated'"));
     assert.ok(mainSrc.includes("features/paper_mode_scopes.js?v="), 'paper_mode_scopes.js must load lazily via TVLazyLoadFeature');
     const feHtml = path.resolve(ROOT, '../tv_frontend/public/index.html');
     if (fs.existsSync(feHtml)) {

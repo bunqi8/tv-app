@@ -102,10 +102,13 @@
             };
         }
 
-        const perm = String(a.replayPermission || 'all_isolated').toLowerCase();
-        const scopes = perm === 'all_isolated'
+        const perm = String(a.replayPermission || 'both_isolated').toLowerCase();
+        const showBt = root.TVPaperModeScopes?.hasBacktestLedger
+            ? root.TVPaperModeScopes.hasBacktestLedger(a, pt, stStore)
+            : Boolean(perm === 'all_isolated' || ((a.backtestScope?.posCount || 0) + (a.backtestScope?.ordCount || 0) > 0) || (pt?._historyMemCache?.get?.(`${id}::backtest`)?.length > 0) || root.TVIndicatorStrategyStore?.getConfigSync?.(id)?.indicatorName);
+        const scopes = perm === 'all_isolated' || (perm === 'both_isolated' && showBt)
             ? ['main', 'replay', 'backtest']
-            : (perm === 'both_isolated' ? ['main', 'replay'] : (perm === 'replay_dedicated' ? ['replay'] : ['main']));
+            : (perm === 'both_isolated' ? ['main', 'replay'] : (perm === 'replay_dedicated' ? (showBt ? ['replay', 'backtest'] : ['replay']) : (showBt ? ['main', 'backtest'] : ['main'])));
         const ledgers = scopes.map((sc) => {
             const sum = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(id, sc) : null;
             const scHot = sc === 'main' ? a.mainScope : (sc === 'replay' ? a.replayScope : a.backtestScope);
