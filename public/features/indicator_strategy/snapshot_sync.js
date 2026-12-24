@@ -250,20 +250,28 @@
         ]).finally(() => { if (timer) clearTimeout(timer); });
     }
 
-    async function fetchDeltaBars({ symbol, res = '5', broker = '', fromSec, toSec, estimatedBars = 1000, timeoutMs = 12000 } = {}) {
+    async function fetchDeltaBars({ symbol, res = '5', sourceRes = '', broker = '', fromSec, toSec, estimatedBars = 1000, timeoutMs = 12000 } = {}) {
         const sym = String(symbol || '').trim();
         if (!sym || !(toSec > fromSec)) return { ok: false, source: 'none', bars: [], reason: 'invalid_range' };
         const isFyers = /^(NSE|BSE|MCX):/i.test(sym) || /-(INDEX|EQ|FUT)$/i.test(sym);
+        const srcLower = String(sourceRes || '').toLowerCase();
+        const aggFrom1m = /from\s*1m\b/.test(srcLower) || (srcLower === '1' && String(res) !== '1');
+        const aggFromD = /from\s*(?:1d|d)\b/.test(srcLower) || (srcLower === 'd' && /^(w|m)$/i.test(String(res)));
+        const readRes = aggFrom1m ? '1' : (aggFromD ? 'D' : res);
+        const aggArg = aggFrom1m ? Number(String(res).replace(/m$/i, '')) : (aggFromD ? String(res).toUpperCase() : 0);
 
-        // 1. Fast path: TVBarCache if it covers the requested window
+        // 1. Fast path: TVBarCache using the EXACT SAME base resolution (`1m -> 5m` if snapshot used `5m from 1m`)
         try {
             const bc = root.TVBarCache;
             if (bc && typeof bc.readBars === 'function') {
-                const rd = await bc.readBars(broker || (isFyers ? 'FYERS' : ''), sym, res, fromSec, toSec, { touch: false });
-                const norm = normalizeBarsMs(rd && rd.bars);
+                const rd = await bc.readBars(broker || (isFyers ? 'FYERS' : ''), sym, readRes, fromSec, toSec, { touch: false });
+                let norm = normalizeBarsMs(rd && rd.bars);
+                if (norm.length && aggArg && root.TVStrategyStreamLoader?.aggregateBars) {
+                    norm = root.TVStrategyStreamLoader.aggregateBars(norm, aggArg, { symbol: sym });
+                }
                 const barMs = resToMs(res);
                 if (norm.length && norm[0].time <= (fromSec * 1000) + barMs * 8) {
-                    return { ok: true, source: 'cache', bars: norm, reason: '' };
+                    return { ok: true, source: aggArg ? `cache(${readRes}→${res})` : 'cache', bars: norm, reason: '' };
                 }
             }
         } catch (_) {}
@@ -329,7 +337,12 @@
             const sigs = Number(meta?.signalCount || 0);
             const chip = meta ? renderStatusChipHtml(meta, { label: meta.syncState === 'synced' ? `● Saved · ${fmtSz(meta.sizeBytes)}` : undefined })
                 : `<span class="tv-pst-pill" style="opacity:.75;">Empty · Click to run</span>`;
-            const sub = meta ? `${sigs.toLocaleString()} sigs${posCnt ? ` · ${posCnt} open` : ''}` : (src === 'headless' ? 'All Cached + delta catch-up' : 'TradingView plotted study signals');
+            const srvLbl = root.TVStrategySnapshotStore?.shortBrokerDisplay ? root.TVStrategySnapshotStore.shortBrokerDisplay(meta?.broker || meta?.barSource?.broker || '') : '';
+            const srcNote = meta?.barSource?.sourceRes || '';
+            const metaBits = meta
+                ? [srvLbl, srcNote && src === 'headless' ? srcNote : '', `${sigs.toLocaleString()} sigs`, posCnt ? `${posCnt} open` : ''].filter(Boolean).join(' · ')
+                : (src === 'headless' ? 'All Cached + delta catch-up' : 'TradingView plotted study signals');
+            const sub = metaBits;
             return `<div class="tvsp-lcard${isAct ? ' is-act' : ''}${src === 'tv_chart' ? ' is-tv' : ' is-hl'}" data-src="${src}" role="button" tabindex="0">
                 <div class="tvsp-ltop">
                     <span class="tvsp-ltit"><span class="tvsp-ldot"></span>${title}${isAct ? '<span class="tvsp-ltag">ACTIVE</span>' : ''}</span>

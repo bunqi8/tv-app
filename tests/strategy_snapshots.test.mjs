@@ -9,13 +9,20 @@ const mgr = require('../public/features/indicator_strategy/snapshot_manager.js')
 const tempPaper = require('../public/features/indicator_strategy/temp_paper.js');
 const brokerDefaults = require('../public/features/indicator_strategy/broker_defaults.js');
 
-test('unified canonical account ID ignores broker variance and splits HL/TV internally via ledger keys', () => {
-    const combo1 = { symbol: 'MT5:XAUUSD', res: '5', broker: 'FIVEPERCENTONLINE-REAL' };
-    const combo2 = { symbol: 'XAUUSD', res: '5m', broker: '' };
+test('unified canonical account ID normalizes broker/server aliases while separating distinct servers', () => {
+    const combo1 = { symbol: 'MT5:XAUUSD', res: '5', broker: 'MT5@FIVEPERCENTONLINE-REAL' };
+    const combo2 = { symbol: 'XAUUSD', res: '5m', broker: '5%ers' };
+    const comboDeriv = { symbol: 'XAUUSD', res: '5', broker: 'MT5@DERIV-DEMO' };
     const id1 = store.makeCanonicalAccountId('Trendline Touch Retest', combo1);
     const id2 = store.makeCanonicalAccountId('Trendline Touch Retest', combo2);
+    const idDeriv = store.makeCanonicalAccountId('Trendline Touch Retest', comboDeriv);
     assert.ok(id1.startsWith('paper_temp_strat_'));
-    assert.equal(id1, id2, 'broker string variance must NEVER create duplicate strategy accounts');
+    assert.ok(id1.includes('_5ers_xauusd_5'));
+    assert.ok(idDeriv.includes('_deriv_xauusd_5'));
+    assert.equal(id1, id2, 'server alias variance must NEVER create duplicate strategy accounts');
+    assert.notEqual(id1, idDeriv, 'distinct broker servers (5%ers vs Deriv) must remain separate');
+    assert.equal(store.shortBrokerDisplay('MT5@FIVEPERCENTONLINE-REAL'), '5%ers');
+    assert.equal(store.shortBrokerDisplay('MT5@DERIV-DEMO'), 'Deriv');
     assert.equal(store.makeAccountId('Trendline Touch Retest', 'headless', combo1), id1);
     assert.equal(store.makeAccountId('Trendline Touch Retest', 'tv_chart', combo2), id1);
     const hlKey = store.makeLedgerKey(id1, 'headless');
@@ -162,9 +169,9 @@ test('renderStatusChipHtml renders HL/TV state badges and size', () => {
     assert.ok(tvHtml.includes('data-snap-chip="TV"'));
 });
 
-test('renderLedgerCardsHtml renders unified HL and TV internal ledger cards with active indicator and actions', () => {
+test('renderLedgerCardsHtml displays broker server label and sourceRes on HL card', () => {
     const html = sync.renderLedgerCardsHtml({
-        hlMeta: { signalSource: 'headless', syncState: 'synced', signalCount: 1500, sizeBytes: 120000, summary: { endingEquity: 94488.33, openPosCount: 2 } },
+        hlMeta: { broker: 'MT5@FIVEPERCENTONLINE-REAL', barSource: { sourceRes: '5m from 1m' }, signalSource: 'headless', syncState: 'synced', signalCount: 1500, sizeBytes: 120000, summary: { endingEquity: 94488.33, openPosCount: 2 } },
         tvMeta: { signalSource: 'tv_chart', syncState: 'synced', signalCount: 80, sizeBytes: 8000, summary: { endingEquity: 100250, openPosCount: 0 } },
         activeSource: 'headless',
         curSym: '$',
@@ -174,8 +181,35 @@ test('renderLedgerCardsHtml renders unified HL and TV internal ledger cards with
     assert.ok(html.includes('$94,488.33'));
     assert.ok(html.includes('$100,250'));
     assert.ok(html.includes('2 open'));
+    assert.ok(html.includes('5m from 1m'));
     assert.ok(html.includes('data-lcard-act="catch-up"'));
     assert.ok(html.includes('data-lcard-act="grab-tv"'));
+});
+
+test('fetchDeltaBars reads 1m base cache and aggregates when snapshot sourceRes is 5m from 1m', async () => {
+    const prevBc = globalThis.TVBarCache;
+    const prevSl = globalThis.TVStrategyStreamLoader;
+    let seenRes = '';
+    try {
+        const t0 = Date.UTC(2026, 11, 20, 10, 0, 0);
+        globalThis.TVBarCache = {
+            async readBars(_brk, _sym, r) {
+                seenRes = r;
+                return { bars: [0, 1, 2, 3, 4].map((i) => ({ time: t0 + i * 60000, open: 10 + i, high: 12 + i, low: 9 + i, close: 11 + i, volume: 1 })) };
+            },
+        };
+        globalThis.TVStrategyStreamLoader = {
+            aggregateBars: (bars, arg) => [{ time: bars[0].time, open: bars[0].open, high: 16, low: 9, close: bars[bars.length - 1].close, volume: bars.length + arg * 0 }],
+        };
+        const out = await sync.fetchDeltaBars({ symbol: 'XAUUSD', res: '5', sourceRes: '5m from 1m', broker: 'MT5@FIVEPERCENTONLINE-REAL', fromSec: Math.floor(t0 / 1000), toSec: Math.floor(t0 / 1000) + 300 });
+        assert.equal(seenRes, '1', 'must read 1m base cache instead of raw 5m bars');
+        assert.equal(out.ok, true);
+        assert.equal(out.source, 'cache(1→5)');
+        assert.equal(out.bars.length, 1);
+    } finally {
+        globalThis.TVBarCache = prevBc;
+        globalThis.TVStrategyStreamLoader = prevSl;
+    }
 });
 
 test('removeAllTempAccounts preserves unified persistent strategy accounts unless includePersistent is true', () => {

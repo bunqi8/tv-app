@@ -21,6 +21,7 @@
 
     function getAccountId(strategyName, signalSource = 'headless', combo = null) {
         const st = getStore();
+        if (st?.findMatchingAccountId) return st.findMatchingAccountId(strategyName, combo?.symbol || combo?.sym || '', combo?.res || combo?.resolution || '', combo?.broker || combo?.server || '');
         if (st?.makeCanonicalAccountId) return st.makeCanonicalAccountId(strategyName, combo);
         return getTemp()?.getTempAccountId?.(strategyName, combo) || '';
     }
@@ -216,6 +217,16 @@
             const lastBarMs = Number(meta.barSource?.lastBarMs || (savedSignals[savedSignals.length - 1]?.time || 0));
             const barMs = sy.resToMs(meta.res);
             const nowMs = Date.now();
+            // Fast short-circuit: check TVBarCache latest bar before running expensive warmup overlap retries
+            const rc = root.TVStrategyRunCache;
+            if (rc?.getQuickCacheSig && root.TVBarCache && lastBarMs > 0) {
+                const qSig = await rc.getQuickCacheSig(root.TVBarCache, meta.symbol, meta.res, meta.broker);
+                if (qSig && qSig.endMs > 0 && qSig.endMs <= lastBarMs && !opts.forceBrokerProbe) {
+                    const note = `Up to date — no newer bars in cache past ${new Date(lastBarMs).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+                    st.updateMetaStatus(accountId, { syncState: 'synced', syncNote: note }, 'headless');
+                    return { ok: true, addedCount: 0, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
+                }
+            }
             if (!opts.force && lastBarMs > 0 && (nowMs - lastBarMs) < Math.max(60000, barMs)) {
                 st.updateMetaStatus(accountId, { syncState: 'synced', syncNote: `Up to date (${savedSignals.length.toLocaleString()} signals)` }, 'headless');
                 return { ok: true, addedCount: 0, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
@@ -232,10 +243,16 @@
                 const win = sy.computeDeltaWindow({ lastBarMs, res: meta.res, recommendedBars: warmInfo.recommendedBars, nowMs, widenStage: stage });
                 st.updateMetaStatus(accountId, { syncState: stage === 0 ? 'fetching_gap' : 'catching_up', syncNote: `Fetching delta from ${new Date(win.fromMs).toISOString().slice(0, 10)} (${win.widenDays ? `${win.widenDays}d warmup` : `${win.warmupBars}b warmup`})…` }, 'headless');
                 opts.onStatus?.(st.getMetaSync(accountId, 'headless'));
-                const fetched = await sy.fetchDeltaBars({ symbol: meta.symbol, res: meta.res, broker: meta.broker, fromSec: win.fromSec, toSec: win.toSec, estimatedBars: win.estimatedBars });
+                const fetched = await sy.fetchDeltaBars({ symbol: meta.symbol, res: meta.res, sourceRes: meta.barSource?.sourceRes || '', broker: meta.broker, fromSec: win.fromSec, toSec: win.toSec, estimatedBars: win.estimatedBars });
                 if (!fetched.ok || !fetched.bars.length) {
                     st.updateMetaStatus(accountId, { syncState: 'offline', syncNote: `Offline / gap unavailable (${fetched.reason}) — showing saved snapshot` }, 'headless');
                     return { ok: false, offline: true, reason: fetched.reason, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
+                }
+                const latestFetchedMs = Number(fetched.bars[fetched.bars.length - 1].time || 0);
+                if (lastBarMs > 0 && latestFetchedMs <= lastBarMs) {
+                    const note = `Up to date — no newer bars past ${new Date(lastBarMs).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+                    st.updateMetaStatus(accountId, { syncState: 'synced', syncNote: note }, 'headless');
+                    return { ok: true, addedCount: 0, source: fetched.source, meta: st.getMetaSync(accountId, 'headless'), signals: savedSignals };
                 }
                 const evalRes = typeof hp.runScriptOnBarsAsync === 'function'
                     ? await hp.runScriptOnBarsAsync(meta.strategyName, fetched.bars, { symbol: meta.symbol, code, inputs: effInputs, tpPolicy: tpPol, feeCtx, chunkSize: 12000 })

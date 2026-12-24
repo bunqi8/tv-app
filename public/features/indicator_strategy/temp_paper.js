@@ -60,10 +60,11 @@
         const combo = opts.combo || ((opts.symbol || opts.res) ? { symbol: opts.symbol, res: opts.res, broker: opts.broker || opts.server } : null);
         const id = opts.accountId && isTempAccountId(opts.accountId) ? String(opts.accountId) : getTempAccountId(strategyName, combo, opts.signalSource || '');
         const persist = isPersistentSandboxId(id);
-        const shortName = String(strategyName || 'Strategy').trim().slice(0, 26);
-        const comboLbl = combo && (combo.symbol || combo.res)
-            ? ` (${String(combo.symbol || '').split(':').pop().toUpperCase()}${combo.res ? ` ${String(combo.res).toUpperCase()}` : ''})`
-            : '';
+        const srvShort = (combo && (combo.broker || combo.server) && root.TVStrategySnapshotStore?.shortBrokerDisplay)
+            ? root.TVStrategySnapshotStore.shortBrokerDisplay(combo.broker || combo.server) : '';
+        const shortName = String(strategyName || 'Strategy').trim().slice(0, 22);
+        const comboBits = combo ? [combo.symbol ? String(combo.symbol).split(':').pop().toUpperCase() : '', combo.res ? String(combo.res).toUpperCase() : '', srvShort].filter(Boolean) : [];
+        const comboLbl = comboBits.length ? ` (${comboBits.join(' ')})` : '';
         const currency = String(opts.currency || 'USD').toUpperCase() === 'INR' ? 'INR' : 'USD';
         const initialBalance = Math.max(10, Number(opts.initialBalance || 100000));
         let acc = pt._meta.accounts.find((a) => a && a.id === id);
@@ -74,6 +75,8 @@
                 ephemeral: true,
                 persistentSandbox: persist,
                 strategyName: String(strategyName || '').trim(),
+                boundServer: combo && (combo.server || combo.broker) ? String(combo.server || combo.broker) : '',
+                boundBrokerLabel: srvShort,
                 currency,
                 initialBalance,
                 leverage: 100,
@@ -95,6 +98,8 @@
             acc.ephemeral = true;
             if (persist) acc.persistentSandbox = true;
             acc.name = `${shortName}${comboLbl}`;
+            if (combo && (combo.server || combo.broker)) acc.boundServer = String(combo.server || combo.broker);
+            if (srvShort) acc.boundBrokerLabel = srvShort;
             acc.executionMode = 'mt5';
             acc.currency = currency;
             acc.initialBalance = initialBalance;

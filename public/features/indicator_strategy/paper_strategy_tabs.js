@@ -103,23 +103,20 @@
         return String((bp && bp.inspectedPaperAccountId) || (pt && pt.getTabAccountId && pt.getTabAccountId()) || '');
     }
 
+    let _lastAccountId = '';
     function resolveStrategyForAccount(accountId) {
         const id = String(accountId || getInspectedAccountId());
         if (!id) return '';
-        const br = root.TVStrategyTesterBridge;
-        if (br && typeof br.getStrategyNameForAccount === 'function') {
-            const nm = br.getStrategyNameForAccount(id);
-            if (nm) return nm;
-        }
-        if (id.startsWith('paper_temp_')) {
-            const pt = root.PaperTrading;
-            const acc = pt && typeof pt.getAccountById === 'function' ? pt.getAccountById(id) : null;
-            if (acc && acc.strategyName) return String(acc.strategyName);
-            return (br && br.getActiveStrategyName && br.getActiveStrategyName()) || '';
-        }
         const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(id);
-        if (cfg && cfg.indicatorName) return String(cfg.indicatorName);
-        return '';
+        if (id.startsWith('paper_temp_')) {
+            const acc = root.PaperTrading?.getAccountById?.(id) || null;
+            if (acc && acc.strategyName) return String(acc.strategyName);
+            const nm = root.TVStrategyTesterBridge?.getStrategyNameForAccount?.(id);
+            if (nm) return nm;
+            return (root.TVStrategySnapshotStore?.getMetaSync?.(id)?.strategyName) || '';
+        }
+        // Manual saved Paper accounts (incl. paper_default) show strategy tabs ONLY when explicitly bound in store
+        return (cfg && cfg.indicatorName) ? String(cfg.indicatorName) : '';
     }
 
     function injectPnlDiagnostics() {
@@ -597,7 +594,9 @@
             const cfg = root.TVIndicatorStrategyStore?.getConfigSync?.(accId);
             const ss = root.TVStrategySettings;
             const mm = ss?.getTargetMismatchInfo?.(stratName, root.TVStrategyTesterBridge, accId);
-            const combo = mm?.hasTarget ? `${mm.stratBase}${mm.stratRes ? ` · ${ss.fmtTf(mm.stratRes)}` : ''}` : [cfg?.boundSymbol, cfg?.boundRes, cfg?.boundServer].filter(Boolean).join(' · ');
+            const comboBase = mm?.hasTarget ? `${mm.stratBase}${mm.stratRes ? ` · ${ss.fmtTf(mm.stratRes)}` : ''}` : [cfg?.boundSymbol, cfg?.boundRes].filter(Boolean).join(' · ');
+            const srvTag = root.TVStrategySnapshotStore?.shortBrokerDisplay ? root.TVStrategySnapshotStore.shortBrokerDisplay(cfg?.boundServer || root.TVStrategySnapshotStore.getMetaSync?.(accId)?.broker || mm?.stratServer || '') : '';
+            const combo = [comboBase, srvTag].filter(Boolean).join(' · ');
             lockEl.textContent = mm?.isMismatch ? `⚠ ${combo} ≠ Chart` : (combo ? `🔒 ${combo}` : '🔒 Strategy-Only');
             lockEl.style.cssText = mm?.isMismatch ? 'background:rgba(245,158,11,0.16);color:#92400e;border:1px solid rgba(217,119,6,0.45);' : 'background:rgba(15,23,42,0.08);color:#334155;border:1px solid rgba(15,23,42,0.18);';
             lockEl.title = mm?.isMismatch ? `Chart ≠ Strategy Data (${mm.reasons.join('+')}) — Strategy: ${mm.stratLabel} | Chart: ${mm.chartLabel}` : `Manual orders blocked on this Paper account${combo ? ` · Locked to ${combo}` : ''}`;
@@ -667,7 +666,10 @@
         wireSlotDelegation(slot);
         const tabsBar = slot.querySelector('.tv-bp-subtabs');
         if (!tabsBar) return false;
-        const stratName = resolveStrategyForAccount(getInspectedAccountId());
+        const curAcc = getInspectedAccountId();
+        if (_lastAccountId && curAcc !== _lastAccountId) { _activeSub = ''; hidePane(); }
+        _lastAccountId = curAcc;
+        const stratName = resolveStrategyForAccount(curAcc);
         const existing = tabsBar.querySelectorAll('.tv-pst-subtab');
         if (!stratName) {
             existing.forEach((e) => e.remove());
@@ -750,15 +752,17 @@
         injectSubTabs();
         watchSlot();
         root.addEventListener('tv_paper_state_updated', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
+        root.addEventListener('tv_paper_account_inspected', () => { _activeSub = ''; hidePane(); injectSubTabs(); });
         root.addEventListener('tv_bottom_dock_tab_changed', () => { if (!_rendering) { watchSlot(); injectSubTabs(); } });
         root.addEventListener('tv_strategy_chart_ctx_changed', () => { const nm = resolveStrategyForAccount(getInspectedAccountId()); if (nm) syncModeBadge(nm); if (_activeSub && nm) scheduleRenderPane(nm); });
         root.addEventListener('tv_bp_date_filter_changed', () => {
             _chainsPage = 1; _cmpPage = 1;
             if (_activeSub === 'chains') scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
         });
-        root.addEventListener('strategy_performance_updated', () => {
-            if (_activeSub) scheduleRenderPane(resolveStrategyForAccount(getInspectedAccountId()));
-            else injectPnlDiagnostics();
+        root.addEventListener('strategy_performance_updated', (ev) => {
+            const curNm = resolveStrategyForAccount(getInspectedAccountId());
+            if (!curNm || (ev?.detail?.strategyName && ev.detail.strategyName !== curNm)) return;
+            if (_activeSub) scheduleRenderPane(curNm); else injectPnlDiagnostics();
         });
         root.addEventListener('tv_chain_overlay_toggled', (ev) => {
             const on = Boolean(ev?.detail?.enabled ?? root.TVChainOverlay?.isEnabled?.());

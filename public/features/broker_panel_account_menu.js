@@ -229,6 +229,8 @@
             const hasTv = Boolean(a.hasTvLedger || ledgers.tv);
             const srcKind = hasHl && hasTv ? 'hl_tv' : (hasTv ? 'tv_chart' : (hasHl ? 'headless' : String(a.signalSource || stStore?.parseSourceFromAccountId?.(id) || '')));
             const totalSz = (Number(ledgers.hl?.sizeBytes || 0) + Number(ledgers.tv?.sizeBytes || 0)) || Number(a.snapshotSizeBytes || 0);
+            const srvTag = isPersistentStrat && stStore?.shortBrokerDisplay ? stStore.shortBrokerDisplay(a.boundBrokerLabel || a.boundServer || ledgers.hl?.broker || ledgers.tv?.broker || '') : '';
+            if (srvTag && !subParts.some((x) => String(x).toLowerCase() === srvTag.toLowerCase())) subParts.push(srvTag);
             if (isPersistentStrat && totalSz > 0 && stStore?.formatBytes) subParts.push(stStore.formatBytes(totalSz));
             const dotColor = locked ? '#94a3b8' : (!online ? '#f23645' : (posCnt > 0 || ordCnt > 0 ? '#2962ff' : '#089981'));
             const searchBlob = `${rawName} ${subParts.join(' ')} ${stratName} ${srcKind} ${id}`.toLowerCase();
@@ -376,6 +378,9 @@
                     if (sel && nextId && sel.value !== nextId) {
                         sel.value = nextId;
                         sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    if (brokerKey === 'paper' && nextId) {
+                        try { root.dispatchEvent(new CustomEvent('tv_paper_account_inspected', { detail: { accountId: nextId } })); } catch (_) {}
                     }
                 };
             });

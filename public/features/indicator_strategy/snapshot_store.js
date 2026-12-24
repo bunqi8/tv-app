@@ -60,12 +60,54 @@
         return normSource(src) === 'tv_chart' ? 'tv' : 'hl';
     }
 
+    function normBrokerSlug(raw) {
+        const s = String(raw || '').trim().toUpperCase().replace(/^MT5@/, '');
+        if (!s || s === 'CHART') return '';
+        if (s.includes('FIVEPERCENT') || s.includes('5%ERS') || s === '5ERS') return '5ers';
+        if (s.includes('DERIV')) return 'deriv';
+        if (s.includes('FYERS') || s === 'NSE' || s === 'BSE' || s === 'MCX') return 'fyers';
+        if (s.includes('FTMO')) return 'ftmo';
+        if (s.includes('EXNESS')) return 'exness';
+        if (s.includes('ICMARKETS')) return 'icm';
+        return s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 8);
+    }
+
+    function shortBrokerDisplay(raw) {
+        const slug = normBrokerSlug(raw);
+        if (slug === '5ers') return '5%ers';
+        if (slug === 'deriv') return 'Deriv';
+        if (slug === 'fyers') return 'FYERS';
+        if (slug === 'ftmo') return 'FTMO';
+        if (slug === 'exness') return 'Exness';
+        if (slug === 'icm') return 'ICM';
+        const clean = String(raw || '').trim().replace(/^mt5@/i, '');
+        return clean ? clean.slice(0, 12) : '';
+    }
+
     function makeCanonicalAccountId(strategyName, combo = null) {
+        const brk = normBrokerSlug(combo && (combo.broker || combo.server));
         const sym = normSymSlug(combo && (combo.symbol || combo.sym));
         const res = normResSlug(combo && (combo.res || combo.resolution));
-        const parts = [sym, res].filter(Boolean);
-        const s = slugKey(strategyName, parts.length ? 18 : 26);
+        const parts = [brk, sym, res].filter(Boolean);
+        const s = slugKey(strategyName, parts.length ? 16 : 26);
         return parts.length ? `${PREFIX_STRAT}${s}_${parts.join('_')}` : `${PREFIX_STRAT}${s}`;
+    }
+
+    function findMatchingAccountId(strategyName, sym, res, broker = '') {
+        const exact = makeCanonicalAccountId(strategyName, { symbol: sym, res, broker });
+        if (_metaCache.has(`${exact}::hl`) || _metaCache.has(`${exact}::tv`)) return exact;
+        const brkSlug = normBrokerSlug(broker);
+        const wantStrat = slugKey(strategyName, 16);
+        const wantSym = normSymSlug(sym);
+        const wantRes = normResSlug(res);
+        for (const g of listAccountsSync()) {
+            const gBrk = normBrokerSlug(g.broker || g.hl?.broker || g.tv?.broker || '');
+            if (slugKey(g.strategyName, 18) === slugKey(strategyName, 18) && normSymSlug(g.symbol) === wantSym && normResSlug(g.res) === wantRes) {
+                if (!brkSlug || !gBrk || gBrk === brkSlug) return g.accountId;
+            }
+            if (!brkSlug && slugKey(g.strategyName, 16) === wantStrat && normSymSlug(g.symbol) === wantSym && normResSlug(g.res) === wantRes) return g.accountId;
+        }
+        return exact;
     }
 
     // Back-compat alias (accepts old 3-arg signature but always returns canonical 1-row ID)
@@ -237,7 +279,8 @@
         for (const r of rows) {
             if (!r || !r.accountId) continue;
             const k = r.ledgerKey || makeLedgerKey(r.accountId, r.signalSource || 'headless');
-            _metaCache.set(k, { ...r, ledgerKey: k });
+            const baseId = r.baseAccountId || parseAccountIdFromLedgerKey(r.accountId);
+            _metaCache.set(k, { ...r, accountId: baseId, baseAccountId: baseId, ledgerKey: k });
         }
         return listMetasSync();
     }
@@ -437,7 +480,10 @@
         PREFIX_STRAT,
         PREFIX_HL: PREFIX_STRAT,
         PREFIX_TV: PREFIX_STRAT,
+        normBrokerSlug,
+        shortBrokerDisplay,
         makeCanonicalAccountId,
+        findMatchingAccountId,
         makeAccountId,
         makeLedgerKey,
         parseAccountIdFromLedgerKey,
