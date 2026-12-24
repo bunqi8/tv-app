@@ -10,7 +10,7 @@
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261224pp1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261224ps2', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261224ch1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261224ch2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261224cm9', { immediate: true }).catch(() => {}),
         ]);
     }
@@ -28,7 +28,7 @@
         if (!tabWrap) {
             card.id = 'dt-modal-card';
             if (header) { header.style.gap = '12px'; header.style.flexWrap = 'wrap'; }
-            const sub = header?.querySelector('div > div:nth-child(2)');
+            const sub = header?.querySelector('h3')?.nextElementSibling;
             if (sub && /Filter session hours/.test(sub.textContent || '')) {
                 sub.textContent = 'Session hours, timezones & centralized OPFS/IDB bar cache';
             }

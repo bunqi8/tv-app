@@ -42,8 +42,14 @@
             const sum = man && ps?.summarizeManifest ? ps.summarizeManifest(man) : null;
             const hasDelta = Number(it.deltaBars || 0) > 0;
             const engine = sum && sum.partCount > 0 ? 'v3' : (hasDelta ? 'v2+delta' : 'v2');
+            const minCandidates = [it.earliestMs, sum?.minMs, it.spanStartSec ? it.spanStartSec * 1000 : 0].filter((v) => Number(v) > 0);
+            const effStartSec = minCandidates.length ? Math.floor(Math.min(...minCandidates) / 1000) : Number(it.spanStartSec || 0);
+            const effEndMs = Math.max(Number(it.latestMs || 0), Number(sum?.maxMs || 0), Number(it.spanEndSec || 0) * 1000);
+            const effEndSec = effEndMs > 0 ? Math.ceil(effEndMs / 1000) : Number(it.spanEndSec || 0);
             return {
                 ...it,
+                spanStartSec: effStartSec,
+                spanEndSec: effEndSec,
                 engine,
                 v3: sum,
                 storage: sum?.storage || 'idb',
