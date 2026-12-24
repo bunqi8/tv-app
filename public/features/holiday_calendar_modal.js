@@ -48,23 +48,23 @@
         st.textContent = `
             #${MODAL_ID} { position: fixed; inset: 0; z-index: 10020; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.48); padding: 14px; font: 400 13px/18px -apple-system,"system-ui","Trebuchet MS",Roboto,sans-serif; }
             #${MODAL_ID} .hc-card { width: min(760px, 100%); max-height: min(88vh, 760px); display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--tv-color-popup-background, #ffffff); color: var(--tv-color-popup-element-text, #131722); border: 1px solid rgba(120,123,134,0.28); box-shadow: 0 18px 48px rgba(0,0,0,0.32); }
-            #${MODAL_ID} .hc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 13px 16px 9px; border-bottom: 1px solid rgba(120,123,134,0.16); }
+            #${MODAL_ID} .hc-head { flex-shrink: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 13px 16px 9px; border-bottom: 1px solid rgba(120,123,134,0.16); }
             #${MODAL_ID} .hc-title { font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             #${MODAL_ID} .hc-chip { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 5px; background: rgba(41,98,255,0.12); color: #2962ff; }
             #${MODAL_ID} .hc-sub { font-size: 11.5px; opacity: 0.72; margin-top: 3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             #${MODAL_ID} .hc-sub a { color: #2962ff; text-decoration: none; }
             #${MODAL_ID} .hc-close { border: none; background: transparent; color: inherit; font-size: 20px; line-height: 1; padding: 4px 8px; border-radius: 6px; cursor: pointer; opacity: 0.72; }
             #${MODAL_ID} .hc-close:hover { background: rgba(120,123,134,0.15); opacity: 1; }
-            #${MODAL_ID} .hc-switcher { display: flex; gap: 6px; padding: 8px 16px; overflow-x: auto; border-bottom: 1px solid rgba(120,123,134,0.14); background: rgba(120,123,134,0.03); }
+            #${MODAL_ID} .hc-switcher { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 16px; overflow-x: auto; border-bottom: 1px solid rgba(120,123,134,0.14); background: rgba(120,123,134,0.03); }
             #${MODAL_ID} .hc-sw { border: 1px solid rgba(120,123,134,0.24); background: transparent; color: inherit; border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
             #${MODAL_ID} .hc-sw:hover { background: rgba(120,123,134,0.10); }
             #${MODAL_ID} .hc-sw.active { background: #2962ff; color: #fff; border-color: #2962ff; font-weight: 600; }
-            #${MODAL_ID} .hc-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 11px 16px 7px; }
+            #${MODAL_ID} .hc-cards { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 11px 16px 7px; }
             #${MODAL_ID} .hc-stat { border: 1px solid rgba(120,123,134,0.20); border-radius: 8px; padding: 8px 11px; background: rgba(120,123,134,0.04); }
             #${MODAL_ID} .hc-stat-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.62; margin-bottom: 2px; }
             #${MODAL_ID} .hc-stat-v { font-size: 13.5px; font-weight: 600; }
             #${MODAL_ID} .hc-stat-s { font-size: 11.5px; opacity: 0.72; margin-top: 2px; }
-            #${MODAL_ID} .hc-tabs { display: flex; align-items: center; gap: 4px; padding: 4px 16px 0; border-bottom: 1px solid rgba(120,123,134,0.18); flex-wrap: wrap; }
+            #${MODAL_ID} .hc-tabs { flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 4px 16px 0; border-bottom: 1px solid rgba(120,123,134,0.18); flex-wrap: wrap; }
             #${MODAL_ID} .hc-tab { border: none; background: transparent; color: inherit; padding: 7px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; opacity: 0.65; border-bottom: 2px solid transparent; margin-bottom: -1px; }
             #${MODAL_ID} .hc-tab.active { opacity: 1; color: #2962ff; border-bottom-color: #2962ff; }
             #${MODAL_ID} .hc-yrbar { display: flex; align-items: center; gap: 4px; margin-left: auto; padding-bottom: 6px; flex-wrap: wrap; max-width: 100%; }
@@ -78,7 +78,7 @@
             #${MODAL_ID} .hc-pill.early { background: rgba(245,158,11,0.16); color: #d97706; }
             #${MODAL_ID} .hc-pill.partial { background: rgba(14,165,233,0.15); color: #0284c7; }
             #${MODAL_ID} .hc-pill.extra { background: rgba(168,85,247,0.15); color: #7c3aed; }
-            #${MODAL_ID} .hc-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11px; opacity: 0.85; padding: 8px 16px; border-top: 1px solid rgba(120,123,134,0.16); background: rgba(120,123,134,0.03); }
+            #${MODAL_ID} .hc-foot { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11px; opacity: 0.85; padding: 8px 16px; border-top: 1px solid rgba(120,123,134,0.16); background: rgba(120,123,134,0.03); }
             #${MODAL_ID} .hc-foot-acts { display: flex; gap: 6px; align-items: center; }
             #${MODAL_ID} .hc-act { border: 1px solid rgba(120,123,134,0.28); background: transparent; color: inherit; border-radius: 6px; padding: 3px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
             #${MODAL_ID} .hc-act:hover { background: rgba(41,98,255,0.10); border-color: rgba(41,98,255,0.40); color: #2962ff; }
