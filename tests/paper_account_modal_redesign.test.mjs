@@ -67,4 +67,5 @@ test('UX polish guards: USD hides FYERS taxes, Save disables when clean, Strateg
     assert.ok(modalSrc.includes('Ledgers &amp; Replay Mode') && modalSrc.includes('Wipe All Ledgers'), 'Scope & Wipe labels must be unambiguous');
     assert.ok(stratSrc.includes('data-sm-rerun') && stratSrc.includes('↻ Full Rerun') && stratSrc.includes('Copy Rules to Manual Paper'), 'Strategy modal must expose Full Rerun on warnings and clarify Copy Rules');
     assert.ok(phpSrc.includes('pinInfo?.accountIds'), 'coverage table pin chip must read accountIds (not nonexistent owners)');
+    assert.ok(!modalSrc.includes('.pm-kpi:last-child strong'), 'pin hydration must update Strategy & Cache tab badge, never overwrite OPEN / ORD KPI');
 });

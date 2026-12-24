@@ -8365,7 +8365,7 @@
                     window.TVLazyLoadFeature('features/paper_account_modal/styles.js?v=20261224pamF', { immediate: true }),
                     window.TVLazyLoadFeature('features/paper_account_modal/strategy_modal.js?v=20261224pamF', { immediate: true }),
                     window.TVLazyLoadFeature('features/paper_account_modal/normal_extras.js?v=20261224pamF', { immediate: true }),
-                    window.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamF', { immediate: true })
+                    window.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamG', { immediate: true })
                 ]).then(() => window.TVPaperAccountModal?.open?.(accountId, opts, deps))
                     .catch(() => window.FyersAPI?.showToast?.('Failed to load Paper Account modal', 'error'));
             }

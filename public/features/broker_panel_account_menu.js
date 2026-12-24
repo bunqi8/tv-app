@@ -621,7 +621,7 @@
                 root.TVLazyLoadFeature('features/paper_account_modal/styles.js?v=20261224pamF', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal/strategy_modal.js?v=20261224pamF', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal/normal_extras.js?v=20261224pamF', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamF', { immediate: true })
+                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamG', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);
             }).catch(() => { _pcpLoading = null; });

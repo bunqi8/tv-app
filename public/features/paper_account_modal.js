@@ -777,8 +777,8 @@
                 pinRows = root.TVPaperCachePin.getAccountPinReport(acc.id);
                 if (document.getElementById(MODAL_ID) === overlay && activeTab === 'cache') render();
                 else if (document.getElementById(MODAL_ID) === overlay) {
-                    const kpiEl = overlay.querySelector('.pm-kpis .pm-kpi:last-child strong');
-                    if (kpiEl) kpiEl.textContent = `${pinRows.length} ticker${pinRows.length === 1 ? '' : 's'}`;
+                    const cacheTab = overlay.querySelector('[data-pm-tab="cache"]');
+                    if (cacheTab) cacheTab.textContent = `Strategy & Cache${pinRows.length ? ` (${pinRows.length})` : ''}`;
                 }
             }).catch(() => {});
         }
