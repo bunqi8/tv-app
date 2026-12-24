@@ -1401,17 +1401,17 @@ const Datafeed = {
                 setTimeout(() => onSymbolResolvedCallback(symbolInfo));
             };
 
-            if (symInfo) {
+            if (symInfo && symInfo.session) {
                 proceedWithSymbol(symInfo);
                 if (window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
                     setTimeout(() => { window.MT5API.fetchSymbolInfo(cleanSym, null, true).catch(() => {}); }, 200);
                 }
             } else if (window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
                 const isKnownPattern = MT5_POPULAR.some(s => cleanUpper.startsWith(s)) || /^(EUR|GBP|AUD|NZD|USD|CAD|CHF){2}/i.test(cleanSym);
-                const symPromise = window.MT5API.fetchSymbolInfo(cleanSym).catch(() => null);
-                if (isKnownPattern) {
-                    Promise.race([symPromise, new Promise((r) => setTimeout(() => r(null), 400))]).then((fetched) => {
-                        proceedWithSymbol(fetched || null);
+                const symPromise = window.MT5API.fetchSymbolInfo(cleanSym, null, Boolean(symInfo && !symInfo.session)).catch(() => null);
+                if (isKnownPattern || symInfo) {
+                    Promise.race([symPromise, new Promise((r) => setTimeout(() => r(null), 900))]).then((fetched) => {
+                        proceedWithSymbol(fetched || symInfo || null);
                     });
                 } else {
                     symPromise.then((fetched) => {
@@ -1419,7 +1419,7 @@ const Datafeed = {
                     });
                 }
             } else {
-                proceedWithSymbol(null);
+                proceedWithSymbol(symInfo || null);
             }
             return;
         }

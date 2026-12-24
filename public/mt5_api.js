@@ -4531,9 +4531,12 @@
             try {
                 const raw = localStorage.getItem('tv_mt5_syminfo_cache_v1');
                 const m = (raw && JSON.parse(raw)) || {};
-                m[c] = { description: s.description || c, type: s.type || '', digits: s.digits, pricescale: s.pricescale, timezone: s.timezone || '', earliest_time: s.earliest_time || 0, earliest_time_ms: s.earliest_time_ms || 0, earliest_date: s.earliest_date || '' };
+                const srv = String(s.exchange || this.getActiveAccount?.()?.server || '').toUpperCase().trim();
+                const rec = { description: s.description || c, type: s.type || '', digits: s.digits, pricescale: s.pricescale, timezone: s.timezone || '', session: s.session || '', broker_offset_sec: Number(s.broker_offset_sec || 0), server: srv, earliest_time: s.earliest_time || 0, earliest_time_ms: s.earliest_time_ms || 0, earliest_date: s.earliest_date || '' };
+                if (srv) m[`${srv}::${c}`] = rec;
+                m[c] = rec;
                 const ks = Object.keys(m);
-                if (ks.length > 40) delete m[ks[0]];
+                if (ks.length > 80) delete m[ks[0]];
                 localStorage.setItem('tv_mt5_syminfo_cache_v1', JSON.stringify(m));
             } catch (_) {}
         }
@@ -4601,10 +4604,14 @@
 
         getSymbolInfo(symbol) {
             const clean = (symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
-            if (this._symbolMap && this._symbolMap.has(clean)) return this._symbolMap.get(clean);
+            const srv = String(this.getActiveAccount?.()?.server || '').toUpperCase().trim();
+            if (this._symbolMap && this._symbolMap.has(clean)) {
+                const mem = this._symbolMap.get(clean);
+                if (!srv || !mem?.exchange || String(mem.exchange).toUpperCase().trim() === srv) return mem;
+            }
             try {
                 const m = JSON.parse(localStorage.getItem('tv_mt5_syminfo_cache_v1') || 'null');
-                const hit = m && m[clean];
+                const hit = m && ((srv && m[`${srv}::${clean}`]) || (m[clean] && (!srv || !m[clean].server || m[clean].server === srv) ? m[clean] : null));
                 if (hit) { this._cacheSymbolInfo(clean, hit, true); return hit; }
             } catch (_) {}
             return null;
