@@ -109,7 +109,6 @@
                 allowedTickers: [],
                 brokerBindMode: 'any_broker',
                 boundBrokerKey: '',
-                boundServer: '',
                 boundAccountId: '',
                 createdAt: Date.now(),
             };

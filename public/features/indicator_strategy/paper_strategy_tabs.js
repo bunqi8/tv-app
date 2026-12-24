@@ -135,9 +135,8 @@
         const br = root.TVStrategyTesterBridge, aidPnl = getInspectedAccountId();
         const sim = aidPnl.startsWith('paper_temp_') ? (root.TVTempPaper?.getActiveSim?.(aidPnl) ?? null) : (root.StrategyEngine?.resultsByStrategy?.get?.(stratName) || null);
         if (!br || !sim) return;
-        const pa = root.TVParityAudit;
-        const buf = br.getBuffer?.(stratName);
-        const ins = (pa && sim) ? pa.computeStrategyInsights(sim, buf && buf.cachedInfo) : null;
+        const pa = root.TVParityAudit, infoPnl = (aidPnl.startsWith('paper_temp_') && root.TVTempPaper?.getActiveCachedInfo?.(aidPnl)) || br.getBuffer?.(stratName)?.cachedInfo || null;
+        const ins = (pa && sim) ? pa.computeStrategyInsights(sim, infoPnl) : null;
         const sum = (sim && sim.summary) || {};
         const key = `${stratName}|${sum.totalTrades || 0}|${ins?.barsEvaluated || 0}|${Number(sum.sharpeRatio || 0).toFixed(2)}`;
         if (existing && existing.getAttribute('data-pst-key') === key) return;
@@ -187,7 +186,7 @@
             ? (c) => (ctv?.matchesDateBounds ? ctv.matchesDateBounds(c, bp.historyFromDate || '', bp.historyToDate || '', _chainsDateField) : bp.matchesHistoryDateFilter({ openTime: c.startTime, closeTime: c.endTime || c.startTime }))
             : null;
         const curSym = br.resolveDisplayCurrency?.(stratName, getInspectedAccountId()) === 'INR' ? '₹' : '$';
-        const info = br.getBuffer?.(stratName)?.cachedInfo;
+        const info = (aidCh.startsWith('paper_temp_') && root.TVTempPaper?.getActiveCachedInfo?.(aidCh)) || br.getBuffer?.(stratName)?.cachedInfo;
         const dr = sim && sim.dateRange;
         const isLiveOrRep = runMode === 'live' || runMode === 'replay';
         const isTvOnly = br.getSignalSource?.(stratName) === 'tv_chart';

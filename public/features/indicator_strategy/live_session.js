@@ -17,6 +17,7 @@
     const _policyByModeKey = new Map();
     const _catchUpTimers = new Map();
     const _markerIds = new Map();
+    const _markerGen = new Map();
     let _dbPromise = null;
     let _hydrated = false;
     let _pickerCleanup = null;
@@ -101,6 +102,7 @@
 
     function removeStartMarker(strategyName) {
         const key = normKey(strategyName);
+        _markerGen.set(key, (_markerGen.get(key) || 0) + 1);
         const shapeId = _markerIds.get(key);
         if (!shapeId) return false;
         _markerIds.delete(key);
@@ -116,6 +118,7 @@
         if (!key || !(Number(startedAtMs) > 0)) return null;
         if (mode !== 'live' && mode !== 'replay') { removeStartMarker(strategyName); return null; }
         removeStartMarker(strategyName);
+        const myGen = _markerGen.get(key) || 0;
         const isReplay = mode === 'replay';
         const color = isReplay ? '#d97706' : '#089981';
         const label = `${isReplay ? 'REPLAY START' : 'LIVE START'} · ${formatStartLabel(startedAtMs)}`;
@@ -129,7 +132,11 @@
                     overrides: { linecolor: color, linestyle: 2, linewidth: 2, showLabel: true, text: label, textcolor: color, fontsize: 11, bold: true },
                 }
             );
-            const handle = (id) => { if (id) _markerIds.set(key, id); };
+            const handle = (id) => {
+                if (!id) return;
+                if ((_markerGen.get(key) || 0) !== myGen) { try { ch.removeEntity?.(id); } catch (_) {} return; }
+                _markerIds.set(key, id);
+            };
             if (res && typeof res.then === 'function') res.then(handle).catch(() => {});
             else handle(res);
             return res || null;
