@@ -230,17 +230,21 @@
             if (bars.length === 0) {
                 if (meta.status === 'no_data' && meta.verifiedEmpty === true) {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', '');
-                    if (typeof bc.recordCallAttempt === 'function') {
-                        await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
-                            ok: true, outcome: 'no_data', status: 200,
-                            fromSec: reqFrom, toSec: reqTo, barsCount: 0,
-                            endpoint, completeness: 'verified_empty'
-                        }).catch(() => {});
-                    }
+                    const preMeta = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, resolution).catch(() => null) : null;
+                    const preOverlapSec = typeof bc.calcSpanOverlapSec === 'function' ? bc.calcSpanOverlapSec(preMeta?.ranges || [], reqFrom, reqTo) : undefined;
                     const sv = await bc.saveBars(brokerNs, cleanSym, resolution, [], {
                         fromSec: reqFrom, toSec: reqTo, isEnd: false, verifiedHttp200: true
                     }).catch((e) => ({ confirmedDb: false, reason: String(e?.message || e) }));
-                    setSaveErr(brokerNs, cleanSym, resolution, sv && sv.confirmedDb === false ? { error: sv.reason || 'Empty range save unconfirmed', deferred: Boolean(sv.deferredByRead) } : null);
+                    const saveOk = !sv || sv.confirmedDb !== false;
+                    const sErr = saveOk ? '' : String(sv.reason || 'Empty range save unconfirmed').slice(0, 180);
+                    setSaveErr(brokerNs, cleanSym, resolution, saveOk ? null : { error: sErr, deferred: Boolean(sv.deferredByRead) });
+                    if (typeof bc.recordCallAttempt === 'function') {
+                        await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                            ok: saveOk, outcome: saveOk ? 'no_data' : (sv.deferredByRead ? 'save_deferred' : 'save_failed'), status: 200,
+                            fromSec: reqFrom, toSec: reqTo, barsCount: 0, endpoint, error: sErr, preOverlapSec,
+                            completeness: saveOk ? 'verified_empty' : 'save_failed'
+                        }).catch(() => {});
+                    }
                     return sv;
                 } else {
                     setOutcome(brokerNs, cleanSym, resolution, 'no_data', meta.error || 'Unverified empty response');
@@ -258,30 +262,25 @@
             setOutcome(brokerNs, cleanSym, resolution, 'ok', '');
             const covFrom = isTrunc ? actualFrom : reqFrom;
             const covTo = isTrunc ? actualTo : reqTo;
-            if (typeof bc.recordCallAttempt === 'function') {
-                await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
-                    ok: !isTrunc, outcome: isTrunc ? 'truncated' : 'ok', status: 200,
-                    fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
-                    barsCount: bars.length, endpoint, completeness: isTrunc ? 'truncated' : 'full'
-                }).catch(() => {});
-            }
+            // Snapshot overlap BEFORE saveBars so one final audit entry reflects BOTH true DB overlap AND real write outcome
+            const preMeta = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, resolution).catch(() => null) : null;
+            const preOverlapSec = typeof bc.calcSpanOverlapSec === 'function' ? bc.calcSpanOverlapSec(preMeta?.ranges || [], reqFrom, reqTo) : undefined;
             const sv = await bc.saveBars(brokerNs, cleanSym, resolution, bars, {
                 fromSec: covFrom, toSec: covTo, isEnd: false,
                 verifiedHttp200: Boolean(covTo > covFrom),
                 maxBarsInChunk: isTrunc ? Math.max(1, bars.length + 1) : 50000
             }).catch((e) => ({ confirmedDb: false, reason: String(e?.message || e) }));
-            if (sv && sv.confirmedDb === false) {
-                const sErr = String(sv.reason || (sv.deferredByRead ? 'Deferred: cache read or chart busy' : (sv.refusedOom ? 'Parquet merge OOM / refused' : 'Cache write unconfirmed'))).slice(0, 180);
-                setSaveErr(brokerNs, cleanSym, resolution, { error: sErr, deferred: Boolean(sv.deferredByRead), refusedOom: Boolean(sv.refusedOom), barsCount: bars.length, endpoint });
-                if (typeof bc.recordCallAttempt === 'function') {
-                    await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
-                        ok: false, outcome: sv.deferredByRead ? 'save_deferred' : 'save_failed', status: 200,
-                        fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
-                        barsCount: bars.length, endpoint, error: sErr, completeness: 'save_failed'
-                    }).catch(() => {});
-                }
-            } else {
-                setSaveErr(brokerNs, cleanSym, resolution, null);
+            const saveOk = !sv || sv.confirmedDb !== false;
+            const sErr = saveOk ? '' : String(sv.reason || (sv.deferredByRead ? 'Deferred: cache read or chart busy' : (sv.refusedOom ? 'Parquet merge OOM / refused' : 'Cache write unconfirmed'))).slice(0, 180);
+            setSaveErr(brokerNs, cleanSym, resolution, saveOk ? null : { error: sErr, deferred: Boolean(sv.deferredByRead), refusedOom: Boolean(sv.refusedOom), barsCount: bars.length, endpoint });
+            if (typeof bc.recordCallAttempt === 'function') {
+                await bc.recordCallAttempt(brokerNs, cleanSym, resolution, {
+                    ok: saveOk && !isTrunc,
+                    outcome: !saveOk ? (sv.deferredByRead ? 'save_deferred' : 'save_failed') : (isTrunc ? 'truncated' : 'ok'),
+                    status: 200, fromSec: reqFrom, toSec: reqTo, gotFromSec: actualFrom, gotToSec: actualTo,
+                    barsCount: bars.length, endpoint, error: sErr, preOverlapSec,
+                    completeness: !saveOk ? 'save_failed' : (isTrunc ? 'truncated' : 'full')
+                }).catch(() => {});
             }
             return sv;
         }

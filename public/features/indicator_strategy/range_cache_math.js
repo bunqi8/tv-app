@@ -195,6 +195,7 @@
                         gapCount: gArr.length,
                         gaps: gArr,
                         ranges: Array.isArray(m.ranges) ? m.ranges : [],
+                        failedSpans: Array.isArray(m.failedSpans) ? m.failedSpans : [],
                         lastCall: m.lastCall || null,
                         callHistory: Array.isArray(m.callHistory) ? m.callHistory : [],
                         isSelectedSource: Boolean(effective && m.key === effective.key),

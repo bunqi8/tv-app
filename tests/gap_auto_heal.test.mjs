@@ -132,3 +132,17 @@ test('gap inspector renders missing bar estimate, gap type, surrounding ranges, 
         globalThis.TVGapAutoHeal = prevGah;
     }
 });
+
+test('getGapDiagnostic falls back to reload-persistent meta.failedSpans when RAM state is empty', () => {
+    GAH.resetAttemptsForTest();
+    const f = Date.parse('2026-12-23T13:18:55Z') / 1000;
+    const t = Date.parse('2026-12-23T21:49:00Z') / 1000;
+    const row = {
+        failedSpans: [{ from: f, to: t, status: 200, error: 'Parquet merge OOM / refused', attempts: 2, atMs: 1798131200000 }],
+    };
+    const diag = GAH.getGapDiagnostic('MT5@FIVEPERCENTONLINE-REAL', 'XAUUSD', '1', { from: f, to: t }, row);
+    assert.equal(diag.state, 'save_failed');
+    assert.equal(diag.attempts, 2);
+    assert.equal(diag.source, 'persisted');
+    assert.match(diag.lastError, /OOM/);
+});

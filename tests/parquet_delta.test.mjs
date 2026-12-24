@@ -68,4 +68,39 @@ test('saveIntoDelta writes tiny sidecar without touching base blob or baseUpdate
     const readMerged = await PD.mergeIntoRead(deps.idbGet, 'blobs', key, savedMeta, [{ time: 1798031940000, open: 1, high: 1, low: 1, close: 1, volume: 1 }], 1798031900000, 1798032100000, (arr, lo, hi) => arr.filter((b) => b.time >= lo && b.time <= hi));
     assert.equal(readMerged.length, 3);
     assert.equal(readMerged[0].close, 3200.5, 'delta must win on timestamp collision');
+
+    // Verify typed Float64Array binary search returns exact window without unpacking full delta
+    const typed = await PD.loadDeltaTyped(deps.idbGet, 'blobs', key, savedMeta.deltaUpdatedAt);
+    assert.ok(typed instanceof Float64Array);
+    assert.equal(typed.length, 511 * 6);
+    const sliced = PD.sliceTypedBars(typed, 1798031940000, 1798032060000);
+    assert.deepEqual(sliced.map((b) => b.time), [1798031940000, 1798032000000, 1798032060000]);
+});
+
+test('tv_bar_cache saveRawParquet clears stale #delta and mt5_wrap logs single audit entry with preOverlapSec', async () => {
+    const fs = await import('node:fs');
+    const vm = await import('node:vm');
+    const tbcSrc = fs.readFileSync('public/features/tv_bar_cache.js', 'utf8');
+    assert.ok(tbcSrc.includes("op: 'delete', key: `${key}#delta`") && tbcSrc.includes('deltaBars: 0, deltaBytes: 0, deltaUpdatedAt: 0'));
+    assert.ok(tbcSrc.includes('Number.isFinite(entry.preOverlapSec)'));
+
+    const wrapSrc = fs.readFileSync('public/features/tv_bar_cache/mt5_wrap.js', 'utf8');
+    const calls = [];
+    const sb = { window: null, console, setTimeout: (fn) => { fn(); return 0; }, clearTimeout: () => {}, Date };
+    sb.window = sb; sb.globalThis = sb;
+    vm.runInNewContext(wrapSrc, sb);
+    const bc = {
+        getMeta: async () => ({ ranges: [{ start: 100, end: 200 }] }),
+        calcSpanOverlapSec: () => 100,
+        saveBars: async () => ({ confirmedDb: false, refusedOom: true, reason: 'Out of Memory Error' }),
+        recordCallAttempt: async (_b, _s, _r, entry) => { calls.push(entry); },
+    };
+    const meta = { hasEnvelope: true, status: 'ok', transport: 'ws', sourceMethod: 'copy_rates_range', truncated: false, complete: true };
+    const bars = [{ time: 150000, open: 1, high: 2, low: 1, close: 1.5, volume: 10 }];
+    const sv = await sb.TVMt5BarCache.persistFetchOutcome(bc, 'MT5@TEST', 'XAUUSD', '1', 100, 300, 500, bars, meta);
+    assert.equal(sv.confirmedDb, false);
+    assert.equal(calls.length, 1, 'must emit ONE final audit entry, never ok:true + save_failed pair');
+    assert.equal(calls[0].outcome, 'save_failed');
+    assert.equal(calls[0].preOverlapSec, 100);
+    assert.match(calls[0].error, /Out of Memory/);
 });

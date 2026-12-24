@@ -108,14 +108,26 @@
         _gapDiag.set(sig, next);
         return next;
     }
-    function getGapDiagnostic(broker, symbol, res, g) {
+    function getGapDiagnostic(broker, symbol, res, g, row = null) {
         const fromSec = Math.floor(Number(g?.from ?? g?.start ?? (g?.fromMs ? g.fromMs / 1000 : 0)));
         const toSec = Math.ceil(Number(g?.to ?? g?.end ?? (g?.toMs ? g.toMs / 1000 : 0)));
         const sig = gapSig(broker, symbol, res, fromSec, toSec);
         const diag = _gapDiag.get(sig) || null;
         const att = _attempts.get(sig) || null;
-        if (!diag && !att) return null;
-        return { ...(diag || {}), attempts: att?.count ?? diag?.attempts ?? 0, maxAttempts: MAX_RETRIES, nextRetryMs: att?.nextAtMs ?? diag?.nextRetryMs ?? 0 };
+        if (diag || att) {
+            return { ...(diag || {}), attempts: att?.count ?? diag?.attempts ?? 0, maxAttempts: MAX_RETRIES, nextRetryMs: att?.nextAtMs ?? diag?.nextRetryMs ?? 0 };
+        }
+        // Fallback to reload-persistent meta.failedSpans so diagnostics survive page reloads & callHistory eviction
+        const fsList = Array.isArray(row?.failedSpans) ? row.failedSpans : [];
+        const persisted = fsList.find((s) => s && Number(s.from || 0) <= toSec && Number(s.to || 0) >= fromSec);
+        if (!persisted) return null;
+        return {
+            state: /defer/i.test(persisted.error || '') ? 'deferred' : (/save|oom|memory|unconfirmed/i.test(persisted.error || '') ? 'save_failed' : (/offline|connect/i.test(persisted.error || '') ? 'offline' : 'failed')),
+            attempts: Number(persisted.attempts || 1), maxAttempts: MAX_RETRIES,
+            lastAtMs: Number(persisted.atMs || 0), nextRetryMs: 0,
+            lastStatus: Number(persisted.status || 0), lastBarsFetched: 0,
+            lastEndpoint: '', lastError: String(persisted.error || ''), source: 'persisted',
+        };
     }
     function getMatchingCallInfo(row, fromSec, toSec) {
         const hist = Array.isArray(row?.callHistory) ? row.callHistory : [];

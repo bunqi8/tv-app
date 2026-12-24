@@ -30,16 +30,40 @@
         return new Uint8Array(arr.buffer);
     }
 
-    function unpackBars(u8) {
-        if (!u8 || u8.byteLength < 48 || (u8.byteLength % 48) !== 0) return [];
+    function toTypedBuffer(u8) {
+        if (!u8 || u8.byteLength < 48 || (u8.byteLength % 48) !== 0) return new Float64Array(0);
         const src = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
         const aligned = src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength);
-        const arr = new Float64Array(aligned);
+        return new Float64Array(aligned);
+    }
+
+    function unpackBars(u8) {
+        const arr = toTypedBuffer(u8);
         const n = Math.floor(arr.length / 6);
         const out = new Array(n);
         for (let i = 0; i < n; i++) {
             const off = i * 6;
             out[i] = { time: arr[off], open: arr[off + 1], high: arr[off + 2], low: arr[off + 3], close: arr[off + 4], volume: arr[off + 5] };
+        }
+        return out;
+    }
+
+    function sliceTypedBars(arr, fMs = null, tMs = null) {
+        const n = arr ? Math.floor(arr.length / 6) : 0;
+        if (!n) return [];
+        let lo = 0, hi = n;
+        if (fMs != null) {
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid * 6] < fMs) lo = mid + 1; else hi = mid; }
+        }
+        const start = lo;
+        lo = start; hi = n;
+        if (tMs != null) {
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid * 6] <= tMs) lo = mid + 1; else hi = mid; }
+        }
+        const end = lo, out = new Array(Math.max(0, end - start));
+        for (let i = start; i < end; i++) {
+            const off = i * 6;
+            out[i - start] = { time: arr[off], open: arr[off + 1], high: arr[off + 2], low: arr[off + 3], close: arr[off + 4], volume: arr[off + 5] };
         }
         return out;
     }
@@ -59,13 +83,13 @@
         return Array.from(map.values()).sort((a, b) => Number(a.time) - Number(b.time));
     }
 
-    function cachePut(cacheKey, bars) {
+    function cachePut(cacheKey, typedArr) {
         _deltaCache.delete(cacheKey);
         while (_deltaCache.size >= MAX_CACHED_DELTAS) {
             const old = _deltaCache.keys().next().value;
             if (old) _deltaCache.delete(old);
         }
-        _deltaCache.set(cacheKey, bars);
+        _deltaCache.set(cacheKey, typedArr);
     }
 
     function evict(key) {
@@ -75,13 +99,17 @@
         }
     }
 
-    async function loadDeltaBars(idbGet, blobStore, key, deltaUpdatedAt = 0) {
+    async function loadDeltaTyped(idbGet, blobStore, key, deltaUpdatedAt = 0) {
         const ck = `${key}@${Number(deltaUpdatedAt || 0)}`;
         if (deltaUpdatedAt > 0 && _deltaCache.has(ck)) return _deltaCache.get(ck);
         const rec = await idbGet(blobStore, deltaKey(key));
-        const bars = rec && rec.payload ? unpackBars(rec.payload) : [];
-        if (deltaUpdatedAt > 0) cachePut(ck, bars);
-        return bars;
+        const arr = rec && rec.payload ? toTypedBuffer(rec.payload) : new Float64Array(0);
+        if (deltaUpdatedAt > 0) cachePut(ck, arr);
+        return arr;
+    }
+
+    async function loadDeltaBars(idbGet, blobStore, key, deltaUpdatedAt = 0) {
+        return sliceTypedBars(await loadDeltaTyped(idbGet, blobStore, key, deltaUpdatedAt), null, null);
     }
 
     async function saveIntoDelta(deps, existingMeta, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch) {
@@ -138,7 +166,7 @@
         }
         if (confirmedDb && opEpoch === deps.getClearEpoch()) {
             evict(key);
-            cachePut(`${key}@${nowMs}`, merged);
+            cachePut(`${key}@${nowMs}`, toTypedBuffer(payload));
             deps.setMemMeta(meta);
             root.TVBarCacheTabSync?.notifySeriesUpdated?.(meta);
         }
@@ -154,17 +182,15 @@
         };
     }
 
-    async function mergeIntoRead(idbGet, blobStore, key, meta, baseBars, fMs, tMs, sliceBarsByMs) {
+    async function mergeIntoRead(idbGet, blobStore, key, meta, baseBars, fMs, tMs) {
         if (!meta || !(Number(meta.deltaBars || 0) > 0)) return Array.isArray(baseBars) ? baseBars : [];
-        const allDelta = await loadDeltaBars(idbGet, blobStore, key, Number(meta.deltaUpdatedAt || 0));
-        if (!allDelta.length) return Array.isArray(baseBars) ? baseBars : [];
-        const sub = (fMs != null && tMs != null && typeof sliceBarsByMs === 'function')
-            ? sliceBarsByMs(allDelta, fMs, tMs)
-            : allDelta;
+        const typed = await loadDeltaTyped(idbGet, blobStore, key, Number(meta.deltaUpdatedAt || 0));
+        if (!typed.length) return Array.isArray(baseBars) ? baseBars : [];
+        const sub = sliceTypedBars(typed, fMs, tMs);
         return sub.length ? mergeSorted(baseBars, sub) : (Array.isArray(baseBars) ? baseBars : []);
     }
 
-    const api = { DELTA_SUFFIX, MAX_DELTA_BARS, deltaKey, packBars, unpackBars, mergeSorted, evict, loadDeltaBars, saveIntoDelta, mergeIntoRead };
+    const api = { DELTA_SUFFIX, MAX_DELTA_BARS, deltaKey, packBars, toTypedBuffer, unpackBars, sliceTypedBars, mergeSorted, evict, loadDeltaTyped, loadDeltaBars, saveIntoDelta, mergeIntoRead };
     if (root) root.TVParquetDelta = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

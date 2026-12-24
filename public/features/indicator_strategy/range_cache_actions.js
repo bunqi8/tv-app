@@ -216,7 +216,7 @@
             const prevR = ranges.filter((rg) => rg && rg.end <= info.fromSec + 5).slice(-1)[0] || null;
             const nextR = ranges.find((rg) => rg && rg.start >= info.toSec - 5) || null;
             const gapType = prevR && nextR ? 'Interior gap' : (prevR ? 'Trailing gap' : (nextR ? 'Leading gap' : 'Uncovered span'));
-            const diag = gah?.getGapDiagnostic ? gah.getGapDiagnostic(r.broker, r.symbol, res, g) : null;
+            const diag = gah?.getGapDiagnostic ? gah.getGapDiagnostic(r.broker, r.symbol, res, g, r) : null;
             const call = gah?.getMatchingCallInfo ? gah.getMatchingCallInfo(r, info.fromSec, info.toSec) : null;
             const stMap = { healing: ['Healing…', 'acc'], healed: ['Healed', 'ok'], save_failed: ['Save Failed', 'warn'], deferred: ['Deferred', 'warn'], backoff: ['Cooldown', 'warn'], offline: ['Server Offline', 'warn'], too_large: ['Manual Only (>14d)', 'warn'], truncated: ['Truncated', 'warn'], empty: ['Empty Response', 'warn'], failed: ['Heal Failed', 'warn'] };
             const [stLbl, stCls] = diag && stMap[diag.state] ? stMap[diag.state] : (call?.outcome === 'save_failed' ? ['Save Failed', 'warn'] : (call?.outcome === 'save_deferred' ? ['Deferred', 'warn'] : (info.autoEligible ? ['Auto-Eligible (≤14d)', 'ok'] : ['Manual Only (>14d)', 'warn'])));

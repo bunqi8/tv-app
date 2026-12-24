@@ -445,7 +445,7 @@
             if (!existingBars) {
                 if (existingMeta && existingMeta.tier !== 'seconds' && String(existingMeta.codec || '').startsWith('parquet') && (Number(existingMeta.compressedBytes || 0) >= 2097152 || Number(existingMeta.barCount || 0) >= 100000)) {
                     if (cleanIncoming.length > 0 && cleanIncoming.length < 150000) {
-                        if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd1', { immediate: true }).catch(() => {});
+                        if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd2', { immediate: true }).catch(() => {});
                         if (global.TVParquetDelta?.saveIntoDelta) { const dr = await global.TVParquetDelta.saveIntoDelta({ mergeCoverageRanges, subtractCoveredFromSpans, schemaVer: SCHEMA_VER, metaStore: META_STORE, blobStore: BLOB_STORE, idbGet, idbPutMany, setMemMeta, getClearEpoch: () => _clearEpoch }, existingMeta, cleanIncoming, newRange, coverageInfo, key, nowMs, opEpoch); if (!dr?.tooLargeForDelta) return dr; }
                     }
                     const existingBlobLg = await idbGet(BLOB_STORE, key);
@@ -523,7 +523,7 @@
                 if (bars.length > 0 && !(Number(meta.deltaBars || 0) > 0)) setHotBars(key, bars);
             }
             if (Number(meta.deltaBars || 0) > 0) {
-                if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd1', { immediate: true }).catch(() => {});
+                if (!global.TVParquetDelta && typeof global.TVLazyLoadFeature === 'function') await global.TVLazyLoadFeature('features/tv_bar_cache/parquet_delta.js?v=20261224pd2', { immediate: true }).catch(() => {});
                 if (global.TVParquetDelta?.mergeIntoRead) bars = await global.TVParquetDelta.mergeIntoRead(idbGet, BLOB_STORE, key, meta, bars, fMs, tMs, sliceBarsByMs);
                 if (bars.length > 0 && readFailed) { readFailed = false; readError = ''; }
             }
@@ -593,7 +593,7 @@
             }
             const fSec = Math.floor(Number(entry.fromSec || 0)), tSec = Math.ceil(Number(entry.toSec || 0));
             const ok = Boolean(entry.ok), reqSec = Math.max(0, tSec - fSec);
-            const overlapSec = calcSpanOverlapSec(meta.ranges || [], fSec, tSec);
+            const overlapSec = Number.isFinite(entry.preOverlapSec) ? Math.min(reqSec, Math.max(0, Number(entry.preOverlapSec))) : calcSpanOverlapSec(meta.ranges || [], fSec, tSec);
             const newSec = Math.max(0, reqSec - overlapSec), overlapPct = reqSec > 0 ? Math.round((overlapSec / reqSec) * 100) : 0;
             const coverageState = overlapPct >= 99 ? 'duplicate' : (overlapPct > 0 ? 'partial' : 'new');
             const logItem = { atMs: nowMs, fromSec: fSec, toSec: tSec, reqSec, overlapSec, newSec, overlapPct, coverageState, reason: String(entry.reason || 'auto'), endpoint: String(entry.endpoint || ''), status: Number(entry.status || 0), ok, outcome: String(entry.outcome || (ok ? 'ok' : 'failed')), bars: Number(entry.barsCount || 0), error: String(entry.error || '').slice(0, 90), tvFromSec: Number(entry.tvFromSec || 0), tvToSec: Number(entry.tvToSec || 0), gotFromSec: Number(entry.gotFromSec || 0), gotToSec: Number(entry.gotToSec || 0), rawBytes: Number(entry.rawBytes || 0), spanNote: String(entry.spanNote || ''), fallbackFrom: String(entry.fallbackFrom || '').slice(0, 90), completeness: String(entry.completeness || (ok ? 'full' : 'failed')) };
@@ -783,8 +783,8 @@
                 if (f.refused) return { saved: 0, codec: 'none', confirmedDb: false, refusedOverwrite: true, reason: f.reason || 'Would overwrite wider cache' };
             }
             const fSec = Number(info.fromSec || (eMs > 0 ? Math.floor(eMs / 1000) : 0)), tSec = Number(info.toSec || (lMs > 0 ? Math.ceil(lMs / 1000) : 0)), finCap = Math.floor(nowMs / 1000) - getResolutionIntervalSec(res), mergedRanges = mergeCoverageRanges(existingMeta?.ranges || [], tSec > fSec && finCap > fSec ? { start: fSec, end: Math.min(tSec, finCap), isEnd: Boolean(info.isEnd) } : null);
-            const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, barCount: f.barCount, codec: f.codec, compressedBytes: f.payload.byteLength, earliestMs: f.earliestMs, latestMs: f.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
-            _hotBars.delete(key); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }], opEpoch);
+            const meta = { key, broker: String(broker || 'MT5').toUpperCase(), symbol: String(symbol || '').toUpperCase().trim(), res: canonResolution(res), tier, schemaVer: SCHEMA_VER, ranges: mergedRanges, failedSpans: [], callHistory: Array.isArray(existingMeta?.callHistory) ? existingMeta.callHistory.slice(-30) : [], lastCallStatus: existingMeta?.lastCallStatus || null, wasteStats: existingMeta?.wasteStats || null, baseBarCount: f.barCount, baseUpdatedAt: nowMs, deltaBars: 0, deltaBytes: 0, deltaUpdatedAt: 0, barCount: f.barCount, codec: f.codec, compressedBytes: f.payload.byteLength, earliestMs: f.earliestMs, latestMs: f.latestMs, lastOpenedAt: nowMs, updatedAt: nowMs };
+            _hotBars.delete(key); _pqReg.delete(key); global.TVParquetRead?.invalidate?.(key); global.TVParquetDelta?.evict?.(key); const wroteOk = await idbPutMany([{ store: META_STORE, key, val: meta }, { store: BLOB_STORE, key, val: { key, codec: f.codec, payload: f.payload, updatedAt: nowMs } }, { store: BLOB_STORE, op: 'delete', key: `${key}#delta` }], opEpoch);
             const confirmedDb = Boolean(wroteOk && opEpoch === _clearEpoch); if (confirmedDb) { setMemMeta(meta); global.TVBarCacheTabSync?.notifySeriesUpdated?.(meta); } return { saved: meta.barCount, codec: f.codec, ranges: confirmedDb ? mergedRanges : [], merged: Boolean(f.merged), confirmedDb };
         });
     }
