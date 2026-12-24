@@ -74,12 +74,15 @@ test('TVDockPeek.buildPeekRows & buildExposureSummary keep USD and INR strictly 
 test('dock_styles.js provides left-grouped desktop tabs, violet Paper SIM, explicit +N chip, and gesture-safe mobile lift', () => {
     const css = read('public/features/bottom_dock/dock_styles.js');
     assert.ok(css.includes('env(safe-area-inset-bottom'), 'must reserve OS gesture navigation safe area');
-    assert.ok(css.includes('height: 46px !important'), 'mobile tap targets must stay >= 44px');
+    assert.match(css, /height:\s*(4[4-9]|[5-9]\d)px\s*!important/, 'mobile tap targets must stay >= 44px');
     assert.ok(css.includes('margin-left: 0 !important'), 'desktop tabs must group cleanly on the left');
     assert.ok(css.includes('.tv-de-sim-tag'), 'Paper tab must keep explicit SIM visual tag');
     assert.ok(css.includes('.tv-de-other-chip'), 'other-account count must use explicit +N chip');
     assert.ok(css.includes('flex-flow: row wrap !important'), 'mobile tabs must stack Line 1 (dot+icon+label) over Line 2 (balance)');
     assert.ok(css.includes('#tv-de-swipe-handle'), 'closed mobile dock must show swipe-up grabber handle');
+    assert.ok(css.includes('z-index: 100085'), 'Quick-Peek sheet must sit above crosshair quick rail (10045)');
+    assert.ok(css.includes('#tv-bottom-dock:not(.dock-open) #tv-dock-status-slot'), 'mobile closed dock must reclaim status-pill width for equal tabs');
+    assert.ok(css.includes('.tv-de-mob-live'), 'mobile tabs must render compact 2nd-line balance');
 });
 
 test('bottom_dock.js lazily wires TVDockEnhance and stays under gesture-safe dock height math', () => {

@@ -188,10 +188,13 @@
                     pointer-events: none;
                     z-index: 30;
                 }
+                #tv-bottom-dock:not(.dock-open) #tv-dock-status-slot {
+                    display: none !important;
+                }
                 #tv-dock-strip {
                     flex: 0 0 auto !important;
                     height: auto !important;
-                    min-height: 50px !important;
+                    min-height: 52px !important;
                     max-height: none !important;
                     padding: 8px 6px 2px 6px !important;
                     gap: 4px !important;
@@ -200,7 +203,7 @@
                 #tv-dock-tabs {
                     display: flex !important;
                     align-items: stretch !important;
-                    gap: 4px !important;
+                    gap: 5px !important;
                     overflow-x: hidden !important;
                     padding-right: 0 !important;
                     touch-action: pan-y;
@@ -215,8 +218,8 @@
                 .tv-dock-tab-btn {
                     width: 100% !important;
                     min-width: 0 !important;
-                    height: 46px !important;
-                    padding: 4px 5px !important;
+                    height: 48px !important;
+                    padding: 5px 5px 4px 5px !important;
                     border-radius: 10px !important;
                     display: flex !important;
                     flex-flow: row wrap !important;
@@ -224,7 +227,7 @@
                     align-content: center !important;
                     justify-content: center !important;
                     column-gap: 4px !important;
-                    row-gap: 2px !important;
+                    row-gap: 3px !important;
                     line-height: 1.1 !important;
                     position: relative !important;
                     touch-action: manipulation;
@@ -233,27 +236,44 @@
                 }
                 .tv-dock-tab-btn.is-selected-closed,
                 .tv-dock-tab-btn.is-selected-open {
-                    height: 46px !important;
+                    height: 48px !important;
                     box-shadow: inset 0 -2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)) !important;
                 }
-                .tv-dock-tab-btn > span:not(.tv-dock-tab-live):not(.tv-dock-tab-badge):not(.tv-dock-tab-sub):not(.tv-de-dot):not(.tv-de-sim-tag) {
-                    max-width: calc(100% - 26px);
+                .tv-dock-tab-btn .tv-de-dot {
+                    position: absolute !important;
+                    top: 5px !important;
+                    left: 6px !important;
+                    margin: 0 !important;
+                    box-shadow: none !important;
+                }
+                .tv-dock-tab-btn > span:not(.tv-dock-tab-live):not(.tv-dock-tab-badge):not(.tv-dock-tab-sub):not(.tv-de-dot):not(.tv-de-sim-tag):not(.tv-de-mob-live) {
+                    flex: 0 1 auto;
+                    max-width: calc(100% - 36px);
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
-                    font-size: 10.5px;
+                    font-size: 11px;
                     font-weight: 700;
                 }
+                .tv-dock-tab-btn > span:has(> svg),
+                .tv-dock-tab-btn > span:has(> img) {
+                    flex: 0 0 auto !important;
+                    max-width: 16px !important;
+                }
                 .tv-dock-tab-btn .tv-dock-tab-live {
+                    display: none !important;
+                }
+                .tv-dock-tab-btn .tv-de-mob-live {
                     flex: 0 0 100% !important;
                     display: inline-flex !important;
                     justify-content: center !important;
-                    font-size: 9.5px !important;
-                    max-width: 100% !important;
-                    gap: 3px !important;
+                    font-size: 10px !important;
+                    font-weight: 700 !important;
+                    font-variant-numeric: tabular-nums !important;
                     white-space: nowrap;
                     overflow: hidden;
                     text-overflow: ellipsis;
+                    max-width: 100% !important;
                 }
                 .tv-dock-tab-btn .tv-dock-live-main,
                 .tv-dock-tab-btn .tv-dock-live-delta {
@@ -261,20 +281,20 @@
                 }
                 .tv-dock-tab-badge {
                     position: absolute !important;
-                    top: 3px !important;
-                    right: 4px !important;
+                    top: 4px !important;
+                    right: 5px !important;
                     font-size: 9px !important;
                     min-width: 14px !important;
-                    padding: 1px 3.5px !important;
+                    padding: 1px 4px !important;
                     line-height: 1.15 !important;
                 }
                 .tv-de-other-chip,
                 .tv-de-peek-btn,
-                .tv-de-sim-tag { display: none !important; }
-                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-sim-tag {
-                    display: inline-block !important;
-                    font-size: 8px;
-                    padding: 0 3px;
+                .tv-de-sim-tag,
+                .tv-dock-tab-sub { display: none !important; }
+                .tv-dock-tab-btn[data-dock-tab="paper"] {
+                    background: rgba(124, 58, 237, 0.08) !important;
+                    border-color: rgba(124, 58, 237, 0.34) !important;
                 }
                 #tv-dock-right {
                     padding-left: 2px !important;
@@ -282,20 +302,23 @@
                     gap: 2px !important;
                     align-items: center;
                 }
-                .tv-dock-win-btn { width: 32px !important; height: 40px !important; border-radius: 8px !important; }
+                .tv-dock-win-btn { width: 28px !important; height: 42px !important; border-radius: 8px !important; }
                 #tv-de-context-bar { display: none !important; }
             }
+
+            /* Hide mobile-only compact balance line on desktop */
+            .tv-de-mob-live { display: none; }
 
             /* Quick-Peek Floating Popover (Desktop) & Bottom Sheet (Mobile) */
             #tv-de-peek-backdrop {
                 position: fixed;
                 inset: 0;
-                z-index: 10020;
+                z-index: 100080;
                 background: rgba(15, 23, 42, 0.28);
             }
             #tv-de-peek-card {
                 position: fixed;
-                z-index: 10025;
+                z-index: 100085;
                 min-width: 280px;
                 max-width: min(360px, calc(100vw - 16px));
                 border-radius: 12px;

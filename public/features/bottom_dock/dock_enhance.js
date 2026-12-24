@@ -101,6 +101,11 @@
         btn.insertBefore(otherChip, refs.subEl || null);
         refs._deOther = otherChip;
 
+        const mobLive = document.createElement('span');
+        mobLive.className = 'tv-de-mob-live';
+        btn.appendChild(mobLive);
+        refs._deMobLive = mobLive;
+
         if (['mt5', 'fyers', 'paper'].includes(id)) {
             const peekBtn = document.createElement('button');
             peekBtn.type = 'button';
@@ -161,6 +166,25 @@
             } else {
                 refs._deOther.style.display = 'none';
             }
+        }
+        if (refs._deMobLive) {
+            const rawMain = String(refs.liveMainEl?.textContent || '').trim();
+            const pk = root.TVDockPeek;
+            let mobTxt = rawMain;
+            if (rawMain && pk?.formatCompactMoney) {
+                const m = rawMain.match(/^([+$−₹-]*)([\d,]+(?:\.\d+)?)$/);
+                if (m) {
+                    const sym = m[1].includes('₹') ? '₹' : '$';
+                    const neg = /[−-]/.test(m[1]) ? -1 : 1;
+                    const val = parseFloat(m[2].replace(/,/g, '')) * neg;
+                    if (Number.isFinite(val)) mobTxt = pk.formatCompactMoney(val, sym, false);
+                }
+            }
+            if (refs._deMobLive.textContent !== mobTxt) refs._deMobLive.textContent = mobTxt;
+            const mobCol = refs.liveDeltaEl?.style?.display !== 'none' && refs.liveDeltaEl?.style?.color
+                ? refs.liveDeltaEl.style.color
+                : (refs.liveMainEl?.style?.color || '');
+            if (mobCol && refs._deMobLive.style.color !== mobCol) refs._deMobLive.style.color = mobCol;
         }
     }
 

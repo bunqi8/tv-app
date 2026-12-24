@@ -3538,8 +3538,8 @@
             const paperRawName = String((paperSnap.targetAccount && paperSnap.targetAccount.name) || '').trim();
             const paperRawId = String((paperSnap.targetAccount && paperSnap.targetAccount.id) || '').trim();
             const paperTabId = (paperRawName && !/^paper(\s+account)?$/i.test(paperRawName))
-                ? paperRawName.slice(0, 14)
-                : ((paperRawId && paperRawId !== 'paper_default') ? paperRawId.slice(0, 14) : 'Sim');
+                ? paperRawName.slice(0, 18)
+                : ((paperRawId && paperRawId !== 'paper_default') ? paperRawId.slice(0, 18) : 'Sim');
             const paperOtherHint = (paperOv && paperOv.otherSummaryText) ? ` · Other Paper active (${paperOv.otherSummaryText})` : '';
             dock.updateTabLiveText('paper', {
                 title: paperTabId,
