@@ -18,14 +18,59 @@
         if (!force && hit && (Date.now() - hit.atMs) < STATUS_TTL_MS) return hit.data;
         const t = resolveBridgeTarget(brokerNs);
         if (!t) return hit?.data || null;
+        // 1. Prefer WebSocket RPC for fast low-overhead file inventory
+        const api = root.MT5API;
+        if (api && typeof api.wsRequest === 'function') {
+            const ep = (t.endpointId && api.endpoints?.find?.((e) => String(e.id) === String(t.endpointId)))
+                || (t.accountId && api.getEndpointForAccount?.(t.accountId))
+                || api.getActiveEndpoint?.();
+            const ws = ep?.id && api.wsSockets?.get?.(ep.id);
+            if (ws && ws.readyState === 1) {
+                try {
+                    const wsRes = await api.wsRequest(ep.id, {
+                        action: 'get_symbol_storage_stats',
+                        symbol: String(symbol),
+                        account_id: t.accountId || null,
+                    }, 8000);
+                    if (wsRes && wsRes.success && wsRes.hcc) {
+                        const out = { ...wsRes, _transport: 'ws' };
+                        _vpsStatsCache.set(ck, { atMs: Date.now(), data: out });
+                        if (_vpsStatsCache.size > 60) _vpsStatsCache.delete(_vpsStatsCache.keys().next().value);
+                        return out;
+                    }
+                } catch (_) {}
+            }
+        }
+        // 2. HTTP fallback only when WS socket is disconnected or older bridge lacks WS action
         const qs = `symbol=${encodeURIComponent(symbol)}&account_id=${encodeURIComponent(t.accountId || '')}`;
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/storage_stats?${qs}`, { method: 'GET', headers: t.headers }, 7000);
         if (r.ok && r.data?.success) {
-            _vpsStatsCache.set(ck, { atMs: Date.now(), data: r.data });
+            const out = { ...r.data, _transport: 'http' };
+            _vpsStatsCache.set(ck, { atMs: Date.now(), data: out });
             if (_vpsStatsCache.size > 60) _vpsStatsCache.delete(_vpsStatsCache.keys().next().value);
-            return r.data;
+            return out;
         }
         return hit?.data || null;
+    }
+
+    async function cleanupDerivedHcCache(brokerNs, symbol) {
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return { ok: false, error: 'MT5 worker not connected' };
+        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || '') });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/cleanup_hc_cache`, { method: 'POST', headers: t.headers, body }, 15000);
+        if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Cleanup failed' };
+        clearVpsStatsCache();
+        return { ok: true, data: r.data };
+    }
+
+    async function queueSafeHccCleanup(brokerNs, symbol) {
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return { ok: false, error: 'MT5 worker not connected' };
+        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || '') });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/queue_hcc_cleanup`, { method: 'POST', headers: t.headers, body }, 15000);
+        if (!r.ok) return { ok: false, error: r.error || 'Queue request failed' };
+        clearVpsStatsCache();
+        return { ok: Boolean(r.data?.success), data: r.data, error: r.data?.blocked_reason || '' };
     }
 
     function clearVpsStatsCache() { _vpsStatsCache.clear(); }
@@ -302,7 +347,10 @@
 
     function buildExtraUiParts({ selected, state, hfMan, hfCompare, hfLinks, vpsStats, vpsLoading, skipHfHtml, fmtBytes, fmtBarsCompact }) {
         const ci = root.TVCacheChunkInspector;
-        const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, fmtBytes, fmtBarsCompact }) : '';
+        const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, invOpen: Boolean(state.vpsInvOpen), fmtBytes, fmtBarsCompact }) : '';
+        const invHtml = (state.vpsInvOpen && vpsStats?.success && ci?.renderVpsInventoryHtml)
+            ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes })
+            : '';
         const pid = String(state.inspectedPartId || '');
         const tfDir = String(selected?.res || '').toUpperCase() === '5S' ? '5S' : (String(selected?.res || '').toUpperCase() === 'D' ? '1D' : '1m');
         const hfEntry = (pid && hfMan?.timeframes?.[tfDir]?.[pid]) || null;
@@ -312,14 +360,44 @@
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
             ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
             : '';
-        return { tiersHtml, inspectorHtml, workflow5sHtml };
+        return { tiersHtml: `${tiersHtml}${invHtml}`, inspectorHtml, workflow5sHtml };
+    }
+
+    function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
+        modal.querySelector('#tv-cm-vps-inv-toggle')?.addEventListener('click', () => { state.vpsInvOpen = !state.vpsInvOpen; redraw(); });
+        modal.querySelectorAll('[data-cm-inv-flt]').forEach((b) => { b.onclick = () => { state.vpsInvFilter = b.getAttribute('data-cm-inv-flt') || 'all'; redraw(); }; });
+        modal.querySelector('#tv-cm-vps-inv-refresh')?.addEventListener('click', () => {
+            if (!selected) return;
+            clearVpsStatsCache();
+            onRefreshVps?.(true);
+        });
+        modal.querySelector('#tv-cm-clear-hc')?.addEventListener('click', () => {
+            if (!selected) return;
+            runBusy(`Clearing derived .hc cache for ${selected.symbol}…`, async () => {
+                const out = await cleanupDerivedHcCache(selected.broker, selected.symbol);
+                if (!out.ok) return { ok: false, error: out.error };
+                await onRefreshVps?.(true);
+                const mb = (Number(out.data?.freed_bytes || 0) / 1048576).toFixed(1);
+                return { ok: true, msg: `${selected.symbol}: cleared ${Number(out.data?.deleted_files || 0)} derived .hc file(s) (${mb} MB). Raw .hcc untouched.` };
+            });
+        });
+        modal.querySelector('#tv-cm-queue-hcc')?.addEventListener('click', () => {
+            if (!selected) return;
+            runBusy(`Checking HF guard & queueing old .hcc for ${selected.symbol}…`, async () => {
+                const out = await queueSafeHccCleanup(selected.broker, selected.symbol);
+                await onRefreshVps?.(true);
+                if (!out.ok) return { ok: false, warn: true, error: `Blocked: ${out.error || 'not fully archived on HF'}` };
+                const q = out.data?.queued?.length || 0;
+                return { ok: true, msg: q ? `Queued ${q} past-year .hcc file(s) (≤ ${out.data.watermark_year}) for safe pre-boot removal. Active ${out.data.protected_year}.hcc kept.` : `Nothing new to queue (≤ ${out.data.watermark_year} already queued/clean).` };
+            });
+        });
     }
 
     const api = {
-        resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, publishToHf, backfill5sToHf,
+        resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, cleanupDerivedHcCache, queueSafeHccCleanup, publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,
-        formatDryRunSummary, bindExtraControls, computeFullSyncPlan, buildExtraUiParts,
+        formatDryRunSummary, bindExtraControls, bindInventoryControls, computeFullSyncPlan, buildExtraUiParts,
     };
     if (root) root.TVCacheHfControls = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

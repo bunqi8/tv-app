@@ -232,6 +232,18 @@
         .cm-5s-sh .cm-hf-stat{margin-left:auto;}
         .cm-step-num{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:var(--fr-acc);color:#fff;font-size:10px;font-weight:800;flex-shrink:0;}
         .cm-5s-note{font-size:10.5px;color:var(--fr-mut);line-height:1.4;}
+        .cm-tbadge.ok{background:rgba(5,150,105,.14);border-color:rgba(5,150,105,.3);color:var(--fr-ok);}
+        .cm-inv-btn{border:1px solid var(--fr-bd);background:var(--fr-sub);color:var(--fr-acc);border-radius:5px;font-size:9.5px;font-weight:700;padding:1px 6px;cursor:pointer;text-transform:none;letter-spacing:0;}
+        .cm-inv-btn:hover{border-color:var(--fr-acc);background:rgba(37,99,235,.08);}
+        .cm-vps-inv{border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);padding:9px 11px;display:flex;flex-direction:column;gap:7px;}
+        .cm-inv-tabs{display:flex;gap:3px;flex-wrap:wrap;}
+        .cm-inv-tabs button{border:1px solid var(--fr-bd);background:var(--fr-sub);color:var(--fr-mut);border-radius:6px;font-size:10.5px;font-weight:700;padding:3px 8px;cursor:pointer;white-space:nowrap;}
+        .cm-inv-tabs button.active{background:var(--fr-acc);border-color:var(--fr-acc);color:#fff;}
+        .cm-guard-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+        .cm-vps-list{max-height:190px;overflow-y:auto;border:1px solid var(--fr-bd);border-radius:7px;background:var(--fr-sub);display:flex;flex-direction:column;}
+        .cm-vps-row{display:flex;align-items:center;gap:8px;padding:4px 9px;border-bottom:1px solid var(--fr-bd);font-size:10.5px;}
+        .cm-vps-row:last-child{border-bottom:none;}
+        .cm-vps-row .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fr-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
         .cm-act-list{display:flex;flex-direction:column;gap:6px;}
         .cm-act-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:var(--fr-bg);border:1px solid var(--fr-bd);font-size:11px;flex-wrap:wrap;}
         .tv-cm-t{width:100%;border-collapse:collapse;font-size:11px;}

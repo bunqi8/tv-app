@@ -372,4 +372,56 @@ test('TVCacheChunkInspector renders 3-tier storage, local vs HF vs VPS chunk det
     assert.match(wf5, /Sync Prev \+ Active \(2 mo\)/);
     assert.match(wf5, /Run Batch \(≤6 mo\)/);
     assert.match(wf5, /Resuming 2026-09 \(14d\)/);
+
+    const invHtml = CI.renderVpsInventoryHtml({
+        vpsStats: {
+            ...vpsStats,
+            _transport: 'ws',
+            hcc: { files: 2, bytes: 2048 * 1024, items: [{ name: '2026.hcc', year: 2026, bytes: 1024 * 1024 }, { name: '2025.hcc', year: 2025, bytes: 1024 * 1024 }] },
+            tkc: { files: 1, bytes: 2048, items: [{ name: '202610.tkc', ym: '2026-10', bytes: 2048 }] },
+            hc_cache: { files: 1, bytes: 5120, items: [{ name: 'cache/M1.hc', bytes: 5120 }] },
+            hcc_cleanup_guard: { eligible: true, watermark_year: 2025, protected_year: 2026, blocked_reason: '' },
+            tkc_cleanup_guard: { eligible: false, watermark_ym: '', blocked_by_missing_ym: '2026-09', prev_ym_protected: '2026-11' },
+        },
+        filter: 'all',
+        fmtBytes,
+    });
+    assert.match(invHtml, /2025\.hcc/);
+    assert.match(invHtml, /202610\.tkc/);
+    assert.match(invHtml, /cache\/M1\.hc/);
+    assert.match(invHtml, /Queue Safe \.hcc/);
+    assert.match(invHtml, /Clear \.hc/);
+    assert.match(invHtml, /missing 2026-09/);
+});
+
+test('fetchVpsStorageStats prefers WebSocket RPC get_symbol_storage_stats before HTTP fallback', async () => {
+    const HFC = require('../public/features/cache_manager/hf_controls.js');
+    HFC.clearVpsStatsCache();
+    const prevMt5 = globalThis.MT5API;
+    const prevPhp = globalThis.TVPaperHistoryPrefetch;
+    const prevFetch = globalThis.fetch;
+    let wsCalled = 0;
+    let httpCalled = 0;
+    globalThis.TVPaperHistoryPrefetch = { resolveMt5BridgeTargetForBroker: () => ({ base: 'https://example.invalid', endpointId: 'ep1', accountId: 'acc1', headers: {} }) };
+    globalThis.MT5API = {
+        endpoints: [{ id: 'ep1', url: 'https://example.invalid', apiKey: 'k' }],
+        wsSockets: new Map([['ep1', { readyState: 1 }]]),
+        wsRequest: async (_eid, payload) => {
+            wsCalled++;
+            assert.equal(payload.action, 'get_symbol_storage_stats');
+            assert.equal(payload.symbol, 'BTCUSD');
+            return { success: true, hcc: { files: 1, bytes: 100, items: [] }, tkc: { files: 0, bytes: 0, items: [] }, hc_cache: { files: 0, bytes: 0, items: [] } };
+        },
+    };
+    globalThis.fetch = async () => { httpCalled++; return { ok: false, status: 500 }; };
+    try {
+        const res = await HFC.fetchVpsStorageStats('MT5@FIVEPERCENTONLINE-REAL', 'BTCUSD', true);
+        assert.equal(res._transport, 'ws');
+        assert.equal(wsCalled, 1);
+        assert.equal(httpCalled, 0);
+    } finally {
+        globalThis.MT5API = prevMt5;
+        globalThis.TVPaperHistoryPrefetch = prevPhp;
+        globalThis.fetch = prevFetch;
+    }
 });
