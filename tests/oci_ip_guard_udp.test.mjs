@@ -134,7 +134,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 3389,
         udpRdpLiveOnly: true,
     });
-    assert.ok(cmd1.length < 3500, `Compact deflate script should stay <3500 chars, got ${cmd1.length}`);
+    assert.ok(cmd1.length < 3800, `Compact deflate script should stay <3800 chars, got ${cmd1.length}`);
     const unrelated = [
         { protocol: '17', source: '93.184.216.34/32', 'source-type': 'CIDR_BLOCK', description: 'WireGuard', 'udp-options': { 'destination-port-range': { min: 51820, max: 51820 } } },
         { protocol: '17', source: '100.64.0.0/10', 'source-type': 'CIDR_BLOCK', description: 'Tailscale/Private' },
@@ -142,7 +142,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         { protocol: '17', source: '0.0.0.0/0', 'source-type': 'CIDR_BLOCK', description: 'Open stale RDP UDP', 'udp-options': { 'destination-port-range': { min: 3389, max: 3389 } } },
         { protocol: '1', source: '0.0.0.0/0', 'source-type': 'CIDR_BLOCK', description: 'ICMP' },
     ];
-    const r1 = runCloudShellScript(cmd1, unrelated, 3500);
+    const r1 = runCloudShellScript(cmd1, unrelated, 3800);
     const udp3389After1 = r1.filter((r) => r.protocol === '17' && r['udp-options']?.['destination-port-range']?.min === 3389);
     assert.deepEqual(udp3389After1.map((r) => r.source), ['1.1.1.1/32'], 'Only live IP/32 may have UDP 3389');
     assert.ok(r1.some((r) => r.protocol === '17' && r['udp-options']?.['destination-port-range']?.min === 51820), 'WireGuard preserved');
@@ -161,7 +161,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 3389,
         udpRdpLiveOnly: true,
     });
-    const r2 = runCloudShellScript(cmd2, r1, 3500);
+    const r2 = runCloudShellScript(cmd2, r1, 3800);
     const udp3389After2 = r2.filter((r) => r.protocol === '17' && r['udp-options']?.['destination-port-range']?.min === 3389);
     assert.deepEqual(udp3389After2.map((r) => r.source), ['9.9.9.9/32'], 'Old live UDP must be discarded on IP change');
     assert.ok(r2.some((r) => r.protocol === '6' && r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 22));
@@ -177,7 +177,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 43389,
         udpRdpLiveOnly: true,
     });
-    const r3 = runCloudShellScript(cmd3, r2, 3500);
+    const r3 = runCloudShellScript(cmd3, r2, 3800);
     assert.deepEqual(
         r3.filter((r) => r.protocol === '17' && (r.description || '').startsWith('TV OCI Guard')).map((r) => [r.source, r['udp-options']['destination-port-range'].min]),
         [['9.9.9.9/32', 43389]],
@@ -194,7 +194,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 43389,
         udpRdpLiveOnly: true,
     });
-    const rNoIp = runCloudShellScript(cmdNoIp, r3, 3500);
+    const rNoIp = runCloudShellScript(cmdNoIp, r3, 3800);
     assert.equal(rNoIp.filter((r) => r.protocol === '17' && (r.description || '').startsWith('TV OCI Guard')).length, 1);
 
     // 5. Turning UDP Live OFF revokes TV OCI Guard UDP rule, keeps WireGuard & ICMP
@@ -207,7 +207,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 43389,
         udpRdpLiveOnly: false,
     });
-    const rOff = runCloudShellScript(cmdOff, r3, 3500);
+    const rOff = runCloudShellScript(cmdOff, r3, 3800);
     assert.equal(rOff.filter((r) => r.protocol === '17' && (r.description || '').startsWith('TV OCI Guard')).length, 0);
     assert.ok(rOff.some((r) => r.protocol === '17' && r['udp-options']?.['destination-port-range']?.min === 51820));
 
@@ -216,7 +216,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
     assert.match(exported, /9\.9\.9\.9\/32 \[udp:43389\]/);
     assert.match(exported, /9\.9\.9\.0\/24 \[22\]/);
 
-    // 7. Even 21 strict IPs stay well under 3,500 chars with DEFLATE
+    // 7. Even 21 strict IPs stay well under OCI Cloud Shell's 3,800-char safe paste limit across zlib builds
     const cidrs21 = Array.from({ length: 21 }, (_, idx) => `1.2.3.${idx + 1}/32`);
     const cmd21 = await math.generateCompactCloudShellAppendScript({
         cidrs: cidrs21,
@@ -227,7 +227,7 @@ test('Cloud Shell script allows UDP on live IP/32 only, discards old UDP on IP/p
         rdpPort: 43389,
         udpRdpLiveOnly: true,
     });
-    assert.ok(cmd21.length < 3500, `21-IP deflate script too long: ${cmd21.length}`);
+    assert.ok(cmd21.length < 3800, `21-IP deflate script too long: ${cmd21.length}`);
 });
 
 test('UDP signature suffix invalidates locked-vault sync assumption on IP or port change', () => {
@@ -251,7 +251,7 @@ test('applyAllInstances defaults true and updates all unique instance Security L
     const runMulti = (cmd, { pick = '', slPick = '' } = {}) => {
         const match = cmd.match(/^python3 -c '([\s\S]+)'$/);
         assert.ok(match);
-        assert.ok(cmd.length < 3600, `Multi-instance deflate script too long: ${cmd.length}`);
+        assert.ok(cmd.length < 3800, `Multi-instance deflate script too long: ${cmd.length}`);
         const harness = `
 import json, os, subprocess, sys
 os.environ["OCI_TENANCY"] = "ocid1.tenancy.fake"
