@@ -250,11 +250,39 @@
         });
     }
 
+    function computeFullSyncPlan({ hfMan, local1mParts, dailySib, fallbackStartSec, nowSec = Math.floor(Date.now() / 1000), skipHf = false }) {
+        const curYr = new Date(Number(nowSec) * 1000).getUTCFullYear();
+        const incMs = Number(hfMan?.inception_ms || 0);
+        const dailyStart = Number(dailySib?.serverFirstMs || dailySib?.earliestMs || (dailySib?.spanStartSec ? dailySib.spanStartSec * 1000 : 0));
+        const baseStartSec = dailyStart > 0
+            ? Math.max(0, Math.floor(dailyStart / 1000) - 86400)
+            : (incMs > 0 ? Math.max(0, Math.floor(incMs / 1000) - 86400) : Math.max(0, Number(fallbackStartSec || 0)));
+        if (skipHf || !hfMan?.timeframes) {
+            return { skipDailyFetch: false, start1mSec: baseStartSec, hfSkippedYears: 0 };
+        }
+        const hasHfDaily = Boolean(hfMan.timeframes['1D']?.all?.sealed === true);
+        const dailyFresh = Boolean(dailySib && Number(dailySib.totalBars ?? dailySib.barCount ?? 0) > 0 && Number(dailySib.spanEndSec || 0) >= (nowSec - 2 * 86400));
+        const skipDailyFetch = hasHfDaily && dailyFresh;
+        const b1m = hfMan.timeframes['1m'] || {};
+        const startYr = dailyStart > 0
+            ? new Date(dailyStart).getUTCFullYear()
+            : (incMs > 0 ? new Date(incMs).getUTCFullYear() : (baseStartSec > 0 ? new Date(baseStartSec * 1000).getUTCFullYear() : curYr));
+        const loc = (local1mParts && typeof local1mParts === 'object') ? local1mParts : {};
+        let y = startYr;
+        let hfSkippedYears = 0;
+        while (y < curYr && b1m[String(y)]?.sealed === true && loc[String(y)]?.state === 'sealed' && Number(loc[String(y)]?.bars || 0) > 0) {
+            hfSkippedYears++;
+            y++;
+        }
+        const start1mSec = hfSkippedYears > 0 ? Math.floor(Date.UTC(y, 0, 1) / 1000) : baseStartSec;
+        return { skipDailyFetch, start1mSec, hfSkippedYears };
+    }
+
     const api = {
         resolveBridgeTarget, fetchHfStatus, publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,
-        formatDryRunSummary, bindExtraControls,
+        formatDryRunSummary, bindExtraControls, computeFullSyncPlan,
     };
     if (root) root.TVCacheHfControls = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

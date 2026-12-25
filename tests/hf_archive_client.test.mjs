@@ -215,3 +215,114 @@ test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work
     assert.match(cardHtml, /tv-cm-hf-push-one/);
     assert.match(cardHtml, /Confirm \(2\)/);
 });
+
+test('computeFullSyncPlan and partition_sync skip HF-archived ranges & handle ARCHIVED_ON_HF cleanly', async () => {
+    const HFC = require('../public/features/cache_manager/hf_controls.js');
+    const PS = require('../public/features/tv_bar_cache/partition_sync.js');
+    const nowSec = Math.floor(Date.UTC(2026, 11, 25, 4, 0, 0) / 1000);
+    const hfMan = {
+        inception_ms: Date.UTC(2023, 0, 1),
+        timeframes: {
+            '1m': { '2023': { sealed: true }, '2024': { sealed: true }, '2025': { sealed: true } },
+            '1D': { all: { sealed: true } },
+        },
+    };
+    const allLocal = {
+        '2023': { state: 'sealed', bars: 350000 },
+        '2024': { state: 'sealed', bars: 350000 },
+        '2025': { state: 'sealed', bars: 350000 },
+    };
+    const freshDaily = { totalBars: 900, spanEndSec: nowSec - 3600 };
+
+    // 1) All 2023..2025 local+HF sealed + fresh daily -> skip 1D fetch & start 1m at 2026-01-01!
+    const p1 = HFC.computeFullSyncPlan({ hfMan, local1mParts: allLocal, dailySib: freshDaily, fallbackStartSec: 0, nowSec, skipHf: false });
+    assert.equal(p1.skipDailyFetch, true);
+    assert.equal(p1.hfSkippedYears, 3);
+    assert.equal(p1.start1mSec, Math.floor(Date.UTC(2026, 0, 1) / 1000));
+
+    // 2) Missing 2024 locally -> start at 2024-01-01 (so partition_sync pulls 2024 from HF CDN, not MT5!)
+    const p2 = HFC.computeFullSyncPlan({ hfMan, local1mParts: { '2023': allLocal['2023'], '2025': allLocal['2025'] }, dailySib: freshDaily, fallbackStartSec: 0, nowSec, skipHf: false });
+    assert.equal(p2.hfSkippedYears, 1);
+    assert.equal(p2.start1mSec, Math.floor(Date.UTC(2024, 0, 1) / 1000));
+
+    // 3) skipHf:true -> never skip 1D or past years
+    const p3 = HFC.computeFullSyncPlan({ hfMan, local1mParts: allLocal, dailySib: freshDaily, fallbackStartSec: 0, nowSec, skipHf: true });
+    assert.equal(p3.skipDailyFetch, false);
+    assert.equal(p3.hfSkippedYears, 0);
+
+    // 4) partition_sync advances effFromSec past local+HF prefix & recovers from ARCHIVED_ON_HF via HF CDN
+    const prevHfa = globalThis.TVHfArchiveClient;
+    const prevStore = globalThis.TVPartitionStore;
+    const prevFetch = globalThis.fetch;
+    let seenManifestFrom = -1;
+    let seenChunkUrls = [];
+    let hfRetryCalls = 0;
+    const savedParts = [];
+    globalThis.TVHfArchiveClient = {
+        isArchivedPartEligible: () => true,
+        fetchSymbolManifest: async () => hfMan,
+        tryFetchSealedPartition: async (_b, _s, _r, pid) => {
+            hfRetryCalls++;
+            // Simulate first attempt failing transiently so VPS chunk returns ARCHIVED_ON_HF, second attempt succeeds!
+            if (hfRetryCalls === 1) return { ok: false, reason: 'transient' };
+            return { ok: true, u8: new Uint8Array([80, 65, 82, 49]), sha256: 'abc', bars: 123, priceScale: 100, codec: 'parquet_zstd', state: 'sealed', minMs: 1, maxMs: 2 };
+        },
+        buildFallbackManifest: async () => null,
+    };
+    globalThis.TVPartitionStore = {
+        getManifest: async () => ({ partitions: { '2023': allLocal['2023'], '2024': allLocal['2024'], '2025': allLocal['2025'] } }),
+        updateManifestMeta: async () => {},
+        writeRawChunk: async (_b, _s, _r, pid, _u8, meta) => { savedParts.push({ pid, source: meta.source, bars: meta.bars }); return { ok: true, bars: meta.bars, bytes: 4, storage: 'opfs' }; },
+    };
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('/manifest')) {
+            const m = u.match(/from_ts=(\d+)/);
+            seenManifestFrom = m ? Number(m[1]) : 0;
+            return { ok: true, status: 200, json: async () => ({ success: true, policy: 'yearly', partitions: [{ part_id: '2025', from_ts: 1735689600, to_ts: 1767225600, state: 'sealed' }] }) };
+        }
+        if (u.includes('/chunk')) {
+            seenChunkUrls.push(u);
+            return {
+                ok: true, status: 200,
+                headers: { get: (k) => (k === 'Content-Type' ? 'application/json' : (k === 'X-Archived-On-Hf' ? '1' : '')) },
+                json: async () => ({ success: true, already_on_hf: true, error_code: 'ARCHIVED_ON_HF', part_id: '2025', bars: 350000 }),
+            };
+        }
+        return { ok: false, status: 404 };
+    };
+    try {
+        // Test range advance skips 2023..2025 completely when local+HF sealed
+        const outAdv = await PS.syncSeriesPartitions(
+            { base: 'https://example.invalid', brokerNs: 'MT5@SRV', headers: {} },
+            'XAUUSD', '1', Math.floor(Date.UTC(2023, 0, 1) / 1000), nowSec, { skipHf: false },
+        );
+        assert.equal(outAdv.handled, true);
+        assert.equal(seenManifestFrom, Math.floor(Date.UTC(2026, 0, 1) / 1000));
+
+        // Test ARCHIVED_ON_HF fallback pulls from HF CDN instead of recording empty 0 bars
+        globalThis.TVPartitionStore.getManifest = async () => ({ partitions: {} });
+        const outArc = await PS.syncSeriesPartitions(
+            { base: 'https://example.invalid', brokerNs: 'MT5@SRV', headers: {} },
+            'XAUUSD', '1', Math.floor(Date.UTC(2025, 0, 1) / 1000), Math.floor(Date.UTC(2025, 11, 31) / 1000), { skipHf: false, onlyPartId: '2025' },
+        );
+        assert.equal(outArc.handled, true);
+        assert.equal(outArc.failedCount, 0);
+        assert.equal(outArc.barsCount, 123);
+        assert.equal(hfRetryCalls, 2);
+        assert.deepEqual(savedParts, [{ pid: '2025', source: 'hf_archive', bars: 123 }]);
+        assert.equal(seenChunkUrls[0].includes('force_refresh=1'), false);
+
+        // Test skipHf:true sends force_refresh=1 so VPS bypasses ARCHIVED_ON_HF guard
+        seenChunkUrls = [];
+        await PS.syncSeriesPartitions(
+            { base: 'https://example.invalid', brokerNs: 'MT5@SRV', headers: {} },
+            'XAUUSD', '1', Math.floor(Date.UTC(2025, 0, 1) / 1000), Math.floor(Date.UTC(2025, 11, 31) / 1000), { skipHf: true, onlyPartId: '2025' },
+        );
+        assert.equal(seenChunkUrls[0].includes('force_refresh=1'), true);
+    } finally {
+        globalThis.TVHfArchiveClient = prevHfa;
+        globalThis.TVPartitionStore = prevStore;
+        globalThis.fetch = prevFetch;
+    }
+});

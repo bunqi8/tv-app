@@ -100,7 +100,7 @@
                     }
                 }
             }
-            const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}${forceRefresh ? '&force_refresh=1' : ''}`;
+            const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}${(forceRefresh || skipHf) ? '&force_refresh=1' : ''}`;
             for (let attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
                 if (signal?.aborted) return { ok: false, aborted: true };
                 try {
@@ -109,6 +109,22 @@
                     const ct = String(resp.headers.get('Content-Type') || '');
                     if (ct.includes('application/json')) {
                         const j = await resp.json();
+                        if (j?.already_on_hf === true || resp.headers.get('X-Archived-On-Hf') === '1') {
+                            if (!skipHf && root.TVHfArchiveClient?.tryFetchSealedPartition) {
+                                const hfRetry = await root.TVHfArchiveClient.tryFetchSealedPartition(target.brokerNs, sym, res, p.part_id, signal);
+                                if (hfRetry?.ok && hfRetry.u8) {
+                                    const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, hfRetry.u8, {
+                                        sha256: hfRetry.sha256, bars: hfRetry.bars, priceScale: hfRetry.priceScale, codec: hfRetry.codec,
+                                        state: hfRetry.state, minMs: hfRetry.minMs, maxMs: hfRetry.maxMs, source: 'hf_archive', forceRefresh: false,
+                                    });
+                                    if (wr.ok) {
+                                        try { _bc?.postMessage({ key: seriesKey, partId: p.part_id, bars: Number(wr.bars ?? hfRetry.bars), state: hfRetry.state, source: 'hf_archive' }); } catch (_) {}
+                                        return { ok: true, bars: Number(wr.bars ?? hfRetry.bars), bytes: wr.bytes, partId: p.part_id, storage: wr.storage, state: hfRetry.state, source: 'hf_archive', alreadyOnHf: true };
+                                    }
+                                }
+                            }
+                            return { ok: false, alreadyOnHf: true, error: 'Archived on HF (CDN unavailable — enable Skip HF to pull from MT5)', partId: p.part_id };
+                        }
                         return { ok: true, empty: true, bars: Number(j.bars || 0), partId: p.part_id };
                     }
                     const u8 = new Uint8Array(await resp.arrayBuffer());
@@ -149,12 +165,39 @@
         if (!plan || !store || !target?.base) return { handled: false, fallbackReason: 'Partition modules unavailable' };
         const normRes = plan.normalizeBaseRes(res);
         if (!normRes) return { handled: false, fallbackReason: `Derived TF '${res}' skipped` };
+        const skipHf = Boolean(opts.skipHf);
+        const key = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${normRes}`;
+        let localMan = await store.getManifest(key, { fresh: true });
+        let effFromSec = Number(fromSec || 0);
+        // HF-first range advance: skip requesting already local+HF-sealed leading prefix from MT5 manifest
+        if (!opts.forceRefresh && !skipHf && !opts.onlyPartId && (normRes === '1' || normRes === '5S') && root.TVHfArchiveClient?.fetchSymbolManifest && root.TVPartitionPlan?.partitionBoundsMs) {
+            const hfMan = await root.TVHfArchiveClient.fetchSymbolManifest(target.brokerNs, sym, opts.signal).catch(() => null);
+            const tfDir = normRes === '1' ? '1m' : '5S';
+            const hfBucket = hfMan?.timeframes?.[tfDir];
+            if (hfBucket && localMan?.partitions) {
+                const startMs = effFromSec > 0 ? effFromSec * 1000 : Number(hfMan?.inception_ms || 0);
+                const startCand = startMs > 0
+                    ? (root.TVPartitionPlan.listPartitionsForRange?.(normRes, startMs, Math.max(startMs + 1000, Number(toSec || 0) * 1000)) || [])
+                    : [];
+                const asc = startCand.slice().sort();
+                let advMs = 0;
+                for (const pid of asc) {
+                    const loc = localMan.partitions[pid];
+                    if (hfBucket[pid]?.sealed === true && loc && loc.state === 'sealed' && Number(loc.bars || 0) > 0) {
+                        const b = root.TVPartitionPlan.partitionBoundsMs(normRes, pid);
+                        if (b?.endMs) advMs = b.endMs;
+                    } else {
+                        break;
+                    }
+                }
+                if (advMs > 0) effFromSec = Math.max(effFromSec, Math.floor(advMs / 1000));
+            }
+        }
         opts.onProgress?.({ phase: 'manifest', done: 0, total: 0, skipped: 0, failed: 0, bars: 0, bytes: 0, label: `${sym} · ${normRes} · checking server partitions…`, errors: [] });
-        let mResp = await fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, opts.signal);
+        let mResp = await fetchManifestWsFirst(target, sym, normRes, effFromSec, toSec, opts.signal);
         if (mResp.aborted) {
             return { handled: true, aborted: true, downloaded: 0, skippedCount: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
         }
-        const skipHf = Boolean(opts.skipHf);
         // If Live MT5 VPS is offline/unreachable, fall back cleanly to public HF Archive manifest (unless skipHf)
         if (!mResp.ok && !skipHf && root.TVHfArchiveClient?.buildFallbackManifest) {
             const hfMan = await root.TVHfArchiveClient.buildFallbackManifest(target.brokerNs, sym, normRes, opts.signal).catch(() => null);
@@ -165,8 +208,7 @@
         }
         const remote = mResp.data;
         if (!remote?.success || !Array.isArray(remote.partitions)) return { handled: false, fallbackReason: remote?.error || 'Invalid manifest' };
-        const key = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${normRes}`;
-        const localMan = await store.getManifest(key, { fresh: true });
+        localMan = await store.getManifest(key, { fresh: true });
         if (store.updateManifestMeta && localMan && (remote.server_first_ms > 0 || remote.inception_year > 0 || remote.tester_mode)) {
             const hccByPart = {};
             for (const p of remote.partitions) if (p?.part_id && p?.hcc) hccByPart[String(p.part_id)] = p.hcc;

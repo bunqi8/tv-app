@@ -124,8 +124,8 @@
         const loads = [];
         if (typeof global.TVLazyLoadFeature === 'function') {
             if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
-            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy10', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc3', { immediate: true }).catch(() => {}));
+            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
@@ -703,12 +703,14 @@
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
             document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
             const runInceptionFirstFullSync = () => runBusy(`Syncing 1D inception → 1m → HF for ${selected.symbol}…`, async ({ signal, onProgress }) => {
-                onProgress({ done: 0, total: 3, label: `${selected.symbol} · Step 1/3: syncing Daily (1D) from server inception…` });
-                const dOut = await fetchRangeForSeries(selected.broker, selected.symbol, 'D', 0, nowSec, false, { signal, onProgress: (p) => onProgress({ ...p, label: `1D Inception · ${p.label || selected.symbol}` }) });
+                const hfCur = (!STATE.skipHf && hfa?.fetchSymbolManifest) ? await hfa.fetchSymbolManifest(selected.broker, selected.symbol, signal).catch(() => null) : null;
+                const local1mSib = siblings.find((x) => x.broker === selected.broker && canonRes(x.res) === '1');
+                const plan = hfCtrl?.computeFullSyncPlan ? hfCtrl.computeFullSyncPlan({ hfMan: hfCur, local1mParts: local1mSib?.partitions, dailySib, fallbackStartSec: selected.spanStartSec || (nowSec - 20 * 365 * 86400), nowSec, skipHf: STATE.skipHf }) : { skipDailyFetch: false, start1mSec: dailyFirstMs > 0 ? Math.max(0, Math.floor(dailyFirstMs / 1000) - 86400) : Math.max(0, selected.spanStartSec || nowSec - 20 * 365 * 86400), hfSkippedYears: 0 };
+                onProgress({ done: 0, total: 3, label: `${selected.symbol} · Step 1/3: ${plan.skipDailyFetch ? '1D already fresh & sealed on HF (skipped)' : 'syncing Daily (1D) from server inception…'}` });
+                const dOut = plan.skipDailyFetch ? { ok: true, barsCount: 0, serverFirstMs: dailyFirstMs } : await fetchRangeForSeries(selected.broker, selected.symbol, 'D', 0, nowSec, false, { signal, onProgress: (p) => onProgress({ ...p, label: `1D Inception · ${p.label || selected.symbol}` }) });
                 if (dOut?.aborted) return { ok: false, aborted: true };
-                const dStart = Number(dOut?.serverFirstMs || dailyFirstMs || 0);
-                const mStartSec = dStart > 0 ? Math.max(0, Math.floor(dStart / 1000) - 86400) : Math.max(0, selected.spanStartSec || nowSec - 20 * 365 * 86400);
-                onProgress({ done: 1, total: 3, bars: Number(dOut?.barsCount || 0), label: `${selected.symbol} · Step 2/3: syncing 1m earliest→now from ${fmtIst(mStartSec)}…` });
+                const mStartSec = plan.hfSkippedYears > 0 ? plan.start1mSec : (Number(dOut?.serverFirstMs || 0) > 0 ? Math.max(0, Math.floor(dOut.serverFirstMs / 1000) - 86400) : plan.start1mSec);
+                onProgress({ done: 1, total: 3, bars: Number(dOut?.barsCount || 0), label: `${selected.symbol} · Step 2/3: syncing 1m from ${fmtIst(mStartSec)}${plan.hfSkippedYears ? ` (${plan.hfSkippedYears} HF yr skipped)` : ''}…` });
                 const mOut = await fetchRangeForSeries(selected.broker, selected.symbol, '1', mStartSec, nowSec, false, { signal, onProgress });
                 let hfNote = '';
                 if (!STATE.skipHf && dOut?.ok !== false && mOut?.ok !== false && !mOut?.aborted && hfCtrl?.publishToHf) {
@@ -719,7 +721,7 @@
                         if (pb.ok) { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); hfNote = ` · HF pushed ${pb.data.uploaded} yr(s)`; }
                     }
                 }
-                return { ok: Boolean(dOut?.ok !== false && mOut?.ok !== false), aborted: Boolean(mOut?.aborted), barsCount: Number(dOut?.barsCount || 0) + Number(mOut?.barsCount || 0), error: mOut?.error || dOut?.error || '', msg: `Synced 1D (${dStart > 0 ? fmtIst(Math.floor(dStart / 1000)) : 'all'}) → 1m (+${Number(mOut?.barsCount || 0).toLocaleString()} bars)${hfNote}` };
+                return { ok: Boolean(dOut?.ok !== false && mOut?.ok !== false), aborted: Boolean(mOut?.aborted), barsCount: Number(dOut?.barsCount || 0) + Number(mOut?.barsCount || 0), error: mOut?.error || dOut?.error || '', msg: `Synced ${plan.skipDailyFetch ? '1D (HF cached)' : '1D'} → 1m from ${fmtIst(mStartSec)}${plan.hfSkippedYears ? ` (${plan.hfSkippedYears} HF yr skipped)` : ''} (+${Number(mOut?.barsCount || 0).toLocaleString()} bars)${hfNote}` };
             });
             hfCtrl?.bindExtraControls?.(modal, { selected, state: STATE, runBusy, fetchRangeForSeries, nowSec, onRefreshHf: () => { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); } });
             document.getElementById('tv-cm-sync-inc-full')?.addEventListener('click', runInceptionFirstFullSync);
