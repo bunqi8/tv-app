@@ -125,8 +125,8 @@
         if (typeof global.TVLazyLoadFeature === 'function') {
             if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci2', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc7', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci3', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc8', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
@@ -447,6 +447,7 @@
                 if (!STATE.busyMsg && modal.isConnected) render(modal, fr, ctx);
             }).catch(() => { if (STATE.vpsLoadingKey === selHfKey) STATE.vpsLoadingKey = ''; });
         }
+        if (selected && !STATE.busyMsg) hfCtrl?.probeAnomaliesIfStale?.(selected.broker, selected.symbol, () => { if (!STATE.busyMsg && modal.isConnected) render(modal, fr, ctx); });
         const selHfMan = selHfKey ? (STATE.hfManMap.get(selHfKey) || null) : null;
         const selVpsStats = selHfKey ? (STATE.vpsStatsMap.get(selHfKey) || null) : null;
         const hfCompare = (selected && hfa?.compareSeriesWithHf) ? hfa.compareSeriesWithHf(selected, selHfMan) : null;

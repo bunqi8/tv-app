@@ -10,6 +10,73 @@
     let _memStatusAt = 0;
     const _probedGhosts = new Set();
     const _vpsStatsCache = new Map(); // `${broker}::${symbol}` -> { atMs, data }
+    const _anomaliesCache = new Map(); // `${broker}::${symbol}` -> { atMs, data }
+    const _anomInFlight = new Set();
+
+    function _anomKey(brokerNs, symbol) {
+        if (!String(brokerNs || '').toUpperCase().startsWith('MT5') || !symbol) return '';
+        return `${String(brokerNs).toUpperCase()}::${String(symbol).toUpperCase().replace(/^[^:]+:/, '')}`;
+    }
+
+    function _setCachedAnom(ck, data) {
+        if (!ck) return;
+        _anomaliesCache.set(ck, { atMs: Date.now(), data });
+        if (_anomaliesCache.size > 60) _anomaliesCache.delete(_anomaliesCache.keys().next().value);
+    }
+
+    function getCachedAnomalies(brokerNs, symbol) {
+        const ck = _anomKey(brokerNs, symbol);
+        return ck ? (_anomaliesCache.get(ck)?.data || null) : null;
+    }
+
+    function clearAnomaliesCache() { _anomaliesCache.clear(); }
+
+    async function fetchAnomalies(brokerNs, symbol, force = false) {
+        const ck = _anomKey(brokerNs, symbol);
+        if (!ck) return null; // MT5 only — never run for Fyers
+        const hit = _anomaliesCache.get(ck);
+        if (!force && hit && (Date.now() - hit.atMs) < STATUS_TTL_MS) return hit.data;
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return hit?.data || null;
+        const qs = `symbol=${encodeURIComponent(symbol)}&account_id=${encodeURIComponent(t.accountId || '')}`;
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies?${qs}`, { method: 'GET', headers: t.headers }, 6000);
+        if (r.ok && r.data?.success) { _setCachedAnom(ck, r.data); return r.data; }
+        return hit?.data || null;
+    }
+
+    function probeAnomaliesIfStale(brokerNs, symbol, onLoaded) {
+        const ck = _anomKey(brokerNs, symbol);
+        if (!ck || _anomInFlight.has(ck)) return;
+        const hit = _anomaliesCache.get(ck);
+        if (hit && (Date.now() - hit.atMs) < STATUS_TTL_MS) return;
+        _anomInFlight.add(ck);
+        fetchAnomalies(brokerNs, symbol, false).then((d) => { if (d) onLoaded?.(d); }).catch(() => {}).finally(() => _anomInFlight.delete(ck));
+    }
+
+    async function verifyDailyExternal(brokerNs, symbol, forceFull = false) {
+        const ck = _anomKey(brokerNs, symbol);
+        if (!ck) return { ok: false, error: 'External 1D check is MT5-only (Fyers API is authoritative).' };
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return { ok: false, error: 'MT5 worker not connected' };
+        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || ''), force_full: Boolean(forceFull) });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/verify_daily_external`, { method: 'POST', headers: t.headers, body }, 35000);
+        if (!r.ok) return { ok: false, error: r.error || 'External 1D check failed' };
+        if (r.data?.ledger) _setCachedAnom(ck, r.data.ledger);
+        if (!r.data?.success) return { ok: false, error: r.data?.error || 'External 1D check failed', data: r.data };
+        return { ok: true, data: r.data };
+    }
+
+    async function setAnomalyAccepted(brokerNs, symbol, date, kind, accept, note = '') {
+        const ck = _anomKey(brokerNs, symbol);
+        if (!ck) return { ok: false, error: 'MT5-only' };
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return { ok: false, error: 'MT5 worker not connected' };
+        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || ''), date: String(date || ''), kind: String(kind || ''), accept: Boolean(accept), note: String(note || '') });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies/accept`, { method: 'POST', headers: t.headers, body }, 10000);
+        if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Update failed' };
+        _setCachedAnom(ck, r.data);
+        return { ok: true, data: r.data };
+    }
 
     async function fetchVpsStorageStats(brokerNs, symbol, force = false) {
         if (!String(brokerNs || '').toUpperCase().startsWith('MT5') || !symbol) return null;
@@ -219,16 +286,26 @@
             ? `Confirm (${pendingOne.uploaded})`
             : (cmp?.localOnly > 0 ? `Upload New (${cmp.localOnly})` : 'Upload New');
         const oneCls = (pendingOne && Number(pendingOne.uploaded || 0) > 0) || cmp?.localOnly > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
+        const anom = getCachedAnomalies(sel.broker, sel.symbol);
+        const extPill = anom
+            ? (Number(anom.open_count || 0) > 0
+                ? `<span class="cm-pill warn" title="Unresolved 1m-vs-1D or External 1D day-presence gap(s)">${Number(anom.open_count)} gap${Number(anom.open_count) === 1 ? '' : 's'}</span>`
+                : (anom.ext_verified_through
+                    ? `<span class="cm-pill ok" title="Trading-day presence verified via ${esc(anom.ext_provider || 'public feed')} (±1d TZ tolerance, no OHLC comparison)">Ext 1D ✓ thru ${esc(anom.ext_verified_through)}</span>`
+                    : ''))
+            : '';
         return `<div class="cm-hf-bar">
             <div class="cm-hf-left">
                 <span class="cm-hf-lbl">Cloud Archive</span>
                 <span class="cm-pill ${pillCls}">${esc(pillTxt)}</span>
+                ${extPill}
                 ${detailBits.length ? `<span class="cm-hf-stat">${esc(detailBits.join(' · '))}</span>` : ''}
             </div>
             <div class="cm-hf-links">
                 <a href="${esc(links.repoUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open Hugging Face dataset repo">Repo ↗</a>
                 <a href="${esc(links.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Browse archived Parquet files for ${esc(links.serverSlug)}/${esc(links.symbolSlug)}">Files ↗</a>
                 <a href="${esc(links.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open ticker manifest JSON on HF">JSON ↗</a>
+                <button id="tv-cm-ext-1d" type="button" class="cm-btn cm-btn-sm" title="MT5-only delta check: compares daily trading-day presence (never OHLC) against Binance/Yahoo">Ext 1D Check</button>
                 <button id="tv-cm-hf-push-one" type="button" class="${oneCls}" title="Checks only this ticker's contiguous completed past files (dry-run first, then Confirm)">${esc(oneLbl)}</button>
                 <button id="tv-cm-hf-verify" type="button" class="cm-btn cm-btn-sm" title="Re-fetch fresh manifest directly from Hugging Face (bypasses 15m cache)">${isLoading ? 'Checking…' : 'Check Cloud'}</button>
             </div>
@@ -351,6 +428,10 @@
         const invHtml = (state.vpsInvOpen && vpsStats?.success && ci?.renderVpsInventoryHtml)
             ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes })
             : '';
+        const anomalies = getCachedAnomalies(selected?.broker, selected?.symbol);
+        const anomHtml = (anomalies && ci?.renderAnomaliesHtml)
+            ? ci.renderAnomaliesHtml({ sel: selected, anomalies, expanded: state.anomOpen === undefined ? Number(anomalies.open_count || 0) > 0 : Boolean(state.anomOpen) })
+            : '';
         const pid = String(state.inspectedPartId || '');
         const tfDir = String(selected?.res || '').toUpperCase() === '5S' ? '5S' : (String(selected?.res || '').toUpperCase() === 'D' ? '1D' : '1m');
         const hfEntry = (pid && hfMan?.timeframes?.[tfDir]?.[pid]) || null;
@@ -360,7 +441,7 @@
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
             ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
             : '';
-        return { tiersHtml: `${tiersHtml}${invHtml}`, inspectorHtml, workflow5sHtml };
+        return { tiersHtml: `${tiersHtml}${invHtml}${anomHtml}`, inspectorHtml, workflow5sHtml };
     }
 
     function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
@@ -391,10 +472,51 @@
                 return { ok: true, msg: q ? `Queued ${q} past-year .hcc file(s) (≤ ${out.data.watermark_year}) for safe pre-boot removal. Active ${out.data.protected_year}.hcc kept.` : `Nothing new to queue (≤ ${out.data.watermark_year} already queued/clean).` };
             });
         });
+        modal.querySelector('#tv-cm-ext-1d')?.addEventListener('click', () => {
+            if (!selected) return;
+            runBusy(`Checking ${selected.symbol} 1D date presence (MT5 vs public feed)…`, async () => {
+                const out = await verifyDailyExternal(selected.broker, selected.symbol, false);
+                if (!out.ok) return { ok: false, error: out.error };
+                const d = out.data || {};
+                if (d.supported === false) return { ok: true, warn: true, msg: `${selected.symbol}: no free external 1D feed mapped (${d.reason || 'unsupported'}).` };
+                const miss = (d.missing_in_mt5 || []).length;
+                if (miss > 0) state.anomOpen = true;
+                return {
+                    ok: miss === 0,
+                    warn: miss > 0,
+                    msg: miss === 0
+                        ? `${selected.symbol} 1D verified via ${d.provider} (${d.provider_symbol}): ${d.mt5_days}/${d.ext_days} days (${d.checked_from}..${d.checked_to}) · thru ${d.verified_through || d.checked_to}`
+                        : `${selected.symbol} 1D (${d.provider}): ${miss} missing day(s) vs ${d.provider_symbol} (${d.checked_from}..${d.checked_to}) — review below.`,
+                };
+            });
+        });
+        modal.querySelector('#tv-cm-anom-toggle')?.addEventListener('click', () => { state.anomOpen = !modal.querySelector('#tv-cm-anom-body'); redraw(); });
+        modal.querySelectorAll('[data-cm-anom-acc]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const ds = b.getAttribute('data-cm-anom-acc') || '', kind = b.getAttribute('data-cm-anom-kind') || '';
+                runBusy(`Accepting gap ${ds} for ${selected.symbol}…`, async () => {
+                    const out = await setAnomalyAccepted(selected.broker, selected.symbol, ds, kind, true, 'Accepted by user');
+                    return out.ok ? { ok: true, msg: `Accepted ${ds} (${out.data.open_count} open, ${out.data.accepted_count} accepted).` } : { ok: false, error: out.error };
+                });
+            };
+        });
+        modal.querySelectorAll('[data-cm-anom-open]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const ds = b.getAttribute('data-cm-anom-open') || '', kind = b.getAttribute('data-cm-anom-kind') || '';
+                runBusy(`Reopening ${ds} for ${selected.symbol}…`, async () => {
+                    const out = await setAnomalyAccepted(selected.broker, selected.symbol, ds, kind, false);
+                    return out.ok ? { ok: true, msg: `Reopened ${ds} (${out.data.open_count} open, ${out.data.accepted_count} accepted).` } : { ok: false, error: out.error };
+                });
+            };
+        });
     }
 
     const api = {
-        resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, cleanupDerivedHcCache, queueSafeHccCleanup, publishToHf, backfill5sToHf,
+        resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, cleanupDerivedHcCache, queueSafeHccCleanup,
+        getCachedAnomalies, clearAnomaliesCache, fetchAnomalies, probeAnomaliesIfStale, verifyDailyExternal, setAnomalyAccepted,
+        publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,
         formatDryRunSummary, bindExtraControls, bindInventoryControls, computeFullSyncPlan, buildExtraUiParts,

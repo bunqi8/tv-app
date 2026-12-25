@@ -266,7 +266,49 @@
         </div>`;
     }
 
-    const api = { computeHfTotals, renderStorageStripHtml, renderVpsInventoryHtml, renderChunkInspectorHtml, render5sWorkflowHtml, fmtUtcDate, shortSha };
+    function renderAnomaliesHtml({ sel, anomalies, expanded = false }) {
+        if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !anomalies) return '';
+        const openN = Number(anomalies.open_count || 0);
+        const accN = Number(anomalies.accepted_count || 0);
+        const items = Array.isArray(anomalies.items) ? anomalies.items : [];
+        if (openN === 0 && accN === 0 && !items.length) return '';
+        const kindMap = {
+            ext_missing_day: { cls: 'warn', lbl: 'Missing 1D' },
+            missing_day: { cls: 'err', lbl: 'Missing 1m' },
+            empty_year: { cls: 'err', lbl: 'Empty Year' },
+            low_bars: { cls: 'info', lbl: 'Low 1m Bars' },
+            hl_incomplete: { cls: 'mut', lbl: 'H/L Narrow' },
+        };
+        const rows = expanded ? items.map((it) => {
+            const km = kindMap[it.kind] || { cls: 'warn', lbl: String(it.kind || 'Anomaly') };
+            const isAcc = it.status === 'accepted';
+            const btn = isAcc
+                ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-open="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Reopen</button>`
+                : `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-acc="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Accept Gap</button>`;
+            return `<div class="cm-vps-row" style="flex-wrap:wrap;">
+                <span class="mono" style="font-weight:700;">${esc(it.date)}</span>
+                <span class="cm-pill ${isAcc ? 'ok' : km.cls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(isAcc ? `${km.lbl} · Accepted` : km.lbl)}</span>
+                ${Number(it.m1_bars || 0) > 0 ? `<span class="cm-hf-stat">${Number(it.m1_bars).toLocaleString()} bars</span>` : ''}
+                <span class="cm-hf-stat" style="flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.note || '')}">${esc(it.note || '')}</span>
+                ${btn}
+            </div>`;
+        }).join('') : '';
+        const provTxt = anomalies.ext_provider ? ` · ${anomalies.ext_provider}` : '';
+        const thruTxt = anomalies.ext_verified_through ? ` · thru ${anomalies.ext_verified_through}` : '';
+        return `<div class="cm-vps-inv" style="${openN > 0 ? 'border-color:rgba(217,119,6,.45);' : ''}">
+            <div class="cm-ci-hd">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="cm-hf-lbl">MT5 Integrity Anomalies</span>
+                    <span class="cm-pill ${openN > 0 ? 'warn' : 'ok'}">${openN} open · ${accN} accepted</span>
+                    <span class="cm-hf-stat">${esc(`Ext 1D${provTxt}${thruTxt}`)}</span>
+                </div>
+                <button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length})`}</button>
+            </div>
+            ${expanded ? `<div id="tv-cm-anom-body" class="cm-vps-list">${rows || '<div class="cm-ci-empty" style="padding:8px;">No records.</div>'}</div>` : ''}
+        </div>`;
+    }
+
+    const api = { computeHfTotals, renderStorageStripHtml, renderVpsInventoryHtml, renderAnomaliesHtml, renderChunkInspectorHtml, render5sWorkflowHtml, fmtUtcDate, shortSha };
     if (root) root.TVCacheChunkInspector = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

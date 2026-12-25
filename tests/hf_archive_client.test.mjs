@@ -425,3 +425,68 @@ test('fetchVpsStorageStats prefers WebSocket RPC get_symbol_storage_stats before
         globalThis.fetch = prevFetch;
     }
 });
+
+test('MT5-only External 1D check & anomaly ledger never run or render for Fyers', async () => {
+    const HFC = require('../public/features/cache_manager/hf_controls.js');
+    const CI = require('../public/features/cache_manager/chunk_inspector.js');
+    HFC.clearAnomaliesCache();
+    const prevPhp = globalThis.TVPaperHistoryPrefetch;
+    const prevFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.TVPaperHistoryPrefetch = { resolveMt5BridgeTargetForBroker: () => ({ base: 'https://example.invalid', accountId: 'acc1', headers: {} }) };
+    globalThis.fetch = async (url) => {
+        fetchCalls++;
+        if (String(url).includes('/verify_daily_external')) {
+            return {
+                ok: true, status: 200,
+                json: async () => ({
+                    success: true, supported: true, provider: 'binance', provider_symbol: 'BTCUSDT',
+                    checked_from: '2026-12-20', checked_to: '2026-12-24', mt5_days: 5, ext_days: 5,
+                    missing_in_mt5: [], verified_through: '2026-12-24',
+                    ledger: { ext_provider: 'binance', ext_verified_through: '2026-12-24', open_count: 0, accepted_count: 0, items: [] },
+                }),
+            };
+        }
+        return {
+            ok: true, status: 200,
+            json: async () => ({
+                success: true, ext_provider: 'yahoo', ext_verified_through: '2024-04-30', open_count: 1, accepted_count: 1,
+                items: [
+                    { date: '2024-05-01', kind: 'ext_missing_day', status: 'open', m1_bars: 0, note: 'Missing on MT5' },
+                    { date: '2024-03-07', kind: 'hl_incomplete', status: 'accepted', m1_bars: 1380, note: 'Accepted by user' },
+                ],
+            }),
+        };
+    };
+    try {
+        // Fyers MUST never call the network or render Ext 1D Check / Anomalies!
+        assert.equal(await HFC.fetchAnomalies('FYERS', 'NSE:NIFTY50-INDEX', true), null);
+        assert.equal((await HFC.verifyDailyExternal('FYERS', 'NSE:NIFTY50-INDEX')).ok, false);
+        assert.equal(fetchCalls, 0);
+        const fyersLinks = { repoUrl: 'https://huggingface.co/datasets/x', dataDirUrl: 'https://huggingface.co/datasets/x', manifestUrl: 'https://huggingface.co/datasets/x' };
+        assert.equal(HFC.renderHfLinksCardHtml({ broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: '1' }, {}, fyersLinks, false, null), '');
+        assert.equal(CI.renderAnomaliesHtml({ sel: { broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX' }, anomalies: { open_count: 2, items: [{ date: '2024-05-01', kind: 'missing_day', status: 'open' }] }, expanded: true }), '');
+
+        // MT5 fetches anomalies, renders open gap + Accept Gap / Reopen buttons
+        const led = await HFC.fetchAnomalies('MT5@FIVEPERCENTONLINE-REAL', 'XAUUSD', true);
+        assert.equal(led.open_count, 1);
+        const mt5Card = HFC.renderHfLinksCardHtml({ broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD', res: '1' }, { hasManifest: true, onHfCount: 1, summaryText: 'On HF' }, fyersLinks, false, null);
+        assert.match(mt5Card, /tv-cm-ext-1d/);
+        assert.match(mt5Card, /1 gap/);
+
+        const anomHtml = CI.renderAnomaliesHtml({ sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD' }, anomalies: led, expanded: true });
+        assert.match(anomHtml, /2024-05-01/);
+        assert.match(anomHtml, /Accept Gap/);
+        assert.match(anomHtml, /2024-03-07/);
+        assert.match(anomHtml, /Reopen/);
+
+        // Clean external 1D verification updates cached pill to "Ext 1D ✓ thru YYYY-MM-DD"
+        const v = await HFC.verifyDailyExternal('MT5@FIVEPERCENTONLINE-REAL', 'BTCUSD', false);
+        assert.equal(v.ok, true);
+        const btcCard = HFC.renderHfLinksCardHtml({ broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1' }, { hasManifest: true, onHfCount: 1, summaryText: 'On HF' }, fyersLinks, false, null);
+        assert.match(btcCard, /Ext 1D ✓ thru 2026-12-24/);
+    } finally {
+        globalThis.TVPaperHistoryPrefetch = prevPhp;
+        globalThis.fetch = prevFetch;
+    }
+});
