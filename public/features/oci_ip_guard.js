@@ -2715,7 +2715,7 @@
                             ` : (activeScriptMode === 'winrdp'
                                 ? `<div style="font-size:10.5px;color:var(--oci-muted);">Apply OCI script FIRST, then run in elevated PowerShell on Windows before restarting TermService.</div>`
                                 : (activeScriptMode === 'macsync'
-                                    ? `<div style="font-size:10.5px;color:var(--oci-muted);">No TV_DIR needed: writes <code>~/.config/tv-vps/connection.json</code> (read by agents &amp; Mac), updates <code>ssh oracle-vps</code>, creates ~/Desktop/Oracle-VPS.rdp, and mirrors .env if TV_DIR is found.</div>`
+                                    ? `<div style="font-size:10.5px;color:var(--oci-muted);">Single source of truth: writes <code>~/.config/tv-vps/connection.json</code> (read by Mac &amp; agents), updates <code>ssh oracle-vps</code>, writes ~/Desktop/Oracle-VPS.rdp, and live-checks SSH/RDP TCP reachability.</div>`
                                     : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP/UDP rules from Cloud Shell.</div>`))}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">

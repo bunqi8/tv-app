@@ -342,14 +342,15 @@ test('generateRandomPort uses safe non-ephemeral range and OS port script covers
     assert.equal(udp.syncRdpPortInTcpPorts('3389,24123', 3389, 29456), '24123,29456');
 
     const ps = udp.buildWindowsRdpPortScript(29456, 24123);
-    assert.match(ps, /\$p = 29456/);
-    assert.match(ps, /TV-RDP-UDP-\$p/);
-    assert.match(ps, /\$sp = 24123/);
-    assert.match(ps, /sshd\.exe" -t/);
-    assert.match(ps, /~\/\.ssh\/config/);
+    assert.match(ps, /\$sp = 24123; \$rp = 29456/);
+    assert.match(ps, /TV-RDP-UDP-\$rp/);
+    assert.match(ps, /TV-SSH-TCP-\$sp/);
+    assert.match(ps, /Win32_Service -Filter "Name='sshd'"/);
+    assert.match(ps, /& \$exe -t -f \$cfg/);
+    assert.match(ps, /Restart-Service TermService -Force/);
 });
 
-test('buildMacLocalSyncScript works with zero TV_DIR, preserves Include/Host*, and mirrors .env when TV_DIR exists', () => {
+test('buildMacLocalSyncScript maintains single source of truth without duplicate .env/json files and probes ports', () => {
     const { udp } = loadGuard();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-oci-macsync-'));
     try {
@@ -358,46 +359,31 @@ test('buildMacLocalSyncScript works with zero TV_DIR, preserves Include/Host*, a
         fs.mkdirSync(path.join(fakeHome, '.ssh'), { recursive: true });
         fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
         fs.mkdirSync(fakeTv, { recursive: true });
-        fs.writeFileSync(path.join(fakeTv, '.env'), 'SAMPLE_KEY=dummy_keep\nORACLE_SSH_PORT=22\n');
-        fs.writeFileSync(path.join(fakeTv, 'oracle_public_ip.serect'), '1.1.1.1\n');
         fs.writeFileSync(path.join(fakeHome, '.ssh', 'config'), 'Include /some/generated.conf\n\nHost mac\n  HostName example.local\n');
 
-        // 1. Run with NO TV_DIR and explicit VPS_IP (simulates user's ~/AntigravityDockerSetup Terminal)
         const cmd1 = udp.buildMacLocalSyncScript(29456, 24123);
         const m1 = cmd1.match(/^python3 -c '([\s\S]+)'$/);
         assert.ok(m1);
-        execFileSync('python3', ['-c', m1[1]], {
+        const out1 = execFileSync('python3', ['-c', m1[1]], {
             env: { HOME: fakeHome, PATH: process.env.PATH, VPS_IP: '1.1.1.1' },
             cwd: tmp,
             encoding: 'utf8',
         });
+        assert.match(out1, /Check: SSH 24123=(OPEN|BLOCKED) \| RDP 29456=(OPEN|BLOCKED)/);
         const connPath = path.join(fakeHome, '.config', 'tv-vps', 'connection.json');
         assert.equal(fs.statSync(connPath).mode & 0o777, 0o600);
         const conn1 = JSON.parse(fs.readFileSync(connPath, 'utf8'));
         assert.equal(conn1.host, '1.1.1.1');
         assert.equal(conn1.ssh_port, 24123);
         assert.equal(conn1.rdp_port, 29456);
-        assert.equal(conn1.user, 'Administrator');
+        assert.equal(fs.existsSync(path.join(fakeTv, '.vps_connection.json')), false, 'No duplicate workspace json');
 
-        // 2. Re-run with TV_DIR set and NO VPS_IP (must inherit host from connection.json and mirror .env)
+        // Re-run with NO VPS_IP (must inherit host from connection.json idempotently)
         execFileSync('python3', ['-c', m1[1]], {
-            env: { HOME: fakeHome, PATH: process.env.PATH, TV_DIR: fakeTv },
+            env: { HOME: fakeHome, PATH: process.env.PATH },
             cwd: tmp,
             encoding: 'utf8',
         });
-        execFileSync('python3', ['-c', m1[1]], {
-            env: { HOME: fakeHome, PATH: process.env.PATH, TV_DIR: fakeTv },
-            cwd: tmp,
-            encoding: 'utf8',
-        });
-
-        const envTxt = fs.readFileSync(path.join(fakeTv, '.env'), 'utf8');
-        assert.match(envTxt, /SAMPLE_KEY=dummy_keep/);
-        assert.equal((envTxt.match(/^ORACLE_SSH_PORT=24123$/gm) || []).length, 1);
-        assert.equal((envTxt.match(/^ORACLE_RDP_PORT=29456$/gm) || []).length, 1);
-        assert.equal(fs.statSync(path.join(fakeTv, '.env')).mode & 0o777, 0o600);
-        assert.equal(JSON.parse(fs.readFileSync(path.join(fakeTv, '.vps_connection.json'), 'utf8')).ssh_port, 24123);
-
         const sshTxt = fs.readFileSync(path.join(fakeHome, '.ssh', 'config'), 'utf8');
         assert.ok(sshTxt.indexOf('Include /some/generated.conf') < sshTxt.indexOf('Host oracle-vps'), 'Include must stay above Host oracle-vps');
         assert.ok(sshTxt.indexOf('Host oracle-vps') < sshTxt.indexOf('Host mac'), 'Host oracle-vps must sit before existing Host blocks');

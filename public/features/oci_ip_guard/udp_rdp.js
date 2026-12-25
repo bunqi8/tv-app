@@ -306,30 +306,43 @@
      * IMPORTANT: User should apply the OCI Cloud Shell rule FIRST, then run this script,
      * and only restart TermService once SSH (22) is verified reachable as fallback.
      */
+    /**
+     * Generates a safe, automated, rollback-guarded elevated PowerShell script for Windows
+     * that applies BOTH RDP (TCP+UDP + Registry) and OpenSSH (dynamic sshd.exe path,
+     * backup + `sshd.exe -t` validation + automatic rollback on failure, disables legacy Port 22).
+     */
     function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
         const p = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
         const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
-        const lines = [
-            `# Run in elevated PowerShell on Windows AFTER updating OCI Firewall (keep old port open until verified!).`,
-            `$p = ${p}`,
-            `New-NetFirewallRule -DisplayName "TV-RDP-TCP-$p" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
-            `New-NetFirewallRule -DisplayName "TV-RDP-UDP-$p" -Direction Inbound -Action Allow -Protocol UDP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
-            `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $p`,
-            `Write-Host "RDP port set to $p. After OCI allows TCP/UDP $p, run: Restart-Service TermService -Force"`,
-            `Write-Host "Reconnect using <host>:$p (keep SSH ${sp} open until verified, then remove old 3389 from OCI)."`,
-        ];
-        if (sp !== DEFAULT_SSH_PORT) {
-            lines.push(
-                ``,
-                `# Optional OpenSSH port change (Windows): keep Port 22 until a 2nd terminal connects on ${sp}!`,
-                `$sp = ${sp}`,
-                `New-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $sp -ErrorAction SilentlyContinue | Out-Null`,
-                `# Edit C:\\ProgramData\\ssh\\sshd_config -> add "Port $sp" (keep "Port 22" while testing), then validate:`,
-                `# & "C:\\Windows\\System32\\OpenSSH\\sshd.exe" -t && Restart-Service sshd`,
-                `# Update ~/.ssh/config "Port $sp" (and Linux /etc/ssh/sshd_config if applicable), verify 2nd SSH login, then drop Port 22.`,
-            );
-        }
-        return lines.join('\n');
+        const disableOldSsh = sp !== DEFAULT_SSH_PORT ? [
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'OpenSSH|TV-SSH-TCP-' -and $_.DisplayName -ne "TV-SSH-TCP-$sp" } | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; if ($pf.LocalPort -eq '22' -or $_.DisplayName -match '^TV-SSH-TCP-') { Disable-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue } }`,
+        ] : [];
+        return [
+            `# Run in elevated PowerShell on Windows AFTER OCI Firewall allows TCP ${sp}, TCP+UDP ${p}.`,
+            `$ErrorActionPreference = "Stop"`,
+            `$sp = ${sp}; $rp = ${p}`,
+            `# 1. Windows Firewall rules (TCP+UDP RDP + TCP SSH; cleans old TV-* rules)`,
+            `Get-NetFirewallRule -DisplayName 'TV-RDP-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `New-NetFirewallRule -DisplayName "TV-RDP-TCP-$rp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $rp -Profile Any | Out-Null`,
+            `New-NetFirewallRule -DisplayName "TV-RDP-UDP-$rp" -Direction Inbound -Action Allow -Protocol UDP -LocalPort $rp -Profile Any | Out-Null`,
+            `Get-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `New-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $sp -Profile Any | Out-Null`,
+            `# 2. OpenSSH atomic update (resolves ARM64 or System32 sshd.exe, validates with -t, rolls back on error)`,
+            `$cfg = "C:\\ProgramData\\ssh\\sshd_config"; $bak = "$cfg.tv-bak"`,
+            `Copy-Item $cfg $bak -Force`,
+            `$lines = @("Port $sp") + (Get-Content $cfg | Where-Object { $_ -notmatch '^\\s*#?\\s*Port\\s+\\d+\\s*$' })`,
+            `[System.IO.File]::WriteAllLines($cfg, $lines, [System.Text.UTF8Encoding]::new($false))`,
+            `$svc = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName`,
+            `$exe = if ($svc -match '"([^"]+)"') { $Matches[1] } else { ($svc -split '\\s+')[0] }`,
+            `& $exe -t -f $cfg; if ($LASTEXITCODE -ne 0) { Copy-Item $bak $cfg -Force; throw "sshd -t failed; rolled back" }`,
+            `Restart-Service sshd -Force`,
+            ...disableOldSsh,
+            `# 3. RDP PortNumber + restart TermService`,
+            `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $rp`,
+            `Restart-Service TermService -Force; Start-Sleep -Seconds 2`,
+            `Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 22,$sp,3389,$rp } | Sort-Object LocalPort -Unique | ForEach-Object { "LISTEN=" + $_.LocalPort }`,
+            `Write-Host "Done! Reconnect RDP on <host>:$rp and SSH on port $sp (then run Mac Sync & Drop old 22/3389 on OCI)."`,
+        ].join('\n');
     }
 
     async function compressPyLinesDeflateCommand(pyLines) {
@@ -350,16 +363,15 @@
 
     /**
      * Generates a zero-secret macOS Terminal command (Python-backed, idempotent, zero TV_DIR required)
-     * that stores the canonical record in ~/.config/tv-vps/connection.json (0600, readable by Mac & agents),
+     * that writes the SINGLE SOURCE OF TRUTH ~/.config/tv-vps/connection.json (0600, readable by Mac & agents),
      * updates ~/.ssh/config `Host oracle-vps` (0600, preserving Include / other hosts), writes
-     * ~/Desktop/Oracle-VPS.rdp (no passwords), and mirrors ORACLE_SSH_PORT/ORACLE_RDP_PORT to .env &
-     * .vps_connection.json whenever TV_DIR is found.
+     * ~/Desktop/Oracle-VPS.rdp (no passwords), and runs live 3s TCP probes for SSH & RDP.
      */
     function buildMacLocalSyncScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
         const rp = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
         const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
         const py = [
-            'import datetime,glob,ipaddress,json,os,re,stat,sys',
+            'import datetime,glob,ipaddress,json,os,re,socket,stat,sys',
             `SP,RP=${sp},${rp}`,
             'home=os.path.expanduser("~")',
             'cd=os.path.join(home,".config","tv-vps");os.makedirs(cd,mode=0o700,exist_ok=True)',
@@ -379,20 +391,10 @@
             '   if a.is_global:return str(a)',
             '  except Exception:pass',
             ' return s if re.fullmatch(r"[A-Za-z0-9.-]+",s) and not s[0].isdigit() else ""',
-            'def has_tv(d):return bool(d) and any(os.path.isfile(os.path.join(d,f)) for f in (".env",".vps_connection.json","oracle_public_ip.serect",os.path.join("archive","root_leftovers","oracle_public_ip.serect")))',
-            'cands=[os.environ.get("TV_DIR",""),prev.get("tv_dir",""),os.getcwd(),os.path.join(home,"tv"),"/mac/tv",os.path.join(home,"Desktop","tv"),os.path.join(home,"Documents","tv"),os.path.join(home,"Projects","tv")]',
-            'for pat in ("/Volumes/*/tv","/Volumes/*/*/tv"):cands+=glob.glob(pat)',
-            'tv=next((d for d in cands if has_tv(d)),"")',
             'ip=ok_ip(os.environ.get("VPS_IP","")) or ok_ip(prev.get("host",""))',
             'if not ip:',
             ' m=re.search(r"Host\\s+oracle-vps[\\s\\S]*?HostName\\s+(\\S+)",cfg)',
             ' if m:ip=ok_ip(m.group(1))',
-            'if not ip and tv:',
-            ' for rel in (".vps_connection.json","oracle_public_ip.serect",os.path.join("archive","root_leftovers","oracle_public_ip.serect")):',
-            '  p=os.path.join(tv,rel)',
-            '  if os.path.isfile(p):',
-            '   ip=ok_ip(open(p,errors="ignore").read())',
-            '   if ip:break',
             'if not ip and sys.stdin.isatty():',
             ' try:ip=ok_ip(input("VPS Public IP (enter to keep placeholder): "))',
             ' except Exception:pass',
@@ -405,7 +407,7 @@
             'desk=os.path.join(home,"Desktop");os.makedirs(desk,exist_ok=True)',
             'rdpp=os.path.join(desk,"Oracle-VPS.rdp")',
             'cmds=prev.get("commands") if isinstance(prev.get("commands"),dict) else {"ssh":"ssh oracle-vps","rdp":"open ~/Desktop/Oracle-VPS.rdp"}',
-            'rec={"alias":"oracle-vps","host":ip,"ssh_port":SP,"rdp_port":RP,"user":user,"key_path":kp,"computer_name":cname,"tv_dir":tv,"rdp_file":"~/Desktop/Oracle-VPS.rdp","updated_at":datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"updated_from":"oci_firewall_mac_sync","commands":cmds}',
+            'rec={"alias":"oracle-vps","host":ip,"ssh_port":SP,"rdp_port":RP,"user":user,"key_path":kp,"computer_name":cname,"rdp_file":"~/Desktop/Oracle-VPS.rdp","updated_at":datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"updated_from":"oci_firewall_mac_sync","commands":cmds}',
             'open(cj,"w").write(json.dumps(rec,indent=2)+"\\n");os.chmod(cj,stat.S_IRUSR|stat.S_IWUSR)',
             'id_ln=f"\\n  IdentityFile {kp}" if kp else ""',
             'b1,b2="# BEGIN TV-ORACLE-VPS","# END TV-ORACLE-VPS"',
@@ -417,17 +419,13 @@
             ' cfg=(cfg[:hm.start()]+blk+"\\n\\n"+cfg[hm.start():]) if hm else (cfg.rstrip()+"\\n\\n"+blk if cfg.strip() else blk)',
             'open(cfgp,"w").write(cfg.rstrip()+"\\n");os.chmod(cfgp,stat.S_IRUSR|stat.S_IWUSR)',
             'open(rdpp,"w").write(f"full address:s:{host}:{RP}\\nusername:s:{user}\\nenablecredsspsupport:i:1\\nprompt for credentials:i:1\\n")',
-            'mir=""',
-            'if tv:',
-            ' envp=os.path.join(tv,".env");ls=open(envp).read().splitlines() if os.path.isfile(envp) else []',
-            ' for k,v in (("ORACLE_SSH_PORT",str(SP)),("ORACLE_RDP_PORT",str(RP))):',
-            '  out=[f"{k}={v}" if ln.startswith(k+"=") else ln for ln in ls]',
-            '  if not any(ln.startswith(k+"=") for ln in ls):out.append(f"{k}={v}")',
-            '  ls=out',
-            ' open(envp,"w").write("\\n".join(ls)+"\\n");os.chmod(envp,stat.S_IRUSR|stat.S_IWUSR)',
-            ' lj=os.path.join(tv,".vps_connection.json");open(lj,"w").write(json.dumps(rec,indent=2)+"\\n");os.chmod(lj,stat.S_IRUSR|stat.S_IWUSR)',
-            ' mir=f" + {tv}/(.env,.vps_connection.json)"',
-            'print(f"Synced SSH={SP} RDP={RP} -> ~/.config/tv-vps/connection.json, ssh oracle-vps, ~/Desktop/Oracle-VPS.rdp{mir}"+("" if ip else " [WARN: host unset; re-run with VPS_IP=<ip>]"))',
+            'def chk(pt):',
+            ' if not ip:return "SKIP"',
+            ' s=socket.socket();s.settimeout(3)',
+            ' try:return "OPEN" if s.connect_ex((ip,pt))==0 else "BLOCKED"',
+            ' finally:s.close()',
+            'print(f"Synced SSH={SP} RDP={RP} -> ~/.config/tv-vps/connection.json, ssh oracle-vps, ~/Desktop/Oracle-VPS.rdp")',
+            'print(f"Check: SSH {SP}={chk(SP)} | RDP {RP}={chk(RP)}"+("" if ip else " [WARN: host unset; re-run with VPS_IP=<ip>]"))',
         ].join('\n');
         const b64 = (typeof Buffer !== 'undefined')
             ? Buffer.from(py, 'utf8').toString('base64')
