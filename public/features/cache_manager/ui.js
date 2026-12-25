@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), vpsStatsMap: new Map(), vpsProbed: new Map(), vpsLoadingKey: '', inspectedPartId: '', autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
     const clearDiffReview = () => {
         if (STATE.diffReview?.results) for (const r of STATE.diffReview.results) { r.stagedNewBytes = null; r.stagedOldBytes = null; }
         STATE.diffReview = null;
@@ -125,7 +125,8 @@
         if (typeof global.TVLazyLoadFeature === 'function') {
             if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc5', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc6', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
@@ -439,15 +440,23 @@
             }
         }
         const selHfKey = selected ? `${selected.broker}::${bareSymOf(selected.symbol)}` : '';
+        if (selected && !STATE.busyMsg && String(selected.broker || '').toUpperCase().startsWith('MT5') && hfCtrl?.fetchVpsStorageStats && (Date.now() - (STATE.vpsProbed.get(selHfKey) || 0)) > 60000) {
+            STATE.vpsProbed.set(selHfKey, Date.now()); STATE.vpsLoadingKey = selHfKey;
+            hfCtrl.fetchVpsStorageStats(selected.broker, selected.symbol).then((vs) => {
+                STATE.vpsStatsMap.set(selHfKey, vs || null); if (STATE.vpsLoadingKey === selHfKey) STATE.vpsLoadingKey = '';
+                if (!STATE.busyMsg && modal.isConnected) render(modal, fr, ctx);
+            }).catch(() => { if (STATE.vpsLoadingKey === selHfKey) STATE.vpsLoadingKey = ''; });
+        }
         const selHfMan = selHfKey ? (STATE.hfManMap.get(selHfKey) || null) : null;
+        const selVpsStats = selHfKey ? (STATE.vpsStatsMap.get(selHfKey) || null) : null;
         const hfCompare = (selected && hfa?.compareSeriesWithHf) ? hfa.compareSeriesWithHf(selected, selHfMan) : null;
         const hfLinks = (selected && hfa?.getTickerHfLinks) ? hfa.getTickerHfLinks(selected.broker, selected.symbol) : null;
         const hfCardHtml = hfCtrl?.renderHfLinksCardHtml ? hfCtrl.renderHfLinksCardHtml(selected, hfCompare, hfLinks, Boolean(selHfKey && STATE.hfLoadingKey === selHfKey), STATE.hfDryOneKey === selected?.key ? STATE.hfDryOne : null) : '';
-        const bf5sRowHtml = (selected && canonRes(selected.res) === '5S' && hfCtrl?.render5sBackfillRowHtml) ? hfCtrl.render5sBackfillRowHtml(STATE.bf5sYm, STATE.bf5sDry) : '';
         const hfToolbarHtml = hfCtrl?.renderToolbarHtml ? hfCtrl.renderToolbarHtml(STATE.hfStatus, STATE.hfDryRun) : '';
         const skipHfHtml = hfCtrl?.renderSkipHfToggleHtml ? hfCtrl.renderSkipHfToggleHtml(STATE.skipHf) : '';
+        const extraUi = hfCtrl?.buildExtraUiParts ? hfCtrl.buildExtraUiParts({ selected, state: STATE, hfMan: selHfMan, hfCompare, hfLinks, vpsStats: selVpsStats, vpsLoading: STATE.vpsLoadingKey === selHfKey, skipHfHtml, fmtBytes, fmtBarsCompact }) : {};
         const detHtml = global.TVCacheDetailView?.renderDetailHtml
-            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, bf5sRowHtml, hfCompare, hfServers, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
+            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, hfCompare, hfServers, vpsStats: selVpsStats, inspectedPartId: STATE.inspectedPartId, ...extraUi, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
 
         modal.innerHTML = `${css}${hdHtml}<div class="cm-app">
@@ -531,7 +540,7 @@
         document.getElementById('tv-cm-only-chart')?.addEventListener('click', () => { STATE.filters.onlyChart = !STATE.filters.onlyChart; STATE.filters.openMenu = ''; redraw(); });
         document.getElementById('tv-cm-filter-reset')?.addEventListener('click', () => { STATE.filters = null; STATE.search = ''; redraw(); });
         modal.querySelector('.cm-app')?.addEventListener('click', (e) => { if (STATE.filters?.openMenu && !e.target.closest?.('.cm-ms-wrap')) { STATE.filters.openMenu = ''; redraw(); } });
-        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) clearDiffReview(); STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; redraw(); }; });
+        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) { clearDiffReview(); STATE.inspectedPartId = ''; } STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; redraw(); }; });
         modal.querySelectorAll('[data-cm-subtab]').forEach((b) => { b.onclick = () => { STATE.subtab = b.getAttribute('data-cm-subtab') || 'overview'; redraw(); }; });
         document.getElementById('tv-cm-ah-toggle')?.addEventListener('click', () => { global.TVGapAutoHeal?.setAutoHealEnabled?.(!(global.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true)); redraw(); });
         modal.querySelectorAll('[data-cm-skip-hf]').forEach((chk) => { chk.onchange = () => { STATE.skipHf = Boolean(chk.checked); redraw(); }; });
@@ -726,7 +735,7 @@
             hfCtrl?.bindExtraControls?.(modal, { selected, state: STATE, runBusy, fetchRangeForSeries, nowSec, onRefreshHf: () => { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); } });
             document.getElementById('tv-cm-sync-inc-full')?.addEventListener('click', runInceptionFirstFullSync);
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); if (days >= 3650 && canonRes(selected.res) === '1' && String(selected.broker || '').toUpperCase().startsWith('MT5')) { runInceptionFirstFullSync(); return; } runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });
-            const dlOneYear = (pid, force) => {
+            const dlOneYear = (pid, force, skipHfOvr) => {
                 const bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
                 if (!bounds) return;
                 if (force && selected.partitions?.[pid]) { runDiffVerify([pid], `Verifying ${selected.symbol} (${pid})…`); return; }
@@ -734,12 +743,15 @@
                 if (!(tSec > fSec)) return;
                 STATE.confirmPartId = '';
                 runBusy(`Downloading ${selected.symbol} (${pid})…`, async ({ signal, onProgress }) => {
-                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, false, { signal, onProgress, onlyPartId: pid });
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, false, { signal, onProgress, onlyPartId: pid, ...(typeof skipHfOvr === 'boolean' ? { skipHf: skipHfOvr } : {}) });
                     global.FyersAPI?.showToast?.(out.aborted ? 'Stopped' : (out.ok ? `${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed')), out.ok ? 'success' : 'warning', 3200);
                     return out;
                 });
             };
+            modal.querySelectorAll('[data-cm-part-inspect]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-inspect') || ''; STATE.inspectedPartId = STATE.inspectedPartId === pid ? '' : pid; redraw(); }; });
+            document.getElementById('tv-cm-ci-close')?.addEventListener('click', () => { STATE.inspectedPartId = ''; redraw(); });
             modal.querySelectorAll('[data-cm-part-dl]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-dl') || ''; if (pid) dlOneYear(pid, false); }; });
+            modal.querySelectorAll('[data-cm-part-mt5]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-mt5') || ''; if (pid) (selected.partitions?.[pid] ? runDiffVerify([pid], `Comparing ${selected.symbol} (${pid}) w/ MT5…`) : dlOneYear(pid, false, true)); }; });
             modal.querySelectorAll('[data-cm-part-verify]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-verify') || ''; if (pid) runDiffVerify([pid], `Verifying ${selected.symbol} (${pid})…`); }; });
             document.getElementById('tv-cm-year-dl')?.addEventListener('click', () => {
                 const pid = String(document.getElementById('tv-cm-year-pick')?.value || '');

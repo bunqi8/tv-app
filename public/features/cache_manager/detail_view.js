@@ -72,7 +72,7 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${unusedNotice}${gapAlert}${h.hfCardHtml || ''}
+        return `${reviewHtml}${unusedNotice}${gapAlert}${h.hfCardHtml || ''}${h.tiersHtml || ''}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -113,6 +113,8 @@
         const isMonthly2m = sel.policy === 'monthly_2m' || /S$/i.test(String(sel.res || ''));
         const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
         const hfCmp = h.hfCompare || null;
+        const vpsStats = h.vpsStats || null;
+        const inspectedId = String(h.inspectedPartId || '');
         if (!keys.length && !isMonthly2m) {
             const canMig = isBaseTF(sel.res) && Number(sel.barCount || 0) >= 1000 && Boolean(root.TVCacheHub?.migrateToV3);
             const polText = isYearly ? 'one locked file per year' : (sel.policy === 'daily' ? 'one file per day' : 'one single forever file');
@@ -135,19 +137,27 @@
         const incBadge = incMs > 0 ? `<span class="cm-pill info" title="Anchored to ${esc(sel.inceptionSource || 'daily server history')} — pre-inception years are hidden">Inception: ${esc(h.fmtIst(Math.floor(incMs / 1000)))}</span>` : '';
         const modeTxt = sel.testerMode === 'isolated_tester' ? 'Strategy Tester HCC' : 'Live HCC Sync';
         const curPrev5s = (isMonthly2m && plan?.currentAndPrevYm) ? [plan.currentAndPrevYm().curYm, plan.currentAndPrevYm().prevYm] : [];
+        const vpsTkcMonths = (isMonthly2m && vpsStats?.tkc?.by_month) ? Object.keys(vpsStats.tkc.by_month) : [];
+        const vpsCpMonths = (isMonthly2m && vpsStats?.checkpoints_5s) ? Object.keys(vpsStats.checkpoints_5s) : [];
         const allGridIds = isYearly
             ? Array.from({ length: Math.max(1, curYr - minYr + 1) }, (_, i) => String(curYr - i))
-            : Array.from(new Set(curPrev5s.concat(keys, hfCmp?.hfOnlyParts || []))).sort().reverse();
+            : Array.from(new Set(curPrev5s.concat(keys, hfCmp?.hfOnlyParts || [], vpsTkcMonths, vpsCpMonths))).sort().reverse();
         const missingYears = isYearly ? allGridIds.filter((id) => !pMap[id]) : [];
         const tiles = allGridIds.map((pid) => {
             const p = pMap[pid] || null;
             const hfSt = hfCmp?.byPartId?.[pid]?.status || '';
+            const selCls = inspectedId === pid ? ' selected' : '';
             if (!p) {
                 const isHfOnly = hfSt === 'hf_only';
-                return `<button type="button" class="cm-ptile ${isHfOnly ? 'hf-only' : 'missing'}" data-cm-part-dl="${esc(pid)}" title="${isHfOnly ? `Archived on Hugging Face — click to download ${esc(pid)} straight from HF CDN` : `Download ${esc(pid)} from broker`}">
+                const tkcB = isMonthly2m ? Number(vpsStats?.tkc?.by_month?.[pid] || 0) : 0;
+                const cp = isMonthly2m ? vpsStats?.checkpoints_5s?.[pid] : null;
+                const cls = isHfOnly ? 'hf-only' : (tkcB > 0 || cp ? 'vps-tkc' : 'missing');
+                const sub = isHfOnly ? 'Cloud Archive' : (cp ? `${cp.days_done}d saved` : (tkcB > 0 ? `${fmtBytes(tkcB)} .tkc` : 'Not cached'));
+                const stTxt = isHfOnly ? 'Cloud Only' : (cp ? 'Resumable' : (tkcB > 0 ? 'On VPS Ticks' : '+ Click Info'));
+                return `<button type="button" class="cm-ptile ${cls}${selCls}" data-cm-part-inspect="${esc(pid)}" title="Click to inspect local, cloud & VPS details for ${esc(pid)}">
                     <span class="cm-ptile-id">${esc(pid)}</span>
-                    <span class="cm-ptile-sub">${isHfOnly ? 'On Hugging Face' : 'Not cached'}</span>
-                    <span class="cm-ptile-st">${isHfOnly ? '+ HF Download' : '+ Download'}</span>
+                    <span class="cm-ptile-sub">${esc(sub)}</span>
+                    <span class="cm-ptile-st">${esc(stTxt)}</span>
                 </button>`;
             }
             const sealed = p.state === 'sealed';
@@ -158,16 +168,9 @@
             const resBadge = badgeTxt ? `<span class="cm-ptile-res${isFull && !isBrokerCoarse ? ' full' : ''}" title="${isBrokerCoarse ? `Downloaded strictly as 1m (M1) — broker only stores ~${resLbl} spacing for ${pid}` : `${resLbl} resolution`}">${esc(badgeTxt)}</span>` : '';
             const hcc = p.hcc || null;
             const hccWarn = Boolean(hcc && hcc.verified === false);
-            const hccNote = hcc ? (hcc.verified ? ` · HCC ✓${hcc.needs_next_year ? ` (${Number(pid) + 1}.hcc ok)` : ''}` : ` · HCC incomplete (${hcc.year_exists ? `${Number(pid) + 1}.hcc missing` : `${pid}.hcc missing`})`) : '';
-            const hfNote = hfSt === 'hf_match'
-                ? (hfCmp?.byPartId?.[pid]?.bytesDiffer ? ' · Verified on HF ✓ (same bars & span; re-compressed bytes)' : ' · Verified on HF ✓')
-                : (hfSt === 'local_only' ? ' · Local only (not pushed to HF)' : (hfSt === 'sha_diff' ? ' · Differs from HF bars/span!' : ''));
-            const tip = sealed
-                ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}${hccNote}${hfNote}) — click to re-download & compare changes (safe, default keeps existing)`
-                : `Active window ${pid}${hccNote}${hfNote} — click to re-download & compare changes`;
-            const stTxt = hccWarn ? 'HCC Check' : (hfSt === 'sha_diff' ? 'Data Diff' : (hfSt === 'hf_match' ? 'Locked · HF ✓' : (hfSt === 'local_only' ? 'Local Only' : (sealed ? 'Locked' : 'Live'))));
+            const stTxt = hccWarn ? 'HCC Check' : (hfSt === 'sha_diff' ? 'Data Diff' : (hfSt === 'hf_match' ? 'Both · ✓' : (hfSt === 'local_only' ? 'Local Only' : (sealed ? 'Locked' : 'Live'))));
             const tileCls = hccWarn ? 'hcc-miss' : (hfSt === 'sha_diff' ? 'sha-diff' : (hfSt === 'local_only' ? 'local-only' : (sealed ? 'sealed' : 'open')));
-            return `<button type="button" class="cm-ptile ${tileCls}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
+            return `<button type="button" class="cm-ptile ${tileCls}${selCls}" data-cm-part-inspect="${esc(pid)}" title="Click to inspect local, cloud & VPS disk details for ${esc(pid)}">
                 <div style="display:flex;align-items:center;gap:4px;width:100%;"><span class="cm-ptile-id">${esc(pid === 'all' ? 'All History' : (pid === 'rolling_30d' ? 'Last 30d' : pid))}</span>${resBadge}</div>
                 <span class="cm-ptile-sub">${esc(fmtBytes(p.bytes || 0))} · ${esc(fmtBarsCompact(p.bars || 0))}</span>
                 <span class="cm-ptile-st">${esc(stTxt)}</span>
@@ -178,24 +181,25 @@
             ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <select id="tv-cm-year-pick" class="cm-inp" style="height:26px;">${pickerOpts}</select>
                 <button id="tv-cm-year-dl" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Download / Compare Year</button>
-                <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm" title="Re-downloads every cached year one by one, auto-merges pure additions, and asks review before any edit/removal">Full Re-download &amp; Compare</button>
-                ${isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm" title="Syncs 1D from true server inception first, then downloads missing 1m years earliest-to-now and auto-pushes contiguous verified years to HF">Full Sync (1D → 1m → HF)</button>` : ''}
+                <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm" title="Re-downloads every cached year one by one, auto-merges pure additions, and asks review before any edit/removal">Compare All Years</button>
+                ${isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm" title="1D (skips if fresh+cloud-sealed) → 1m (skips sealed cloud years) → uploads newly completed contiguous years">Smart Sync All</button>` : ''}
                 ${missingYears.length ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">Download ${missingYears.length} Missing</button>` : ''}
                 ${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>`
             : (isDailyAll
-                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Re-download &amp; Compare (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet).</span></div>`
+                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Compare Daily (1 file)</button>${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}<span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet) and defines the true inception date for 1m.</span></div>`
                 : (isMonthly2m
-                    ? `<div style="display:flex;flex-direction:column;gap:8px;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${isMt5 ? `<button id="tv-cm-5s-sync-2m" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync 5s (Prev + Active)</button>` : ''}${keys.length ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Refresh &amp; Compare</button>` : ''}${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}<span style="font-size:10.5px;color:var(--fr-mut);">Keeps prev full month + active month locally; older months stay on HF.</span></div>${isMt5 && h.bf5sRowHtml ? h.bf5sRowHtml : ''}</div>`
+                    ? (h.workflow5sHtml || `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${isMt5 ? `<button id="tv-cm-5s-sync-2m" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync Prev + Active (2 mo)</button>` : ''}${keys.length ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare Cached</button>` : ''}${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}</div>`)
                     : ''));
         const desc = isYearly
-            ? `Strictly downloads 1m only (${modeTxt}). Older ~15m/~1h/~1D badges show broker-side spacing inside M1. Past years verify both Y.hcc & (Y+1).hcc and default to Keep Existing on conflicts.`
-            : (isDailyAll ? 'Strictly downloads 1D only into one permanent file (all.parquet). Daily defines the true inception anchor for 1m full syncs.' : 'Strictly downloads 5s only into monthly files (prev full month + active month locally; older months archived on HF).');
-        return `${h.reviewHtml || ''}${h.hfCardHtml || ''}<div class="cm-card">
-            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m Only · Sealed Past Years' : (isDailyAll ? '1D Single File' : '5s Prev + Active Month')}</span></div></div>
+            ? `Click any year tile to inspect Browser Cache, Cloud Archive (HF), and VPS .hcc details. (${modeTxt} · broker ~15m/~1h/~1D badges show spacing inside M1.)`
+            : (isDailyAll ? 'Click All History below to inspect local vs HF vs VPS .hcc details.' : 'Prev full month + active month stay in browser cache; older months archive to HF so VPS .tkc tick disk stays lean.');
+        return `${h.reviewHtml || ''}${h.hfCardHtml || ''}${h.tiersHtml || ''}<div class="cm-card">
+            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Cached · ${allGridIds.length} Total · ${esc(stMode)}</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m · Sealed Past Yrs' : (isDailyAll ? '1D · Single File' : '5s · Prev + Active Mo')}</span></div></div>
             <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)}</div>
             ${actionRow}
             <div class="cm-part-grid">${tiles}</div>
+            ${h.inspectorHtml || ''}
         </div>`;
     }
 

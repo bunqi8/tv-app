@@ -326,3 +326,50 @@ test('computeFullSyncPlan and partition_sync skip HF-archived ranges & handle AR
         globalThis.fetch = prevFetch;
     }
 });
+
+test('TVCacheChunkInspector renders 3-tier storage, local vs HF vs VPS chunk details & 5s steps', () => {
+    const CI = require('../public/features/cache_manager/chunk_inspector.js');
+    const src = fs.readFileSync(new URL('../public/features/cache_manager/chunk_inspector.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(src), false, 'chunk_inspector must never write localStorage');
+    const fmtBytes = (b) => `${Math.round(Number(b || 0) / 1024)} KB`;
+    const fmtBarsCompact = (n) => String(n || 0);
+    const hfMan = {
+        timeframes: {
+            '1m': { '2024': { sealed: true, bytes: 3500 * 1024, bars: 354411, min_ms: Date.UTC(2024, 0, 2), max_ms: Date.UTC(2024, 11, 31), sha256: 'aaaa1111bbbb2222', codec: 'parquet_zstd', file: 'data/srv/XAUUSD/1m/2024.parquet' } },
+            '1D': { all: { sealed: true, bytes: 100 * 1024, bars: 5000 } },
+        },
+    };
+    const vpsStats = {
+        success: true,
+        free_disk_gb: 100.5,
+        min_free_disk_gb: 25,
+        hcc: { files: 2, bytes: 2048 * 1024, by_year: { '2024': 1024 * 1024, '2025': 1024 * 1024 } },
+        tkc: { files: 1, bytes: 500 * 1024 * 1024, by_month: { '2026-10': 500 * 1024 * 1024 } },
+        staged: { files: 0, bytes: 0, by_tf: { '1m': { by_part: {} }, '5S': { by_part: {} } } },
+        checkpoints_5s: { '2026-09': { days_done: 14, bytes: 4096 } },
+    };
+    const tiers = CI.renderStorageStripHtml({ sel: { broker: 'MT5@SRV', res: '1', totalBytes: 4096 * 1024, totalBars: 354411, partitions: { '2024': {} } }, hfMan, vpsStats, vpsLoading: false, fmtBytes, fmtBarsCompact });
+    assert.match(tiers, /Browser Cache/);
+    assert.match(tiers, /Cloud Archive/);
+    assert.match(tiers, /MT5 VPS Disk/);
+    assert.match(tiers, /100\.5 GB free/);
+
+    const insp = CI.renderChunkInspectorHtml({
+        sel: { broker: 'MT5@SRV', res: '1' },
+        pid: '2024',
+        localPart: { state: 'sealed', bytes: 3500 * 1024, bars: 354411, min_ms: Date.UTC(2024, 0, 2), max_ms: Date.UTC(2024, 11, 31), sha256: 'aaaa1111bbbb2222', source: 'hf_archive' },
+        hfEntry: hfMan.timeframes['1m']['2024'],
+        hfCmpItem: { status: 'hf_match' },
+        links: { repoUrl: 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5' },
+        vpsStats, fmtBytes, fmtBarsCompact,
+    });
+    assert.match(insp, /Verified · Exact Match/);
+    assert.match(insp, /2024\.hcc/);
+    assert.match(insp, /Open Parquet ↗/);
+    assert.match(insp, /Force Pull MT5/);
+
+    const wf5 = CI.render5sWorkflowHtml({ defaultYm: '2026-06', dryInfo: { todo_months: ['2026-06', '2026-07'], watermark_ym: '2026-05', prev_ym_protected: '2026-11' }, vpsStats, skipHfHtml: '', hasKeys: true, fmtBytes });
+    assert.match(wf5, /Sync Prev \+ Active \(2 mo\)/);
+    assert.match(wf5, /Run Batch \(≤6 mo\)/);
+    assert.match(wf5, /Resuming 2026-09 \(14d\)/);
+});

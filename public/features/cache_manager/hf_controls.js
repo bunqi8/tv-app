@@ -9,6 +9,26 @@
     let _memStatus = null;
     let _memStatusAt = 0;
     const _probedGhosts = new Set();
+    const _vpsStatsCache = new Map(); // `${broker}::${symbol}` -> { atMs, data }
+
+    async function fetchVpsStorageStats(brokerNs, symbol, force = false) {
+        if (!String(brokerNs || '').toUpperCase().startsWith('MT5') || !symbol) return null;
+        const ck = `${String(brokerNs).toUpperCase()}::${String(symbol).toUpperCase()}`;
+        const hit = _vpsStatsCache.get(ck);
+        if (!force && hit && (Date.now() - hit.atMs) < STATUS_TTL_MS) return hit.data;
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return hit?.data || null;
+        const qs = `symbol=${encodeURIComponent(symbol)}&account_id=${encodeURIComponent(t.accountId || '')}`;
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/storage_stats?${qs}`, { method: 'GET', headers: t.headers }, 7000);
+        if (r.ok && r.data?.success) {
+            _vpsStatsCache.set(ck, { atMs: Date.now(), data: r.data });
+            if (_vpsStatsCache.size > 60) _vpsStatsCache.delete(_vpsStatsCache.keys().next().value);
+            return r.data;
+        }
+        return hit?.data || null;
+    }
+
+    function clearVpsStatsCache() { _vpsStatsCache.clear(); }
 
     function resolveBridgeTarget(brokerNs = '') {
         if (brokerNs && root.TVPaperHistoryPrefetch?.resolveMt5BridgeTargetForBroker) {
@@ -58,7 +78,7 @@
         const body = JSON.stringify({ dry_run: Boolean(dryRun), server: cleanSrv, symbol: String(symbol || ''), include_5s: Boolean(include5s) });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/publish`, { method: 'POST', headers: t.headers, body }, dryRun ? 30000 : 180000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Publish failed' };
-        if (!dryRun) { _memStatusAt = 0; root.TVHfArchiveClient?.clearCache?.(); }
+        if (!dryRun) { _memStatusAt = 0; clearVpsStatsCache(); root.TVHfArchiveClient?.clearCache?.(); }
         return { ok: true, data: r.data };
     }
 
@@ -75,7 +95,7 @@
         });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/backfill_5s`, { method: 'POST', headers: t.headers, body }, dryRun ? 20000 : 600000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || '5s backfill failed', data: r.data || null };
-        if (!dryRun) { _memStatusAt = 0; root.TVHfArchiveClient?.clearCache?.(); }
+        if (!dryRun) { _memStatusAt = 0; clearVpsStatsCache(); root.TVHfArchiveClient?.clearCache?.(); }
         return { ok: true, data: r.data };
     }
 
@@ -128,42 +148,44 @@
         const freeGb = status && Number.isFinite(Number(status.free_disk_gb)) ? Number(status.free_disk_gb) : null;
         const diskLow = freeGb !== null && freeGb < Number(status?.min_free_disk_gb || 25);
         const pillTitle = status
-            ? `HF archive (${status.repo_id || 'bnq-ii/tv-archive-mt5'}): ${chunks} sealed chunk(s) across ${Number(status.archived_symbols || 0)} ticker(s). Bridge free disk: ${freeGb} GB.`
-            : 'Public Hugging Face v3 archive status';
-        const pillTxt = chunks !== null ? `HF · ${chunks}` : 'HF Archive';
+            ? `Cloud Archive (${status.repo_id || 'bnq-ii/tv-archive-mt5'}): ${chunks} sealed file(s) across ${Number(status.archived_symbols || 0)} ticker(s). VPS free disk: ${freeGb} GB.`
+            : 'Public Hugging Face cloud archive status';
+        const pillTxt = chunks !== null ? `Archive · ${chunks}` : 'Cloud Archive';
         const pushLabel = pendingDryRun && Number(pendingDryRun.uploaded || 0) > 0
-            ? `Confirm Push (${pendingDryRun.uploaded} · ${pendingDryRun.total_mb} MB)`
-            : 'Push to HF';
+            ? `Confirm Upload (${pendingDryRun.uploaded} · ${pendingDryRun.total_mb} MB)`
+            : 'Upload All';
         const pushCls = pendingDryRun && Number(pendingDryRun.uploaded || 0) > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
         return `<span class="cm-pill ${diskLow ? 'warn' : 'info'}" title="${esc(pillTitle)}">${esc(pillTxt)}${diskLow ? ` · ${freeGb} GB` : ''}</span>`
-            + `<button id="tv-cm-hf-push" type="button" class="${pushCls}" title="Checks all verified completed past data (dry-run); click again to commit atomically earliest-to-now to Hugging Face">${esc(pushLabel)}</button>`;
+            + `<button id="tv-cm-hf-push" type="button" class="${pushCls}" title="Scans all tickers for completed past data ready to upload (dry-run first, then Confirm)">${esc(pushLabel)}</button>`;
     }
 
     function renderHfLinksCardHtml(sel, cmp, links, isLoading, pendingOne) {
         if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !links) return '';
         const pillCls = isLoading ? 'mut' : (cmp?.onHfCount ? 'ok' : (cmp?.hasManifest ? 'info' : 'mut'));
-        const pillTxt = isLoading ? 'Checking HF…' : (cmp?.summaryText || 'Not checked');
+        const pillTxt = isLoading ? 'Checking Cloud…' : (cmp?.summaryText || 'Not checked');
         const detailBits = [];
         if (cmp?.hasManifest && !isLoading) {
             if (cmp.matched) detailBits.push(`${cmp.matched} verified`);
-            if (cmp.localOnly) detailBits.push(`${cmp.localOnly} local-only`);
-            if (cmp.hfOnlyParts?.length) detailBits.push(`${cmp.hfOnlyParts.length} HF-only`);
+            if (cmp.localOnly) detailBits.push(`${cmp.localOnly} pending upload`);
+            if (cmp.hfOnlyParts?.length) detailBits.push(`${cmp.hfOnlyParts.length} cloud-only`);
             if (cmp.shaDiff) detailBits.push(`${cmp.shaDiff} diff`);
         }
-        const oneLbl = pendingOne && Number(pendingOne.uploaded || 0) > 0 ? `Confirm (${pendingOne.uploaded})` : 'Push Ticker';
-        const oneCls = pendingOne && Number(pendingOne.uploaded || 0) > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
+        const oneLbl = pendingOne && Number(pendingOne.uploaded || 0) > 0
+            ? `Confirm (${pendingOne.uploaded})`
+            : (cmp?.localOnly > 0 ? `Upload New (${cmp.localOnly})` : 'Upload New');
+        const oneCls = (pendingOne && Number(pendingOne.uploaded || 0) > 0) || cmp?.localOnly > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
         return `<div class="cm-hf-bar">
             <div class="cm-hf-left">
-                <span class="cm-hf-lbl">HF Archive</span>
+                <span class="cm-hf-lbl">Cloud Archive</span>
                 <span class="cm-pill ${pillCls}">${esc(pillTxt)}</span>
                 ${detailBits.length ? `<span class="cm-hf-stat">${esc(detailBits.join(' · '))}</span>` : ''}
             </div>
             <div class="cm-hf-links">
                 <a href="${esc(links.repoUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open Hugging Face dataset repo">Repo ↗</a>
-                <a href="${esc(links.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Browse archived Parquet files for ${esc(links.serverSlug)}/${esc(links.symbolSlug)}">Folder ↗</a>
-                <a href="${esc(links.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open ticker manifest JSON on HF">Manifest ↗</a>
-                <button id="tv-cm-hf-push-one" type="button" class="${oneCls}" title="Dry-run then push this ticker's contiguous earliest-to-now verified past data to HF">${esc(oneLbl)}</button>
-                <button id="tv-cm-hf-verify" type="button" class="cm-btn cm-btn-sm" title="Re-fetch fresh manifest directly from Hugging Face (bypasses 15m cache)">${isLoading ? 'Checking…' : 'Verify HF'}</button>
+                <a href="${esc(links.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Browse archived Parquet files for ${esc(links.serverSlug)}/${esc(links.symbolSlug)}">Files ↗</a>
+                <a href="${esc(links.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open ticker manifest JSON on HF">JSON ↗</a>
+                <button id="tv-cm-hf-push-one" type="button" class="${oneCls}" title="Checks only this ticker's contiguous completed past files (dry-run first, then Confirm)">${esc(oneLbl)}</button>
+                <button id="tv-cm-hf-verify" type="button" class="cm-btn cm-btn-sm" title="Re-fetch fresh manifest directly from Hugging Face (bypasses 15m cache)">${isLoading ? 'Checking…' : 'Check Cloud'}</button>
             </div>
         </div>`;
     }
@@ -172,16 +194,16 @@
         const dYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(defaultYm || '')) ? defaultYm : `${new Date().getUTCFullYear()}-01`;
         const dryTxt = dryInfo ? ` · Watermark: ${dryInfo.watermark_ym || 'none'}${dryInfo.todo_months?.length ? ` · Next: ${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length}m)` : ' · Up to date'}` : '';
         return `<div class="cm-5s-bf">
-            <span class="cm-hf-lbl">5s HF Backfill</span>
+            <span class="cm-hf-lbl">Archive Older Months</span>
             <input id="tv-cm-5s-from" type="month" class="cm-inp" style="height:24px;width:126px;" value="${esc(dYm)}" title="Earliest month to start contiguous oldest-first 5s archival" />
-            <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm" title="Check contiguous oldest-first month queue & safe .tkc deletion watermark without downloading ticks">Preview</button>
-            <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri" title="Exports oldest->newest up to 6 months, stops on first error/low disk (<25GB), pushes 1 atomic commit, deletes only .tkc <= watermark">Backfill → HF</button>
+            <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm">Check Queue</button>
+            <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Run Batch (≤6 mo)</button>
             ${dryTxt ? `<span class="cm-hf-stat">${esc(dryTxt)}</span>` : ''}
         </div>`;
     }
 
     function renderSkipHfToggleHtml(skipHf) {
-        return `<label class="cm-skip-hf" title="Bypass Hugging Face CDN and download directly from Live MT5"><input type="checkbox" data-cm-skip-hf${skipHf ? ' checked' : ''} /> Skip HF (MT5 only)</label>`;
+        return `<label class="cm-skip-hf" title="Bypass Hugging Face CDN and force direct download from Live MT5"><input type="checkbox" data-cm-skip-hf${skipHf ? ' checked' : ''} /> Bypass Cloud (MT5 only)</label>`;
     }
 
     function formatDryRunSummary(d) {
@@ -278,11 +300,26 @@
         return { skipDailyFetch, start1mSec, hfSkippedYears };
     }
 
+    function buildExtraUiParts({ selected, state, hfMan, hfCompare, hfLinks, vpsStats, vpsLoading, skipHfHtml, fmtBytes, fmtBarsCompact }) {
+        const ci = root.TVCacheChunkInspector;
+        const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, fmtBytes, fmtBarsCompact }) : '';
+        const pid = String(state.inspectedPartId || '');
+        const tfDir = String(selected?.res || '').toUpperCase() === '5S' ? '5S' : (String(selected?.res || '').toUpperCase() === 'D' ? '1D' : '1m');
+        const hfEntry = (pid && hfMan?.timeframes?.[tfDir]?.[pid]) || null;
+        const inspectorHtml = (pid && ci?.renderChunkInspectorHtml)
+            ? ci.renderChunkInspectorHtml({ sel: selected, pid, localPart: selected?.partitions?.[pid] || null, hfEntry, hfCmpItem: hfCompare?.byPartId?.[pid] || null, links: hfLinks, vpsStats, fmtBytes, fmtBarsCompact })
+            : '';
+        const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
+            ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
+            : '';
+        return { tiersHtml, inspectorHtml, workflow5sHtml };
+    }
+
     const api = {
-        resolveBridgeTarget, fetchHfStatus, publishToHf, backfill5sToHf,
+        resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,
-        formatDryRunSummary, bindExtraControls, computeFullSyncPlan,
+        formatDryRunSummary, bindExtraControls, computeFullSyncPlan, buildExtraUiParts,
     };
     if (root) root.TVCacheHfControls = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

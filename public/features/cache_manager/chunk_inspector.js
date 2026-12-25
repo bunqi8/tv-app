@@ -1,0 +1,217 @@
+/* Modular 3-Tier Storage Strip, Per-Chunk Inspector & 5s Workflow Renderer (`window.TVCacheChunkInspector`).
+ * Pure HTML render helpers: zero localStorage writes, zero network calls during render.
+ * Keeps `detail_view.js`, `hf_controls.js`, and `ui.js` compact and well under 800 lines. */
+(function (root) {
+    'use strict';
+
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const shortSha = (h) => { const s = String(h || '').trim(); return s.length > 14 ? `${s.slice(0, 8)}…${s.slice(-4)}` : (s || '—'); };
+
+    function fmtUtcDate(ms) {
+        const n = Number(ms || 0);
+        if (!(n > 0)) return '—';
+        try { return new Date(n).toISOString().slice(0, 10); } catch (_) { return '—'; }
+    }
+
+    function fmtSpan(minMs, maxMs) {
+        if (!(Number(minMs) > 0) && !(Number(maxMs) > 0)) return '—';
+        return `${fmtUtcDate(minMs)} → ${fmtUtcDate(maxMs)}`;
+    }
+
+    function tfDirFor(res) {
+        const r = String(res || '').toUpperCase();
+        if (r === '5S' || r.endsWith('S')) return '5S';
+        if (r === 'D' || r === '1D' || r.endsWith('D')) return '1D';
+        return '1m';
+    }
+
+    function computeHfTotals(hfMan, tfDir) {
+        const tfs = hfMan?.timeframes || {};
+        const sumBucket = (b) => {
+            let bytes = 0, bars = 0, count = 0;
+            for (const v of Object.values(b || {})) {
+                if (!v || v.sealed !== true) continue;
+                count++;
+                bytes += Number(v.bytes || 0);
+                bars += Number(v.bars || 0);
+            }
+            return { bytes, bars, count };
+        };
+        const b1m = sumBucket(tfs['1m']);
+        const b1d = sumBucket(tfs['1D']);
+        const b5s = sumBucket(tfs['5S']);
+        const cur = tfDir === '5S' ? b5s : (tfDir === '1D' ? b1d : b1m);
+        return { cur, b1m, b1d, b5s, totalBytes: b1m.bytes + b1d.bytes + b5s.bytes, totalFiles: b1m.count + b1d.count + b5s.count };
+    }
+
+    function renderStorageStripHtml({ sel, hfMan, vpsStats, vpsLoading, fmtBytes, fmtBarsCompact }) {
+        if (!sel) return '';
+        const tfDir = tfDirFor(sel.res);
+        const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const locBytes = Number(sel.totalBytes ?? sel.compressedBytes ?? 0);
+        const locBars = Number(sel.totalBars ?? sel.barCount ?? 0);
+        const locFiles = Number(sel.v3?.partCount || Object.keys(sel.partitions || {}).length || (locBars > 0 ? 1 : 0));
+        const locPolicy = tfDir === '5S' ? 'Prev + Active Month' : (tfDir === '1D' ? '1 file forever' : 'Past yrs locked');
+
+        const hf = computeHfTotals(hfMan, tfDir);
+        const hfMain = hf.cur.count > 0 ? fmtBytes(hf.cur.bytes) : (hf.totalFiles > 0 ? '0 B' : 'Not yet');
+        const hfSub = tfDir === '5S'
+            ? `${hf.b5s.count} mo (${fmtBarsCompact(hf.b5s.bars)} bars) · Repo: ${fmtBytes(hf.totalBytes)}`
+            : (tfDir === '1D'
+                ? `${hf.b1d.count ? 'Backed up thru prev yr' : 'Not archived'} · Repo: ${fmtBytes(hf.totalBytes)}`
+                : `${hf.b1m.count} yr${hf.b1m.count === 1 ? '' : 's'} · ${fmtBarsCompact(hf.b1m.bars)} bars · All TFs: ${fmtBytes(hf.totalBytes)}`);
+
+        let vpsCard = '';
+        if (isMt5) {
+            if (vpsLoading && !vpsStats) {
+                vpsCard = `<div class="cm-tier"><span class="cm-tlbl">MT5 VPS Disk</span><span class="cm-tval">Scanning…</span><span class="cm-tsub">Reading .hcc, .tkc &amp; staged files</span></div>`;
+            } else if (vpsStats?.success) {
+                const hccB = Number(vpsStats.hcc?.bytes || 0);
+                const hccN = Number(vpsStats.hcc?.files || 0);
+                const tkcB = Number(vpsStats.tkc?.bytes || 0);
+                const tkcN = Number(vpsStats.tkc?.files || 0);
+                const stgB = Number(vpsStats.staged?.bytes || 0);
+                const stgN = Number(vpsStats.staged?.files || 0);
+                const freeGb = Number(vpsStats.free_disk_gb || 0);
+                const minGb = Number(vpsStats.min_free_disk_gb || 25);
+                const warnTkc = tkcB >= 2 * (1024 ** 3);
+                const warnDisk = freeGb > 0 && freeGb < minGb;
+                const focusB = tfDir === '5S' ? tkcB : hccB;
+                const focusLbl = tfDir === '5S' ? `${tkcN} .tkc month${tkcN === 1 ? '' : 's'}` : `${hccN} .hcc year${hccN === 1 ? '' : 's'}`;
+                const cpKeys = Object.keys(vpsStats.checkpoints_5s || {});
+                const cpTxt = cpKeys.length ? ` · ${cpKeys.length} resuming` : '';
+                vpsCard = `<div class="cm-tier${(warnTkc || warnDisk) ? ' warn' : ''}">
+                    <span class="cm-tlbl">MT5 VPS Disk <span class="cm-tbadge">${tfDir === '5S' ? '.tkc ticks' : '.hcc history'}</span></span>
+                    <span class="cm-tval">${esc(fmtBytes(focusB))} <span class="cm-tfree">${freeGb ? `${freeGb} GB free` : ''}</span></span>
+                    <span class="cm-tsub">${esc(focusLbl)} · ${tfDir === '5S' ? `HCC ${fmtBytes(hccB)}` : `TKC ${fmtBytes(tkcB)}`} · Staged ${esc(fmtBytes(stgB))} (${stgN})${esc(cpTxt)}</span>
+                </div>`;
+            } else {
+                vpsCard = `<div class="cm-tier"><span class="cm-tlbl">MT5 VPS Disk</span><span class="cm-tval">Offline</span><span class="cm-tsub">Cloud Archive still works directly</span></div>`;
+            }
+        }
+
+        return `<div class="cm-tiers${isMt5 ? ' cols-3' : ' cols-2'}">
+            <div class="cm-tier"><span class="cm-tlbl">Browser Cache <span class="cm-tbadge">OPFS</span></span><span class="cm-tval">${esc(fmtBytes(locBytes))}</span><span class="cm-tsub">${locFiles} file${locFiles === 1 ? '' : 's'} · ${esc(fmtBarsCompact(locBars))} bars · ${esc(locPolicy)}</span></div>
+            <div class="cm-tier"><span class="cm-tlbl">Cloud Archive <span class="cm-tbadge">HF CDN</span></span><span class="cm-tval">${esc(hfMain)}</span><span class="cm-tsub">${esc(hfSub)}</span></div>
+            ${vpsCard}
+        </div>`;
+    }
+
+    function renderChunkInspectorHtml({ sel, pid, localPart, hfEntry, hfCmpItem, links, vpsStats, fmtBytes, fmtBarsCompact }) {
+        if (!sel || !pid) return '';
+        const tfDir = tfDirFor(sel.res);
+        const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const st = hfCmpItem?.status || (localPart ? (localPart.state === 'sealed' ? 'local_only' : 'live') : (hfEntry ? 'hf_only' : 'missing'));
+        const badgeMap = {
+            hf_match: { cls: 'ok', text: hfCmpItem?.bytesDiffer ? 'Verified · Same Bars & Span' : 'Verified · Exact Match' },
+            hf_only: { cls: 'ok', text: 'Cloud Only (0 VPS Load)' },
+            local_only: { cls: 'info', text: 'Local Only · Pending Upload' },
+            sha_diff: { cls: 'err', text: 'Data Mismatch vs Cloud!' },
+            live: { cls: 'info', text: 'Active / Live Window' },
+            missing: { cls: 'mut', text: 'Not Cached' },
+        };
+        const badge = badgeMap[st] || badgeMap.missing;
+        const label = pid === 'all' ? 'All History (1D)' : pid;
+        const plan = root.TVPartitionPlan;
+        const resLbl = localPart && plan?.classifyPartitionResolution ? plan.classifyPartitionResolution(sel.res, pid, localPart) : tfDir;
+
+        const locHtml = localPart
+            ? `<div class="cm-ci-kv"><span>Size</span><b>${esc(fmtBytes(localPart.bytes || 0))}</b></div>
+               <div class="cm-ci-kv"><span>Bars</span><b>${Number(localPart.bars || 0).toLocaleString()}</b></div>
+               <div class="cm-ci-kv"><span>Span (UTC)</span><b>${esc(fmtSpan(localPart.min_ms, localPart.max_ms))}</b></div>
+               <div class="cm-ci-kv"><span>Spacing</span><b>${esc(resLbl || tfDir)} · ${esc(localPart.state === 'sealed' ? 'Locked' : 'Live')}</b></div>
+               <div class="cm-ci-kv"><span>Source</span><b>${esc(localPart.source === 'hf_archive' ? 'HF CDN' : 'MT5 Live')}</b></div>
+               <div class="cm-ci-kv"><span>SHA-256</span><b class="mono" title="${esc(localPart.sha256 || '')}">${esc(shortSha(localPart.sha256))}</b></div>`
+            : `<div class="cm-ci-empty">Not stored in Browser OPFS yet.${hfEntry ? ' Click Download from Cloud to load instantly with zero VPS load.' : ''}</div>`;
+
+        const hfUrl = (hfEntry?.file && links?.repoUrl) ? `${links.repoUrl}/blob/main/${hfEntry.file}` : '';
+        const hfHtml = hfEntry
+            ? `<div class="cm-ci-kv"><span>Size</span><b>${esc(fmtBytes(hfEntry.bytes || 0))}</b></div>
+               <div class="cm-ci-kv"><span>Bars</span><b>${Number(hfEntry.bars || 0).toLocaleString()}</b></div>
+               <div class="cm-ci-kv"><span>Span (UTC)</span><b>${esc(fmtSpan(hfEntry.min_ms, hfEntry.max_ms))}</b></div>
+               <div class="cm-ci-kv"><span>Codec</span><b>${esc(String(hfEntry.codec || 'parquet_zstd').toUpperCase())}</b></div>
+               <div class="cm-ci-kv"><span>Status</span><b>${esc(hfEntry.sealed ? 'Sealed (Immutable)' : 'Open')}</b></div>
+               <div class="cm-ci-kv"><span>SHA-256</span><b class="mono" title="${esc(hfEntry.sha256 || '')}">${esc(shortSha(hfEntry.sha256))}</b></div>`
+            : `<div class="cm-ci-empty">${st === 'live' ? 'Current active window is intentionally excluded from Hugging Face until closed.' : 'Not backed up on Hugging Face yet.'}</div>`;
+
+        let vpsHtml = `<div class="cm-ci-empty">${isMt5 ? 'VPS disk details unavailable (offline or loading).' : 'Fyers uses direct API + OPFS cache.'}</div>`;
+        if (isMt5 && vpsStats?.success) {
+            const stgBytes = Number(vpsStats.staged?.by_tf?.[tfDir]?.by_part?.[pid] || 0);
+            if (tfDir === '5S') {
+                const tkcB = Number(vpsStats.tkc?.by_month?.[pid] || 0);
+                const cp = vpsStats.checkpoints_5s?.[pid];
+                vpsHtml = `<div class="cm-ci-kv"><span>Tick File</span><b>${tkcB > 0 ? `${esc(pid.replace('-', ''))}.tkc · ${esc(fmtBytes(tkcB))}` : 'None / Cleaned'}</b></div>
+                    <div class="cm-ci-kv"><span>Staged Parquet</span><b>${stgBytes > 0 ? esc(fmtBytes(stgBytes)) : '0 B (clean)'}</b></div>
+                    <div class="cm-ci-kv"><span>Resume Saved</span><b>${cp ? `${cp.days_done} day(s) · ${esc(fmtBytes(cp.bytes))}` : '—'}</b></div>`;
+            } else {
+                const hccB = Number(vpsStats.hcc?.by_year?.[pid] || 0);
+                const nxtYr = String(Number(pid) + 1);
+                const nxtB = /^\d{4}$/.test(pid) ? Number(vpsStats.hcc?.by_year?.[nxtYr] || 0) : 0;
+                const hccLoc = localPart?.hcc;
+                vpsHtml = `<div class="cm-ci-kv"><span>${pid === 'all' ? 'HCC Total' : `${esc(pid)}.hcc`}</span><b>${pid === 'all' ? esc(fmtBytes(vpsStats.hcc?.bytes || 0)) : (hccB > 0 ? esc(fmtBytes(hccB)) : 'Missing')}</b></div>
+                    ${/^\d{4}$/.test(pid) ? `<div class="cm-ci-kv"><span>Next (${esc(nxtYr)}.hcc)</span><b>${nxtB > 0 ? esc(fmtBytes(nxtB)) : (Number(pid) >= new Date().getUTCFullYear() ? 'N/A (Active)' : 'Not present')}</b></div>` : ''}
+                    <div class="cm-ci-kv"><span>Staged Parquet</span><b>${stgBytes > 0 ? esc(fmtBytes(stgBytes)) : '0 B (clean)'}</b></div>
+                    ${hccLoc ? `<div class="cm-ci-kv"><span>Boundary Check</span><b>${hccLoc.verified ? 'Verified ✓' : 'Incomplete'}</b></div>` : ''}`;
+            }
+        }
+
+        const btns = !localPart
+            ? (hfEntry
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Cloud</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Bypass Hugging Face and pull directly from Live MT5">Pull from MT5</button>` : ''}`
+                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from ${isMt5 ? 'MT5' : 'Broker'}</button>`)
+            : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ ${isMt5 ? 'MT5' : 'Broker'}</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Bypass Hugging Face and compare fresh bytes directly from MT5">Force Pull MT5</button>` : ''}`;
+
+        return `<div class="cm-ci">
+            <div class="cm-ci-hd">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span class="cm-ci-title">Chunk · ${esc(label)}</span>
+                    <span class="cm-pill ${badge.cls}">${esc(badge.text)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${hfUrl ? `<a href="${esc(hfUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a">Open Parquet ↗</a>` : ''}
+                    <button id="tv-cm-ci-close" type="button" class="cm-btn cm-btn-sm">Close</button>
+                </div>
+            </div>
+            <div class="cm-ci-grid">
+                <div class="cm-ci-col"><div class="cm-ci-ct">Browser Cache (OPFS)</div>${locHtml}</div>
+                <div class="cm-ci-col"><div class="cm-ci-ct">Cloud Archive (HF)</div>${hfHtml}</div>
+                <div class="cm-ci-col"><div class="cm-ci-ct">MT5 VPS Disk</div>${vpsHtml}</div>
+            </div>
+            <div class="cm-ci-acts">${btns}</div>
+        </div>`;
+    }
+
+    function render5sWorkflowHtml({ defaultYm, dryInfo, vpsStats, skipHfHtml, hasKeys, fmtBytes }) {
+        const dYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(defaultYm || '')) ? defaultYm : `${new Date().getUTCFullYear()}-01`;
+        const tkcTotal = vpsStats?.success ? `${fmtBytes(vpsStats.tkc?.bytes || 0)} across ${Number(vpsStats.tkc?.files || 0)} .tkc file(s)` : 'Check VPS disk above';
+        const cpKeys = Object.keys(vpsStats?.checkpoints_5s || {});
+        const cpNote = cpKeys.length ? ` · Resuming ${cpKeys.map((k) => `${k} (${vpsStats.checkpoints_5s[k].days_done}d)`).join(', ')}` : '';
+        const dryTxt = dryInfo
+            ? `Queue: ${dryInfo.todo_months?.length ? `${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length} mo)` : 'Up to date'} · Safe .tkc delete ≤ ${dryInfo.watermark_ym || 'none'} · Protected prev: ${dryInfo.prev_ym_protected}`
+            : '';
+        return `<div class="cm-5s-steps">
+            <div class="cm-5s-step">
+                <div class="cm-5s-sh"><span class="cm-step-num">1</span><b>Chart Window (Prev + Active Month)</b></div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button id="tv-cm-5s-sync-2m" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync Prev + Active (2 mo)</button>
+                    ${hasKeys ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare Cached</button>` : ''}
+                    ${skipHfHtml || ''}
+                </div>
+                <span class="cm-5s-note">Loads only last full month + current month into browser cache (3rd oldest auto-removed). Click any month tile below to inspect size, ticks, or resume status.</span>
+            </div>
+            <div class="cm-5s-step">
+                <div class="cm-5s-sh"><span class="cm-step-num">2</span><b>Archive Older Months to Cloud</b><span class="cm-hf-stat">VPS Ticks: ${esc(tkcTotal)}${esc(cpNote)}</span></div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <input id="tv-cm-5s-from" type="month" class="cm-inp" style="height:24px;width:128px;" value="${esc(dYm)}" title="Earliest month for contiguous oldest-first 5s archival" />
+                    <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm">Check Queue</button>
+                    <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Run Batch (≤6 mo)</button>
+                </div>
+                ${dryTxt ? `<span class="cm-5s-note" style="color:var(--fr-acc);font-weight:600;">${esc(dryTxt)}</span>` : `<span class="cm-5s-note">Builds 5s bars day-by-day (saved to .days/ checkpoints), commits atomically oldest → newest, deletes staged files immediately, and pauses safely if VPS disk drops below 25 GB. Older .tkc files delete only ≤ contiguous HF watermark.</span>`}
+            </div>
+        </div>`;
+    }
+
+    const api = { computeHfTotals, renderStorageStripHtml, renderChunkInspectorHtml, render5sWorkflowHtml, fmtUtcDate, shortSha };
+    if (root) root.TVCacheChunkInspector = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);
