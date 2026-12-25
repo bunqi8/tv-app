@@ -1,4 +1,5 @@
 /* Responsive Desktop & Gesture-Safe Mobile Styles for Bottom Dock Tabs (`TVDockEnhance`).
+ * Dynamic expanding active tab + icon-only inactive chips + 1-click collapse/expand toggle.
  * Zero <head> budget cost (lazy-loaded post-chart-ready by `features/bottom_dock.js`). */
 (function (root) {
     'use strict';
@@ -10,7 +11,7 @@
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            /* Desktop: group all tabs cleanly on the left with unified 3-slot pill anatomy */
+            /* Desktop: sleek left-grouped tabs with dynamic icon-only collapse */
             @media (min-width: 721px) {
                 .tv-dock-tab-group[data-dock-group="paper"],
                 .tv-dock-tab-group[data-dock-group="strategy"] {
@@ -20,23 +21,108 @@
                 .tv-dock-tab-group[data-dock-group="paper"] { order: 30 !important; }
                 .tv-dock-tab-group[data-dock-group="strategy"] { order: 40 !important; }
                 .tv-dock-tab-group.is-before-paper::after { display: block !important; }
-                #tv-dock-strip { height: 32px; min-height: 32px; max-height: 32px; flex: 0 0 32px; }
-                .tv-dock-tab-group.has-next-visible-tab { margin-right: 12px !important; }
-                .tv-dock-tab-group.has-next-visible-tab::after { right: -6px !important; top: 7px !important; bottom: 7px !important; }
+                #tv-dock-strip { height: 32px; min-height: 32px; max-height: 32px; flex: 0 0 32px; gap: 4px; }
+                .tv-dock-tab-group {
+                    position: relative;
+                    transition: flex-basis 160ms cubic-bezier(0.2, 0.8, 0.2, 1), margin 160ms ease;
+                }
+                .tv-dock-tab-group.has-next-visible-tab { margin-right: 10px !important; }
+                .tv-dock-tab-group.has-next-visible-tab::after { right: -5px !important; top: 7px !important; bottom: 7px !important; }
+                .tv-dock-tab-group[data-de-collapsed="1"].has-next-visible-tab { margin-right: 3px !important; }
+                .tv-dock-tab-group[data-de-collapsed="1"].has-next-visible-tab::after { display: none !important; }
                 .tv-dock-tab-btn {
                     gap: 6px;
-                    padding: 0 8px 0 8px;
+                    padding: 0 9px;
                     height: 25px;
                     border-radius: 6px;
                     font-variant-numeric: tabular-nums;
-                    transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+                    transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), padding 160ms ease;
                 }
                 .tv-dock-tab-btn.is-chart-broker:not(.is-selected-open):not(.is-selected-closed) {
                     box-shadow: inset 0 -2px 0 var(--tv-de-ctx-accent, rgba(41, 98, 255, 0.55));
                 }
+                /* Desktop icon-only collapsed tab chip */
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn {
+                    width: 34px !important;
+                    min-width: 34px !important;
+                    max-width: 34px !important;
+                    padding: 0 !important;
+                    gap: 0 !important;
+                    justify-content: center !important;
+                    position: relative !important;
+                    overflow: visible !important;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn > :not(.tv-de-desk-ico):not(.tv-de-dot):not(.tv-dock-tab-badge) {
+                    display: none !important;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-desk-ico {
+                    opacity: 0.82;
+                    transform: scale(1.06);
+                    transition: opacity 0.12s ease, transform 0.12s ease;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn:hover .tv-de-desk-ico {
+                    opacity: 1;
+                    transform: scale(1.12);
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-dot {
+                    position: absolute !important;
+                    right: 4px !important;
+                    bottom: 3px !important;
+                    width: 6.5px !important;
+                    height: 6.5px !important;
+                    box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important;
+                    z-index: 2;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-badge {
+                    position: absolute !important;
+                    top: -2px !important;
+                    right: -2px !important;
+                    margin: 0 !important;
+                    min-width: 14px !important;
+                    height: 14px !important;
+                    padding: 0 3px !important;
+                    font-size: 8.5px !important;
+                    line-height: 14px !important;
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important;
+                    z-index: 3;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-peek-btn,
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-quick-jumps {
+                    display: none !important;
+                }
+                #tv-de-tab-toggle-btn {
+                    display: inline-flex !important;
+                    align-items: center;
+                    justify-content: center;
+                    width: 24px;
+                    height: 24px;
+                    margin-left: 2px;
+                    padding: 0;
+                    border: none;
+                    border-radius: 6px;
+                    background: transparent;
+                    color: var(--tv-dock-muted, #64748b);
+                    cursor: pointer;
+                    flex-shrink: 0;
+                    opacity: 0.78;
+                    transition: background 0.12s ease, opacity 0.12s ease, color 0.12s ease;
+                }
+                #tv-de-tab-toggle-btn:hover {
+                    opacity: 1;
+                    background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.12));
+                    color: var(--tv-dock-text, #131722);
+                }
+                #tv-de-tab-toggle-btn.is-compact {
+                    color: #2962ff;
+                    background: rgba(41, 98, 255, 0.08);
+                    opacity: 1;
+                }
             }
 
-            /* Consistent status dot next to broker icon */
+            /* Consistent single status dot */
             .tv-de-dot {
                 width: 6px;
                 height: 6px;
@@ -50,7 +136,7 @@
             .tv-de-dot.is-offline { background: #f23645; }
             .tv-de-dot.is-paper { background: #8b5cf6; }
 
-            /* Always-visible subtle violet distinction for Paper SIM (flat tint, no heavy box) */
+            /* Subtle violet tint for Paper SIM */
             .tv-dock-tab-btn[data-dock-tab="paper"]:not(.is-selected-open):not(.is-selected-closed) {
                 background: rgba(124, 58, 237, 0.06);
                 border: 1px solid transparent;
@@ -66,12 +152,8 @@
                 line-height: 1.25;
                 flex-shrink: 0;
             }
-            .tv-dock-tab-badge.has-other-active {
-                box-shadow: none !important;
-            }
-            .tv-dock-tab-badge.has-other-active::after {
-                display: none !important;
-            }
+            .tv-dock-tab-badge.has-other-active { box-shadow: none !important; }
+            .tv-dock-tab-badge.has-other-active::after { display: none !important; }
             .tv-de-other-chip {
                 font-size: 9.5px;
                 font-weight: 700;
@@ -87,11 +169,11 @@
             .theme-dark .tv-de-other-chip { color: #fbbf24; }
             .theme-dark .tv-de-sim-tag { color: #c4b5fd; background: rgba(139, 92, 246, 0.22); }
 
-            /* Hide redundant green WS sub-pill & legacy ::before status dot (tv-de-dot / tv-de-mdot owns status cleanly) */
+            /* Eliminate duplicate legacy ::before dot & redundant green WS chip */
             .tv-dock-tab-btn.tv-de-has-dot::before { display: none !important; content: none !important; }
             .tv-dock-tab-btn.tv-de-has-dot .tv-dock-tab-sub.tv-de-hide-ws { display: none !important; }
 
-            /* Subtle Quick-Peek chevron button inside each broker tab group */
+            /* Subtle Quick-Peek chevron inside expanded desktop broker tab groups */
             .tv-de-peek-btn {
                 display: inline-flex;
                 align-items: center;
@@ -163,8 +245,8 @@
             .tv-de-pos { color: #089981; }
             .tv-de-neg { color: #f23645; }
 
-            /* Mobile & Gesture-Safe Flat Native Bottom Tab Bar (Zero Box Soup) */
-            #tv-de-swipe-handle, .tv-de-mob-view, #tv-de-mob-tools-btn { display: none; }
+            /* Mobile & Gesture-Safe Expanding Active Tab + Icon-Only Inactive Chips */
+            #tv-de-swipe-handle, .tv-de-mob-view, #tv-de-mob-tools-btn, #tv-de-tab-toggle-btn { display: none; }
             @media (max-width: 720px), (pointer: coarse) {
                 #tv-bottom-dock {
                     background: var(--tv-dock-panel-bg, #ffffff) !important;
@@ -173,9 +255,7 @@
                     box-sizing: border-box;
                     overscroll-behavior: contain;
                 }
-                #tv-bottom-dock.dock-fullscreen {
-                    padding-bottom: env(safe-area-inset-bottom, 0px);
-                }
+                #tv-bottom-dock.dock-fullscreen { padding-bottom: env(safe-area-inset-bottom, 0px); }
                 #tv-bottom-dock:not(.dock-open) #tv-de-swipe-handle {
                     display: block;
                     position: absolute;
@@ -185,13 +265,15 @@
                     width: 28px;
                     height: 2.5px;
                     border-radius: 999px;
-                    background: rgba(100, 116, 139, 0.30);
+                    background: rgba(100, 116, 139, 0.28);
                     pointer-events: none;
                     z-index: 30;
                 }
-                /* Reclaim width cleanly: desktop status pills & window icons live inside ••• Tools sheet */
+                /* Hide desktop status pills & right chrome on mobile — exposed cleanly via ••• Tools */
                 #tv-bottom-dock #tv-dock-right,
-                #tv-bottom-dock #tv-dock-status-slot {
+                #tv-bottom-dock #tv-dock-status-slot,
+                #tv-de-tab-toggle-btn,
+                #tv-de-context-bar {
                     display: none !important;
                 }
                 #tv-dock-strip {
@@ -213,16 +295,30 @@
                 #tv-dock-tabs {
                     display: flex !important;
                     align-items: stretch !important;
+                    flex: 1 1 auto !important;
+                    min-width: 0 !important;
                     gap: 0 !important;
-                    overflow-x: hidden !important;
+                    overflow-x: auto !important;
+                    overflow-y: hidden !important;
+                    scrollbar-width: none !important;
                     padding: 0 !important;
-                    touch-action: pan-y;
+                    touch-action: pan-x pan-y;
                 }
+                #tv-dock-tabs::-webkit-scrollbar { display: none; }
                 .tv-dock-tab-group {
-                    flex: 1 1 0 !important;
+                    flex: 1 1 auto !important;
                     min-width: 0 !important;
                     margin: 0 !important;
                     position: relative;
+                    transition: flex-basis 180ms cubic-bezier(0.2, 0.8, 0.2, 1), flex-grow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+                }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-dock-tab-group[data-de-collapsed="0"] {
+                    flex: 1 0 118px !important;
+                }
+                .tv-dock-tab-group[data-de-collapsed="1"] {
+                    flex: 0 0 44px !important;
+                    min-width: 44px !important;
+                    max-width: 44px !important;
                 }
                 .tv-dock-tab-group.has-next-visible-tab::after,
                 .tv-dock-tab-group.is-before-paper::after { display: none !important; }
@@ -231,8 +327,9 @@
                 .tv-dock-tab-btn.is-selected-open {
                     width: 100% !important;
                     min-width: 0 !important;
+                    max-width: none !important;
                     height: 100% !important;
-                    padding: 3px 4px 2px 4px !important;
+                    padding: 3px 8px 2px 10px !important;
                     margin: 0 !important;
                     border: none !important;
                     border-radius: 0 !important;
@@ -240,64 +337,155 @@
                     box-shadow: none !important;
                     display: flex !important;
                     align-items: center !important;
-                    justify-content: center !important;
+                    justify-content: flex-start !important;
                     position: relative !important;
                     touch-action: manipulation;
                     overflow: hidden !important;
                 }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn {
+                    padding: 0 !important;
+                    justify-content: center !important;
+                }
                 .tv-dock-tab-btn.is-selected-closed,
                 .tv-dock-tab-btn.is-selected-open {
                     box-shadow: inset 0 2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)) !important;
-                    background: rgba(41, 98, 255, 0.05) !important;
+                    background: rgba(41, 98, 255, 0.055) !important;
                 }
                 .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-closed,
                 .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-open {
                     --tv-dock-tab-accent: #7c3aed !important;
-                    background: rgba(124, 58, 237, 0.07) !important;
+                    background: rgba(124, 58, 237, 0.075) !important;
                 }
                 .tv-dock-tab-btn[data-dock-tab="paper"]:not(.is-selected-closed):not(.is-selected-open) {
                     background: transparent !important;
                     border: none !important;
                 }
+                .tv-dock-tab-btn:active { background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.09)) !important; }
                 .tv-dock-tab-btn > :not(.tv-de-mob-view) { display: none !important; }
+
+                /* Expanded mobile tab view (full name + balance + P&L + count) */
                 .tv-de-mob-view {
                     display: flex !important;
-                    flex-direction: column;
                     align-items: center;
-                    justify-content: center;
-                    gap: 2px;
                     width: 100%;
                     height: 100%;
                     min-width: 0;
                     overflow: hidden;
                 }
-                .tv-de-m1, .tv-de-m2 {
+                .tv-de-mob-exp {
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
+                    align-items: flex-start;
+                    gap: 1.5px;
+                    width: 100%;
+                    min-width: 0;
+                    overflow: hidden;
+                }
+                .tv-de-mob-ico { display: none; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-mob-exp { display: none !important; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-mob-ico {
+                    display: flex !important;
+                    align-items: center;
+                    justify-content: center;
+                    position: relative;
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 8px;
+                }
+                .tv-de-mico-svg {
                     display: inline-flex;
                     align-items: center;
                     justify-content: center;
+                    width: 17px;
+                    height: 17px;
+                    opacity: 0.78;
+                }
+                .tv-de-mico-svg > svg,
+                .tv-de-mico-svg > img { width: 17px !important; height: 17px !important; display: block; }
+                .tv-de-mico-dot {
+                    position: absolute;
+                    right: 2px;
+                    bottom: 2px;
+                    width: 6.5px;
+                    height: 6.5px;
+                    border-radius: 50%;
+                    background: #787b86;
+                    box-shadow: 0 0 0 1.5px var(--tv-dock-panel-bg, #ffffff);
+                }
+                .tv-de-mico-dot.is-online { background: #089981; }
+                .tv-de-mico-dot.is-degraded { background: #d97706; }
+                .tv-de-mico-dot.is-offline { background: #f23645; }
+                .tv-de-mico-dot.is-paper { background: #8b5cf6; }
+                .tv-de-mico-bdg {
+                    position: absolute;
+                    top: -1px;
+                    right: -2px;
+                    min-width: 14px;
+                    height: 14px;
+                    padding: 0 3px;
+                    border-radius: 999px;
+                    background: #131722;
+                    color: #ffffff;
+                    font-size: 8.5px;
+                    font-weight: 800;
+                    line-height: 14px;
+                    text-align: center;
+                    box-shadow: 0 0 0 1.5px var(--tv-dock-panel-bg, #ffffff);
+                    font-variant-numeric: tabular-nums;
+                }
+                .theme-dark .tv-de-mico-bdg { background: #e2e8f0; color: #0f172a; }
+                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-mico-bdg { background: #7c3aed; color: #ffffff; }
+
+                .tv-de-m1, .tv-de-m2 {
+                    display: flex;
+                    align-items: center;
                     max-width: 100%;
+                    width: 100%;
                     min-width: 0;
-                    line-height: 1.1;
+                    line-height: 1.15;
                     white-space: nowrap;
                 }
-                .tv-de-m1 { gap: 4px; font-size: 11px; font-weight: 600; color: var(--tv-dock-muted, #64748b); }
+                .tv-de-m1 { gap: 5px; font-size: 12px; font-weight: 700; color: var(--tv-dock-muted, #64748b); }
+                .tv-de-m1-ico {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 13px;
+                    height: 13px;
+                    flex-shrink: 0;
+                }
+                .tv-de-m1-ico > svg,
+                .tv-de-m1-ico > img { width: 13px !important; height: 13px !important; display: block; }
                 .tv-dock-tab-btn.is-selected-closed .tv-de-m1,
-                .tv-dock-tab-btn.is-selected-open .tv-de-m1 { font-weight: 700; color: var(--tv-dock-tab-accent, #2962ff); }
-                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-m1 { color: #7c3aed; opacity: 0.85; }
-                .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-closed .tv-de-m1,
-                .tv-dock-tab-btn[data-dock-tab="paper"].is-selected-open .tv-de-m1 { opacity: 1; }
-                .tv-de-m2 { gap: 4px; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tv-dock-text, #131722); }
+                .tv-dock-tab-btn.is-selected-open .tv-de-m1 { color: var(--tv-dock-tab-accent, #2962ff); }
+                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-m1 { color: #7c3aed; }
+                .tv-de-m2 { gap: 5px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tv-dock-text, #131722); }
                 .tv-de-mdot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; background: #787b86; }
                 .tv-de-mdot.is-online { background: #089981; }
                 .tv-de-mdot.is-degraded { background: #d97706; }
                 .tv-de-mdot.is-offline { background: #f23645; }
                 .tv-de-mdot.is-paper { background: #8b5cf6; }
                 .tv-de-mttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-                .tv-de-mbal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                .tv-de-mbal { white-space: nowrap; flex-shrink: 0; }
+                .tv-de-mdelta { font-size: 10.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+                .tv-de-msub {
+                    font-size: 8.5px;
+                    font-weight: 800;
+                    padding: 0.5px 4px;
+                    border-radius: 4px;
+                    background: rgba(245, 158, 11, 0.16);
+                    color: #b45309;
+                    line-height: 1.25;
+                    flex-shrink: 0;
+                }
+                .tv-de-msub.is-bad { background: rgba(242, 54, 69, 0.14); color: #f23645; }
+                .theme-dark .tv-de-msub:not(.is-bad) { color: #fbbf24; }
                 .tv-de-mbdg {
-                    font-size: 9px;
-                    font-weight: 700;
-                    padding: 0.5px 4.5px;
+                    margin-left: auto;
+                    font-size: 9.5px;
+                    font-weight: 800;
+                    padding: 1px 5.5px;
                     border-radius: 999px;
                     background: rgba(100, 116, 139, 0.16);
                     color: var(--tv-dock-text, #131722);
@@ -305,27 +493,27 @@
                     flex-shrink: 0;
                 }
                 .tv-dock-tab-btn.is-selected-closed .tv-de-mbdg,
-                .tv-dock-tab-btn.is-selected-open .tv-de-mbdg { background: rgba(41, 98, 255, 0.16); color: #2962ff; }
-                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-mbdg { background: rgba(124, 58, 237, 0.15); color: #7c3aed; }
+                .tv-dock-tab-btn.is-selected-open .tv-de-mbdg { background: rgba(41, 98, 255, 0.14); color: #2962ff; }
+                .tv-dock-tab-btn[data-dock-tab="paper"] .tv-de-mbdg { background: rgba(124, 58, 237, 0.14); color: #7c3aed; }
                 .tv-de-peek-btn { display: none !important; }
 
-                /* Slot 4: Tools button (Console, Deploy, Switch, Calendar, Expand) */
+                /* Sleek Tools button on right */
                 #tv-de-mob-tools-btn {
                     display: flex !important;
                     flex-direction: column;
                     align-items: center;
                     justify-content: center;
-                    gap: 2px;
-                    flex: 0 0 64px;
+                    gap: 1.5px;
+                    flex: 0 0 48px;
                     height: 100%;
-                    padding: 3px 4px 2px 4px;
+                    padding: 2px 2px 1px 2px;
                     margin: 0;
                     border: none;
-                    border-left: 1px solid var(--tv-dock-border, rgba(15, 23, 42, 0.08));
+                    border-left: 1px solid var(--tv-dock-border, rgba(15, 23, 42, 0.09));
                     background: transparent;
                     color: var(--tv-dock-muted, #64748b);
                     font-family: inherit;
-                    font-size: 9.5px;
+                    font-size: 9px;
                     font-weight: 600;
                     cursor: pointer;
                     position: relative;
@@ -335,13 +523,12 @@
                 #tv-de-mob-tools-dot {
                     position: absolute;
                     top: 6px;
-                    right: 16px;
+                    right: 10px;
                     width: 6px;
                     height: 6px;
                     border-radius: 50%;
                     display: none;
                 }
-                #tv-de-context-bar { display: none !important; }
                 /* Deduplicate equity in open mobile broker header so Hedge/controls fit unclipped */
                 .tv-bp-mob-kpis-btn > span:first-child { display: none !important; }
                 .tv-bp-hdr-bar { gap: 4px !important; overflow-x: auto !important; scrollbar-width: none !important; }
@@ -376,21 +563,8 @@
                 border-radius: 16px;
                 padding: 12px;
             }
-            .tv-de-pk-hdr {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                margin-bottom: 8px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-            .tv-de-pk-rows {
-                display: flex;
-                flex-direction: column;
-                gap: 5px;
-                max-height: min(46vh, 300px);
-                overflow-y: auto;
-            }
+            .tv-de-pk-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; font-weight: 700; }
+            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 5px; max-height: min(46vh, 300px); overflow-y: auto; }
             .tv-de-pk-row {
                 display: flex;
                 align-items: center;
@@ -407,12 +581,33 @@
                 text-align: left;
                 font-variant-numeric: tabular-nums;
             }
-            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 48px; }
-            .tv-de-pk-row.is-active {
-                border-color: rgba(41, 98, 255, 0.55);
-                background: rgba(41, 98, 255, 0.08);
-            }
+            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 46px; }
+            .tv-de-pk-row.is-active { border-color: rgba(41, 98, 255, 0.55); background: rgba(41, 98, 255, 0.08); }
             .tv-de-pk-row:hover { background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.08)); }
+            .tv-de-pk-seg {
+                display: flex;
+                gap: 4px;
+                margin-top: 8px;
+                padding: 3px;
+                border-radius: 9px;
+                background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.09));
+            }
+            .tv-de-pk-seg > button {
+                flex: 1 1 0;
+                min-height: 30px;
+                border: none;
+                border-radius: 7px;
+                background: transparent;
+                color: var(--tv-dock-muted, #64748b);
+                font-size: 11px;
+                font-weight: 700;
+                cursor: pointer;
+            }
+            .tv-de-pk-seg > button.is-on {
+                background: var(--tv-dock-panel-bg, #ffffff);
+                color: var(--tv-dock-text, #131722);
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+            }
             .tv-de-pk-actions {
                 display: flex;
                 flex-wrap: wrap;

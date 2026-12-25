@@ -297,7 +297,7 @@
         if (bar && bar.style.display !== 'none') bar.style.display = 'none';
     }
 
-    function renderRail(doc, rail, opts, onExec, onToggleMobileBar, holdHooks) {
+    function renderRail(doc, rail, opts, onExec, onToggleMobileBar, holdHooks, onCloseMobileBar) {
         ensureStyles(doc);
         const { ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded, marketClosed, showMobBar, bottomOffset } = opts;
         rail.setAttribute('data-theme', themeKey);
@@ -375,14 +375,25 @@
                 const mBtns = bar.querySelector && bar.querySelector('.tv-cqr-mob-btns');
                 if (mBtns) _renderActionButtons(mBtns, ctx, onExec, holdHooks);
                 const xBtn = bar.querySelector && bar.querySelector('.tv-cqr-mob-x');
-                if (xBtn) xBtn.onclick = (ev) => { if (ev) { ev.preventDefault(); ev.stopPropagation(); } hideMobileBar(doc); };
+                if (xBtn) {
+                    const stopProp = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+                    xBtn.onpointerdown = stopProp;
+                    xBtn.ontouchstart = stopProp;
+                    xBtn.onmousedown = stopProp;
+                    xBtn.onclick = (ev) => {
+                        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                        if (typeof bar._tvOnCloseMob === 'function') bar._tvOnCloseMob();
+                        else hideMobileBar(doc);
+                    };
+                }
             } else {
                 const pxEl = bar.querySelector && bar.querySelector('.tv-cqr-mob-px');
                 if (pxEl) pxEl.textContent = ctx.formattedPx;
                 const mBtns = bar.querySelector && bar.querySelector('.tv-cqr-mob-btns');
                 if (mBtns) _syncTooltips(mBtns, ctx);
             }
-        } else if (!isTouchUiMode) {
+            bar._tvOnCloseMob = typeof onCloseMobileBar === 'function' ? onCloseMobileBar : null;
+        } else {
             hideMobileBar(doc);
         }
     }

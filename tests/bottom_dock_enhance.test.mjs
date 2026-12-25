@@ -79,14 +79,54 @@ test('dock_styles.js provides left-grouped desktop tabs, flat borderless mobile 
     assert.ok(css.includes('height: 44px !important'), 'flat mobile bar must stay sleek 44px');
     assert.ok(css.includes('border: none !important') && css.includes('border-radius: 0 !important'), 'mobile tabs must be flat borderless segments (no box soup)');
     assert.ok(css.includes('#tv-de-mob-tools-btn'), 'mobile must expose ••• Tools button');
+    assert.ok(css.includes('#tv-de-tab-toggle-btn'), 'desktop must expose 1-click collapse/expand tab toggle');
+    assert.ok(css.includes('[data-de-collapsed="1"]'), 'must define icon-only collapsed tab state');
     assert.ok(css.includes('#tv-bottom-dock #tv-dock-status-slot'), 'mobile must hide reparented #tv-dock-status-slot inside #tv-dock-tabs');
     assert.ok(pk.includes('Console & Diagnostics') && pk.includes('Deploy & Branches'), 'Tools sheet must expose Console and Deploy status');
+    assert.ok(pk.includes('data-tabmode'), 'Tools sheet must expose Auto/Focus/Expand All tab mode toggle');
     assert.ok(!accMenu.includes('.tv-dock-tab-btn::before'), 'legacy ::before dot must be removed from broker_panel_account_menu.js');
     assert.ok(css.includes('.tv-dock-tab-btn.tv-de-has-dot::before { display: none !important;'), 'must guard against duplicate ::before dots');
     assert.ok(css.includes('z-index: 100085'), 'sheets must sit above crosshair quick rail (10045)');
     assert.ok(css.includes('.tv-bp-mob-kpis-btn > span:first-child { display: none !important; }'), 'open mobile broker header must deduplicate Eq so Hedge fits unclipped');
     const mcb = read('public/features/market_closed_badge.js');
     assert.ok(mcb.includes('@media (max-width: 560px)') && mcb.includes('.tv-mc-lbl { display: none; }'), 'mobile market status badge must collapse to dot so it never overlaps 5y/1y/6m');
+});
+
+test('TVDockEnhance.computeTabLayout dynamically expands active/priority tabs & collapses overflow to icon chips', () => {
+    let lsWrites = 0;
+    const { TVDockEnhance: de } = loadModule('public/features/bottom_dock/dock_enhance.js', {
+        localStorage: { getItem: () => null, setItem: () => { lsWrites++; } },
+    });
+    const ids = ['fyers', 'mt5', 'paper'];
+    const req = { fyers: 185, mt5: 230, paper: 215 };
+
+    // Phone (342px after Tools button): strictly 1 active tab expanded, others icon-only
+    const phone = de.computeTabLayout({ tabIds: ids, activeTabId: 'mt5', chartBrokerId: 'fyers', availableWidthPx: 342, tabMode: 'auto', requiredWidths: req, chipWidth: 44, gapPx: 0 });
+    assert.deepEqual([...phone.expanded], ['mt5']);
+    assert.deepEqual([...phone.collapsed].sort(), ['fyers', 'paper']);
+
+    // Medium width (580px): wait >560px threshold allows 2 expanded (active + chartBroker) + 1 icon chip
+    const med = de.computeTabLayout({ tabIds: ids, activeTabId: 'paper', chartBrokerId: 'mt5', availableWidthPx: 580, tabMode: 'auto', requiredWidths: req, chipWidth: 44, gapPx: 4 });
+    assert.deepEqual([...med.expanded].sort(), ['mt5', 'paper']);
+    assert.deepEqual([...med.collapsed], ['fyers']);
+
+    // Desktop (900px): all 3 fit expanded
+    const desk = de.computeTabLayout({ tabIds: ids, activeTabId: 'fyers', chartBrokerId: 'mt5', availableWidthPx: 900, tabMode: 'auto', requiredWidths: req, chipWidth: 36, gapPx: 4 });
+    assert.deepEqual([...desk.expanded].sort(), ['fyers', 'mt5', 'paper']);
+    assert.equal(desk.collapsed.size, 0);
+
+    // Explicit compact mode collapses inactive even on wide desktop
+    const comp = de.computeTabLayout({ tabIds: ids, activeTabId: 'mt5', chartBrokerId: 'fyers', availableWidthPx: 1400, tabMode: 'compact', requiredWidths: req });
+    assert.deepEqual([...comp.expanded], ['mt5']);
+    assert.deepEqual([...comp.collapsed].sort(), ['fyers', 'paper']);
+
+    // Explicit expanded mode expands all even on narrow phone
+    const exp = de.computeTabLayout({ tabIds: ids, activeTabId: 'mt5', chartBrokerId: 'fyers', availableWidthPx: 320, tabMode: 'expanded', requiredWidths: req });
+    assert.deepEqual([...exp.expanded].sort(), ['fyers', 'mt5', 'paper']);
+    assert.equal(exp.collapsed.size, 0);
+
+    // Pure layout computation never writes to localStorage (no cross-tab IPC spam)
+    assert.equal(lsWrites, 0);
 });
 
 test('bottom_dock.js lazily wires TVDockEnhance and stays under gesture-safe dock height math', () => {

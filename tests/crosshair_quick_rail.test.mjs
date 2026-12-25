@@ -38,7 +38,10 @@ function createHarness(opts = {}) {
             removeAttribute: (k) => { delete attrs[k]; },
             getAttribute: (k) => attrs[k] ?? null,
             appendChild: () => {},
-            querySelector: (sel) => (sel === '.tv-cqr-px' || sel === '.tv-cqr-btns' || sel === '.tv-cqr-mob-btns' || sel === '.tv-cqr-plus' || sel === '.tv-cqr-mob-x' ? makeEl('span') : null),
+            querySelector: (sel) => {
+                if (sel === '.tv-cqr-mob-x') { if (!el._xBtn) el._xBtn = makeEl('button'); return el._xBtn; }
+                return (sel === '.tv-cqr-px' || sel === '.tv-cqr-btns' || sel === '.tv-cqr-mob-btns' || sel === '.tv-cqr-plus' ? makeEl('span') : null);
+            },
             querySelectorAll: () => [] ,
             matches: () => false
         };
@@ -388,4 +391,35 @@ test('paper_accounts and trade_ui normalize BUY/SELL types symmetrically for PnL
         assert.equal(isBuyFn(sellLike), false, `Expected SELL for ${String(sellLike)}`);
         assert.equal(isBuyFn({ type: sellLike }), false);
     }
+});
+
+test('mobile quick bar X button clears _mobBarOpen, stays closed on mobileAuto refresh, and blocks instant tap reopen', () => {
+    const h = createHarness({ mobile: true, vw: 390, vh: 844, cs: { visible: false } });
+    assert.equal(h.QR.showMobileEmptyTapHud(h.ui, h.cv, 220, h.cv.ownerDocument, h.deps), true);
+    const bar = h.doc.getElementById('tv-cqr-mob-bar');
+    assert.equal(bar.style.display, 'flex');
+    assert.equal(h.ui._mobBarOpen, true);
+
+    // Click X button -> must hide bar AND clear _mobBarOpen + set cooldown timestamp
+    const xBtn = bar.querySelector('.tv-cqr-mob-x');
+    assert.equal(typeof xBtn.onclick, 'function');
+    assert.equal(typeof xBtn.onpointerdown, 'function');
+    xBtn.onclick({ preventDefault: () => {}, stopPropagation: () => {} });
+    assert.equal(bar.style.display, 'none');
+    assert.equal(h.ui._mobBarOpen, false);
+    assert.ok(h.ui._mobBarDismissedAt > 0);
+
+    // Immediate mobileAuto refresh must NOT reopen the bar
+    h.QR.syncCrosshairQuickRail(h.ui, null, h.cv.ownerDocument, h.cv, { mobileAuto: true }, h.deps);
+    assert.equal(bar.style.display, 'none');
+
+    // Immediate click-through tap within 350ms must NOT reopen the bar
+    assert.equal(h.QR.showMobileEmptyTapHud(h.ui, h.cv, 220, h.cv.ownerDocument, h.deps), false);
+    assert.equal(bar.style.display, 'none');
+
+    // After cooldown expires, explicit chart tap opens it again cleanly
+    h.ui._mobBarDismissedAt = Date.now() - 500;
+    assert.equal(h.QR.showMobileEmptyTapHud(h.ui, h.cv, 220, h.cv.ownerDocument, h.deps), true);
+    assert.equal(bar.style.display, 'flex');
+    assert.equal(h.ui._mobBarOpen, true);
 });

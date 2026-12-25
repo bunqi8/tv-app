@@ -247,6 +247,8 @@
         card.id = 'tv-de-peek-card';
         card.className = 'is-sheet';
         const row = (act, dot, title, sub) => `<button type="button" class="tv-de-pk-row" data-tool="${esc(act)}"><span style="display:flex;align-items:center;gap:9px;min-width:0;"><span style="width:8px;height:8px;border-radius:50%;background:${dot};flex-shrink:0;"></span><span style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:13px;font-weight:700;">${esc(title)}</span><span style="font-size:10.5px;opacity:0.7;">${esc(sub)}</span></span></span><span style="opacity:0.5;font-size:14px;">›</span></button>`;
+        const curMode = root.TVDockEnhance?.getTabMode?.() || 'auto';
+        const segBtn = (m, lbl) => `<button type="button" data-tabmode="${m}" class="${curMode === m ? 'is-on' : ''}">${lbl}</button>`;
         card.innerHTML = `<div class="tv-de-pk-hdr"><span>Tools &amp; Status</span><button type="button" data-close="1" style="border:none;background:transparent;color:inherit;font-size:16px;cursor:pointer;padding:0 6px;">×</button></div>
             <div class="tv-de-pk-rows">
                 ${row('console', frDotCol, 'Console & Diagnostics', 'Live logs, errors, memory & network inspector')}
@@ -254,6 +256,7 @@
                 ${row('accounts', '#2962ff', 'Switch Accounts', 'Compare balances & open positions across accounts')}
                 ${row('holidays', '#f59e0b', 'Holidays & Events', 'Market schedule, special sessions & high-impact news')}
             </div>
+            <div class="tv-de-pk-seg" aria-label="Tab display mode">${segBtn('auto', 'Auto')}${segBtn('compact', 'Focus 1')}${segBtn('expanded', 'Expand All')}</div>
             <div class="tv-de-pk-actions">
                 <button type="button" class="tv-de-pk-act" data-tool="toggle">${dockOpen ? 'Collapse Panel' : 'Expand Panel'}</button>
                 <button type="button" class="tv-de-pk-act" data-tool="fullscreen">${dockFull ? 'Exit Fullscreen' : 'Fullscreen'}</button>
@@ -262,6 +265,10 @@
         _card = card;
 
         card.querySelector('[data-close="1"]')?.addEventListener('click', close);
+        card.querySelectorAll('[data-tabmode]').forEach((el) => el.addEventListener('click', () => {
+            root.TVDockEnhance?.setTabMode?.(el.dataset.tabmode);
+            card.querySelectorAll('[data-tabmode]').forEach((b) => b.classList.toggle('is-on', b.dataset.tabmode === el.dataset.tabmode));
+        }));
         card.querySelectorAll('[data-tool]').forEach((el) => el.addEventListener('click', () => {
             const act = el.dataset.tool;
             close();

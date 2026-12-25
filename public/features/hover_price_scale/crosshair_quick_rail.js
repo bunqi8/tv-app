@@ -622,7 +622,24 @@
             const rui = globalScope.TVCrosshairRailUI;
             if (rui && typeof rui.renderRail === 'function') {
                 const expanded = Boolean(!isTouchUiMode && (inRail || rail._tvExpanded || rail._tvHoverLock));
-                if (isTouchTap) ui._mobBarOpen = true;
+                if (isTouchTap) {
+                    ui._mobBarDismissedAt = 0;
+                    ui._mobBarOpen = true;
+                }
+                const closeMobBar = () => {
+                    ui._mobBarOpen = false;
+                    ui._mobBarDismissedAt = Date.now();
+                    if (typeof rui.hideMobileBar === 'function') rui.hideMobileBar(document);
+                };
+                const toggleMobBar = () => {
+                    if (ui._mobBarOpen) {
+                        closeMobBar();
+                    } else {
+                        ui._mobBarDismissedAt = 0;
+                        ui._mobBarOpen = true;
+                        rui.renderRail(document, rail, { ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded: false, marketClosed: Boolean(ctx.marketClosed), showMobBar: true, bottomOffset: m.bottomOffset || 0 }, onExecBtn, toggleMobBar, holdHooks, closeMobBar);
+                    }
+                };
                 const showMobBar = Boolean(isTouchUiMode && ui._mobBarOpen);
                 rui.renderRail(document, rail, {
                     ctx: (isHoverLocked && ui._cqrLockedCtx) ? ui._cqrLockedCtx : ctx,
@@ -630,12 +647,7 @@
                     marketClosed: Boolean(ctx.marketClosed),
                     showMobBar,
                     bottomOffset: m.bottomOffset || 0,
-                }, onExecBtn, () => {
-                    ui._mobBarOpen = !ui._mobBarOpen;
-                    const bar = document.getElementById('tv-cqr-mob-bar');
-                    if (ui._mobBarOpen) rui.renderRail(document, rail, { ctx, rightPx, topPx, themeKey, isTouchUiMode, expanded: false, marketClosed: Boolean(ctx.marketClosed), showMobBar: true, bottomOffset: m.bottomOffset || 0 }, onExecBtn, () => {}, holdHooks);
-                    else if (bar) bar.style.display = 'none';
-                }, holdHooks);
+                }, onExecBtn, toggleMobBar, holdHooks, closeMobBar);
             }
             if (!rail._tvRailBound) {
                 rail._tvRailBound = true;
@@ -687,6 +699,7 @@
     function showMobileEmptyTapHud(ui, targetCanvas, clientY, iframeDoc, deps = {}) {
         try {
             if (!ui || typeof document === 'undefined') return false;
+            if (ui._mobBarDismissedAt && (Date.now() - Number(ui._mobBarDismissedAt)) < 350) return false;
             deps.bindMobileVisualViewport?.(ui);
             return syncCrosshairQuickRail(ui, { target: targetCanvas, clientY }, iframeDoc, targetCanvas, { touchTap: true }, deps);
         } catch (_) {
