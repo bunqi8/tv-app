@@ -25,10 +25,40 @@ test('gap_plot renders 5-step progress, verdict card & Side-by-Side / Single / O
                     covered_items: [{ date: '2018-06-09', kind: 'ext_missing_day', status: 'open' }],
                     batch_note: '1 re-download of 2018.hcc covers all 5 open issue(s) in 2018 (5 ext_missing_day)',
                     all_years_note: '4 .hcc year(s) cover all 13 open issue(s) (2018:5, 2021:5, 2022:1, 2023:2)',
-                    years_summary: [{ year: 2018, count: 5, is_current_target: true }, { year: 2021, count: 5, is_current_target: false }],
+                    years_summary: [
+                        { year: 2018, count: 5, dates: ['2018-06-09'], is_current_target: true },
+                        { year: 2021, count: 5, dates: ['2021-08-07'], is_current_target: false },
+                        { year: 2022, count: 1, dates: ['2022-04-10'], is_current_target: false },
+                        { year: 2023, count: 2, dates: ['2023-01-22'], is_current_target: false },
+                    ],
                 },
             },
             '5': { supported: true, provider: 'binance', provider_symbol: 'BTCUSDT', candles: [{ date: '2018-06-08', time_ms: 1, open: 7600, high: 7700, low: 7500, close: 7650 }, { date: '2018-06-09', time_ms: 2, open: 7650, high: 7710, low: 7400, close: 7490 }] },
+        },
+        repairStatus: {
+            installed: false,
+            can_auto_provision: true,
+            media_bytes: 0,
+            queued_count: 0,
+            running_job: null,
+            queued_jobs: [],
+            recent_jobs: [{
+                job_id: 'abc123',
+                server: 'FivePercentOnline-Real',
+                symbol: 'BTCUSD',
+                years: [2018],
+                status: 'done',
+                phase: 'cleaned',
+                result: {
+                    recovered_count: 0,
+                    confirmed_empty_count: 2,
+                    dates: [
+                        { date: '2018-06-09', m1_bars: 0, d1_bars: 0, verdict: 'confirmed_empty_fresh' },
+                        { date: '2018-06-10', m1_bars: 0, d1_bars: 0, verdict: 'confirmed_empty_fresh' },
+                    ],
+                },
+                cleanup: { removed_files: 15, remaining_files: 0 },
+            }],
         },
         verdict: { code: 'confirmed_no_broker_data', severity: 'ok', label: 'Confirmed: No Broker Data', detail: 'All MT5 sources returned 0.', suggested_action: 'accept' },
     };
@@ -40,7 +70,16 @@ test('gap_plot renders 5-step progress, verdict card & Side-by-Side / Single / O
     assert.match(side, /2018\.hcc Batch Coverage \(5 open in 2018\)/);
     assert.match(side, /Compare 2018 \(1× for all 5\)/);
     assert.match(side, /Queue Repair \(2018\.hcc\)/);
+    assert.match(side, /Queue All 4 Years/);
+    assert.match(side, /Isolated Repair Terminal/);
+    assert.match(side, /Auto-setup on first run/);
+    assert.match(side, /DPAPI RAM/);
+    assert.match(side, /confirmed_empty_fresh/);
+    assert.match(side, /Mark 2 Empty Valid/);
     assert.match(side, /4 \.hcc year\(s\) cover all 13 open issue\(s\)/);
+
+    const wrongSrv = gp.renderProbeDrawerHtml({ ...probe, broker: 'MT5@Deriv-Demo' });
+    assert.doesNotMatch(wrongSrv, /Mark 2 Empty Valid/);
 
     const ov = gp.renderProbeDrawerHtml({ ...probe, plotMode: 'overlay' });
     assert.match(ov, /Normalized % Overlay/);

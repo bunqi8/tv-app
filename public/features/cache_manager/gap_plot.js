@@ -6,6 +6,8 @@
     'use strict';
 
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const serverOf = (b) => String(b || '').replace(/^MT5@/i, '').trim();
+    const fmtDisk = (b) => { const n = Number(b || 0); return n <= 0 ? '0 B' : (n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`); };
     const STEP_DEFS = [
         { n: 1, title: 'Python Live Fetch', sub: 'copy_rates_range + copy_rates_from (±2d, no cache)' },
         { n: 2, title: 'Cross-TF & Tick Proof', sub: 'M5 / M15 / H1 / D1 + copy_ticks_range' },
@@ -137,12 +139,40 @@
         const s1 = steps['1'] || {}, s4 = steps['4'] || {}, s5 = steps['5'] || {};
         const hb = s4.hcc_batch && typeof s4.hcc_batch === 'object' ? s4.hcc_batch : null;
         const rep = probe.repairStatus || null;
+        const probeSrv = serverOf(probe.broker).toLowerCase();
         const repJobs = rep ? [rep.running_job, ...(rep.queued_jobs || []), ...(rep.recent_jobs || [])].filter(Boolean) : [];
-        const myRep = repJobs.find((j) => j.symbol === probe.symbol && (j.years || []).includes(Number(hb?.year || probe.date.slice(0, 4))));
-        const repHtml = myRep ? `<div style="font-size:10px;margin-top:5px;padding:4px 6px;border-radius:6px;background:var(--fr-sub);color:var(--fr-fg);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:center;">
-            <span><strong>Repair Terminal:</strong> ${esc(myRep.status)}${myRep.phase ? ` · ${esc(myRep.phase)}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${myRep.cleanup ? ` · cleaned ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left` : ''}${myRep.error ? ` · ${esc(myRep.error)}` : ''}</span>
-            ${(myRep.status === 'queued' || myRep.status === 'running') ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="padding:1px 6px;font-size:10px;">Cancel</button>` : ''}
+        const myYear = Number(hb?.year || probe.date.slice(0, 4));
+        const myRep = repJobs.find((j) =>
+            String(j.server || '').toLowerCase() === probeSrv &&
+            String(j.symbol || '').toUpperCase() === String(probe.symbol || '').toUpperCase() &&
+            (j.years || []).includes(myYear)
+        );
+        const repBadge = rep ? (rep.installed ? 'Ready' : (rep.can_auto_provision ? 'Auto-setup on first run' : 'No MT5 source')) : '';
+        const repHdr = rep ? `<div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:10px;color:var(--fr-mut);margin-top:6px;padding-top:5px;border-top:1px dashed var(--fr-brd);">
+            <span><strong>Isolated Repair Terminal</strong> · C:\\MT5_Repair · Algo OFF · DPAPI RAM</span>
+            <span>${esc(repBadge)} · ${esc(fmtDisk(rep.media_bytes))}${rep.queued_count ? ` · ${rep.queued_count} queued` : ''}</span>
+        </div>` : '';
+        const repDates = Array.isArray(myRep?.result?.dates) ? myRep.result.dates : [];
+        const emptyFresh = repDates.filter((d) => d.verdict === 'confirmed_empty_fresh').map((d) => d.date);
+        const repDatePills = repDates.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
+            ${repDates.slice(0, 14).map((d) => {
+                const isRec = String(d.verdict || '').startsWith('recovered') || d.verdict === 'm1_present_d1_missing';
+                const col = isRec ? '#d97706' : (d.verdict === 'confirmed_empty_fresh' ? '#059669' : '#2563eb');
+                return `<span style="font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid ${col}44;color:${col};background:${col}12;">${esc(d.date)} · ${esc(d.verdict)} (M1=${d.m1_bars ?? 0})</span>`;
+            }).join('')}
+        </div>` : '';
+        const repHtml = myRep ? `<div style="font-size:10px;margin-top:5px;padding:5px 7px;border-radius:6px;background:var(--fr-sub);color:var(--fr-fg);">
+            <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span><strong>${esc(myRep.years?.join(', ') || myYear)}</strong>: ${esc(myRep.status)}${myRep.phase ? ` · ${esc(myRep.phase)}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${myRep.cleanup ? ` · cleaned ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left` : ''}${myRep.error ? ` · ${esc(myRep.error)}` : ''}</span>
+                <span style="display:flex;gap:4px;align-items:center;">
+                    ${emptyFresh.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-accept-empty="${esc(emptyFresh.join(','))}" style="padding:1px 6px;font-size:10px;">Mark ${emptyFresh.length} Empty Valid</button>` : ''}
+                    ${(myRep.status === 'queued' || myRep.status === 'running') ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="padding:1px 6px;font-size:10px;">Cancel</button>` : ''}
+                </span>
+            </div>
+            ${repDatePills}
         </div>` : (probe.repairMsg ? `<div style="font-size:10px;margin-top:4px;color:var(--fr-mut);">${esc(probe.repairMsg)}</div>` : '');
+        const allYrs = Array.isArray(hb?.years_summary) ? hb.years_summary.map((y) => y.year).filter(Boolean) : [];
+        const allDts = Array.isArray(hb?.years_summary) ? hb.years_summary.flatMap((y) => y.dates || []).filter(Boolean) : [];
         const hbHtml = hb ? `<div class="cm-pr-verdict ${hb.covered_count > 1 ? 'info' : 'ok'}" style="margin-top:6px;">
             <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap;">
                 <strong>${esc(hb.hcc_file)} Batch Coverage (${hb.covered_count} open in ${esc(hb.year)})</strong>
@@ -156,8 +186,10 @@
             ${(hb.years_summary || []).length > 1 ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:4px;">Other years: ${hb.years_summary.filter((y) => !y.is_current_target).map((y) => `${esc(y.year)}: ${y.count}`).join(' · ')}</div>` : ''}
             ${hb.covered_count > 0 ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
                 <button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(hb.year)}">Compare ${esc(hb.year)} (1× for all ${hb.covered_count})</button>
-                <button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-repair-year="${esc(hb.year)}" data-cm-repair-dates="${esc((hb.covered_dates || []).join(','))}">Queue Repair (${esc(hb.hcc_file)})</button>
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-repair-years="${esc(String(hb.year))}" data-cm-repair-dates="${esc((hb.covered_dates || []).join(','))}">Queue Repair (${esc(hb.hcc_file)})</button>
+                ${allYrs.length > 1 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-repair-years="${esc(allYrs.join(','))}" data-cm-repair-dates="${esc(allDts.join(','))}">Queue All ${allYrs.length} Years</button>` : ''}
             </div>` : ''}
+            ${repHdr}
             ${repHtml}
         </div>` : '';
         const mt5D1 = s1.mt5_d1_candles || [], mt5Intra = s1.mt5_intraday_candles || [], extD1 = s5.candles || [];
@@ -242,6 +274,12 @@
             const payload = step === 5 ? { prior_steps: { '1': probe.steps['1'], '2': probe.steps['2'], '3': probe.steps['3'], '4': probe.steps['4'] }, local_m1_bars: probe.localBars } : {};
             const res = await postStep(step, payload);
             probe.steps[String(step)] = res;
+            if (step === 4 && !res?.error) {
+                fetch(`${target.base}/api/hf/v3/repair/status`, { headers: target.headers })
+                    .then((r) => r.ok ? r.json() : null)
+                    .then((j) => { if (j && state.probe === probe) { probe.repairStatus = j; onUpdate?.(); } })
+                    .catch(() => {});
+            }
             if (step === 5 && res?.verdict) probe.verdict = res.verdict;
             onUpdate?.();
         }
@@ -286,18 +324,19 @@
             };
             state._repairPollTimer = setTimeout(tick, 1200);
         };
-        modal.querySelectorAll('[data-cm-repair-year]').forEach((b) => {
+        modal.querySelectorAll('[data-cm-repair-years]').forEach((b) => {
             b.onclick = async () => {
                 const target = root.TVCacheHfControls?.resolveBridgeTarget?.(selected.broker);
                 if (!target || !state.probe) return;
-                const yr = Number(b.getAttribute('data-cm-repair-year') || 0);
+                const years = (b.getAttribute('data-cm-repair-years') || '').split(',').map((x) => Number(x)).filter((n) => n >= 1970);
                 const dates = (b.getAttribute('data-cm-repair-dates') || '').split(',').filter(Boolean);
-                state.probe.repairMsg = `Queueing ${yr}.hcc on isolated Repair Terminal…`;
+                const srv = serverOf(selected.broker);
+                state.probe.repairMsg = `Queueing ${years.length > 1 ? `${years.length} years` : `${years[0]}.hcc`} on isolated Repair Terminal…`;
                 redraw();
                 try {
                     const resp = await fetch(`${target.base}/api/hf/v3/repair/enqueue`, {
                         method: 'POST', headers: target.headers,
-                        body: JSON.stringify({ symbol: selected.symbol, account_id: target.accountId || '', years: [yr], dates }),
+                        body: JSON.stringify({ symbol: selected.symbol, server: srv, account_id: target.accountId || '', years, dates }),
                     });
                     const j = await resp.json().catch(() => ({}));
                     if (resp.ok && j.status) {
@@ -313,6 +352,26 @@
                     state.probe.repairMsg = String(err?.message || err);
                     redraw();
                 }
+            };
+        });
+        modal.querySelectorAll('[data-cm-accept-empty]').forEach((b) => {
+            b.onclick = async () => {
+                const target = root.TVCacheHfControls?.resolveBridgeTarget?.(selected.broker);
+                const dates = (b.getAttribute('data-cm-accept-empty') || '').split(',').filter(Boolean);
+                if (!target || !dates.length || !state.probe) return;
+                state.probe.repairMsg = `Marking ${dates.length} fresh-verified empty date(s) valid…`;
+                redraw();
+                let okN = 0;
+                for (const dt of dates) {
+                    const r = await fetch(`${target.base}/api/hf/v3/anomalies/accept`, {
+                        method: 'POST', headers: target.headers,
+                        body: JSON.stringify({ symbol: selected.symbol, account_id: target.accountId || '', date: dt, status: 'accepted', note: 'Confirmed empty on fresh C:\\MT5_Repair .hcc download' }),
+                    }).catch(() => null);
+                    if (r && r.ok) okN++;
+                }
+                state.probe.repairMsg = `Marked ${okN}/${dates.length} date(s) valid closure.`;
+                redraw();
+                root.TVCacheHfControls?.loadAnomalies?.(selected.broker, selected.symbol)?.then?.(() => redraw());
             };
         });
         modal.querySelectorAll('[data-cm-repair-cancel]').forEach((b) => {
