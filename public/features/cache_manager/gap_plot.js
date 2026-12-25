@@ -93,7 +93,13 @@
             const tk = d.ticks_count >= 0 ? `ticks=${d.ticks_count}` : `ticks=skipped (no .tkc)`;
             return `M5=${t.M5 ?? 0} · M15=${t.M15 ?? 0} · H1=${t.H1 ?? 0} · D1=${t.D1 ?? 0} · ${tk}${d.elapsed_ms ? ` · ${d.elapsed_ms}ms` : ''}`;
         }
-        if (n === 3) return d.ok ? `Native M1=${d.data?.m1_bars ?? 0}, M5=${d.data?.m5_bars ?? 0}, H1=${d.data?.h1_bars ?? 0}, ticks=${d.data?.ticks ?? 0}` : (d.note || d.status || 'Not running');
+        if (n === 3) {
+            if (!d.ok) return d.note || d.status || 'Not running';
+            const dt = d.data || {};
+            const tk = Number(dt.ticks) >= 0 ? `ticks=${dt.ticks}` : 'ticks=skipped (no .tkc)';
+            const errS = Number(dt.m1_err) > 0 ? ` · err=${dt.m1_err}` : '';
+            return `Native M1=${dt.m1_bars ?? 0}, M5=${dt.m5_bars ?? 0}, H1=${dt.h1_bars ?? 0}, ${tk}${errS}`;
+        }
         if (n === 4) return d.note || `${d.year}.hcc = ${d.hcc_bytes || 0} B · staged M1=${d.staged_1m_day_bars || 0}`;
         if (n === 5) return d.supported ? `${d.provider} (${d.provider_symbol}): ${(d.candles || []).length} daily candle(s) fetched` : (d.reason || 'No external feed mapped');
         return '';
@@ -108,8 +114,8 @@
         const rows = STEP_DEFS.map((sd) => {
             const r = steps[String(sd.n)] || null;
             const isCur = running && Number(probe.currentStep) === sd.n;
-            const icon = r ? (r.error ? '✗' : (sd.n === 3 && !r.ok ? 'ℹ' : '✓')) : (isCur ? '⏳' : '○');
-            const icCls = r ? (r.error ? 'err' : (sd.n === 3 && !r.ok ? 'info' : 'ok')) : (isCur ? 'run' : 'idle');
+            const icon = r ? (r.error ? '✗' : (sd.n === 3 && !r.ok ? 'ℹ' : (sd.n === 4 && r.hcc_ok === false ? '⚠' : '✓'))) : (isCur ? '⏳' : '○');
+            const icCls = r ? (r.error ? 'err' : (sd.n === 3 && !r.ok ? 'info' : (sd.n === 4 && r.hcc_ok === false ? 'run' : 'ok'))) : (isCur ? 'run' : 'idle');
             return `<div class="cm-pr-step">
                 <span class="cm-pr-ic ${icCls}">${icon}</span>
                 <div style="min-width:0;flex:1;">
