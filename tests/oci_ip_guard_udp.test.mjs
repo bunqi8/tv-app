@@ -241,3 +241,82 @@ test('UDP signature suffix invalidates locked-vault sync assumption on IP or por
     assert.equal(legacy.udpRdpLiveOnly, false);
     assert.deepEqual(Array.from(legacy.cidrs), ['1.1.1.1/32', '8.8.4.4/32']);
 });
+
+test('applyAllInstances defaults true and updates all unique instance Security Lists without prompting', async () => {
+    const { math, guard } = loadGuard();
+    assert.equal(guard.state.applyAllInstances, true, 'All VMs tick must default to enabled');
+
+    const runMulti = (cmd, { pick = '', slPick = '' } = {}) => {
+        const match = cmd.match(/^python3 -c '([\s\S]+)'$/);
+        assert.ok(match);
+        assert.ok(cmd.length < 3600, `Multi-instance deflate script too long: ${cmd.length}`);
+        const harness = `
+import json, os, subprocess, sys
+os.environ["OCI_TENANCY"] = "ocid1.tenancy.fake"
+if ${JSON.stringify(pick)}: os.environ["OCI_PICK"] = ${JSON.stringify(pick)}
+if ${JSON.stringify(slPick)}: os.environ["OCI_SL_PICK"] = ${JSON.stringify(slPick)}
+sls = {"sl1": [], "sl2": []}
+updates = []
+def fake_co(args, text=True):
+    if "compartment" in args: return json.dumps({"data": []})
+    if "instance" in args: return json.dumps({"data": [
+        {"id": "i1", "compartment-id": "c1", "display-name": "vm-a", "lifecycle-state": "RUNNING"},
+        {"id": "i2", "compartment-id": "c1", "display-name": "vm-b", "lifecycle-state": "RUNNING"},
+        {"id": "i3", "compartment-id": "c1", "display-name": "vm-c", "lifecycle-state": "RUNNING"},
+        {"id": "i4", "compartment-id": "c1", "display-name": "vm-dead", "lifecycle-state": "TERMINATED"},
+    ]})
+    if "vnic-attachment" in args:
+        iid = args[args.index("--instance-id")+1]
+        return json.dumps({"data": [{"lifecycle-state": "ATTACHED", "vnic-id": "v-" + iid}]})
+    if "vnic" in args:
+        vid = args[args.index("--vnic-id")+1]
+        pub = "1.1.1.1" if vid != "v-i2" else ""
+        return json.dumps({"data": {"lifecycle-state": "AVAILABLE", "public-ip": pub, "is-primary": True, "subnet-id": "sn-" + vid, "nsg-ids": []}})
+    if "subnet" in args:
+        sn = args[args.index("--subnet-id")+1]
+        return json.dumps({"data": {"security-list-ids": ["sl2" if sn == "sn-v-i2" else "sl1"]}})
+    if "security-list" in args and "get" in args:
+        sid = args[args.index("--security-list-id")+1]
+        return json.dumps({"data": {"display-name": sid, "ingress-security-rules": sls[sid]}})
+    raise AssertionError(f"Unexpected oci check_output: {args}")
+def fake_cc(args, **kwargs):
+    sid = args[args.index("--security-list-id")+1]
+    for a in args:
+        if isinstance(a, str) and a.startswith("file://"):
+            with open(a[7:]) as f:
+                sls[sid] = json.load(f)
+    updates.append(sid)
+    return 0
+subprocess.check_output = fake_co
+subprocess.check_call = fake_cc
+exec(${JSON.stringify(match[1])}, {"__name__": "__main__"})
+print("MULTI_JSON:" + json.dumps({"updates": updates, "sls": sls}))
+`;
+        const out = execFileSync('python3', ['-c', harness], { encoding: 'utf8' });
+        const line = out.split(/\r?\n/).find((l) => l.startsWith('MULTI_JSON:'));
+        assert.ok(line, `Missing MULTI_JSON in output: ${out}`);
+        return JSON.parse(line.slice('MULTI_JSON:'.length));
+    };
+
+    const cmdAll = await math.generateCompactCloudShellAppendScript({
+        cidrs: ['1.1.1.1/32'],
+        targetPorts: '22,3389',
+        enforceMode: 'strict',
+        liveIp: '1.1.1.1',
+        rdpPort: 3389,
+        udpRdpLiveOnly: true,
+    });
+    const resAll = runMulti(cmdAll);
+    assert.deepEqual(resAll.updates, ['sl1', 'sl2'], 'Both unique Security Lists updated once each without prompting (terminated vm-dead ignored)');
+    assert.ok(resAll.sls.sl1.some((r) => r.protocol === '17' && r.source === '1.1.1.1/32'));
+    assert.ok(resAll.sls.sl2.some((r) => r.protocol === '17' && r.source === '1.1.1.1/32'));
+
+    const cmdOne = await math.generateCompactCloudShellAppendScript({
+        cidrs: ['1.1.1.1/32'],
+        targetPorts: '22,3389',
+        enforceMode: 'strict',
+        applyAllInstances: false,
+    });
+    const resOne = runMulti(cmdOne, { pick: '2' });
+    assert.deepEqual(resOne.updates, ['sl2'], 'Unchecked All VMs keeps interactive single-instance selection');
+});
