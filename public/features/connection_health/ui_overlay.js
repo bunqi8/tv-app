@@ -177,13 +177,15 @@
                 applyAvatarVisual(mt5Btn, dotCol, bg, tip);
             }
         }
-        // 2. FYERS avatar (AU / etc.): 100% independent of MT5!
+        // 2. FYERS avatar (AU / etc.): 100% independent of MT5! Keep blue during brief boot WS connect grace (no amber flash on reload)
         const fyersBtnId = (global.FyersUI && global.FyersUI.btnId) || 'tv-fyers-header-btn';
         const fyersBtn = findAvatarBtn(fyersBtnId);
         if (fyersBtn && global.FyersAPI) {
-            const snap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
+            const rawSnap = global.TVBrokerPanel && typeof global.TVBrokerPanel.getBrokerSnapshot === 'function' ? global.TVBrokerPanel.getBrokerSnapshot('fyers') : null;
+            const inBootGrace = Boolean(global.FyersAPI.token && (!rawSnap || (!rawSnap.orderWsConnected && !rawSnap.orderWsStandby && !rawSnap.lastError && !rawSnap.lastWsMessageMs)) && (Date.now() - Number(global.__tvBootTsMs || global.performance?.timeOrigin || 0)) < 8000);
+            const snap = inBootGrace ? { ...(rawSnap || {}), connected: true, hasApiToken: true, orderWsConnecting: true } : rawSnap;
             const fh = ch.evaluateFyersHealth(global.FyersAPI, snap);
-            const dotCol = fh.color;
+            const dotCol = fh.state === 'connecting' ? '#2962FF' : fh.color;
             const bg = fh.state === 'offline'
                 ? 'linear-gradient(135deg, #b91c1c, #f23645)'
                 : (fh.state === 'degraded' ? 'linear-gradient(135deg, #c2410c, #f59e0b)' : 'linear-gradient(135deg, #2962FF, #1546d4)');

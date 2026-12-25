@@ -1134,19 +1134,11 @@
         }
 
         resolvePreferredTabId() {
-            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
-            if (!this.isOpen) {
-                return this.getPreferredBrokerTabId();
-            }
-            if (isTabPaper) {
-                if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
-                    return this.userSelectedTabId;
-                }
-                return 'paper';
-            }
             if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
                 return this.userSelectedTabId;
             }
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            if (isTabPaper) return 'paper';
             return this.getPreferredBrokerTabId();
         }
 
@@ -1156,7 +1148,7 @@
             this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
             const curPref = isTabPaper ? 'paper' : chartBroker;
             const prefChanged = (this._lastPrefBrokerId !== undefined && this._lastPrefBrokerId !== curPref);
-            if (prefChanged || !this.isOpen) {
+            if (prefChanged) {
                 this.userSelectedTabId = null;
                 this._inspectingUnavailableTabId = null;
             }
@@ -1797,11 +1789,12 @@
             this._chartJumpRestore = null;
             this.isOpen = false;
             this.isFullscreen = false;
-            this.userSelectedTabId = null;
             this._inspectingUnavailableTabId = null;
-            const chartPrefId = this.getPreferredBrokerTabId();
-            if (chartPrefId && this.tabs.has(chartPrefId) && this.tabs.get(chartPrefId).visible) {
-                this.activeTabId = chartPrefId;
+            if (!this.activeTabId || !this.tabs.has(this.activeTabId) || !this.tabs.get(this.activeTabId).visible) {
+                const chartPrefId = this.getPreferredBrokerTabId();
+                if (chartPrefId && this.tabs.has(chartPrefId) && this.tabs.get(chartPrefId).visible) {
+                    this.activeTabId = chartPrefId;
+                }
             }
             if (this.root) this.root.classList.remove('dock-fullscreen');
             for (const [tid, slot] of this.slots.entries()) {

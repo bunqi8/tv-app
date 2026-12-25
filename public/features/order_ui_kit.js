@@ -121,8 +121,7 @@
                 #tv-trading-side-ticket button {
                     touch-action: manipulation;
                 }
-                #mt5-fleet-manager-modal > div,
-                #broker-manager-modal > div {
+                #mt5-fleet-manager-modal > div {
                     width: calc(100vw - 16px) !important;
                     max-width: calc(100vw - 16px) !important;
                     max-height: calc(100vh - 24px) !important;

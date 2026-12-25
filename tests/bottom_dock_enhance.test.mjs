@@ -102,6 +102,16 @@ test('TVDockPeek.buildPeekRows & buildExposureSummary keep USD and INR strictly 
     assert.deepEqual([...new Set(allRows.map((r) => r.broker))].sort(), ['fyers', 'mt5', 'paper']);
     const aswSrc = read('public/features/account_switcher_ui.js');
     assert.ok(aswSrc.includes("r.style.display = visible ? 'flex' : 'none'"), 'account_switcher_ui must keep display:flex on visible rows');
+
+    // Regression guards: preserve last-used dock tab on collapse, remove order_ui_kit override on #broker-manager-modal, and keep Fyers avatar blue during boot grace
+    const bdSrc = read('public/features/bottom_dock.js');
+    const colIdx = bdSrc.indexOf('collapse(reason =');
+    const colBody = bdSrc.slice(colIdx, colIdx + 550);
+    assert.ok(!colBody.includes('this.userSelectedTabId = null;'), 'collapse() must preserve userSelectedTabId so closing dock keeps last-used tab');
+    const oukSrc = read('public/features/order_ui_kit.js');
+    assert.ok(!oukSrc.includes('#broker-manager-modal > div'), 'order_ui_kit must not override #broker-manager-modal mobile full-screen sheet');
+    const chOvSrc = read('public/features/connection_health/ui_overlay.js');
+    assert.ok(chOvSrc.includes('inBootGrace') && chOvSrc.includes('orderWsConnecting: true'), 'syncHeaderAvatars must respect boot grace so Fyers avatar does not flash amber');
 });
 
 test('dock_styles.js provides left-grouped desktop tabs, flat borderless mobile 4-slot bar, Tools sheet, and single dot', () => {
