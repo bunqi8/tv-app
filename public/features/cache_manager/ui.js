@@ -123,7 +123,7 @@
     async function ensureSyncDeps() {
         const loads = [];
         if (typeof global.TVLazyLoadFeature === 'function') {
-            if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa4', { immediate: true }).catch(() => {}));
+            if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy10', { immediate: true }).catch(() => {}));
             if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc3', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));

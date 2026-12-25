@@ -157,11 +157,13 @@
             const hcc = p.hcc || null;
             const hccWarn = Boolean(hcc && hcc.verified === false);
             const hccNote = hcc ? (hcc.verified ? ` · HCC ✓${hcc.needs_next_year ? ` (${Number(pid) + 1}.hcc ok)` : ''}` : ` · HCC incomplete (${hcc.year_exists ? `${Number(pid) + 1}.hcc missing` : `${pid}.hcc missing`})`) : '';
-            const hfNote = hfSt === 'hf_match' ? ' · Verified on HF ✓' : (hfSt === 'local_only' ? ' · Local only (not pushed to HF)' : (hfSt === 'sha_diff' ? ' · SHA differs from HF!' : ''));
+            const hfNote = hfSt === 'hf_match'
+                ? (hfCmp?.byPartId?.[pid]?.bytesDiffer ? ' · Verified on HF ✓ (same bars & span; re-compressed bytes)' : ' · Verified on HF ✓')
+                : (hfSt === 'local_only' ? ' · Local only (not pushed to HF)' : (hfSt === 'sha_diff' ? ' · Differs from HF bars/span!' : ''));
             const tip = sealed
                 ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}${hccNote}${hfNote}) — click to re-download & compare changes (safe, default keeps existing)`
                 : `Active window ${pid}${hccNote}${hfNote} — click to re-download & compare changes`;
-            const stTxt = hccWarn ? 'HCC Check' : (hfSt === 'sha_diff' ? 'SHA Diff' : (hfSt === 'hf_match' ? 'Locked · HF ✓' : (hfSt === 'local_only' ? 'Local Only' : (sealed ? 'Locked' : 'Live'))));
+            const stTxt = hccWarn ? 'HCC Check' : (hfSt === 'sha_diff' ? 'Data Diff' : (hfSt === 'hf_match' ? 'Locked · HF ✓' : (hfSt === 'local_only' ? 'Local Only' : (sealed ? 'Locked' : 'Live'))));
             const tileCls = hccWarn ? 'hcc-miss' : (hfSt === 'sha_diff' ? 'sha-diff' : (hfSt === 'local_only' ? 'local-only' : (sealed ? 'sealed' : 'open')));
             return `<button type="button" class="cm-ptile ${tileCls}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
                 <div style="display:flex;align-items:center;gap:4px;width:100%;"><span class="cm-ptile-id">${esc(pid === 'all' ? 'All History' : (pid === 'rolling_30d' ? 'Last 30d' : pid))}</span>${resBadge}</div>

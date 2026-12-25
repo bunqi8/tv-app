@@ -143,7 +143,7 @@ test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work
             res: '1',
             partitions: {
                 '2023': { state: 'sealed', bars: 500000, sha256: 'aaa' },
-                '2024': { state: 'sealed', bars: 500000, sha256: 'bbb' },
+                '2024': { state: 'sealed', bars: 500000, min_ms: 100, max_ms: 200, sha256: 'bbb' },
                 '2025': { state: 'sealed', bars: 500000, sha256: 'ccc' },
                 '2026': { state: 'open', bars: 10000, sha256: 'ddd' },
             },
@@ -153,7 +153,7 @@ test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work
                 '1m': {
                     '2022': { sealed: true, sha256: 'old' },
                     '2023': { sealed: true, sha256: 'aaa' },
-                    '2024': { sealed: true, sha256: 'DIFFERENT' },
+                    '2024': { sealed: true, bars: 500000, min_ms: 100, max_ms: 200, sha256: 'RECOMPRESSED' },
                 },
                 '1D': { all: { sealed: true } },
             },
@@ -161,7 +161,8 @@ test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work
     );
     assert.equal(cmp.byPartId['2022'].status, 'hf_only');
     assert.equal(cmp.byPartId['2023'].status, 'hf_match');
-    assert.equal(cmp.byPartId['2024'].status, 'sha_diff');
+    assert.equal(cmp.byPartId['2024'].status, 'hf_match');
+    assert.equal(cmp.byPartId['2024'].bytesDiffer, true);
     assert.equal(cmp.byPartId['2025'].status, 'local_only');
     assert.equal(cmp.byPartId['2026'].status, 'live');
     assert.match(cmp.summaryText, /3 yrs 1m \+ 1D/);

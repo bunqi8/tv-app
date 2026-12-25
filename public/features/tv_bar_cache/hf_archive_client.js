@@ -220,8 +220,16 @@
                 byPartId[pid] = { status: 'hf_only', hfEntry: he };
                 hfOnlyParts.push(pid);
             } else if (tf !== '1D' && loc.sha256 && he.sha256 && String(loc.sha256).toLowerCase() !== String(he.sha256).toLowerCase()) {
-                byPartId[pid] = { status: 'sha_diff', hfEntry: he };
-                shaDiff++;
+                const sameData = Number(loc.bars) === Number(he.bars)
+                    && Number(loc.min_ms || 0) === Number(he.min_ms || 0)
+                    && Number(loc.max_ms || 0) === Number(he.max_ms || 0);
+                if (sameData) {
+                    byPartId[pid] = { status: 'hf_match', bytesDiffer: true, hfEntry: he };
+                    matched++;
+                } else {
+                    byPartId[pid] = { status: 'sha_diff', hfEntry: he };
+                    shaDiff++;
+                }
             } else {
                 byPartId[pid] = { status: 'hf_match', hfEntry: he };
                 matched++;

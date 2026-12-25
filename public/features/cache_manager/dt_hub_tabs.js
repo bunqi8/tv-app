@@ -10,7 +10,7 @@
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps9', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa4', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch10', { immediate: true }).catch(() => {}),
@@ -18,7 +18,7 @@
             root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms8', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc3', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd11', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd12', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm21', { immediate: true }).catch(() => {}),
         ]);
     }
