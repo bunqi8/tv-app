@@ -21,7 +21,7 @@
         .cm-det-pane{flex:1 1 auto;min-height:0;overflow:hidden;}
         .cm-det-hd{padding:14px 20px 0;}
         .cm-det-body{padding:16px 20px 24px;gap:14px;}
-        .cm-det-inner{width:100%;max-width:1380px;display:flex;flex-direction:column;gap:14px;}
+        .cm-det-inner{width:100%;max-width:1520px;display:flex;flex-direction:column;gap:14px;}
         .cm-subtabs{display:flex;align-items:center;gap:18px;margin-bottom:0;border-top:1px solid var(--fr-bd);padding-top:2px;overflow-x:auto;scrollbar-width:none;}
         .cm-subtabs::-webkit-scrollbar{display:none;}
         .cm-subtabs button{display:inline-flex;align-items:center;gap:6px;padding:9px 2px 10px;white-space:nowrap;flex-shrink:0;}
@@ -143,13 +143,13 @@
         modal.querySelectorAll('[data-cm-pop-close]').forEach((el) => { el.onclick = () => onClosePopup?.(); });
         modal.querySelector('#tv-cm-left-toggle')?.addEventListener('click', () => onToggleLeft?.());
         modal.querySelector('#tv-cm-left-backdrop')?.addEventListener('click', () => onCloseLeftMobile?.());
-        if (_escHandler && typeof document !== 'undefined') document.removeEventListener('keydown', _escHandler);
+        if (_escHandler && typeof document !== 'undefined') document.removeEventListener('keydown', _escHandler, true);
         _escHandler = (e) => {
             if (e.key !== 'Escape' || !modal.isConnected) return;
-            if (modal.querySelector('[data-cm-pop-wrap]')) { e.stopPropagation(); onClosePopup?.(); return; }
-            if (modal.querySelector('[data-cm-drawer-wrap]')) { e.stopPropagation(); onCloseDrawer?.(); return; }
+            if (modal.querySelector('[data-cm-pop-wrap]')) { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); onClosePopup?.(); return; }
+            if (modal.querySelector('[data-cm-drawer-wrap]')) { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); onCloseDrawer?.(); return; }
         };
-        if (typeof document !== 'undefined') document.addEventListener('keydown', _escHandler);
+        if (typeof document !== 'undefined') document.addEventListener('keydown', _escHandler, true);
     }
 
     const api = { LAYOUT_CSS, renderDrawerRightHtml, renderPopupHtml, bindShellControls };
