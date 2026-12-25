@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+globalThis.TVPartitionPlan = require('../public/features/tv_bar_cache/partition_plan.js');
+const FRB = require('../public/features/cache_manager/fresh_rebuild.js');
+
+test('fresh_rebuild.js never writes localStorage and enforces strict 1D+1m gate for 5s', () => {
+    const src = fs.readFileSync(new URL('../public/features/cache_manager/fresh_rebuild.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(src), false, 'fresh_rebuild must never write localStorage');
+
+    const nowSec = Math.floor(Date.UTC(2026, 11, 25, 0, 0, 0) / 1000);
+    const selMt5 = { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD', res: '5S', inceptionYear: 2024 };
+    const selFyers = { broker: 'FYERS', symbol: 'NSE:NIFTY50-INDEX', res: '5S' };
+
+    assert.equal(FRB.check5sPrerequisite({ hfMan: null, sel: selFyers, anomalies: null, nowSec }).ready, false);
+    assert.equal(FRB.check5sPrerequisite({ hfMan: null, sel: selMt5, anomalies: null, nowSec }).ready, false);
+
+    // Missing 2025 blocks 5s
+    const miss25 = { inception_year: 2024, timeframes: { '1D': { all: { sealed: true } }, '1m': { '2024': { sealed: true } } } };
+    const pMiss = FRB.check5sPrerequisite({ hfMan: miss25, sel: selMt5, anomalies: { items: [] }, nowSec });
+    assert.equal(pMiss.ready, false);
+    assert.deepEqual(pMiss.missingYears, [2025]);
+
+    // Complete 1D + 2024..2025 + only soft hl_incomplete anomaly => READY
+    const full = { inception_year: 2024, timeframes: { '1D': { all: { sealed: true } }, '1m': { '2024': { sealed: true }, '2025': { sealed: true } } } };
+    assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'hl_incomplete', status: 'open' }] }, nowSec }).ready, true);
+
+    // Open hard missing_day blocks 5s; accepted unlocks it
+    assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'ext_missing_day', status: 'open' }] }, nowSec }).ready, false);
+    assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'ext_missing_day', status: 'accepted' }] }, nowSec }).ready, true);
+});
+
+test('fresh_rebuild runs 1D->ext->1m->stage->HF->swap atomically, pauses on open gaps, and aborts cleanly on failure', async () => {
+    const events = [];
+    const prevStore = globalThis.TVPartitionStore;
+    const prevSync = globalThis.TVPartitionSync;
+    const prevHf = globalThis.TVCacheHfControls;
+
+    let failYear = '';
+    let mockAnoms = [];
+    let stagedCount = 0;
+    let discardedCount = 0;
+    let committedCount = 0;
+    let publishCalls = 0;
+
+    globalThis.TVPartitionStore = {
+        stageRebuildChunk: async (_b, _s, r, pid) => { stagedCount++; events.push(`stage:${r}:${pid}`); return { ok: true, storage: 'opfs', sha256: 'abc', bytes: 100 }; },
+        discardStagedRebuild: async (_b, _s, r, ids) => { discardedCount += ids.length; events.push(`discard:${r}`); },
+        commitStagedRebuild: async (_b, _s, r, ents) => { committedCount += ents.length; events.push(`commit:${r}`); return { ok: true, committed: ents.length, storage: 'opfs', bytes: 200 }; },
+    };
+    globalThis.TVPartitionSync = {
+        fetchManifestWsFirst: async (_t, _s, r) => {
+            if (r === 'D') return { ok: true, data: { partitions: [{ part_id: 'all' }], server_first_ms: Date.UTC(2024, 0, 2), inception_year: 2024 } };
+            return { ok: true, data: { partitions: [{ part_id: '2025' }, { part_id: '2024' }, { part_id: '2026' }], inception_year: 2024 } };
+        },
+        fetchRawChunkBytes: async (_t, _s, r, p, _sig, force) => {
+            assert.equal(force, true, 'Fresh Rebuild must always force_refresh=1');
+            events.push(`fetch:${r}:${p.part_id}`);
+            if (r === '1' && p.part_id === failYear) return { ok: false, error: 'simulated boom' };
+            return { ok: true, empty: false, partId: p.part_id, u8: new Uint8Array([1, 2, 3]), sha256: 'abc', bars: 100, minMs: Date.UTC(2024, 0, 2), maxMs: Date.UTC(2025, 11, 31), state: p.part_id === '2026' ? 'open' : 'sealed' };
+        },
+    };
+    globalThis.TVCacheHfControls = {
+        resolveBridgeTarget: () => ({ base: 'https://example.invalid', accountId: 'a1', headers: {} }),
+        verifyDailyExternal: async (_b, _s, ff) => { assert.equal(ff, true); events.push('ext1d'); return { ok: true, data: { supported: true, provider: 'yahoo', provider_symbol: 'GC=F', mt5_days: 500, ext_days: 500, missing_in_mt5: [] } }; },
+        fetchAnomalies: async () => ({ items: mockAnoms }),
+        setAnomalyAccepted: async (_b, _s, d) => { events.push(`accept:${d}`); mockAnoms = []; return { ok: true }; },
+        publishToHf: async (opts) => { assert.equal(opts.replaceExisting, true); publishCalls++; events.push('hf_replace'); return { ok: true, data: { uploaded: 3, replaced: 2, added: 1, unchanged: 0, total_mb: 1.5, commit_sha: 'deadbeef1234' } }; },
+    };
+
+    try {
+        const sel = { broker: 'MT5@SRV', symbol: 'XAUUSD', res: '1' };
+
+        // 1) Failure in year 2025 discards stage, NEVER publishes HF, NEVER swaps OPFS!
+        failYear = '2025';
+        FRB.openConfirm(sel, '1d1m');
+        assert.match(FRB.renderPanelHtml(sel), /Confirm Fresh Rebuild/);
+        await FRB.run1d1m(() => {});
+        assert.equal(FRB.getJob().status, 'error');
+        assert.equal(publishCalls, 0);
+        assert.equal(committedCount, 0);
+        assert.ok(discardedCount >= 2);
+
+        // 2) Open missing-day gap pauses in review_gaps before HF replace; Accept finishes HF + OPFS!
+        failYear = ''; events.length = 0; mockAnoms = [{ date: '2024-11-28', kind: 'ext_missing_day', status: 'open' }];
+        FRB.openConfirm(sel, '1d1m');
+        await FRB.run1d1m(() => {});
+        assert.equal(FRB.getJob().status, 'review_gaps');
+        assert.equal(publishCalls, 0);
+        assert.equal(committedCount, 0);
+        assert.match(FRB.renderPanelHtml(sel), /2024-11-28/);
+        await FRB.acceptGapsAndFinish(() => {});
+        assert.equal(FRB.getJob().status, 'done');
+        assert.equal(publishCalls, 1);
+        assert.equal(committedCount, 4); // D:all + 2024 + 2025 + 2026
+        assert.match(FRB.renderPanelHtml(sel), /100% Replaced &amp; Verified/);
+        // Verify strict ordering: ext1d before 1m, hf_replace strictly before OPFS commits!
+        assert.ok(events.indexOf('ext1d') < events.indexOf('fetch:1:2024'));
+        assert.ok(events.indexOf('hf_replace') < events.indexOf('commit:D'));
+        assert.ok(events.indexOf('commit:D') < events.indexOf('commit:1'));
+    } finally {
+        globalThis.TVPartitionStore = prevStore;
+        globalThis.TVPartitionSync = prevSync;
+        globalThis.TVCacheHfControls = prevHf;
+    }
+});

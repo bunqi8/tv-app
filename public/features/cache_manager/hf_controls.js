@@ -11,6 +11,7 @@
     const _probedGhosts = new Set();
     const _vpsStatsCache = new Map(); // `${broker}::${symbol}` -> { atMs, data }
     const _anomaliesCache = new Map(); // `${broker}::${symbol}` -> { atMs, data }
+    const _hfManCache = new Map(); // `${broker}::${symbol}` -> manifest
     const _anomInFlight = new Set();
 
     function _anomKey(brokerNs, symbol) {
@@ -183,18 +184,18 @@
         return _memStatus;
     }
 
-    async function publishToHf({ dryRun = true, server = '', symbol = '', include5s = true } = {}) {
+    async function publishToHf({ dryRun = true, server = '', symbol = '', include5s = true, replaceExisting = false } = {}) {
         const t = resolveBridgeTarget(server && String(server).toUpperCase().startsWith('MT5@') ? server : '');
         if (!t) return { ok: false, error: 'MT5 bridge not connected' };
         const cleanSrv = String(server || '').replace(/^MT5@/i, '');
-        const body = JSON.stringify({ dry_run: Boolean(dryRun), server: cleanSrv, symbol: String(symbol || ''), include_5s: Boolean(include5s) });
+        const body = JSON.stringify({ dry_run: Boolean(dryRun), server: cleanSrv, symbol: String(symbol || ''), include_5s: Boolean(include5s), replace_existing: Boolean(replaceExisting) });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/publish`, { method: 'POST', headers: t.headers, body }, dryRun ? 30000 : 180000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Publish failed' };
         if (!dryRun) { _memStatusAt = 0; clearVpsStatsCache(); root.TVHfArchiveClient?.clearCache?.(); }
         return { ok: true, data: r.data };
     }
 
-    async function backfill5sToHf({ broker = '', symbol = '', earliestYm = '', maxMonths = 6, dryRun = true, cleanupTkc = true } = {}) {
+    async function backfill5sToHf({ broker = '', symbol = '', earliestYm = '', maxMonths = 6, dryRun = true, cleanupTkc = true, forceRebuild = false, replaceExisting = false } = {}) {
         const t = resolveBridgeTarget(broker);
         if (!t) return { ok: false, error: 'MT5 worker for this server is not connected' };
         const body = JSON.stringify({
@@ -204,6 +205,8 @@
             max_months: Math.max(1, Math.min(24, Number(maxMonths || 6))),
             dry_run: Boolean(dryRun),
             cleanup_tkc: Boolean(cleanupTkc),
+            force_rebuild: Boolean(forceRebuild),
+            replace_existing: Boolean(replaceExisting),
         });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/backfill_5s`, { method: 'POST', headers: t.headers, body }, dryRun ? 20000 : 600000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || '5s backfill failed', data: r.data || null };
@@ -287,6 +290,16 @@
             : (cmp?.localOnly > 0 ? `Upload New (${cmp.localOnly})` : 'Upload New');
         const oneCls = (pendingOne && Number(pendingOne.uploaded || 0) > 0) || cmp?.localOnly > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
         const anom = getCachedAnomalies(sel.broker, sel.symbol);
+        const ck = _anomKey(sel.broker, sel.symbol);
+        const cachedMan = ck ? (_hfManCache.get(ck) || null) : null;
+        const is5s = String(sel.res || '').toUpperCase() === '5S';
+        const frb = root.TVCacheFreshRebuild;
+        const pr5s = (is5s && frb?.check5sPrerequisite) ? frb.check5sPrerequisite({ hfMan: cachedMan, sel, anomalies: anom }) : null;
+        const rbDisabled = Boolean(is5s && pr5s && !pr5s.ready);
+        const rbTitle = is5s
+            ? (rbDisabled ? `Locked: ${(pr5s.blockers || []).join(' · ')}` : 'Fresh 5s rebuild from Live MT5 ticks (replaces HF & refreshes Browser Cache after confirmation)')
+            : 'Fresh Reset: re-download 1D + all 1m years from Live MT5, verify, replace HF & swap Browser Cache (with confirmation)';
+        const rbBtn = `<button id="tv-cm-fresh-rebuild" type="button" class="cm-btn cm-btn-sm${rbDisabled ? '' : ' cm-btn-warn'}"${rbDisabled ? ' disabled style="opacity:.52;cursor:not-allowed;"' : ''} title="${esc(rbTitle)}">${is5s ? (rbDisabled ? '5s Rebuild 🔒' : 'Fresh Rebuild 5s') : 'Fresh Rebuild'}</button>`;
         const extPill = anom
             ? (Number(anom.open_count || 0) > 0
                 ? `<span class="cm-pill warn" title="Unresolved 1m-vs-1D or External 1D day-presence gap(s)">${Number(anom.open_count)} gap${Number(anom.open_count) === 1 ? '' : 's'}</span>`
@@ -306,6 +319,7 @@
                 <a href="${esc(links.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Browse archived Parquet files for ${esc(links.serverSlug)}/${esc(links.symbolSlug)}">Files ↗</a>
                 <a href="${esc(links.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open ticker manifest JSON on HF">JSON ↗</a>
                 <button id="tv-cm-ext-1d" type="button" class="cm-btn cm-btn-sm" title="MT5-only delta check: compares daily trading-day presence (never OHLC) against Binance/Yahoo">Ext 1D Check</button>
+                ${rbBtn}
                 <button id="tv-cm-hf-push-one" type="button" class="${oneCls}" title="Checks only this ticker's contiguous completed past files (dry-run first, then Confirm)">${esc(oneLbl)}</button>
                 <button id="tv-cm-hf-verify" type="button" class="cm-btn cm-btn-sm" title="Re-fetch fresh manifest directly from Hugging Face (bypasses 15m cache)">${isLoading ? 'Checking…' : 'Check Cloud'}</button>
             </div>
@@ -424,6 +438,13 @@
 
     function buildExtraUiParts({ selected, state, hfMan, hfCompare, hfLinks, vpsStats, vpsLoading, skipHfHtml, fmtBytes, fmtBarsCompact }) {
         const ci = root.TVCacheChunkInspector;
+        const frb = root.TVCacheFreshRebuild;
+        const ck = _anomKey(selected?.broker, selected?.symbol);
+        if (ck && hfMan) {
+            _hfManCache.set(ck, hfMan);
+            if (_hfManCache.size > 60) _hfManCache.delete(_hfManCache.keys().next().value);
+        }
+        const rebuildHtml = (selected && frb?.renderPanelHtml) ? frb.renderPanelHtml(selected) : '';
         const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, invOpen: Boolean(state.vpsInvOpen), fmtBytes, fmtBarsCompact }) : '';
         const invHtml = (state.vpsInvOpen && vpsStats?.success && ci?.renderVpsInventoryHtml)
             ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes })
@@ -441,7 +462,7 @@
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
             ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
             : '';
-        return { tiersHtml: `${tiersHtml}${invHtml}${anomHtml}`, inspectorHtml, workflow5sHtml };
+        return { tiersHtml: `${rebuildHtml}${tiersHtml}${invHtml}${anomHtml}`, inspectorHtml, workflow5sHtml };
     }
 
     function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
@@ -510,6 +531,16 @@
                     return out.ok ? { ok: true, msg: `Reopened ${ds} (${out.data.open_count} open, ${out.data.accepted_count} accepted).` } : { ok: false, error: out.error };
                 });
             };
+        });
+        const rbCk = _anomKey(selected?.broker, selected?.symbol);
+        root.TVCacheFreshRebuild?.bindControls?.(modal, {
+            selected, redraw,
+            hfMan: rbCk ? (_hfManCache.get(rbCk) || null) : null,
+            anomalies: getCachedAnomalies(selected?.broker, selected?.symbol),
+            defaultYm: state.bf5sYm || '',
+            repoUrl: 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5',
+            fetchRangeForSeries: globalThis.TVCacheManagerUI?.fetchRangeForSeries,
+            onDoneCaches: () => { clearVpsStatsCache(); clearAnomaliesCache(); if (rbCk) _hfManCache.delete(rbCk); _memStatusAt = 0; root.TVHfArchiveClient?.clearCache?.(); onRefreshVps?.(true); },
         });
     }
 

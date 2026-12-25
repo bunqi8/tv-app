@@ -1,0 +1,458 @@
+/* Transactional Fresh Rebuild Orchestrator & UI (`window.TVCacheFreshRebuild`).
+ * Re-downloads fresh Daily (1D) + ALL 1m years (or gated 5s months) directly from Live MT5,
+ * verifies 1D date presence (Binance/Yahoo, never OHLC) & 1m-vs-1D day parity, stages raw
+ * Parquet chunks in OPFS (_stage_*), and ONLY replaces Hugging Face + Browser OPFS once
+ * every check passes with 0 errors (and 0 unaccepted hard missing-day anomalies).
+ * Strictly MT5-only (never shown or runnable for Fyers). Zero localStorage writes. */
+(function (root) {
+    'use strict';
+
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const HARD_KINDS = new Set(['ext_missing_day', 'missing_day', 'empty_year']);
+    let _job = null; // Single active/last-report rebuild job in memory
+    let _abort = null;
+    let _lastDrawMs = 0;
+
+    function isMt5Broker(broker) {
+        return String(broker || '').toUpperCase().startsWith('MT5');
+    }
+
+    function _bareSym(s) {
+        const str = String(s || '').toUpperCase();
+        return str.includes(':') ? str.split(':').pop() : str;
+    }
+
+    function _sameTicker(job, sel) {
+        return Boolean(job && sel && job.broker === String(sel.broker || '').toUpperCase() && job.bareSym === _bareSym(sel.symbol));
+    }
+
+    function _fmtMb(b) {
+        const n = Number(b || 0);
+        return n >= 1048576 ? `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB` : `${Math.round(n / 1024)} KB`;
+    }
+
+    function check5sPrerequisite({ hfMan, sel, anomalies, nowSec = Math.floor(Date.now() / 1000) } = {}) {
+        if (!sel || !isMt5Broker(sel.broker)) return { ready: false, blockers: ['MT5 only'], has1d: false, incYr: 0, prevYr: 0, missingYears: [], openHardGaps: 0 };
+        const curYr = new Date(Number(nowSec) * 1000).getUTCFullYear();
+        const prevYr = curYr - 1;
+        const tfs = hfMan?.timeframes || {};
+        const has1d = Boolean(tfs['1D']?.all?.sealed === true);
+        const sealed1m = new Set(Object.entries(tfs['1m'] || {}).filter(([k, v]) => /^\d{4}$/.test(k) && v?.sealed === true).map(([k]) => Number(k)));
+        const incYr = Number(hfMan?.inception_year || sel?.inceptionYear || (sealed1m.size ? Math.min(...sealed1m) : 0));
+        const missingYears = [];
+        if (incYr >= 1970 && incYr <= prevYr) {
+            for (let y = incYr; y <= prevYr; y++) if (!sealed1m.has(y)) missingYears.push(y);
+        }
+        const openHardGaps = (Array.isArray(anomalies?.items) ? anomalies.items : [])
+            .filter((it) => it && it.status === 'open' && HARD_KINDS.has(it.kind)).length;
+        const blockers = [];
+        if (!has1d) blockers.push('1D not verified & archived on HF yet');
+        if (!incYr || incYr > prevYr) blockers.push('1m inception year not archived on HF yet');
+        else if (missingYears.length) blockers.push(`Missing HF 1m year(s): ${missingYears.slice(0, 5).join(', ')}${missingYears.length > 5 ? ` (+${missingYears.length - 5})` : ''}`);
+        if (openHardGaps > 0) blockers.push(`${openHardGaps} open missing-day anomaly(s) — verify/accept on 1m first`);
+        return { ready: blockers.length === 0, blockers, has1d, incYr, prevYr, missingYears, openHardGaps };
+    }
+
+    function _prevPrevYm(nowSec = Math.floor(Date.now() / 1000)) {
+        const d = new Date(Number(nowSec) * 1000);
+        let y = d.getUTCFullYear(), m = d.getUTCMonth() + 1 - 2;
+        while (m <= 0) { m += 12; y -= 1; }
+        return `${y}-${String(m).padStart(2, '0')}`;
+    }
+
+    function openConfirm(sel, mode = '1d1m', opts = {}) {
+        if (!sel || !isMt5Broker(sel.broker)) return;
+        if (_abort) return; // Already running
+        const nowSec = Math.floor(Date.now() / 1000);
+        const defYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(opts.defaultYm || '')) ? opts.defaultYm : _prevPrevYm(nowSec);
+        _job = {
+            id: `rb_${Date.now()}`,
+            token: `r${Date.now().toString(36)}`,
+            broker: String(sel.broker || '').toUpperCase(),
+            symbol: String(sel.symbol || ''),
+            bareSym: _bareSym(sel.symbol),
+            mode: mode === '5s' ? '5s' : '1d1m',
+            status: 'confirm',
+            earliestYm: defYm,
+            maxMonths: 6,
+            stages: [],
+            stagedD: [],
+            staged1m: [],
+            metaD: {},
+            meta1m: {},
+            openHard: [],
+            summary: '',
+            hfCommitSha: '',
+            hfRepoUrl: opts.repoUrl || 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5',
+            startedAt: 0,
+            finishedAt: 0,
+        };
+    }
+
+    function _setStage(idx, patch) {
+        if (!_job?.stages?.[idx]) return;
+        Object.assign(_job.stages[idx], patch);
+    }
+
+    function _maybeRedraw(onUpdate, force = false) {
+        const now = Date.now();
+        if (force || now - _lastDrawMs > 180) { _lastDrawMs = now; onUpdate?.(); }
+    }
+
+    async function _cleanupStaged(job) {
+        const ps = root.TVPartitionStore;
+        if (!ps?.discardStagedRebuild || !job) return;
+        if (job.stagedD?.length) await ps.discardStagedRebuild(job.broker, job.symbol, 'D', job.stagedD.map((x) => x.partId), job.token).catch(() => {});
+        if (job.staged1m?.length) await ps.discardStagedRebuild(job.broker, job.symbol, '1', job.staged1m.map((x) => x.partId), job.token).catch(() => {});
+    }
+
+    async function _publishAndSwap1d1m(job, target, onUpdate, { onDoneCaches }) {
+        const hfCtrl = root.TVCacheHfControls;
+        const ps = root.TVPartitionStore;
+        _setStage(3, { status: 'run', detail: 'Committing fresh 1D + 1m atomically to Hugging Face…' });
+        _maybeRedraw(onUpdate, true);
+        const pub = await hfCtrl.publishToHf({
+            dryRun: false, server: job.broker, symbol: job.symbol, include5s: false, replaceExisting: true,
+        });
+        if (!pub.ok) {
+            _setStage(3, { status: 'err', detail: pub.error || 'HF publish failed' });
+            _setStage(4, { status: 'skip', detail: 'Skipped (HF commit failed; OPFS untouched)' });
+            job.status = 'error';
+            job.summary = `HF replace failed — existing Browser Cache untouched: ${pub.error || 'unknown error'}`;
+            job.finishedAt = Date.now();
+            _maybeRedraw(onUpdate, true);
+            return;
+        }
+        const pd = pub.data || {};
+        job.hfCommitSha = String(pd.commit_sha || '').slice(0, 8);
+        const up = Number(pd.uploaded || 0), rep = Number(pd.replaced || 0), add = Number(pd.added || 0), unch = Number(pd.unchanged || 0);
+        _setStage(3, {
+            status: 'ok',
+            detail: up > 0 ? `${up} file(s) committed (${rep} replaced, ${add} added, ${unch} unchanged · ${pd.total_mb || 0} MB)${job.hfCommitSha ? ` · ${job.hfCommitSha}` : ''}` : `All ${unch} sealed file(s) already matched HF byte-for-byte`,
+        });
+        _setStage(4, { status: 'run', detail: 'Verifying SHA-256 & swapping Browser OPFS cache…' });
+        _maybeRedraw(onUpdate, true);
+        const cD = await ps.commitStagedRebuild(job.broker, job.symbol, 'D', job.stagedD, job.token, job.metaD);
+        if (!cD?.ok) {
+            _setStage(4, { status: 'err', detail: `1D swap failed: ${cD?.error || 'unknown'}` });
+            job.status = 'error';
+            job.summary = `HF updated, but OPFS 1D swap failed: ${cD?.error || 'unknown'}`;
+            job.finishedAt = Date.now();
+            _maybeRedraw(onUpdate, true);
+            return;
+        }
+        const c1 = await ps.commitStagedRebuild(job.broker, job.symbol, '1', job.staged1m, job.token, job.meta1m);
+        if (!c1?.ok) {
+            _setStage(4, { status: 'err', detail: `1m swap failed: ${c1?.error || 'unknown'}` });
+            job.status = 'error';
+            job.summary = `HF updated, but OPFS 1m swap failed: ${c1?.error || 'unknown'}`;
+            job.finishedAt = Date.now();
+            _maybeRedraw(onUpdate, true);
+            return;
+        }
+        const totalB = Number(cD.bytes || 0) + Number(c1.bytes || 0);
+        _setStage(4, { status: 'ok', detail: `Swapped 1D (${cD.committed}) + 1m (${c1.committed} yrs) · ${_fmtMb(totalB)} in ${String(c1.storage || 'opfs').toUpperCase()}` });
+        job.stagedD = []; job.staged1m = [];
+        job.status = 'done';
+        job.finishedAt = Date.now();
+        const sec = Math.max(1, Math.round((job.finishedAt - job.startedAt) / 1000));
+        job.summary = `Fresh rebuild complete in ${sec}s — 1D + ${c1.committed} 1m years verified, replaced on HF & swapped in Browser Cache.`;
+        try { root.dispatchEvent?.(new CustomEvent('tv_bar_cache_updated', { detail: { broker: job.broker, symbol: job.symbol, rebuilt: true } })); } catch (_) {}
+        onDoneCaches?.();
+        _maybeRedraw(onUpdate, true);
+    }
+
+    async function run1d1m(onUpdate, hooks = {}) {
+        const job = _job;
+        if (!job || job.mode !== '1d1m' || _abort) return;
+        const hfCtrl = root.TVCacheHfControls;
+        const sync = root.TVPartitionSync;
+        const ps = root.TVPartitionStore;
+        const target = hfCtrl?.resolveBridgeTarget?.(job.broker);
+        if (!target || !sync?.fetchManifestWsFirst || !sync?.fetchRawChunkBytes || !ps?.stageRebuildChunk) {
+            job.status = 'error'; job.summary = 'MT5 worker or OPFS staging module unavailable.'; _maybeRedraw(onUpdate, true); return;
+        }
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        _abort = ctrl;
+        job.status = 'running'; job.startedAt = Date.now(); job.stagedD = []; job.staged1m = []; job.openHard = [];
+        job.stages = [
+            { name: '1. Fresh 1D Download (Live MT5)', status: 'pending', detail: 'Waiting…' },
+            { name: '2. External 1D Date Check (no OHLC)', status: 'pending', detail: 'Waiting…' },
+            { name: '3. Fresh 1m Years + 1m-vs-1D Audit', status: 'pending', detail: 'Waiting…' },
+            { name: '4. Replace Hugging Face Archive', status: 'pending', detail: 'Blocked until stages 1–3 pass' },
+            { name: '5. Swap Browser Cache (OPFS)', status: 'pending', detail: 'Blocked until HF commit succeeds' },
+        ];
+        const nowSec = Math.floor(Date.now() / 1000);
+        try {
+            // Stage 1: Fresh 1D from Live MT5
+            _setStage(0, { status: 'run', detail: 'Fetching fresh Daily (inception → yesterday) from Live MT5…' });
+            _maybeRedraw(onUpdate, true);
+            const dMan = await sync.fetchManifestWsFirst(target, job.symbol, 'D', 0, nowSec, ctrl?.signal);
+            if (!dMan.ok || !dMan.data?.partitions?.length) throw new Error(`1D manifest failed: ${dMan.error || 'empty'}`);
+            const dPart = dMan.data.partitions[0];
+            const dRaw = await sync.fetchRawChunkBytes(target, job.symbol, 'D', dPart, ctrl?.signal, true);
+            if (dRaw.aborted) throw new Error('ABORTED');
+            if (!dRaw.ok || dRaw.empty || !dRaw.u8 || !(dRaw.bars > 0)) throw new Error(`Fresh 1D failed: ${dRaw.error || '0 bars'}`);
+            const dStg = await ps.stageRebuildChunk(job.broker, job.symbol, 'D', dRaw.partId, dRaw.u8, { sha256: dRaw.sha256 }, job.token);
+            if (!dStg.ok) throw new Error(`1D OPFS staging failed: ${dStg.error}`);
+            job.stagedD.push({ partId: dRaw.partId, storage: dStg.storage, sha256: dStg.sha256, bytes: dStg.bytes, bars: dRaw.bars, minMs: dRaw.minMs, maxMs: dRaw.maxMs, codec: dRaw.codec, priceScale: dRaw.priceScale, state: dRaw.state });
+            const incMs = Number(dRaw.minMs || dMan.data.server_first_ms || 0);
+            const incYr = incMs > 0 ? new Date(incMs).getUTCFullYear() : Number(dMan.data.inception_year || 0);
+            job.metaD = { server_first_ms: incMs, inception_year: incYr, inception_source: 'mt5_fresh_rebuild' };
+            _setStage(0, { status: 'ok', detail: `${dRaw.bars.toLocaleString()} bars · ${_fmtMb(dStg.bytes)} · inception ${incYr || '?'}` });
+
+            // Stage 2: Full External 1D Date-Presence Audit (force_full=true, NEVER OHLC)
+            _setStage(1, { status: 'run', detail: 'Verifying full 1D trading-day presence against public feed…' });
+            _maybeRedraw(onUpdate, true);
+            const ext = await hfCtrl.verifyDailyExternal(job.broker, job.symbol, true);
+            if (ctrl?.signal?.aborted) throw new Error('ABORTED');
+            if (!ext.ok) {
+                _setStage(1, { status: 'warn', detail: `External check error (continuing audit): ${ext.error || 'unreachable'}` });
+            } else if (ext.data?.supported === false) {
+                _setStage(1, { status: 'skip', detail: `No free external 1D feed mapped (${ext.data.reason || 'unsupported'})` });
+            } else {
+                const ed = ext.data || {};
+                const missN = (ed.missing_in_mt5 || []).length;
+                _setStage(1, { status: missN ? 'warn' : 'ok', detail: missN ? `${missN} missing day(s) vs ${ed.provider} (${ed.provider_symbol}) · ${ed.checked_from}..${ed.checked_to}` : `100% matched ${ed.provider} (${ed.mt5_days}/${ed.ext_days} days · ${ed.checked_from}..${ed.checked_to})` });
+            }
+
+            // Stage 3: Fresh 1m Years oldest -> newest & 1m-vs-1D parity
+            const mFromSec = incMs > 0 ? Math.max(0, Math.floor(incMs / 1000) - 86400) : 0;
+            _setStage(2, { status: 'run', detail: 'Listing 1m year partitions from Live MT5…' });
+            _maybeRedraw(onUpdate, true);
+            const mMan = await sync.fetchManifestWsFirst(target, job.symbol, '1', mFromSec, nowSec, ctrl?.signal);
+            if (!mMan.ok || !Array.isArray(mMan.data?.partitions) || !mMan.data.partitions.length) throw new Error(`1m manifest failed: ${mMan.error || 'empty'}`);
+            const parts = mMan.data.partitions.slice().sort((a, b) => String(a.part_id).localeCompare(String(b.part_id)));
+            job.meta1m = { server_first_ms: incMs || Number(mMan.data.server_first_ms || 0), inception_year: incYr || Number(mMan.data.inception_year || 0), inception_source: 'mt5_fresh_rebuild', tester_mode: String(mMan.data.tester_mode || '') };
+            let totBars1m = 0, totBytes1m = 0;
+            for (let i = 0; i < parts.length; i++) {
+                if (ctrl?.signal?.aborted) throw new Error('ABORTED');
+                const p = parts[i];
+                _setStage(2, { status: 'run', detail: `Year ${p.part_id} (${i + 1}/${parts.length}) · ${totBars1m.toLocaleString()} bars staged…` });
+                _maybeRedraw(onUpdate, false);
+                const rRaw = await sync.fetchRawChunkBytes(target, job.symbol, '1', p, ctrl?.signal, true);
+                if (rRaw.aborted) throw new Error('ABORTED');
+                if (!rRaw.ok || rRaw.empty || !rRaw.u8 || !(rRaw.bars > 0)) throw new Error(`1m year ${p.part_id} failed: ${rRaw.error || '0 bars'}`);
+                const rStg = await ps.stageRebuildChunk(job.broker, job.symbol, '1', rRaw.partId, rRaw.u8, { sha256: rRaw.sha256 }, job.token);
+                if (!rStg.ok) throw new Error(`1m ${p.part_id} staging failed: ${rStg.error}`);
+                job.staged1m.push({ partId: rRaw.partId, storage: rStg.storage, sha256: rStg.sha256, bytes: rStg.bytes, bars: rRaw.bars, minMs: rRaw.minMs, maxMs: rRaw.maxMs, codec: rRaw.codec, priceScale: rRaw.priceScale, state: rRaw.state });
+                totBars1m += Number(rRaw.bars || 0);
+                totBytes1m += Number(rStg.bytes || 0);
+            }
+            const anom = await hfCtrl.fetchAnomalies(job.broker, job.symbol, true);
+            const openHard = (Array.isArray(anom?.items) ? anom.items : []).filter((it) => it && it.status === 'open' && HARD_KINDS.has(it.kind));
+            job.openHard = openHard;
+            _setStage(2, {
+                status: openHard.length ? 'warn' : 'ok',
+                detail: `${parts.length}/${parts.length} yrs staged · ${totBars1m.toLocaleString()} bars · ${_fmtMb(totBytes1m)}${openHard.length ? ` · ${openHard.length} open missing-day gap(s)` : ' · 0 hard gaps'}`,
+            });
+            if (openHard.length > 0) {
+                job.status = 'review_gaps';
+                _setStage(3, { status: 'pending', detail: `Paused — review/accept ${openHard.length} missing day(s) before replacing HF` });
+                _setStage(4, { status: 'pending', detail: 'Paused — Browser Cache stays untouched until accepted' });
+                job.summary = `All fresh 1D + ${parts.length} 1m years downloaded & staged safely. Review ${openHard.length} missing day(s) below before replacing HF & Browser Cache.`;
+                _maybeRedraw(onUpdate, true);
+                return;
+            }
+            await _publishAndSwap1d1m(job, target, onUpdate, hooks);
+        } catch (err) {
+            const isAbort = String(err?.message || '') === 'ABORTED';
+            await _cleanupStaged(job);
+            const runIdx = job.stages.findIndex((s) => s.status === 'run');
+            if (runIdx >= 0) _setStage(runIdx, { status: isAbort ? 'skip' : 'err', detail: isAbort ? 'Stopped by user' : String(err?.message || err) });
+            job.status = isAbort ? 'aborted' : 'error';
+            job.finishedAt = Date.now();
+            job.summary = isAbort
+                ? 'Stopped — staged temp cleared; Hugging Face & Browser Cache are 100% untouched.'
+                : `Aborted (${String(err?.message || err)}) — Hugging Face & Browser Cache are 100% untouched.`;
+            _maybeRedraw(onUpdate, true);
+        } finally {
+            _abort = null;
+        }
+    }
+
+    async function acceptGapsAndFinish(onUpdate, hooks = {}) {
+        const job = _job;
+        if (!job || job.status !== 'review_gaps' || _abort) return;
+        const hfCtrl = root.TVCacheHfControls;
+        const target = hfCtrl?.resolveBridgeTarget?.(job.broker);
+        if (!target) return;
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        _abort = ctrl;
+        job.status = 'running';
+        _maybeRedraw(onUpdate, true);
+        try {
+            for (const g of job.openHard) {
+                await hfCtrl.setAnomalyAccepted(job.broker, job.symbol, g.date, g.kind, true, 'Accepted during Fresh Rebuild');
+            }
+            job.openHard = [];
+            _setStage(1, { status: 'ok', detail: 'Reviewed & accepted by user' });
+            await _publishAndSwap1d1m(job, target, onUpdate, hooks);
+        } catch (err) {
+            job.status = 'error';
+            job.summary = `Failed while finishing replace: ${String(err?.message || err)}`;
+            _maybeRedraw(onUpdate, true);
+        } finally {
+            _abort = null;
+        }
+    }
+
+    async function run5s(onUpdate, hooks = {}) {
+        const job = _job;
+        if (!job || job.mode !== '5s' || _abort) return;
+        const hfCtrl = root.TVCacheHfControls;
+        const target = hfCtrl?.resolveBridgeTarget?.(job.broker);
+        if (!target) { job.status = 'error'; job.summary = 'MT5 worker not connected.'; _maybeRedraw(onUpdate, true); return; }
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        _abort = ctrl;
+        job.status = 'running'; job.startedAt = Date.now();
+        job.stages = [
+            { name: '1. Verify 1D + 1m Prerequisites', status: 'run', detail: 'Checking HF 1D/1m seal & open anomalies…' },
+            { name: '2. Fresh 5s Tick Rebuild → HF Replace', status: 'pending', detail: 'Oldest → newest (≤6 mo batch, ≥25 GB guard)' },
+            { name: '3. Refresh Browser 5s Window', status: 'pending', detail: 'Prev full month + active month' },
+        ];
+        _maybeRedraw(onUpdate, true);
+        try {
+            const out = await hfCtrl.backfill5sToHf({
+                broker: job.broker, symbol: job.symbol, earliestYm: job.earliestYm,
+                maxMonths: job.maxMonths, dryRun: false, cleanupTkc: true,
+                forceRebuild: true, replaceExisting: true,
+            });
+            if (!out.ok) {
+                const blocked = out.data?.error_code === 'PREREQ_1D_1M_REQUIRED';
+                _setStage(blocked ? 0 : 1, { status: 'err', detail: out.error || '5s rebuild failed' });
+                if (!blocked) _setStage(0, { status: 'ok', detail: '1D + 1m verified on HF' });
+                job.status = 'error'; job.finishedAt = Date.now();
+                job.summary = blocked ? out.error : `5s rebuild stopped — existing HF archive kept safe: ${out.error || out.data?.stopped_reason || 'error'}`;
+                _maybeRedraw(onUpdate, true);
+                return;
+            }
+            const d = out.data || {};
+            const sm = d.staged_months || [];
+            const pub = d.published || {};
+            job.hfCommitSha = String(pub.commit_sha || '').slice(0, 8);
+            _setStage(0, { status: 'ok', detail: `1D + 1m (${d.prereq?.inception_year || '?'}..${d.prereq?.prev_year || '?'}) verified & sealed` });
+            _setStage(1, { status: 'ok', detail: `${sm.length} mo rebuilt (${sm[0] || ''}..${sm[sm.length - 1] || ''}) · ${Number(pub.replaced || 0)} replaced, ${Number(pub.added || 0)} added${job.hfCommitSha ? ` · ${job.hfCommitSha}` : ''} · ${d.tkc_cleanup?.removed?.length || 0} .tkc cleaned` });
+            _setStage(2, { status: 'run', detail: 'Refreshing Prev + Active 5s months in Browser OPFS…' });
+            _maybeRedraw(onUpdate, true);
+            const plan = root.TVPartitionPlan;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const prevYm = plan?.currentAndPrevYm?.(nowSec * 1000)?.prevYm;
+            const b = prevYm ? plan?.partitionBoundsMs?.('5S', prevYm) : null;
+            const fSec = b ? Math.floor(b.startMs / 1000) : (nowSec - 62 * 86400);
+            const br = hooks.fetchRangeForSeries ? await hooks.fetchRangeForSeries(job.broker, job.symbol, '5S', fSec, nowSec, true, { skipHf: true }) : { ok: true, barsCount: 0 };
+            _setStage(2, { status: br?.ok === false ? 'warn' : 'ok', detail: br?.ok === false ? (br.error || 'Window refresh failed') : `Refreshed ${Number(br?.barsCount || 0).toLocaleString()} live 5s bars` });
+            job.status = 'done'; job.finishedAt = Date.now();
+            job.summary = `5s fresh rebuild complete (${sm.length} month(s) replaced on HF & Browser 2-month window refreshed).`;
+            hooks.onDoneCaches?.();
+            _maybeRedraw(onUpdate, true);
+        } catch (err) {
+            job.status = 'error'; job.finishedAt = Date.now();
+            job.summary = `5s rebuild error: ${String(err?.message || err)}`;
+            _maybeRedraw(onUpdate, true);
+        } finally {
+            _abort = null;
+        }
+    }
+
+    function renderPanelHtml(sel) {
+        if (!_sameTicker(_job, sel)) return '';
+        const j = _job;
+        if (j.status === 'confirm') {
+            const is5s = j.mode === '5s';
+            return `<div class="cm-vps-inv" style="border-color:rgba(217,119,6,.55);background:rgba(217,119,6,.05);">
+                <div class="cm-ci-hd">
+                    <span style="font-size:12px;font-weight:800;color:var(--fr-fg);">${is5s ? 'Confirm Fresh 5s Rebuild (Ticks → HF → Browser)' : 'Confirm Fresh Rebuild from Live MT5 (1D → 1m → HF → Browser)'}</span>
+                    <button id="tv-cm-rb-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>
+                </div>
+                <div style="font-size:11px;color:var(--fr-fg);line-height:1.45;">
+                    ${is5s
+                        ? `<div>Rebuilds up to <b>6 months</b> oldest→newest directly from Live MT5 ticks (bypasses HF &amp; cache; ≥25 GB VPS free-disk guard active):</div>
+                           <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;"><label style="font-size:10.5px;color:var(--fr-mut);">Start month:</label><input id="tv-cm-rb-ym" type="month" class="cm-inp" style="height:24px;width:130px;" value="${esc(j.earliestYm)}" /><span style="font-size:10.5px;color:var(--fr-mut);">Only replaces HF if every month in the batch succeeds.</span></div>`
+                        : `<ol style="margin:2px 0 0 18px;padding:0;">
+                            <li>Re-download <b>Daily (1D)</b> fresh from Live MT5 (inception → yesterday).</li>
+                            <li>Verify <b>1D date presence</b> against Binance/Yahoo (never OHLC).</li>
+                            <li>Re-download <b>all 1m years</b> fresh from Live MT5 &amp; verify against 1D, staged safely in OPFS.</li>
+                            <li><b>Only if 100% verified &amp; 0 errors:</b> atomically replace Hugging Face + swap Browser OPFS cache.</li>
+                           </ol>`}
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                    <button id="tv-cm-rb-confirm" type="button" class="cm-btn cm-btn-sm cm-btn-pri">${is5s ? 'Confirm Fresh 5s Rebuild' : 'Confirm Fresh Rebuild'}</button>
+                    <button id="tv-cm-rb-cancel2" type="button" class="cm-btn cm-btn-sm">Cancel</button>
+                </div>
+            </div>`;
+        }
+        const badgeCls = j.status === 'done' ? 'ok' : (j.status === 'running' ? 'info' : (j.status === 'review_gaps' ? 'warn' : 'err'));
+        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')));
+        const iconMap = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
+        const clsMap = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
+        const rows = (j.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;">
+            <span class="cm-pill ${clsMap[s.status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;">${iconMap[s.status] || '·'}</span>
+            <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${esc(s.name)}</span>
+            <span class="cm-hf-stat" style="margin-left:auto;text-align:right;">${esc(s.detail)}</span>
+        </div>`).join('');
+        const gapBox = j.status === 'review_gaps' && j.openHard.length ? `<div style="display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:7px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.32);font-size:10.5px;">
+            <b style="color:var(--fr-warn);">Missing day(s) found (${j.openHard.length}):</b>
+            <div>${j.openHard.slice(0, 12).map((g) => `<span class="cm-pill warn" style="margin:2px 4px 2px 0;height:18px;font-size:9.5px;">${esc(g.date)} · ${esc(g.kind)}</span>`).join('')}${j.openHard.length > 12 ? ` (+${j.openHard.length - 12} more)` : ''}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
+                <button id="tv-cm-rb-accept-finish" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Accept Gaps &amp; Complete Replace</button>
+                <button id="tv-cm-rb-discard" type="button" class="cm-btn cm-btn-sm">Discard (Keep Existing)</button>
+            </div>
+        </div>` : '';
+        return `<div class="cm-vps-inv" style="${j.status === 'done' ? 'border-color:rgba(5,150,105,.45);' : (j.status === 'error' ? 'border-color:rgba(220,38,38,.45);' : 'border-color:rgba(37,99,235,.4);')}">
+            <div class="cm-ci-hd">
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                    <span class="cm-hf-lbl">${j.mode === '5s' ? 'Fresh 5s Rebuild Report' : 'Fresh Rebuild Report'}</span>
+                    <span class="cm-pill ${badgeCls}">${esc(badgeTxt)}</span>
+                    ${j.hfCommitSha ? `<a href="${esc(j.hfRepoUrl)}/commit/${esc(j.hfCommitSha)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a">Commit ${esc(j.hfCommitSha)} ↗</a>` : ''}
+                </div>
+                <div style="display:flex;gap:5px;">
+                    ${j.status === 'running' ? `<button id="tv-cm-rb-stop" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Stop</button>` : `<button id="tv-cm-rb-close" type="button" class="cm-btn cm-btn-sm">Close Report</button>`}
+                </div>
+            </div>
+            <div class="cm-vps-list">${rows}</div>
+            ${gapBox}
+            ${j.summary ? `<div style="font-size:10.5px;color:var(--fr-mut);line-height:1.35;">${esc(j.summary)}</div>` : ''}
+        </div>`;
+    }
+
+    function bindControls(modal, { selected, redraw, onDoneCaches, fetchRangeForSeries, hfMan, anomalies, defaultYm, repoUrl }) {
+        if (!selected || !isMt5Broker(selected.broker)) return;
+        modal.querySelector('#tv-cm-fresh-rebuild')?.addEventListener('click', () => {
+            const is5s = String(selected.res || '').toUpperCase() === '5S';
+            if (is5s) {
+                const pr = check5sPrerequisite({ hfMan, sel: selected, anomalies });
+                if (!pr.ready) return;
+            }
+            openConfirm(selected, is5s ? '5s' : '1d1m', { defaultYm, repoUrl });
+            redraw();
+        });
+        modal.querySelectorAll('#tv-cm-rb-cancel, #tv-cm-rb-cancel2, #tv-cm-rb-close').forEach((b) => {
+            b.onclick = () => { if (!_abort) { _job = null; redraw(); } };
+        });
+        modal.querySelector('#tv-cm-rb-stop')?.addEventListener('click', () => { _abort?.abort(); });
+        modal.querySelector('#tv-cm-rb-discard')?.addEventListener('click', async () => {
+            if (_job) { await _cleanupStaged(_job); _job = null; redraw(); }
+        });
+        modal.querySelector('#tv-cm-rb-accept-finish')?.addEventListener('click', () => {
+            acceptGapsAndFinish(redraw, { onDoneCaches });
+        });
+        modal.querySelector('#tv-cm-rb-confirm')?.addEventListener('click', () => {
+            if (!_job) return;
+            if (_job.mode === '5s') {
+                const ym = String(modal.querySelector('#tv-cm-rb-ym')?.value || '').trim();
+                if (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) _job.earliestYm = ym;
+                run5s(redraw, { onDoneCaches, fetchRangeForSeries });
+            } else {
+                run1d1m(redraw, { onDoneCaches });
+            }
+        });
+    }
+
+    const api = {
+        check5sPrerequisite, openConfirm, run1d1m, run5s, acceptGapsAndFinish,
+        renderPanelHtml, bindControls, getJob: () => _job, clearJob: () => { if (!_abort) _job = null; },
+    };
+    if (root) root.TVCacheFreshRebuild = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

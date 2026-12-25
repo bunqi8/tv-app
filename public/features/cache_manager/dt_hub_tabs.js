@@ -9,7 +9,7 @@
         if (typeof root.TVLazyLoadFeature !== 'function') return;
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps9', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}),
@@ -17,10 +17,11 @@
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms11', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci3', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc8', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261225frb1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc9', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd14', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm26', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm27', { immediate: true }).catch(() => {}),
         ]);
     }
 

@@ -444,10 +444,119 @@
         });
     }
 
+    async function _stageTokenDir(key, token = 'r1', create = false) {
+        const dir = await getOpfsRoot();
+        if (!dir) return null;
+        try {
+            return await dir.getDirectoryHandle(`_stage_${P().safeDirToken(`${key}_${token}`)}`, { create });
+        } catch (_) { return null; }
+    }
+
+    async function stageRebuildChunk(broker, symbol, res, partId, u8, info = {}, token = 'r1') {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes) return { ok: false, error: `Derived TF '${res}' rejected` };
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+        const gotSha = await sha256Hex(bytes);
+        if (info.sha256 && gotSha && gotSha !== String(info.sha256).toLowerCase()) {
+            return { ok: false, error: 'SHA-256 mismatch during staging' };
+        }
+        const sd = await _stageTokenDir(key, token, true);
+        if (sd) {
+            try {
+                const fh = await sd.getFileHandle(`${partId}.parquet`, { create: true });
+                const w = await fh.createWritable();
+                await w.write(bytes);
+                await w.close();
+                return { ok: true, storage: 'opfs', sha256: gotSha || String(info.sha256 || ''), bytes: bytes.byteLength, partId };
+            } catch (_) {}
+        }
+        const ok = await idbOp(CHK_STORE, 'readwrite', (st) => st.put({ id: `__stg__${token}::${chunkId(key, partId)}`, payload: bytes, updatedAt: Date.now() }));
+        return ok !== null ? { ok: true, storage: 'idb', sha256: gotSha || String(info.sha256 || ''), bytes: bytes.byteLength, partId } : { ok: false, error: 'Staging write failed' };
+    }
+
+    async function _readStagedChunk(key, partId, token = 'r1', storage = '') {
+        if (storage !== 'idb') {
+            const sd = await _stageTokenDir(key, token, false);
+            if (sd) {
+                try {
+                    const fh = await sd.getFileHandle(`${partId}.parquet`, { create: false });
+                    return new Uint8Array(await (await fh.getFile()).arrayBuffer());
+                } catch (_) {}
+            }
+        }
+        const rec = await idbOp(CHK_STORE, 'readonly', (st) => st.get(`__stg__${token}::${chunkId(key, partId)}`));
+        return rec?.payload ? (rec.payload instanceof Uint8Array ? rec.payload : new Uint8Array(rec.payload)) : null;
+    }
+
+    async function discardStagedRebuild(broker, symbol, res, partIds = [], token = 'r1') {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes) return;
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        const dir = await getOpfsRoot();
+        if (dir) {
+            try { await dir.removeEntry(`_stage_${P().safeDirToken(`${key}_${token}`)}`, { recursive: true }); } catch (_) {}
+        }
+        for (const pid of partIds) {
+            await idbOp(CHK_STORE, 'readwrite', (st) => st.delete(`__stg__${token}::${chunkId(key, pid)}`));
+        }
+    }
+
+    async function commitStagedRebuild(broker, symbol, res, entries = [], token = 'r1', metaPatch = {}) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes || !entries.length) return { ok: false, error: 'Nothing staged to commit' };
+        const brk = String(broker || '').toUpperCase(), sym = String(symbol || '').toUpperCase();
+        const key = `${brk}:${sym}::${normRes}`;
+        return withSeriesLock(key, async () => {
+            // 1. Pre-verify EVERY staged chunk exists and passes SHA-256 before touching live cache!
+            const loaded = [];
+            for (const ent of entries) {
+                const u8 = await _readStagedChunk(key, ent.partId, token, ent.storage);
+                if (!u8 || !u8.byteLength) return { ok: false, error: `Missing staged chunk ${ent.partId}` };
+                const gotSha = await sha256Hex(u8);
+                if (ent.sha256 && gotSha && gotSha !== String(ent.sha256).toLowerCase()) {
+                    return { ok: false, error: `SHA-256 mismatch on staged ${ent.partId}` };
+                }
+                loaded.push({ ent, u8, sha: gotSha || String(ent.sha256 || '') });
+            }
+            const pol = plan.policyForRes(normRes);
+            const cur = (await getManifest(key, { fresh: true })) || { schema_ver: plan.SCHEMA_VER, key, broker: brk, symbol: sym, res: normRes, policy: pol.mode, tier: pol.tier, tz_basis: 'utc_epoch_ms', storage: 'opfs', partitions: {} };
+            const nextParts = {};
+            let lastStorage = 'opfs';
+            for (const { ent, u8, sha } of loaded) {
+                const st = await putChunkBytes(key, ent.partId, u8);
+                if (!st) return { ok: false, error: `Live write failed for ${ent.partId}` };
+                lastStorage = st;
+                const sealed = Boolean(ent.state === 'sealed' || (Number(ent.bars || 0) > 0 && plan.isPartitionSealed(normRes, ent.partId, Date.now(), 0, true)));
+                nextParts[ent.partId] = {
+                    sha256: sha, bytes: u8.byteLength, bars: Number(ent.bars || 0),
+                    min_ms: Number(ent.minMs || 0), max_ms: Number(ent.maxMs || 0),
+                    codec: String(ent.codec || 'parquet_zstd'), price_scale: Number(ent.priceScale || 0),
+                    state: sealed ? 'sealed' : 'open', source: 'mt5_fresh_rebuild', storage: st, updated_at: Date.now(),
+                };
+            }
+            // Prune obsolete partition files no longer present in the verified fresh rebuild
+            for (const oldPid of Object.keys(cur.partitions || {})) {
+                if (!nextParts[oldPid]) await delChunkBytes(key, oldPid);
+            }
+            const nextMan = { ...cur, storage: lastStorage, partitions: nextParts };
+            for (const f of ['server_first_ms', 'inception_year', 'inception_source', 'tester_mode']) {
+                if (metaPatch[f] !== undefined && metaPatch[f] !== '' && metaPatch[f] !== 0) nextMan[f] = metaPatch[f];
+            }
+            const ok = await putManifest(nextMan);
+            await discardStagedRebuild(brk, sym, normRes, entries.map((e) => e.partId), token);
+            return { ok, committed: loaded.length, storage: lastStorage, bytes: loaded.reduce((s, x) => s + x.u8.byteLength, 0) };
+        });
+    }
+
     const api = {
         DB_NAME, OPFS_ROOT, sha256Hex,
         getManifest, putManifest, updateManifestMeta, listManifests, summarizeManifest,
         getChunkForDiff, encodeMergedBars,
+        stageRebuildChunk, commitStagedRebuild, discardStagedRebuild,
         writeRawChunk, saveBars, readBars, migrateLegacySeries, deleteSeries,
     };
     if (root) root.TVPartitionStore = api;
