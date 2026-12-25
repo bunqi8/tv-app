@@ -68,3 +68,55 @@ test('TVHfArchiveClient rejects SHA mismatch and builds offline fallback manifes
         globalThis.TVPartitionStore = prevStore;
     }
 });
+
+test('TVCacheHfControls formats dry-run & skips localStorage; skipHf bypasses HF cleanly', async () => {
+    const HFC = require('../public/features/cache_manager/hf_controls.js');
+    const PS = require('../public/features/tv_bar_cache/partition_sync.js');
+    const hfcSrc = fs.readFileSync(new URL('../public/features/cache_manager/hf_controls.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(hfcSrc), false, 'hf_controls must never write localStorage');
+    assert.match(HFC.renderSkipHfToggleHtml(true), /checked/);
+    assert.match(HFC.formatDryRunSummary({ uploaded: 0, skipped: 2, skipped_reasons: { partial_range: 1, hcc_unverified: 1 } }), /partial_range: 1/);
+    assert.match(HFC.formatDryRunSummary({ uploaded: 3, total_mb: 12.4 }), /Confirm Push/);
+
+    const prevHfa = globalThis.TVHfArchiveClient;
+    const prevStore = globalThis.TVPartitionStore;
+    const prevFetch = globalThis.fetch;
+    let hfCalls = 0;
+    let mt5Calls = 0;
+    globalThis.TVHfArchiveClient = {
+        isArchivedPartEligible: () => true,
+        tryFetchSealedPartition: async () => { hfCalls++; return { ok: false, reason: 'unexpected' }; },
+        buildFallbackManifest: async () => { hfCalls++; return null; },
+    };
+    globalThis.TVPartitionStore = {
+        getManifest: async () => ({ partitions: {} }),
+        updateManifestMeta: async () => {},
+        writeRawChunk: async () => ({ ok: true, bars: 10, bytes: 128, storage: 'opfs' }),
+    };
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('/manifest')) {
+            mt5Calls++;
+            return { ok: true, status: 200, json: async () => ({ success: true, policy: 'yearly', partitions: [{ part_id: '2025', from_ts: 1735689600, to_ts: 1767225600, state: 'sealed' }] }) };
+        }
+        if (u.includes('/chunk')) {
+            mt5Calls++;
+            return {
+                ok: true, status: 200,
+                headers: { get: (k) => (k === 'Content-Type' ? 'application/octet-stream' : (k === 'X-Bar-Count' ? '10' : '')) },
+                arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+            };
+        }
+        return { ok: false, status: 404 };
+    };
+    try {
+        const out = await PS.syncSeriesPartitions({ base: 'https://example.invalid', brokerNs: 'MT5@SRV', headers: {} }, 'BTCUSD', '1', 1735689600, 1767225600, { skipHf: true });
+        assert.equal(out.handled, true);
+        assert.equal(hfCalls, 0, 'skipHf:true must never touch HF');
+        assert.equal(mt5Calls, 2, 'skipHf:true must fetch manifest + chunk from MT5');
+    } finally {
+        globalThis.TVHfArchiveClient = prevHfa;
+        globalThis.TVPartitionStore = prevStore;
+        globalThis.fetch = prevFetch;
+    }
+});

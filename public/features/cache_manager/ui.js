@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, manFetchedKeys: new Set(), autoPurgedNon3: false, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, manFetchedKeys: new Set(), autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
     const clearDiffReview = () => {
         if (STATE.diffReview?.results) for (const r of STATE.diffReview.results) { r.stagedNewBytes = null; r.stagedOldBytes = null; }
         STATE.diffReview = null;
@@ -123,8 +123,9 @@
     async function ensureSyncDeps() {
         const loads = [];
         if (typeof global.TVLazyLoadFeature === 'function') {
-            if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa1', { immediate: true }).catch(() => {}));
-            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy9', { immediate: true }).catch(() => {}));
+            if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa2', { immediate: true }).catch(() => {}));
+            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy10', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc1', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
@@ -237,6 +238,7 @@
                 const ps = await global.TVPartitionSync.syncSeriesPartitions(target, symbol, res, fromSec, toSec, {
                     signal,
                     forceRefresh: Boolean(forceRefresh),
+                    skipHf: Boolean(opts.skipHf ?? STATE.skipHf),
                     onlyPartId: opts.onlyPartId || '',
                     onProgress,
                 }).catch((err) => ({ handled: false, fallbackReason: String(err?.message || err) }));
@@ -404,8 +406,17 @@
         const reviewHtml = (selected && STATE.diffReview && STATE.diffReview.key === selected.key && global.TVCacheDiffReviewUI?.renderPanelHtml)
             ? global.TVCacheDiffReviewUI.renderPanelHtml(STATE.diffReview)
             : '';
+        if (!STATE.busyMsg && global.TVCacheHfControls?.fetchHfStatus && (Date.now() - STATE.hfFetchedAt) > 60000) {
+            STATE.hfFetchedAt = Date.now();
+            global.TVCacheHfControls.fetchHfStatus().then((st) => {
+                if (st) { STATE.hfStatus = st; if (!STATE.busyMsg && modal.isConnected) render(modal, fr, ctx); }
+            }).catch(() => {});
+        }
+        const hfCtrl = global.TVCacheHfControls;
+        const hfToolbarHtml = hfCtrl?.renderToolbarHtml ? hfCtrl.renderToolbarHtml(STATE.hfStatus, STATE.hfDryRun) : '';
+        const skipHfHtml = hfCtrl?.renderSkipHfToggleHtml ? hfCtrl.renderSkipHfToggleHtml(STATE.skipHf) : '';
         const detHtml = global.TVCacheDetailView?.renderDetailHtml
-            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
+            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
 
         modal.innerHTML = `${css}${hdHtml}<div class="cm-app">
@@ -420,6 +431,7 @@
                     <span class="cm-pill ${gapSeries.length ? 'warn' : 'ok'}">${gapSeries.length ? `${gapSeries.length} need repair` : 'All healthy'}</span>
                 </div>
                 <div class="cm-actions">
+                    ${hfToolbarHtml}
                     <button id="tv-cm-ah-toggle" type="button" class="cm-toggle${ahOn ? ' on' : ''}" title="Automatically repair small gaps in the background"><span class="cm-toggle-dot"></span>Auto-Heal ${ahOn ? 'ON' : 'OFF'}</button>
                     ${gapSeries.length ? `<button id="tv-cm-repair-all" type="button" class="cm-btn cm-btn-pri">Repair (${gapSeries.length})</button>` : ''}
                     ${legacySeries.length ? `<button id="tv-cm-clean-legacy" type="button" class="cm-btn cm-btn-warn">Clean ${legacySeries.length} Legacy</button>` : ''}
@@ -491,6 +503,28 @@
         modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) clearDiffReview(); STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; redraw(); }; });
         modal.querySelectorAll('[data-cm-subtab]').forEach((b) => { b.onclick = () => { STATE.subtab = b.getAttribute('data-cm-subtab') || 'overview'; redraw(); }; });
         document.getElementById('tv-cm-ah-toggle')?.addEventListener('click', () => { global.TVGapAutoHeal?.setAutoHealEnabled?.(!(global.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true)); redraw(); });
+        modal.querySelectorAll('[data-cm-skip-hf]').forEach((chk) => { chk.onchange = () => { STATE.skipHf = Boolean(chk.checked); redraw(); }; });
+        document.getElementById('tv-cm-hf-push')?.addEventListener('click', () => {
+            if (!hfCtrl?.publishToHf) return;
+            const pending = STATE.hfDryRun && Number(STATE.hfDryRun.uploaded || 0) > 0;
+            if (!pending) {
+                runBusy('Checking verified past partitions for HF push…', async () => {
+                    const out = await hfCtrl.publishToHf({ dryRun: true });
+                    if (!out.ok) return { ok: false, error: out.error };
+                    STATE.hfDryRun = Number(out.data?.uploaded || 0) > 0 ? out.data : null;
+                    return { ok: true, warn: Boolean(STATE.hfDryRun), msg: hfCtrl.formatDryRunSummary(out.data) };
+                });
+            } else {
+                STATE.hfDryRun = null;
+                runBusy('Publishing verified past partitions to Hugging Face…', async () => {
+                    const out = await hfCtrl.publishToHf({ dryRun: false });
+                    if (!out.ok) return { ok: false, error: out.error };
+                    STATE.hfFetchedAt = 0;
+                    const sha = String(out.data?.commit_sha || '').slice(0, 8);
+                    return { ok: true, msg: `Pushed ${Number(out.data?.uploaded || 0)} chunk(s) (${out.data?.total_mb || 0} MB) to HF${sha ? ` · ${sha}` : ''}` };
+                });
+            }
+        });
         document.getElementById('tv-cm-more-btn')?.addEventListener('click', (e) => { e.stopPropagation(); STATE.menuOpen = !STATE.menuOpen; STATE.confirmAll = 0; redraw(); });
         document.getElementById('tv-cm-snaps-btn')?.addEventListener('click', () => { STATE.snapsOpen = !STATE.snapsOpen; redraw(); });
         document.getElementById('tv-cm-refresh')?.addEventListener('click', () => { STATE.menuOpen = false; STATE.confirmAll = 0; redraw(); });

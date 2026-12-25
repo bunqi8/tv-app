@@ -99,6 +99,7 @@
                 <input id="tv-cm-to" type="date" class="cm-inp" value="${defTo}" />
                 <button id="tv-cm-fetch-range" type="button" class="cm-btn cm-btn-pri cm-btn-sm">Download Missing</button>
                 <button id="tv-cm-force-range" type="button" class="cm-btn cm-btn-sm" title="Downloads fresh data and compares before changing local files (default = Keep Existing)">Re-download &amp; Compare</button>
+                ${String(sel.broker || '').toUpperCase().startsWith('MT5') && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>
         </div>`;
     }
@@ -172,6 +173,7 @@
                 <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm" title="Re-downloads every cached year one by one, auto-merges pure additions, and asks review before any edit/removal">Full Re-download &amp; Compare</button>
                 ${isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm" title="Syncs 1D from true server inception first, then downloads missing 1m years with HCC verification">Full Sync (1D → 1m)</button>` : ''}
                 ${missingYears.length ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">Download ${missingYears.length} Missing</button>` : ''}
+                ${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>`
             : (isDailyAll
                 ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Re-download &amp; Compare (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet).</span></div>`

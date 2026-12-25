@@ -71,11 +71,11 @@
         return hRes.ok ? { ...hRes, transport: 'http' } : hRes;
     }
 
-    async function downloadOneChunk(target, sym, res, p, signal, forceRefresh = false, hfOnly = false) {
+    async function downloadOneChunk(target, sym, res, p, signal, forceRefresh = false, hfOnly = false, skipHf = false) {
         const seriesKey = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${res}`;
         const chunkKey = `${seriesKey}::${p.part_id}`;
         // Same-tab promise coalescing (when non-forceRefresh so independent diff verifies stay isolated)
-        if (!forceRefresh && _inFlightChunks.has(chunkKey)) return _inFlightChunks.get(chunkKey);
+        if (!forceRefresh && !skipHf && _inFlightChunks.has(chunkKey)) return _inFlightChunks.get(chunkKey);
         const exec = () => withPartLock(`sync_part::${chunkKey}`, async () => {
             if (signal?.aborted) return { ok: false, aborted: true };
             // Cross-tab reuse: if a sibling tab already saved/sealed this exact partition while we waited, skip HTTP!
@@ -86,8 +86,8 @@
                     return { ok: true, bars: Number(loc.bars), bytes: Number(loc.bytes || 0), partId: p.part_id, storage: loc.storage, state: loc.state, coalescedCrossTab: true };
                 }
             }
-            // 1. Completed past partitions: try public HF CDN Archive FIRST (and allow 1D when Live MT5 VPS is offline!)
-            if (!forceRefresh && root.TVHfArchiveClient?.tryFetchSealedPartition && root.TVHfArchiveClient.isArchivedPartEligible?.(res, p.part_id) && (hfOnly || String(res || '').toUpperCase() !== 'D')) {
+            // 1. Completed past partitions: try public HF CDN Archive FIRST (unless skipHf or forceRefresh; 1D only when VPS offline)
+            if (!forceRefresh && !skipHf && root.TVHfArchiveClient?.tryFetchSealedPartition && root.TVHfArchiveClient.isArchivedPartEligible?.(res, p.part_id) && (hfOnly || String(res || '').toUpperCase() !== 'D')) {
                 const hfRes = await root.TVHfArchiveClient.tryFetchSealedPartition(target.brokerNs, sym, res, p.part_id, signal);
                 if (hfRes?.ok && hfRes.u8) {
                     const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, hfRes.u8, {
@@ -134,7 +134,7 @@
             return { ok: false, error: 'Retry exhausted', partId: p.part_id };
         });
         const prom = exec();
-        if (!forceRefresh) {
+        if (!forceRefresh && !skipHf) {
             _inFlightChunks.set(chunkKey, prom);
             prom.finally(() => { if (_inFlightChunks.get(chunkKey) === prom) _inFlightChunks.delete(chunkKey); });
         }
@@ -154,8 +154,9 @@
         if (mResp.aborted) {
             return { handled: true, aborted: true, downloaded: 0, skippedCount: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
         }
-        // If Live MT5 VPS is offline/unreachable, fall back cleanly to public HF Archive manifest for past years!
-        if (!mResp.ok && root.TVHfArchiveClient?.buildFallbackManifest) {
+        const skipHf = Boolean(opts.skipHf);
+        // If Live MT5 VPS is offline/unreachable, fall back cleanly to public HF Archive manifest (unless skipHf)
+        if (!mResp.ok && !skipHf && root.TVHfArchiveClient?.buildFallbackManifest) {
             const hfMan = await root.TVHfArchiveClient.buildFallbackManifest(target.brokerNs, sym, normRes, opts.signal).catch(() => null);
             if (hfMan?.success) mResp = { ok: true, status: 200, transport: 'hf_archive', data: hfMan };
         }
@@ -202,7 +203,7 @@
                 const idx = cursor++;
                 const p = todo[idx];
                 opts.onProgress?.({ phase: 'downloading', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, partId: p.part_id, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${p.part_id} (${done + 1}/${total})`, errors: errors.slice(0, 3) });
-                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal, Boolean(opts.forceRefresh), mResp.transport === 'hf_archive');
+                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal, Boolean(opts.forceRefresh), mResp.transport === 'hf_archive', skipHf);
                 done++;
                 if (resOne.aborted) { aborted = true; return; }
                 if (resOne.ok) { totalBars += Number(resOne.bars || 0); totalBytes += Number(resOne.bytes || 0); }

@@ -455,6 +455,9 @@
             const emptyLimit = isMt5 ? 2 : 1; // FYERS 200 no_data is authoritative end; MT5 cold .hcc uses 2-chunk guard
 
             if (isMt5) {
+                if (!root.TVHfArchiveClient && typeof root.TVLazyLoadFeature === 'function') {
+                    await root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa2', { immediate: true }).catch(() => {});
+                }
                 const pTarget = root.TVPartitionSync?.syncSeriesPartitions ? resolveMt5BridgeTargetForBroker(job.broker, o.account) : null;
                 if (pTarget && root.TVPartitionPlan?.normalizeBaseRes?.(job.res)) {
                     const baseDone = stats.doneChunks;
@@ -463,6 +466,7 @@
                     const ps = await root.TVPartitionSync.syncSeriesPartitions(pTarget, job.fetchSym, job.res, job.fromSec, job.toSec, {
                         signal,
                         forceRefresh: Boolean(o.forceRefresh),
+                        skipHf: Boolean(o.skipHf),
                         onProgress: (st) => {
                             const pTot = Number(st.total || 0);
                             const pDone = Number(st.done || 0);
