@@ -38,7 +38,7 @@
         .cm-drawer-wrap{position:absolute;inset:0;z-index:45;display:flex;justify-content:flex-end;pointer-events:auto;}
         .cm-drawer-bg{position:absolute;inset:0;background:rgba(15,23,42,.26);backdrop-filter:blur(1.5px);}
         .cm-drawer-wrap.is-entering .cm-drawer-bg,.cm-pop-wrap.is-entering .cm-drawer-bg{animation:cmFadeSoft .16s ease;}
-        .cm-drawer-panel{position:relative;z-index:2;width:min(560px,95vw);height:100%;background:var(--fr-bg);border-left:1px solid var(--fr-bds);box-shadow:-12px 0 36px rgba(15,23,42,.18);display:flex;flex-direction:column;min-height:0;}
+        .cm-drawer-panel{position:relative;z-index:2;width:min(620px,96vw);height:100%;background:var(--fr-bg);border-left:1px solid var(--fr-bds);box-shadow:-12px 0 36px rgba(15,23,42,.18);display:flex;flex-direction:column;min-height:0;}
         .cm-drawer-wrap.is-entering .cm-drawer-panel{animation:cmSlideInRight .19s cubic-bezier(.22,.61,.36,1);}
         .cm-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--fr-bd);background:var(--fr-sub);flex-shrink:0;}
         .cm-drawer-title{font-size:13.5px;font-weight:800;color:var(--fr-fg);}
@@ -191,30 +191,57 @@
         .cm-anom-tabs button.active{background:var(--fr-acc);border-color:var(--fr-acc);color:#fff;}
         .cm-anom-list{display:flex;flex-direction:column;border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);overflow-y:auto;max-height:calc(100vh - 340px);min-height:160px;}
 
-        /* 5-Step Gap Probe Progress Drawer & SVG Plot */
-        .cm-pr-wrap{display:flex;flex-direction:column;gap:12px;}
-        .cm-pr-prog{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:9px;background:var(--fr-sub);border:1px solid var(--fr-bd);}
-        .cm-pr-steps{display:flex;flex-direction:column;gap:6px;}
-        .cm-pr-step{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border-radius:8px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
-        .cm-pr-ic{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;font-size:11px;font-weight:800;flex-shrink:0;}
+        /* Redesigned 4-Step Automatic Gap Audit Drawer & SVG Plot */
+        .cm-pr-wrap{display:flex;flex-direction:column;gap:10px;}
+        .cm-pr-top{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:8px;background:var(--fr-sub);border:1px solid var(--fr-bd);}
+        .cm-pr-top-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+        .cm-pr-top-lbl{font-size:11px;font-weight:700;color:var(--fr-fg);}
+        .cm-pr-pct{font-size:10.5px;font-weight:700;color:var(--fr-mut);font-variant-numeric:tabular-nums;}
+        .cm-pr-card{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
+        .cm-pr-repair{background:var(--fr-sub);}
+        .cm-pr-card-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+        .cm-pr-card-title{font-size:11.5px;font-weight:800;color:var(--fr-fg);}
+        .cm-pr-note{font-size:11px;color:var(--fr-fg);line-height:1.4;}
+        .cm-pr-mut{font-size:10px;color:var(--fr-mut);line-height:1.35;}
+        .cm-pr-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;}
+        .cm-pr-dates{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+        .cm-pr-chip{font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;border:1px solid var(--fr-bd);font-variant-numeric:tabular-nums;}
+        .cm-pr-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:3px;}
+        .cm-pr-kpi{display:flex;flex-direction:column;gap:1px;padding:6px 8px;border-radius:7px;background:var(--fr-bg);border:1px solid var(--fr-bd);min-width:0;}
+        .cm-pr-kpi.warn{border-color:rgba(217,119,6,.45);background:rgba(217,119,6,.06);}
+        .cm-pr-kpi.info{border-color:rgba(37,99,235,.35);background:rgba(37,99,235,.05);}
+        .cm-pr-kl{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--fr-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .cm-pr-kv{font-size:13.5px;font-weight:800;color:var(--fr-fg);font-variant-numeric:tabular-nums;line-height:1.15;}
+        .cm-pr-ks{font-size:9.5px;color:var(--fr-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .cm-pr-steps{display:flex;flex-direction:column;gap:4px;}
+        .cm-pr-row{display:flex;align-items:flex-start;gap:8px;padding:5px 8px;border-radius:7px;border:1px solid var(--fr-bd);background:var(--fr-sub);}
+        .cm-pr-row-b{min-width:0;flex:1;}
+        .cm-pr-ic{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;font-size:10px;font-weight:800;flex-shrink:0;margin-top:1px;}
         .cm-pr-ic.ok{background:rgba(5,150,105,.14);color:var(--fr-ok);}
         .cm-pr-ic.info{background:rgba(37,99,235,.12);color:var(--fr-acc);}
         .cm-pr-ic.run{background:rgba(217,119,6,.16);color:var(--fr-warn);}
         .cm-pr-ic.err{background:rgba(220,38,38,.12);color:var(--fr-err);}
-        .cm-pr-ic.idle{background:var(--fr-sub);color:var(--fr-mut);}
-        .cm-pr-title{font-size:11.5px;color:var(--fr-fg);}
-        .cm-pr-sub{font-size:10.5px;color:var(--fr-mut);line-height:1.35;margin-top:1px;word-break:break-word;}
-        .cm-pr-verdict{padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);font-size:12px;}
-        .cm-pr-verdict.ok{background:rgba(5,150,105,.08);border-color:rgba(5,150,105,.32);color:var(--fr-ok);}
-        .cm-pr-verdict.warn{background:rgba(217,119,6,.08);border-color:rgba(217,119,6,.36);color:var(--fr-warn);}
-        .cm-pr-verdict.err{background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.32);color:var(--fr-err);}
-        .cm-pr-verdict.info{background:rgba(37,99,235,.08);border-color:rgba(37,99,235,.30);color:var(--fr-acc);}
-        .cm-pr-plot{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
+        .cm-pr-ic.idle{background:var(--fr-bg);color:var(--fr-mut);}
+        .cm-pr-title{font-size:11px;color:var(--fr-fg);}
+        .cm-pr-sub{font-size:10px;color:var(--fr-mut);line-height:1.3;word-break:break-word;font-variant-numeric:tabular-nums;}
+        .cm-pr-verdict{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border-radius:9px;border:1px solid var(--fr-bd);font-size:12px;}
+        .cm-pr-v-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+        .cm-pr-v-dt{font-size:10px;font-weight:700;opacity:.75;font-variant-numeric:tabular-nums;}
+        .cm-pr-v-txt{font-size:11px;color:var(--fr-fg);opacity:.9;line-height:1.4;}
+        .cm-pr-verdict.ok{background:rgba(5,150,105,.07);border-color:rgba(5,150,105,.32);color:var(--fr-ok);}
+        .cm-pr-verdict.warn{background:rgba(217,119,6,.07);border-color:rgba(217,119,6,.36);color:var(--fr-warn);}
+        .cm-pr-verdict.err{background:rgba(220,38,38,.07);border-color:rgba(220,38,38,.32);color:var(--fr-err);}
+        .cm-pr-verdict.info{background:rgba(37,99,235,.07);border-color:rgba(37,99,235,.30);color:var(--fr-acc);}
+        .cm-pr-repbox{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:7px;background:var(--fr-bg);border:1px solid var(--fr-bd);font-size:10.5px;color:var(--fr-fg);}
+        .cm-pr-rep-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}
+        .cm-pr-rep-other summary{font-size:10px;color:var(--fr-mut);cursor:pointer;font-weight:600;user-select:none;}
+        .cm-pr-plot{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
         .cm-plot-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-        .cm-plot-box{display:flex;flex-direction:column;gap:4px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px;background:var(--fr-sub);min-width:0;}
+        .cm-plot-box{display:flex;flex-direction:column;gap:3px;border:1px solid var(--fr-bd);border-radius:7px;padding:5px 6px;background:var(--fr-sub);min-width:0;}
         .cm-plot-hd{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;color:var(--fr-mut);}
         .cm-plot-svg{width:100%;height:auto;display:block;background:var(--fr-bg);border-radius:4px;}
-        .cm-plot-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:110px;border:1px dashed var(--fr-bds);border-radius:7px;padding:10px;font-size:10.5px;color:var(--fr-mut);text-align:center;}
+        .cm-plot-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:105px;border:1px dashed var(--fr-bds);border-radius:7px;padding:10px;font-size:10.5px;color:var(--fr-mut);text-align:center;}
+        @media (max-width:560px){.cm-pr-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.cm-plot-grid{grid-template-columns:1fr;}}
 
         /* Responsive Left Slide-In Drawer */
         @media (max-width:960px){

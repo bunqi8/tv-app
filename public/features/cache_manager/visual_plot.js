@@ -38,7 +38,7 @@
     }
 
     function buildCandleMetaHtml(c, idx, list, { intraday = false, offsetSec = 0 } = {}) {
-        if (!c) return '<span class="cm-xh-hint">Hover chart for candle OHLCV, time &amp; gap details</span>';
+        if (!c) return '<span class="cm-xh-hint">Hover for OHLCV, time &amp; gap</span>';
         const tp = fmtTimePair(Number(c.time_ms || 0), offsetSec, intraday);
         const dtLbl = c.date && !intraday ? c.date : tp.utc;
         const chg = fmtDelta(c.close, c.open);
@@ -98,7 +98,7 @@
         _registry.set(plotId, { kind: 'candles', list, w, h, padL, padR, padT, padB, innerW, innerH, lo, hi, span, slotW, intraday, syncGroup, offsetSec });
         return `<div class="cm-plot-box" data-cm-plot-wrap="${esc(plotId)}">
             <div class="cm-plot-hd"><span>${esc(title)}</span><span>${list.length} bar${list.length === 1 ? '' : 's'}</span></div>
-            <div class="cm-xh-bar" data-cm-xh-readout="${esc(plotId)}"><span class="cm-xh-hint">Hover chart for candle OHLCV, time &amp; gap details</span></div>
+            <div class="cm-xh-bar" data-cm-xh-readout="${esc(plotId)}"><span class="cm-xh-hint">Hover for OHLCV, time &amp; gap</span></div>
             <svg viewBox="0 0 ${w} ${h}" class="cm-plot-svg" data-cm-plot-svg="${esc(plotId)}" data-cm-sync-group="${esc(syncGroup)}" role="img" aria-label="${esc(title)}" style="cursor:crosshair;touch-action:none;">
                 <text x="${padL}" y="12" font-size="9" fill="#64748b">${fmtPrice(hi)}</text>
                 <text x="${padL}" y="${h - 4}" font-size="9" fill="#64748b">${esc(firstLbl)}</text>
@@ -136,7 +136,7 @@
         _registry.set(plotId, { kind: 'overlay', dates, m, e, mBase, eBase, w, h, padL, padR, padT, padB, iw, ih });
         return `<div class="cm-plot-box" data-cm-plot-wrap="${esc(plotId)}">
             <div class="cm-plot-hd"><span>Normalized % Overlay (Close)</span><span><i style="color:#2563eb;">● MT5</i> · <i style="color:#d97706;">● Ext</i></span></div>
-            <div class="cm-xh-bar" data-cm-xh-readout="${esc(plotId)}"><span class="cm-xh-hint">Hover to compare MT5 vs External OHLC &amp; spread</span></div>
+            <div class="cm-xh-bar" data-cm-xh-readout="${esc(plotId)}"><span class="cm-xh-hint">Hover to compare MT5 vs Ext</span></div>
             <svg viewBox="0 0 ${w} ${h}" class="cm-plot-svg" data-cm-plot-svg="${esc(plotId)}" style="cursor:crosshair;touch-action:none;">${tx}${poly(e, ePct, '#d97706')}${poly(m, mPct, '#2563eb')}
                 <text x="${padL}" y="${h - 4}" font-size="9" fill="#64748b">${esc((dates[0] || '').slice(5))}</text>
                 <text x="${w - padR}" y="${h - 4}" font-size="9" fill="#64748b" text-anchor="end">${esc((dates[dates.length - 1] || '').slice(5))}</text>
@@ -165,7 +165,7 @@
 
     function _hideCrosshair(svg, readout, isOverlay = false) {
         svg.querySelectorAll('[data-xh-band],[data-xh-v],[data-xh-h],[data-xh-pl]').forEach((el) => { el.style.display = 'none'; });
-        if (readout) readout.innerHTML = `<span class="cm-xh-hint">${isOverlay ? 'Hover to compare MT5 vs External OHLC &amp; spread' : 'Hover chart for candle OHLCV, time &amp; gap details'}</span>`;
+        if (readout) readout.innerHTML = `<span class="cm-xh-hint">${isOverlay ? 'Hover to compare MT5 vs Ext' : 'Hover for OHLCV, time &amp; gap'}</span>`;
     }
 
     function bindCrosshairs(modal) {
