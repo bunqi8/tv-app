@@ -82,6 +82,7 @@ test('dock_styles.js provides left-grouped desktop tabs, violet Paper SIM, expli
     assert.ok(css.includes('#tv-de-swipe-handle'), 'closed mobile dock must show swipe-up grabber handle');
     assert.ok(css.includes('z-index: 100085'), 'Quick-Peek sheet must sit above crosshair quick rail (10045)');
     assert.ok(css.includes('#tv-bottom-dock #tv-dock-status-slot'), 'mobile dock must hide status pills both closed and open so tabs never squish');
+    assert.ok(css.includes('.tv-dock-tab-btn.tv-de-has-dot::before { display: none !important;'), 'must suppress legacy broker_panel_account_menu ::before dot');
     assert.ok(css.includes('.tv-bp-mob-kpis-btn > span:first-child { display: none !important; }'), 'open mobile broker header must deduplicate Eq so Hedge fits unclipped');
     const mcb = read('public/features/market_closed_badge.js');
     assert.ok(mcb.includes('@media (max-width: 560px)') && mcb.includes('.tv-mc-lbl { display: none; }'), 'mobile market status badge must collapse to dot so it never overlaps 5y/1y/6m');

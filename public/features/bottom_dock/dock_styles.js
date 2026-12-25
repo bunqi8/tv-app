@@ -87,7 +87,8 @@
             .theme-dark .tv-de-other-chip { color: #fbbf24; }
             .theme-dark .tv-de-sim-tag { color: #c4b5fd; background: rgba(139, 92, 246, 0.22); }
 
-            /* Hide redundant green WS sub-pill (status dot handles healthy WS cleanly) */
+            /* Hide redundant green WS sub-pill & legacy ::before status dot (tv-de-dot / tv-de-mdot owns status cleanly) */
+            .tv-dock-tab-btn.tv-de-has-dot::before { display: none !important; content: none !important; }
             .tv-dock-tab-btn.tv-de-has-dot .tv-dock-tab-sub.tv-de-hide-ws { display: none !important; }
 
             /* Subtle Quick-Peek chevron button inside each broker tab group */
@@ -204,6 +205,11 @@
                     padding: 5px 5px 2px 5px !important;
                     gap: 4px !important;
                     touch-action: pan-y;
+                }
+                #tv-bottom-dock.dock-open #tv-dock-strip {
+                    height: 44px !important;
+                    min-height: 44px !important;
+                    padding: 3px 5px !important;
                 }
                 #tv-dock-tabs {
                     display: flex !important;
