@@ -190,7 +190,8 @@
                     z-index: 30;
                 }
                 /* Reclaim width cleanly: desktop status pills & window icons live inside ••• Tools sheet */
-                #tv-bottom-dock #tv-dock-right {
+                #tv-bottom-dock #tv-dock-right,
+                #tv-bottom-dock #tv-dock-status-slot {
                     display: none !important;
                 }
                 #tv-dock-strip {

@@ -79,6 +79,7 @@ test('dock_styles.js provides left-grouped desktop tabs, flat borderless mobile 
     assert.ok(css.includes('height: 44px !important'), 'flat mobile bar must stay sleek 44px');
     assert.ok(css.includes('border: none !important') && css.includes('border-radius: 0 !important'), 'mobile tabs must be flat borderless segments (no box soup)');
     assert.ok(css.includes('#tv-de-mob-tools-btn'), 'mobile must expose ••• Tools button');
+    assert.ok(css.includes('#tv-bottom-dock #tv-dock-status-slot'), 'mobile must hide reparented #tv-dock-status-slot inside #tv-dock-tabs');
     assert.ok(pk.includes('Console & Diagnostics') && pk.includes('Deploy & Branches'), 'Tools sheet must expose Console and Deploy status');
     assert.ok(!accMenu.includes('.tv-dock-tab-btn::before'), 'legacy ::before dot must be removed from broker_panel_account_menu.js');
     assert.ok(css.includes('.tv-dock-tab-btn.tv-de-has-dot::before { display: none !important;'), 'must guard against duplicate ::before dots');
