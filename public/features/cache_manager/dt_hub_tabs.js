@@ -14,10 +14,10 @@
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms5', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru3', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd6', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm16', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms6', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd7', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm17', { immediate: true }).catch(() => {}),
         ]);
     }
 
@@ -64,7 +64,9 @@
         const btnC = modal.querySelector('#dt-hub-tab-cache');
         const switchTo = async (tab) => {
             const isC = tab === 'cache';
-            card.style.width = isC ? '1020px' : '620px';
+            card.style.boxSizing = 'border-box';
+            card.style.maxWidth = 'calc(100vw - 24px)';
+            card.style.width = isC ? 'min(1160px, calc(100vw - 24px))' : 'min(620px, calc(100vw - 24px))';
             timingPane.style.display = isC ? 'none' : 'flex';
             cachePane.style.display = isC ? 'flex' : 'none';
             if (footer) footer.style.display = isC ? 'none' : 'flex';

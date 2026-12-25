@@ -1,9 +1,9 @@
-/* Scalable Tabular Diff Review Panel for Saved Data Hub (`window.TVCacheDiffReviewUI`).
- * Handles both tiny 1-bar edits and 50,000+ bar differences cleanly in O(1) DOM:
- *   - Summary KPI strip (= unchanged, + added, ~ edited, - removed, affected span, max Δ close)
- *   - Day breakdown chips when total diffs > 50
+/* Scalable Zero-Scroll Diff Review Panel for Saved Data Hub (`window.TVCacheDiffReviewUI`).
+ * Handles both tiny edits and 50,000+ bar differences cleanly in O(1) DOM:
+ *   - 3x2 KPI summary strip (zero truncation on Affected Range / Max Δ Close)
+ *   - Exact post-resolution summary (how many updated, added, removed, and left unchanged)
  *   - Filter tabs (All / Edited / Removed / Added) + Prev/Next DuckDB pagination (25/page) + CSV Export
- *   - Tabular Local vs Server OHLC grid highlighting ONLY changed fields in amber; default = Keep Existing. */
+ *   - Zero-horizontal-scroll stacked OHLC comparison highlighting ONLY changed fields in amber. */
 (function (root) {
     'use strict';
 
@@ -32,9 +32,29 @@
     function fmtDelta(ob, nb) {
         if (!ob || !nb) return '—';
         const d = Number(nb.close) - Number(ob.close);
-        if (!Number.isFinite(d) || Math.abs(d) <= 1e-8) return '0';
+        if (!Number.isFinite(d) || Math.abs(d) <= 1e-8) return '<span class="mut">0</span>';
         const pct = Number(ob.close) > 0 ? ` (${d > 0 ? '+' : ''}${((d / Number(ob.close)) * 100).toFixed(2)}%)` : '';
         return `<span class="${d >= 0 ? 'cm-df-up' : 'cm-df-dn'}">${d > 0 ? '+' : ''}${esc(Number(d.toFixed(4)))}${esc(pct)}</span>`;
+    }
+
+    function formatResolvedSummary(r) {
+        const same = Number(r.same || 0), upd = Number(r.updated || 0), add = Number(r.added || 0), rem = Number(r.removed || 0);
+        const tot = Number(r.newCount || (same + upd + add));
+        if (r.resolved === 'applied') {
+            const parts = [
+                upd ? `${upd.toLocaleString()} edited` : '',
+                add ? `+${add.toLocaleString()} added` : '',
+                rem ? `${rem.toLocaleString()} removed` : '',
+                `${same.toLocaleString()} unchanged`,
+            ].filter(Boolean);
+            return `Applied · ${parts.join(' · ')} (${tot.toLocaleString()} total)`;
+        }
+        if (r.resolved === 'added_only') {
+            const skip = [upd ? `${upd.toLocaleString()} edited` : '', rem ? `${rem.toLocaleString()} removed` : ''].filter(Boolean).join(', ');
+            return `Added +${add.toLocaleString()} new · ${(same + upd).toLocaleString()} kept unchanged${skip ? ` (${skip} skipped)` : ''}`;
+        }
+        const disc = [upd ? `${upd.toLocaleString()} edited` : '', add ? `+${add.toLocaleString()} added` : '', rem ? `${rem.toLocaleString()} removed` : ''].filter(Boolean).join(', ');
+        return `Kept ${(same + upd + rem).toLocaleString()} unchanged${disc ? ` · discarded ${disc}` : ''}`;
     }
 
     function renderConflictTable(r) {
@@ -57,8 +77,8 @@
             <div class="info"><span>Added</span><b>+${Number(r.added || 0).toLocaleString()}</b></div>
             <div class="warn"><span>Edited</span><b>${Number(r.updated || 0).toLocaleString()}</b></div>
             <div class="err"><span>Removed</span><b>${Number(r.removed || 0).toLocaleString()}</b></div>
-            <div><span>Affected</span><b>${esc(spanTxt)}</b></div>
-            <div><span>Max Δ Close</span><b>${esc(maxDTxt)}</b></div>
+            <div><span>Affected</span><b title="${esc(spanTxt)}">${esc(spanTxt)}</b></div>
+            <div><span>Max Δ Close</span><b title="${esc(maxDTxt)}">${esc(maxDTxt)}</b></div>
         </div>`;
 
         const daysHtml = (totalAll > 50 && Array.isArray(r.dayBreakdown) && r.dayBreakdown.length)
@@ -76,16 +96,29 @@
 
         const trs = rows.length ? rows.map((s) => {
             const isAdd = s.kind === 'added', isRem = s.kind === 'removed';
-            const cls = isRem ? 'err' : (isAdd ? 'info' : 'warn');
-            const tag = isRem ? 'REMOVED' : (isAdd ? 'ADDED' : 'EDITED');
             if (isAdd) {
-                return `<tr class="is-add"><td class="mono">${esc(fmtTs(s.time))}</td><td><span class="cm-pill info cm-df-tag">${tag}</span></td><td colspan="2" class="mono">New server bar · ${fmtOhlcPair(null, s.newB, 'new')}</td><td class="mono mut">new</td></tr>`;
+                return `<tr class="is-add">
+                    <td class="cm-df-timecell"><div class="mono">${esc(fmtTs(s.time))}</div><span class="cm-pill info cm-df-tag">ADDED</span></td>
+                    <td class="cm-df-ohcell"><div class="cm-df-ohline"><span class="cm-df-ohk">New</span><span class="mono">${fmtOhlcPair(null, s.newB, 'new')}</span></div></td>
+                    <td class="mono mut cm-df-deltacell">new</td>
+                </tr>`;
             }
             if (isRem) {
-                return `<tr class="is-rem"><td class="mono">${esc(fmtTs(s.time))}</td><td><span class="cm-pill err cm-df-tag">${tag}</span></td><td colspan="2" class="mono">Local only · ${fmtOhlcPair(s.oldB, null, 'old')}</td><td class="mono mut">missing</td></tr>`;
+                return `<tr class="is-rem">
+                    <td class="cm-df-timecell"><div class="mono">${esc(fmtTs(s.time))}</div><span class="cm-pill err cm-df-tag">REMOVED</span></td>
+                    <td class="cm-df-ohcell"><div class="cm-df-ohline"><span class="cm-df-ohk">Old</span><span class="mono">${fmtOhlcPair(s.oldB, null, 'old')}</span></div></td>
+                    <td class="mono mut cm-df-deltacell">missing</td>
+                </tr>`;
             }
-            return `<tr class="is-upd"><td class="mono">${esc(fmtTs(s.time))}</td><td><span class="cm-pill ${cls} cm-df-tag">${tag}</span></td><td class="mono">${fmtOhlcPair(s.oldB, s.newB, 'old')}</td><td class="mono">${fmtOhlcPair(s.oldB, s.newB, 'new')}</td><td class="mono">${fmtDelta(s.oldB, s.newB)}</td></tr>`;
-        }).join('') : `<tr><td colspan="5" style="text-align:center;color:var(--fr-mut);padding:10px;">No rows match this filter.</td></tr>`;
+            return `<tr class="is-upd">
+                <td class="cm-df-timecell"><div class="mono">${esc(fmtTs(s.time))}</div><span class="cm-pill warn cm-df-tag">EDITED</span></td>
+                <td class="cm-df-ohcell">
+                    <div class="cm-df-ohline"><span class="cm-df-ohk">Old</span><span class="mono">${fmtOhlcPair(s.oldB, s.newB, 'old')}</span></div>
+                    <div class="cm-df-ohline"><span class="cm-df-ohk srv">New</span><span class="mono">${fmtOhlcPair(s.oldB, s.newB, 'new')}</span></div>
+                </td>
+                <td class="mono cm-df-deltacell">${fmtDelta(s.oldB, s.newB)}</td>
+            </tr>`;
+        }).join('') : `<tr><td colspan="3" style="text-align:center;color:var(--fr-mut);padding:10px;">No rows match this filter.</td></tr>`;
 
         const pager = totalFlt > 0 ? `<div class="cm-df-pager">
             <span>Showing ${off + 1}–${shownTo} of ${totalFlt.toLocaleString()}${!r.stagedNewBytes && totalFlt > PAGE_SIZE ? ' (first 25 cached; re-run compare to page)' : ''}</span>
@@ -95,7 +128,7 @@
             </div>` : ''}
         </div>` : '';
 
-        return `${kpis}${daysHtml}${filtBar}<div class="cm-df-tablewrap"><table class="cm-df-tbl"><thead><tr><th>Time (UTC)</th><th>Type</th><th>Local OHLC</th><th>Server OHLC</th><th>Δ Close</th></tr></thead><tbody>${trs}</tbody></table></div>${pager}`;
+        return `${kpis}${daysHtml}${filtBar}<div class="cm-df-tablewrap"><table class="cm-df-tbl"><thead><tr><th>Time · Type</th><th>Local (Old) / Server (New) OHLC</th><th style="text-align:right;">Δ Close</th></tr></thead><tbody>${trs}</tbody></table></div>${pager}`;
     }
 
     function renderPanelHtml(reviewState) {
@@ -109,11 +142,10 @@
         const rows = list.map((r) => {
             const pid = r.partId === 'all' ? 'All History' : (r.partId === 'rolling_30d' ? 'Last 30d' : r.partId);
             if (r.resolved) {
-                const lbl = r.resolved === 'discarded' ? 'Kept existing (discarded)' : (r.resolved === 'added_only' ? `Added new only (${Number(r.newCount || 0).toLocaleString()} bars)` : `Applied update (${Number(r.newCount || 0).toLocaleString()} bars)`);
-                return `<div class="cm-diff-row done"><strong>${esc(pid)}</strong><span class="cm-pill ok">${esc(lbl)}</span></div>`;
+                return `<div class="cm-diff-row done"><strong>${esc(pid)}</strong><span class="cm-pill ok">${esc(formatResolvedSummary(r))}</span></div>`;
             }
-            if (r.status === 'identical') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill ok">Identical · Kept</span></div>`;
-            if (r.status === 'additive_only') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill info">+${Number(r.added).toLocaleString()} new · Merged (sorted)</span></div>`;
+            if (r.status === 'identical') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill ok">Identical · ${Number(r.same || 0).toLocaleString()} kept unchanged</span></div>`;
+            if (r.status === 'additive_only') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill info">+${Number(r.added).toLocaleString()} added · ${Number(r.same || 0).toLocaleString()} unchanged (sorted)</span></div>`;
             if (r.status === 'downloaded') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill ok">Downloaded +${Number(r.added).toLocaleString()} bars</span></div>`;
             if (r.status === 'empty') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill mut">Server empty · Kept</span></div>`;
             if (r.status === 'error') return `<div class="cm-diff-row"><strong>${esc(pid)}</strong><span class="cm-pill err">Error: ${esc(r.error || 'failed')}</span></div>`;
@@ -160,7 +192,7 @@
         </div>`;
     }
 
-    const api = { PAGE_SIZE, renderPanelHtml };
+    const api = { PAGE_SIZE, renderPanelHtml, formatResolvedSummary };
     if (root) root.TVCacheDiffReviewUI = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

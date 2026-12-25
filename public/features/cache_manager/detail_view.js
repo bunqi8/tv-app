@@ -231,20 +231,33 @@
         const body = activeTab === 'partitions' ? renderPartitionsTab(sel, h) : (activeTab === 'activity' ? renderActivityTab(sel, h) : renderOverviewTab(sel, h));
 
         const siblings = Array.isArray(h.siblings) ? h.siblings : [sel];
+        const gapCountOf = (s) => (s?.internalGaps?.length || 0) + (s?.failedSpans?.length || 0);
+        const tfLblOf = (r) => (String(r || '').toUpperCase() === '5S' ? '5s' : (String(r || '').toUpperCase().startsWith('D') || String(r || '').toUpperCase() === '1D' ? '1D' : '1m'));
         const swServers = Array.from(new Set(siblings.map((s) => s.broker)));
         const swTfs = ['5S', '1', 'D'];
         const serverPills = swServers.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">Server</span>${swServers.map((brk) => {
-            const match = siblings.find((s) => s.broker === brk && s.res === sel.res) || siblings.find((s) => s.broker === brk);
+            const brkSibs = siblings.filter((s) => s.broker === brk);
+            const brkGaps = brkSibs.reduce((sum, s) => sum + gapCountOf(s), 0);
+            const match = (brkGaps && brk !== sel.broker ? brkSibs.find((s) => gapCountOf(s) > 0) : null) || brkSibs.find((s) => s.res === sel.res) || brkSibs[0];
             const lbl = match?.friendlyBroker || brk;
             const act = brk === sel.broker;
-            return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}</button>`;
+            return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${brkGaps ? ' warn' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}${brkGaps ? `<span class="cm-sw-badge">${brkGaps}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
         const tfMatches = swTfs.map((tf) => ({ tf, hit: siblings.find((s) => s.broker === sel.broker && (String(s.res).toUpperCase() === tf || (tf === 'D' && String(s.res).toUpperCase() === '1D'))) })).filter((x) => x.hit);
-        const tfPills = tfMatches.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">Timeframe</span>${tfMatches.map(({ tf, hit }) => {
+        const tfPills = tfMatches.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">TF</span>${tfMatches.map(({ tf, hit }) => {
             const lbl = tf === '5S' ? '5s' : (tf === 'D' ? '1D' : '1m');
-            const gCnt = (hit.internalGaps?.length || 0) + (hit.failedSpans?.length || 0);
-            return `<button type="button" class="cm-sw-pill${hit.key === sel.key ? ' active' : ''}${gCnt ? ' warn' : ''}" data-cm-select="${esc(hit.key)}">${lbl}${gCnt ? ` · ${gCnt}` : ''}</button>`;
+            const gCnt = gapCountOf(hit);
+            return `<button type="button" class="cm-sw-pill${hit.key === sel.key ? ' active' : ''}${gCnt ? ' warn' : ''}" data-cm-select="${esc(hit.key)}">${lbl}${gCnt ? `<span class="cm-sw-badge">${gCnt}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
+        const otherGapSibs = siblings.filter((s) => s.key !== sel.key && gapCountOf(s) > 0);
+        const totalOtherGaps = otherGapSibs.reduce((sum, s) => sum + gapCountOf(s), 0);
+        const otherGapBanner = totalOtherGaps > 0 ? `<div class="cm-gap-jump">
+            <div style="font-size:11px;font-weight:700;color:var(--fr-warn);">${totalOtherGaps} gap${totalOtherGaps === 1 ? '' : 's'} on other ${esc(sel.symbol)} feed${otherGapSibs.length === 1 ? '' : 's'} — click to open directly:</div>
+            <div class="cm-gap-chips">${otherGapSibs.map((s) => {
+                const gn = gapCountOf(s);
+                return `<button type="button" class="cm-gap-chip" data-cm-select="${esc(s.key)}">${esc(s.friendlyBroker || s.broker)} · ${esc(tfLblOf(s.res))} <b>(${gn} gap${gn === 1 ? '' : 's'})</b> →</button>`;
+            }).join('')}</div>
+        </div>` : '';
 
         return `<div class="cm-det-pane">
             <div class="cm-det-hd">
@@ -259,14 +272,14 @@
                         <button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger cm-btn-sm">${confirmDel ? 'Confirm?' : 'Delete'}</button>
                     </div>
                 </div>
-                ${serverPills}${tfPills}
+                ${(serverPills || tfPills) ? `<div class="cm-switch-grid">${serverPills}${tfPills}</div>` : ''}
                 <div class="cm-subtabs">
                     <button type="button" class="${activeTab === 'overview' ? 'active' : ''}" data-cm-subtab="overview">Overview</button>
                     <button type="button" class="${activeTab === 'partitions' ? 'active' : ''}" data-cm-subtab="partitions">Partitions${partN ? ` (${partN})` : ''}</button>
                     <button type="button" class="${activeTab === 'activity' ? 'active' : ''}" data-cm-subtab="activity">Activity${sel.callHistory?.length ? ` (${sel.callHistory.length})` : ''}</button>
                 </div>
             </div>
-            <div class="cm-det-body">${body}</div>
+            <div class="cm-det-body">${otherGapBanner}${body}</div>
         </div>`;
     }
 

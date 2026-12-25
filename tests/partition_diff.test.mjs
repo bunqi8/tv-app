@@ -70,13 +70,18 @@ test('TVCacheDiffReviewUI defaults conflicts to Discard / Keep Existing with cle
             },
         ],
     });
-    assert.ok(html.includes('Identical · Kept'));
-    assert.ok(html.includes('+120 new · Merged (sorted)'));
+    assert.ok(html.includes('Identical · ') && html.includes('kept unchanged'));
+    assert.ok(html.includes('+120 added · 0 unchanged (sorted)'));
     assert.ok(html.includes('Keep All Existing (Discard 1)'));
     assert.ok(html.includes('data-diff-act="discard"') && html.includes('data-diff-act="add_only"') && html.includes('data-diff-act="apply_new"'));
     assert.ok(html.includes('O:1') && html.includes('C:1.5') && html.includes('C:1.8') && html.includes('cm-df-chg'));
-    const doneHtml = DR.renderPanelHtml({ symbol: 'BTCUSD', results: [{ partId: '2026', status: 'has_conflicts', resolved: 'discarded', updated: 1, removed: 0, added: 35 }] });
+    const doneHtml = DR.renderPanelHtml({ symbol: 'BTCUSD', results: [{ partId: '2026', status: 'has_conflicts', resolved: 'discarded', same: 507525, updated: 1, removed: 0, added: 35 }] });
     assert.ok(doneHtml.includes('All 1 checked partition(s) verified and reviewed.'), 'resolved conflict must not report "All 0 checked"');
+    assert.ok(doneHtml.includes('Kept 507,526 unchanged · discarded 1 edited, +35 added'));
+    const appliedTxt = DR.formatResolvedSummary({ resolved: 'applied', same: 507525, updated: 1, added: 2, removed: 0, newCount: 507528 });
+    assert.equal(appliedTxt, 'Applied · 1 edited · +2 added · 507,525 unchanged (507,528 total)');
+    const addOnlyTxt = DR.formatResolvedSummary({ resolved: 'added_only', same: 507525, updated: 1, added: 2, removed: 0, newCount: 507528 });
+    assert.equal(addOnlyTxt, 'Added +2 new · 507,526 kept unchanged (1 edited skipped)');
     const big = PD.diffBarArrays(
         Array.from({ length: 80 }, (_, i) => ({ time: Date.UTC(2026, 5, 1) + i * 60000, open: 10, high: 12, low: 9, close: 10, volume: 1 })),
         Array.from({ length: 80 }, (_, i) => ({ time: Date.UTC(2026, 5, 1) + i * 60000, open: 10, high: 12, low: 9, close: 11, volume: 1 })),

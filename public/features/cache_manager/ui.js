@@ -126,7 +126,7 @@
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy7', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru3', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
             if (!global.TVPaperHistoryPrefetch) loads.push(global.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }).catch(() => {}));
         }
         if (loads.length) await Promise.all(loads);
@@ -377,7 +377,12 @@
             const hCls = g.gapCount ? 'warn' : 'ok';
             const hTxt = g.gapCount ? `${g.gapCount} gap${g.gapCount === 1 ? '' : 's'}` : 'Healthy';
             const tfTags = g.tfs.map((t) => `<span class="cm-item-tf">${t === '5S' ? '5s' : (t === 'D' ? '1D' : '1m')}</span>`).join('');
-            const pickKey = (isSel ? STATE.selectedKey : (g.entries.find((e) => target.baseRes && canonRes(e.res) === target.baseRes)?.key || g.entries.find((e) => canonRes(e.res) === '1')?.key || g.entries[0]?.key || ''));
+            const pickKey = isSel
+                ? STATE.selectedKey
+                : (g.entries.find((e) => ((e.internalGaps?.length || 0) + (e.failedSpans?.length || 0)) > 0)?.key
+                    || g.entries.find((e) => target.baseRes && canonRes(e.res) === target.baseRes)?.key
+                    || g.entries.find((e) => canonRes(e.res) === '1')?.key
+                    || g.entries[0]?.key || '');
             const srvTxt = g.servers.length === 1 ? g.servers[0] : `${g.servers.length} servers`;
             return `<div class="cm-item${isSel ? ' active' : ''}" data-cm-select="${esc(pickKey)}">
                 <div class="cm-item-row">
@@ -581,7 +586,12 @@
                     const entry = STATE.diffReview?.results?.find((r) => r.partId === pid);
                     if (!entry || !global.TVPartitionDiff?.resolveConflict) return;
                     const out = await global.TVPartitionDiff.resolveConflict(entry, act, STATE.diffReview.target);
-                    if (out?.ok) { entry.resolved = out.action; if (out.bars) entry.newCount = out.bars; global.FyersAPI?.showToast?.(`${pid}: ${out.action === 'discarded' ? 'Kept existing data' : (out.action === 'added_only' ? 'Added new bars only' : 'Applied broker update')}`, out.action === 'discarded' ? 'info' : 'success', 2600); }
+                    if (out?.ok) {
+                        entry.resolved = out.action;
+                        if (out.bars) entry.newCount = out.bars;
+                        const summary = global.TVCacheDiffReviewUI?.formatResolvedSummary ? global.TVCacheDiffReviewUI.formatResolvedSummary(entry) : out.action;
+                        global.FyersAPI?.showToast?.(`${pid}: ${summary}`, out.action === 'discarded' ? 'info' : 'success', 3200);
+                    }
                     else global.FyersAPI?.showToast?.(out?.error || 'Action failed', 'error', 3000);
                     redraw();
                 };
