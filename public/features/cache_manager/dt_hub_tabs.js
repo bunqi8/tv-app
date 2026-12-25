@@ -10,7 +10,7 @@
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp3', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps7', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy7', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy8', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),

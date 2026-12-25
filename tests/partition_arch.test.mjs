@@ -120,6 +120,7 @@ test('classifyPartitionResolution, sealed immutability, open OPFS gap fix, and y
     const syncSrc = readRel('public/features/tv_bar_cache/partition_sync.js');
     assert.ok(syncSrc.includes("if (loc.state === 'sealed' && Number(loc.bars || 0) > 0) return false;"), 'syncSeriesPartitions must skip locally sealed years');
     assert.ok(syncSrc.includes('autoSeal'), 'syncSeriesPartitions must auto-seal completed years');
+    assert.ok(syncSrc.includes('sync_part::') && syncSrc.includes('_inFlightChunks') && syncSrc.includes('BroadcastChannel'), 'partition_sync must coalesce same-tab, cross-tab via Web Locks, and broadcast updates');
 
     const hubSrc = readRel('public/features/tv_bar_cache/cache_hub.js');
     assert.ok(hubSrc.includes('verifiedSpans') && hubSrc.includes('p.bars || 0) >= 400000'), 'cache_hub must include verified open OPFS partitions to kill false active-year gaps');
