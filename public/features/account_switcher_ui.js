@@ -90,6 +90,11 @@
             .tv-asw-scroll::-webkit-scrollbar-thumb { background: ${border}; border-radius: 999px; }
             #tv-acc-sw-paper-box { margin: 0 !important; padding: 0 !important; border: none !important; background: transparent !important; }
             #tv-paper-sw-enter { background: transparent !important; color: #7c3aed !important; border-color: rgba(124,58,237,0.34) !important; font-size: 10px !important; padding: 2px 7px !important; }
+            #tv-paper-sw-enter:hover { background: rgba(124,58,237,0.12) !important; border-color: #7c3aed !important; color: ${dark ? '#ddd6fe' : '#6d28d9'} !important; }
+            #tv-paper-sw-enter:active { transform: scale(0.97); }
+            .tv-asw-scr-btn { height: 20px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 700; cursor: pointer; border: 1px solid rgba(124,58,237,0.36); background: transparent; color: ${dark ? '#c4b5fd' : '#7c3aed'}; flex-shrink: 0; }
+            .tv-asw-scr-btn.is-save { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+            .tv-asw-scr-btn.is-disc:hover { border-color: #f23645; color: #f23645; }
             .tv-asw-row, .tv-paper-sw-row, .tv-acc-sw-fyers-row {
                 display: flex !important; align-items: center !important; justify-content: space-between !important;
                 gap: 8px !important; position: relative !important;
@@ -189,9 +194,11 @@
     };
 
     function isStrategyPaperRow(el) {
-        const pid = el?.getAttribute?.('data-paper-id');
+        const pid = String(el?.getAttribute?.('data-paper-id') || '');
+        if (pid.startsWith('paper_scratch_')) return false;
         if (pid && global.PaperTrading?.getAccounts) {
-            const acc = global.PaperTrading.getAccounts().find((a) => a && String(a.id) === String(pid));
+            const acc = global.PaperTrading.getAccounts().find((a) => a && String(a.id) === pid);
+            if (acc?.scratch) return false;
             if (acc && (acc.strategyName || acc.strategyId || acc.brokerBindMode === 'strict_broker_server')) return true;
         }
         const txt = String(el?.textContent || '');
@@ -265,6 +272,18 @@
             const subLine = el.children?.[0]?.children?.[1];
             if (subLine && /^\s*\d+:\d+\s*·\s*[A-Z]{3}\s*$/.test(String(subLine.textContent || ''))) {
                 subLine.classList?.add('tv-asw-hide-noise');
+            }
+            if (String(pid || '').startsWith('paper_scratch_') && el.children?.[1] && !el.querySelector?.('.tv-asw-scr-btn')) {
+                if (typeof document !== 'undefined' && document.createElement) {
+                    const rw = el.children[1];
+                    const sb = document.createElement('button');
+                    sb.type = 'button'; sb.className = 'tv-asw-scr-btn is-save'; sb.textContent = 'Save';
+                    sb.onclick = (e) => { e.stopPropagation(); const p = el.closest?.('.tv-asw-pop'); if (p) p.style.display = 'none'; global.TVPaperScratch?.saveToPermanent?.(); };
+                    const db = document.createElement('button');
+                    db.type = 'button'; db.className = 'tv-asw-scr-btn is-disc'; db.textContent = 'Discard';
+                    db.onclick = (e) => { e.stopPropagation(); const p = el.closest?.('.tv-asw-pop'); if (p) p.style.display = 'none'; global.TVPaperScratch?.discard?.(); };
+                    rw.appendChild(sb); rw.appendChild(db);
+                }
             }
         }
     }

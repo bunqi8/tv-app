@@ -482,27 +482,38 @@
             .tv-de-pk-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12.5px; font-weight: 700; }
             .tv-de-pk-search { width: 100%; height: 30px; padding: 0 10px; margin-bottom: 6px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.24)); background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.06)); color: inherit; font-size: 11.5px; outline: none; }
             .tv-de-pk-search:focus { border-color: #2962ff; box-shadow: 0 0 0 3px rgba(41, 98, 255, 0.14); }
-            .tv-de-pk-filters { display: flex; gap: 4px; margin-bottom: 7px; flex-wrap: wrap; }
-            .tv-de-pk-flt { height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.24)); background: transparent; color: var(--tv-dock-muted, #64748b); font-size: 10.5px; font-weight: 700; cursor: pointer; }
-            .tv-de-pk-flt:hover { border-color: rgba(41, 98, 255, 0.42); color: inherit; }
-            .tv-de-pk-flt.is-on { background: #2962ff; border-color: #2962ff; color: #fff; }
-            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 5px; max-height: min(48vh, 320px); overflow-y: auto; padding-right: 1px; scrollbar-width: thin; }
+            .tv-de-pk-grp { font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--tv-dock-muted, #64748b); padding: 6px 3px 3px; flex-shrink: 0; }
+            .tv-de-pk-grp:first-child { padding-top: 1px; }
+            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 4px; max-height: min(56vh, 380px); overflow-y: auto; overflow-x: hidden; padding: 1px 2px 1px 0; scrollbar-width: thin; }
             .tv-de-pk-row {
-                display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 7px 9px;
-                border-radius: 8px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.18)); background: transparent;
+                display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; flex-shrink: 0; box-sizing: border-box;
+                min-height: 44px; padding: 7px 9px; border-radius: 8px;
+                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.16)); background: transparent;
                 color: inherit; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums;
             }
-            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 48px; }
-            .tv-de-pk-row:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.06)); border-color: rgba(41, 98, 255, 0.34); transform: translateY(-0.5px); }
+            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 46px; }
+            .tv-de-pk-row:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.06)); border-color: rgba(41, 98, 255, 0.34); }
             .tv-de-pk-row:active { transform: scale(0.99); }
-            .tv-de-pk-row.is-active { border-color: rgba(41, 98, 255, 0.48); background: rgba(41, 98, 255, 0.075); box-shadow: inset 3px 0 0 #2962ff; }
-            .tv-de-pk-row[data-broker="paper"].is-active { border-color: rgba(124, 58, 237, 0.5); background: rgba(124, 58, 237, 0.08); box-shadow: inset 3px 0 0 #7c3aed; }
+            .tv-de-pk-row.is-active { border-color: rgba(41, 98, 255, 0.48); background: rgba(41, 98, 255, 0.07); box-shadow: inset 3px 0 0 #2962ff; }
+            .tv-de-pk-row[data-broker="paper"].is-active { border-color: rgba(124, 58, 237, 0.5); background: rgba(124, 58, 237, 0.075); box-shadow: inset 3px 0 0 #7c3aed; }
             .tv-de-pk-row.is-kbd { outline: 2px solid #2962ff; outline-offset: -1px; }
+            .tv-de-pk-row.tv-de-pk-hidden { display: none !important; }
+            .tv-de-pk-toggle {
+                width: 100%; height: 26px; flex-shrink: 0; margin: 2px 0; padding: 0 8px;
+                display: flex; align-items: center; justify-content: space-between;
+                border-radius: 6px; border: 1px dashed var(--tv-dock-border, rgba(100, 116, 139, 0.24));
+                background: transparent; color: var(--tv-dock-muted, #64748b); font-size: 10.5px; font-weight: 700; cursor: pointer;
+            }
+            .tv-de-pk-toggle:hover { background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.06)); color: inherit; }
             .tv-de-pk-tag { font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 4px; letter-spacing: 0.02em; text-transform: uppercase; background: rgba(100, 116, 139, 0.14); color: var(--tv-dock-muted, #64748b); flex-shrink: 0; }
-            .tv-de-pk-tag.is-active { background: #2962ff; color: #fff; }
-            .tv-de-pk-tag.is-paper { background: rgba(124, 58, 237, 0.15); color: #7c3aed; }
-            .theme-dark .tv-de-pk-tag.is-paper { color: #c4b5fd; }
             .tv-de-pk-tag.is-cnt { background: rgba(41, 98, 255, 0.12); color: #2962ff; }
+            .tv-de-pk-muted { color: var(--tv-dock-muted, #64748b); }
+            .tv-de-pk-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.18)); }
+            .tv-de-pk-links { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--tv-dock-muted, #64748b); }
+            .tv-de-pk-link { border: none; background: transparent; color: inherit; font-size: 11px; font-weight: 600; cursor: pointer; padding: 2px 5px; border-radius: 5px; }
+            .tv-de-pk-link:hover { color: #2962ff; background: rgba(41, 98, 255, 0.08); }
+            .tv-de-pk-manage { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.28)); background: transparent; color: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+            .tv-de-pk-manage:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.08)); border-color: rgba(41, 98, 255, 0.42); }
             .tv-de-pk-act:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.08)); border-color: rgba(41, 98, 255, 0.4); }
             .tv-de-pk-act:active { transform: scale(0.96); }
             .tv-de-pk-seg {

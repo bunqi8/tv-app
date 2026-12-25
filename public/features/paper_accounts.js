@@ -22,6 +22,8 @@
     const SYNC_CHANNEL = 'tv_paper_sync_v1';
     const PRESENCE_TTL_MS = 25000;
     const WINDOW_INSTANCE_ID = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const isScratchPaperId = (id) => String(id || '').startsWith('paper_scratch_');
+    const isEphemeralPaperId = (id) => { const s = String(id || ''); return s.startsWith('paper_temp_') || s.startsWith('paper_scratch_'); };
 
     function mintTabId() {
         return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -161,7 +163,7 @@
         }
 
         async putOpenState(record) {
-            if (record && String(record.accountId || record.scopeKey || '').startsWith('paper_temp_')) return true;
+            if (record && isEphemeralPaperId(record.accountId || record.scopeKey)) return true;
             const db = await this.open();
             if (!db || !record) return false;
             return new Promise((resolve) => {
@@ -175,7 +177,7 @@
         }
 
         async addHistory(row) {
-            if (row && String(row.accountId || '').startsWith('paper_temp_')) return null;
+            if (row && isEphemeralPaperId(row.accountId)) return null;
             const db = await this.open();
             if (!db) return null;
             return new Promise((resolve) => {
@@ -203,7 +205,19 @@
         }
 
         async addLedger(row) {
-            if (row && String(row.accountId || '').startsWith('paper_temp_')) return null;
+            if (row && isEphemeralPaperId(row.accountId)) {
+                if (isScratchPaperId(row.accountId) && typeof window !== 'undefined' && window.PaperTrading) {
+                    const pt = window.PaperTrading;
+                    if (!pt._tempLedgerMap) pt._tempLedgerMap = new Map();
+                    const k = `${row.accountId}::${row.scope || 'main'}`;
+                    const arr = pt._tempLedgerMap.get(k) || [];
+                    arr.unshift(row);
+                    if (arr.length > 1000) arr.length = 1000;
+                    pt._tempLedgerMap.set(k, arr);
+                    window.TVPaperScratch?.schedulePersist?.(row.accountId);
+                }
+                return null;
+            }
             const db = await this.open();
             if (!db) return null;
             return new Promise((resolve) => {
@@ -532,7 +546,7 @@
 
     function writeMetaRegistry(meta) {
         try {
-            const clean = meta && Array.isArray(meta.accounts) ? { ...meta, accounts: meta.accounts.filter((a) => a && !a.ephemeral && !String(a.id || '').startsWith('paper_temp_')) } : meta;
+            const clean = meta && Array.isArray(meta.accounts) ? { ...meta, accounts: meta.accounts.filter((a) => a && !a.ephemeral && !isEphemeralPaperId(a.id)) } : meta;
             localStorage.setItem(META_KEY, JSON.stringify(clean));
         } catch (_) {}
     }
@@ -550,7 +564,7 @@
     function writeHotCache(cache) {
         try {
             const filtered = {};
-            for (const k of Object.keys(cache || {})) { if (!k.startsWith('paper_temp_')) filtered[k] = cache[k]; }
+            for (const k of Object.keys(cache || {})) { if (!k.startsWith('paper_temp_')) { if (!k.startsWith('paper_scratch_')) filtered[k] = cache[k]; } }
             const raw = JSON.stringify(filtered);
             if (raw === _lastHotCacheJson) return;
             _lastHotCacheJson = raw;
@@ -947,12 +961,16 @@
             rec.orders = this.state.orders;
             rec.nextTicket = this.state.nextTicket;
         }
-        _lastTickHotLsAt = Date.now();
-        writeHotCache(this._hotCache);
-        dbStore.putOpenState({ ...rec }).catch(() => {});
-        this.publishTabPresence?.(true);
-        if (bc) {
-            try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, tabId: this.getTabId(), windowId: WINDOW_INSTANCE_ID, ts: Date.now() }); } catch (_) {}
+        if (isEphemeralPaperId(targetKey)) {
+            if (isScratchPaperId(targetKey)) window.TVPaperScratch?.schedulePersist?.(acc?.id);
+        } else {
+            _lastTickHotLsAt = Date.now();
+            writeHotCache(this._hotCache);
+            dbStore.putOpenState({ ...rec }).catch(() => {});
+            this.publishTabPresence?.(true);
+            if (bc) {
+                try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, tabId: this.getTabId(), windowId: WINDOW_INSTANCE_ID, ts: Date.now() }); } catch (_) {}
+            }
         }
         this.notifyListeners();
     };
@@ -966,11 +984,15 @@
                 const targetKey = scopeKey || (hot && hot.scopeKey);
                 const rec = (targetKey && this._hotCache[targetKey]) || hot;
                 if (rec) {
-                    dbStore.putOpenState({ ...rec }).catch(() => {});
-                    const now = Date.now();
-                    if ((now - _lastTickHotLsAt) >= 30000) {
-                        _lastTickHotLsAt = now;
-                        writeHotCache(this._hotCache);
+                    if (isEphemeralPaperId(targetKey)) {
+                        if (isScratchPaperId(targetKey)) window.TVPaperScratch?.schedulePersist?.(String(targetKey).split('::')[0]);
+                    } else {
+                        dbStore.putOpenState({ ...rec }).catch(() => {});
+                        const now = Date.now();
+                        if ((now - _lastTickHotLsAt) >= 30000) {
+                            _lastTickHotLsAt = now;
+                            writeHotCache(this._hotCache);
+                        }
                     }
                 }
             } catch (_) {}
@@ -980,8 +1002,8 @@
     engine.hydrateScope = async function (accountId, scope = null) {
         const sc = scope || this.getActiveScope(accountId);
         const key = `${accountId}::${sc}`;
-        // Ephemeral Temp Paper accounts live strictly in memory (zero IDB rows) — never overwrite with empty IDB read!
-        if (String(accountId || '').startsWith('paper_temp_')) {
+        // Ephemeral Temp / Scratch Paper accounts live strictly in memory/sessionStorage (zero IDB rows)
+        if (String(accountId || '').startsWith('paper_temp_') || isScratchPaperId(accountId)) {
             this._hydratedScopes.add(key);
             return;
         }
@@ -1788,7 +1810,7 @@
     engine.queryHistoryPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
-        if (String(accId || '').startsWith('paper_temp_')) {
+        if (isEphemeralPaperId(accId)) {
             const rows = this._historyMemCache.get(`${accId}::${sc}`) || [];
             const start = Math.max(0, page * pageSize);
             return Promise.resolve({ totalCount: rows.length, items: rows.slice(start, start + pageSize), page, pageSize });
@@ -1799,7 +1821,7 @@
     engine.queryLedgerPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
-        if (String(accId || '').startsWith('paper_temp_')) {
+        if (isEphemeralPaperId(accId)) {
             const rows = (this._tempLedgerMap && this._tempLedgerMap.get(`${accId}::${sc}`)) || [];
             const start = Math.max(0, page * pageSize);
             return Promise.resolve({ totalCount: rows.length, items: rows.slice(start, start + pageSize), page, pageSize });
@@ -1811,10 +1833,13 @@
         const accId = accountId || this.getTabAccountId();
         const sc = scope || this.getActiveScope(accId);
         const key = `${accId}::${sc}`;
-        if (String(accId || '').startsWith('paper_temp_') && typeof window.TVTempPaper?.computeStats === 'function') {
-            const st = window.TVTempPaper.computeStats(accId, sc);
-            this._statsCache.set(key, st);
-            return st;
+        if (isEphemeralPaperId(accId)) {
+            const fn = isScratchPaperId(accId) ? window.TVPaperScratch?.computeStats : window.TVTempPaper?.computeStats;
+            if (typeof fn === 'function') {
+                const st = fn(accId, sc);
+                this._statsCache.set(key, st);
+                return st;
+            }
         }
         const st = await dbStore.computeStats(accId, sc);
         this._statsCache.set(key, st);
@@ -1866,7 +1891,7 @@
         let updatedAny = false;
         const tasks = [];
         for (const a of accs) {
-            if (!a || !a.id) continue;
+            if (!a || !a.id || isEphemeralPaperId(a.id)) continue;
             const scopes = (a.replayPermission === 'all_isolated' || window.TVPaperModeScopes?.hasBacktestLedger?.(a, this)) ? ['main', 'replay', 'backtest'] : (a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main']);
             for (const sc of scopes) {
                 const key = `${a.id}::${sc}`;
@@ -1918,7 +1943,7 @@
         };
 
         for (const a of accs) {
-            if (!a || !a.id) continue;
+            if (!a || !a.id || isEphemeralPaperId(a.id)) continue;
             const aid = String(a.id);
             const cur = String(a.currency || 'USD').toUpperCase();
             const curSym = fmtCurSym(cur);
@@ -5911,13 +5936,15 @@
             };
             const list = this._historyMemCache.get(hot.scopeKey) || [];
             const isTempHist = String(accountId || '').startsWith('paper_temp_');
+            const isEphHist = isTempHist || isScratchPaperId(accountId);
             list.unshift(row);
             const maxMemHist = isTempHist ? 500000 : 400;
             if (list.length > maxMemHist) list.length = maxMemHist;
             this._historyMemCache.set(hot.scopeKey, list);
-            if (isTempHist) {
-                const st = window.TVTempPaper?.computeStats?.(accountId, scope);
+            if (isEphHist) {
+                const st = isTempHist ? window.TVTempPaper?.computeStats?.(accountId, scope) : window.TVPaperScratch?.computeStats?.(accountId, scope);
                 if (st) this._statsCache.set(hot.scopeKey, st);
+                if (!isTempHist) window.TVPaperScratch?.schedulePersist?.(accountId);
                 try { this._notifyListeners(); } catch (_) {}
             } else {
                 dbStore.addHistory(row).then(() => {
@@ -6301,13 +6328,15 @@
         };
         const list = this._historyMemCache.get(hot.scopeKey) || [];
         const isTempHist = String(accountId || '').startsWith('paper_temp_');
+        const isEphHist = isTempHist || isScratchPaperId(accountId);
         list.unshift(row);
         const maxMemHist = isTempHist ? 500000 : 400;
         if (list.length > maxMemHist) list.length = maxMemHist;
         this._historyMemCache.set(hot.scopeKey, list);
-        if (isTempHist) {
-            const st = window.TVTempPaper?.computeStats?.(accountId, scope);
+        if (isEphHist) {
+            const st = isTempHist ? window.TVTempPaper?.computeStats?.(accountId, scope) : window.TVPaperScratch?.computeStats?.(accountId, scope);
             if (st) this._statsCache.set(hot.scopeKey, st);
+            if (!isTempHist) window.TVPaperScratch?.schedulePersist?.(accountId);
             try { this._notifyListeners(); } catch (_) {}
         } else {
             dbStore.addHistory(row).then(() => {
@@ -8314,8 +8343,12 @@
                 enterBtn.onclick = (e) => {
                     e.stopPropagation();
                     pop.style.display = 'none';
-                    engine.setTabPaperMode(true, engine.getTabAccountId());
-                    window.FyersAPI?.showToast?.(`Tab locked to Paper Mode (${engine.getAccountById()?.name})`, 'info');
+                    if (window.TVPaperScratch?.activate) {
+                        window.TVPaperScratch.activate({ reset: true });
+                    } else {
+                        engine.setTabPaperMode(true, engine.getTabAccountId());
+                        window.FyersAPI?.showToast?.(`Tab locked to Paper Mode (${engine.getAccountById()?.name})`, 'info');
+                    }
                 };
             }
             const exitBtn = pop.querySelector('#tv-paper-sw-exit');

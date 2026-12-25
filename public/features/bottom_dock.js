@@ -162,7 +162,7 @@
             this.bindGlobalSyncEvents();
 
             window.__tvBottomDockActive = true; this.syncLayout();
-            if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature('features/bottom_dock/dock_enhance.js', { immediate: true }).catch(() => {});
+            if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature('features/bottom_dock/dock_enhance.js?v=20261225de2', { immediate: true }).catch(() => {});
         }
 
         loadState() {

@@ -161,6 +161,7 @@
             ? rawAccounts.filter((a) => {
                 if (!a) return false;
                 const id = String(a.id || '');
+                if (a.scratch || id.startsWith('paper_scratch_')) return false;
                 if (id.startsWith('paper_temp_') && !id.startsWith('paper_temp_strat_') && !id.startsWith('paper_temp_hl_') && !id.startsWith('paper_temp_tv_')) {
                     const nm = String(a.strategyName || '').trim().toLowerCase();
                     if (nm && unifiedStrats.has(nm)) return false;
