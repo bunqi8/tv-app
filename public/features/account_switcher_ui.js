@@ -106,6 +106,12 @@
             .tv-acc-sw-fyers-row > div:first-child > div:first-child {
                 flex-wrap: nowrap !important; white-space: nowrap !important; overflow: hidden !important;
             }
+            .tv-asw-row > div:first-child > div:nth-child(2),
+            .tv-paper-sw-row > div:first-child > div:nth-child(2),
+            .tv-acc-sw-fyers-row > div:first-child > div:nth-child(2) {
+                white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+            }
+            .tv-asw-pop .tv-asw-hidden { display: none !important; }
             .tv-asw-row:hover, .tv-paper-sw-row:hover, .tv-acc-sw-fyers-row:hover {
                 background: ${hover} !important; border-color: rgba(41,98,255,0.34) !important; transform: translateY(-0.5px);
             }
@@ -218,7 +224,7 @@
                     const pTxt = (m.positions?.length || 0) > 0 ? `${m.positions.length}P` : 'Flat';
                     if (pnlEl.textContent !== pTxt) pnlEl.textContent = pTxt;
                     pnlEl.classList.remove('tv-asw-pnl-pos', 'tv-asw-pnl-neg');
-                    pnlEl.style.color = '';
+                    pnlEl.style.color = isDarkTheme() ? '#94a3b8' : '#64748b';
                 }
             }
             const titleLine = el.children?.[0]?.children?.[0];
@@ -382,7 +388,7 @@
             btn.textContent = expandedGroups[kind] ? 'Show less' : `Show ${hiddenN} more ${kind} account${hiddenN === 1 ? '' : 's'}…`;
         };
 
-        const getVisibleRows = () => rows.filter((r) => r.style.display !== 'none');
+        const getVisibleRows = () => rows.filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none');
 
         const applyFilter = () => {
             const q = String(searchInput?.value || '').trim().toLowerCase();
@@ -407,6 +413,7 @@
                         else if (!isPaperRow && !expandedGroups.live && liveShown >= DEFAULT_COLLAPSE_LIMIT) { visible = false; liveHidden++; }
                     }
                 }
+                r.classList.toggle('tv-asw-hidden', !visible);
                 r.style.display = visible ? 'flex' : 'none';
                 r.classList.remove('is-kbd');
                 if (visible) {
@@ -433,8 +440,8 @@
                 () => { expandedGroups.strat = !expandedGroups.strat; applyFilter(); },
                 lastPaper || paperBox
             );
-            ensureMoreBtn('paper', expandedGroups.paper ? 0 : paperHidden, lastPaper || paperBox);
-            ensureMoreBtn('live', expandedGroups.live ? 0 : liveHidden, lastLive);
+            ensureMoreBtn('paper', expandedGroups.paper ? (paperShown > DEFAULT_COLLAPSE_LIMIT ? paperShown : 0) : paperHidden, lastPaper || paperBox);
+            ensureMoreBtn('live', expandedGroups.live ? (liveShown > DEFAULT_COLLAPSE_LIMIT ? liveShown : 0) : liveHidden, lastLive);
             emptyEl.style.display = shown === 0 ? 'block' : 'none';
             countEl.textContent = `${liveRows.length} live · ${paperRows.length} paper`;
             kbdIdx = -1;
@@ -481,7 +488,7 @@
                     clearInterval(_liveTimer); _liveTimer = null; return;
                 }
                 if (typeof document !== 'undefined' && document.hidden) return;
-                for (const r of rows) if (r.style.display !== 'none') enrichRowLive(r);
+                for (const r of rows) if (!r.classList.contains('tv-asw-hidden') && r.style.display !== 'none') enrichRowLive(r);
             }, 1000);
         }
         return true;

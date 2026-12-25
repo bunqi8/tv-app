@@ -166,16 +166,18 @@ test('TVAccountSwitcherUI scales cleanly to 100 Paper + 100 MT5 accounts with co
     assert.equal(ctx.TVAccountSwitcherUI.enhance(pop), true);
 
     // 1. Default view opens on Live tab (no Paper clutter!), collapses 100 MT5 -> 8 + 1 pinned ACTIVE = 9 visible
-    const shownDefault = pop.querySelectorAll('.tv-paper-sw-row, .tv-acc-sw-row').filter((r) => r.style.display !== 'none');
+    const shownDefault = pop.querySelectorAll('.tv-paper-sw-row, .tv-acc-sw-row').filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none');
     assert.equal(shownDefault.length, 9);
+    assert.ok(pop.querySelector('.tv-paper-sw-row').classList.contains('tv-asw-hidden'), 'Hidden Paper row must carry .tv-asw-hidden so CSS display:flex !important cannot override it');
+    assert.ok(src.includes('.tv-asw-pop .tv-asw-hidden { display: none !important; }'), 'Stylesheet must force .tv-asw-hidden to display:none !important');
     const activeRow = pop.querySelector('.tv-acc-sw-row.is-current');
-    assert.ok(activeRow && activeRow.textContent.includes('1042') && activeRow.style.display !== 'none');
+    assert.ok(activeRow && activeRow.textContent.includes('1042') && !activeRow.classList.contains('tv-asw-hidden'));
 
     // 2. Search (> 8 rows) instantly filters across all 200 accounts (Live + Paper, even collapsed ones!)
     const inp = pop.querySelector('.tv-asw-search');
     inp.value = '1099';
     inp.oninput();
-    const afterSearch = pop.querySelectorAll('.tv-paper-sw-row, .tv-acc-sw-row').filter((r) => r.style.display !== 'none');
+    const afterSearch = pop.querySelectorAll('.tv-paper-sw-row, .tv-acc-sw-row').filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none');
     assert.equal(afterSearch.length, 1);
     assert.ok(afterSearch[0].textContent.includes('#1099'));
 
@@ -184,12 +186,13 @@ test('TVAccountSwitcherUI scales cleanly to 100 Paper + 100 MT5 accounts with co
     inp.oninput();
     const paperTab = pop.querySelector('.tv-asw-tab[data-filter="paper"]');
     paperTab.onclick({ stopPropagation() {} });
-    const paperVis = pop.querySelectorAll('.tv-paper-sw-row').filter((r) => r.style.display !== 'none');
-    const mt5Vis = pop.querySelectorAll('.tv-acc-sw-row').filter((r) => r.style.display !== 'none');
+    const paperVis = pop.querySelectorAll('.tv-paper-sw-row').filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none');
+    const mt5Vis = pop.querySelectorAll('.tv-acc-sw-row').filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none');
     assert.equal(paperVis.length, 8);
     assert.equal(mt5Vis.length, 0);
     const moreBtn = pop.querySelector('.tv-asw-more[data-kind="paper"]');
     assert.ok(moreBtn, 'Paper > 8 must show expandable Show More button');
     moreBtn.onclick({ stopPropagation() {} });
-    assert.equal(pop.querySelectorAll('.tv-paper-sw-row').filter((r) => r.style.display !== 'none').length, 100);
+    assert.equal(pop.querySelectorAll('.tv-paper-sw-row').filter((r) => !r.classList.contains('tv-asw-hidden') && r.style.display !== 'none').length, 100);
+    assert.equal(moreBtn.textContent, 'Show less');
 });
