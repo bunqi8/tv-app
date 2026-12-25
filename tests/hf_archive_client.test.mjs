@@ -87,7 +87,7 @@ test('TVCacheHfControls formats dry-run & skips localStorage; skipHf bypasses HF
     assert.equal(/localStorage\.setItem/.test(hfcSrc), false, 'hf_controls must never write localStorage');
     assert.match(HFC.renderSkipHfToggleHtml(true), /checked/);
     assert.match(HFC.formatDryRunSummary({ uploaded: 0, skipped: 2, skipped_reasons: { partial_range: 1, hcc_unverified: 1 } }), /partial_range: 1/);
-    assert.match(HFC.formatDryRunSummary({ uploaded: 3, total_mb: 12.4 }), /Confirm Push/);
+    assert.match(HFC.formatDryRunSummary({ uploaded: 3, total_mb: 12.4 }), /Click Confirm to upload/);
 
     const prevHfa = globalThis.TVHfArchiveClient;
     const prevStore = globalThis.TVPartitionStore;
@@ -204,4 +204,14 @@ test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work
     assert.equal(recCalls, 0);
     assert.equal(delCalls, 1);
     assert.equal(MW.isUnavailable('MT5@METAQUOTES-DEMO', 'BTCUSD'), true);
+
+    // Virtual 5s view & 5s backfill controls render cleanly without localStorage
+    const v5 = HFC.makeVirtual5sSeries({ broker: 'MT5@FIVEPERCENTONLINE-REAL', friendlyBroker: '5%ers Real', symbol: 'BTCUSD' });
+    assert.equal(v5.key, 'MT5@FIVEPERCENTONLINE-REAL:BTCUSD::5S');
+    assert.equal(v5.policy, 'monthly_2m');
+    assert.equal(v5.virtual, true);
+    assert.match(HFC.render5sBackfillRowHtml('2026-06', { watermark_ym: '2026-07', todo_months: ['2026-08', '2026-09'] }), /tv-cm-5s-run/);
+    const cardHtml = HFC.renderHfLinksCardHtml(v5, { hasManifest: true, onHfCount: 0, summaryText: 'Not on HF yet' }, links, false, { uploaded: 2 });
+    assert.match(cardHtml, /tv-cm-hf-push-one/);
+    assert.match(cardHtml, /Confirm \(2\)/);
 });

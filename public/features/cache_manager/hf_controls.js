@@ -1,4 +1,4 @@
-/* HF Archive v3 Controls, Repo Links, Per-Year Verification & Ghost-Symbol Pruner (`window.TVCacheHfControls`).
+/* HF Archive v3 Controls, Repo Links, Per-Year Verification, 5s Backfill & Ghost-Symbol Pruner (`window.TVCacheHfControls`).
  * Zero localStorage writes, bounded fetch timeouts, safe 2-step dry-run -> confirm publish.
  * Clears TVHfArchiveClient manifest cache right after publish so newly sealed years show up immediately. */
 (function (root) {
@@ -10,14 +10,18 @@
     let _memStatusAt = 0;
     const _probedGhosts = new Set();
 
-    function resolveBridgeTarget() {
+    function resolveBridgeTarget(brokerNs = '') {
+        if (brokerNs && root.TVPaperHistoryPrefetch?.resolveMt5BridgeTargetForBroker) {
+            const matched = root.TVPaperHistoryPrefetch.resolveMt5BridgeTargetForBroker(brokerNs, null);
+            if (matched?.base) return matched;
+        }
         const api = root.MT5API;
         if (!api) return null;
         const ep = api.getActiveEndpoint?.() || (Array.isArray(api.endpoints) ? api.endpoints.find((e) => e?.url) : null);
         const base = String(ep?.url || api.baseUrl || '').replace(/\/+$/, '');
         const key = String(ep?.apiKey || api.apiKey || '').trim();
         if (!base || !key) return null;
-        return { base, headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' } };
+        return { base, headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' }, accountId: '' };
     }
 
     async function fetchJsonTimeout(url, opts, timeoutMs) {
@@ -25,7 +29,11 @@
         const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
         try {
             const resp = await fetch(url, { ...opts, signal: ctrl ? ctrl.signal : undefined });
-            if (!resp || !resp.ok) return { ok: false, status: resp?.status || 0, error: `HTTP ${resp?.status || 0}` };
+            if (!resp || !resp.ok) {
+                let detail = `HTTP ${resp?.status || 0}`;
+                try { const j = await resp.json(); if (j?.detail || j?.error) detail = String(j.detail || j.error); } catch (_) {}
+                return { ok: false, status: resp?.status || 0, error: detail };
+            }
             return { ok: true, data: await resp.json() };
         } catch (err) {
             return { ok: false, error: err?.name === 'AbortError' ? 'Timed out' : String(err?.message || err) };
@@ -44,13 +52,50 @@
     }
 
     async function publishToHf({ dryRun = true, server = '', symbol = '', include5s = true } = {}) {
-        const t = resolveBridgeTarget();
+        const t = resolveBridgeTarget(server && String(server).toUpperCase().startsWith('MT5@') ? server : '');
         if (!t) return { ok: false, error: 'MT5 bridge not connected' };
-        const body = JSON.stringify({ dry_run: Boolean(dryRun), server: String(server || ''), symbol: String(symbol || ''), include_5s: Boolean(include5s) });
+        const cleanSrv = String(server || '').replace(/^MT5@/i, '');
+        const body = JSON.stringify({ dry_run: Boolean(dryRun), server: cleanSrv, symbol: String(symbol || ''), include_5s: Boolean(include5s) });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/publish`, { method: 'POST', headers: t.headers, body }, dryRun ? 30000 : 180000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Publish failed' };
         if (!dryRun) { _memStatusAt = 0; root.TVHfArchiveClient?.clearCache?.(); }
         return { ok: true, data: r.data };
+    }
+
+    async function backfill5sToHf({ broker = '', symbol = '', earliestYm = '', maxMonths = 6, dryRun = true, cleanupTkc = true } = {}) {
+        const t = resolveBridgeTarget(broker);
+        if (!t) return { ok: false, error: 'MT5 worker for this server is not connected' };
+        const body = JSON.stringify({
+            symbol: String(symbol || ''),
+            earliest_ym: String(earliestYm || ''),
+            account_id: String(t.accountId || ''),
+            max_months: Math.max(1, Math.min(24, Number(maxMonths || 6))),
+            dry_run: Boolean(dryRun),
+            cleanup_tkc: Boolean(cleanupTkc),
+        });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/backfill_5s`, { method: 'POST', headers: t.headers, body }, dryRun ? 20000 : 600000);
+        if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || '5s backfill failed', data: r.data || null };
+        if (!dryRun) { _memStatusAt = 0; root.TVHfArchiveClient?.clearCache?.(); }
+        return { ok: true, data: r.data };
+    }
+
+    function makeVirtual5sSeries(baseSeries) {
+        if (!baseSeries || !String(baseSeries.broker || '').toUpperCase().startsWith('MT5')) return null;
+        const brk = String(baseSeries.broker).toUpperCase();
+        const sym = String(baseSeries.symbol).toUpperCase();
+        return {
+            key: `${brk}:${sym}::5S`,
+            broker: brk,
+            friendlyBroker: baseSeries.friendlyBroker || brk.replace(/^MT5@/i, ''),
+            symbol: sym,
+            res: '5S',
+            tier: 'seconds',
+            barCount: 0, totalBars: 0, compressedBytes: 0, totalBytes: 0,
+            hasV3: false, virtual: true, partitions: {},
+            ranges: [], internalGaps: [], failedSpans: [], callHistory: [],
+            policy: 'monthly_2m', policyLabel: 'Monthly (Prev + Active)',
+            storage: 'opfs', ttlInfo: { neverExpires: false, label: 'Prev + Active Month' },
+        };
     }
 
     async function pruneUnavailableGhostSeries(items) {
@@ -91,10 +136,10 @@
             : 'Push to HF';
         const pushCls = pendingDryRun && Number(pendingDryRun.uploaded || 0) > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
         return `<span class="cm-pill ${diskLow ? 'warn' : 'info'}" title="${esc(pillTitle)}">${esc(pillTxt)}${diskLow ? ` · ${freeGb} GB` : ''}</span>`
-            + `<button id="tv-cm-hf-push" type="button" class="${pushCls}" title="First checks verified completed past years (dry-run); click again to commit atomically to Hugging Face">${esc(pushLabel)}</button>`;
+            + `<button id="tv-cm-hf-push" type="button" class="${pushCls}" title="Checks all verified completed past data (dry-run); click again to commit atomically earliest-to-now to Hugging Face">${esc(pushLabel)}</button>`;
     }
 
-    function renderHfLinksCardHtml(sel, cmp, links, isLoading) {
+    function renderHfLinksCardHtml(sel, cmp, links, isLoading, pendingOne) {
         if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !links) return '';
         const pillCls = isLoading ? 'mut' : (cmp?.onHfCount ? 'ok' : (cmp?.hasManifest ? 'info' : 'mut'));
         const pillTxt = isLoading ? 'Checking HF…' : (cmp?.summaryText || 'Not checked');
@@ -103,8 +148,10 @@
             if (cmp.matched) detailBits.push(`${cmp.matched} verified`);
             if (cmp.localOnly) detailBits.push(`${cmp.localOnly} local-only`);
             if (cmp.hfOnlyParts?.length) detailBits.push(`${cmp.hfOnlyParts.length} HF-only`);
-            if (cmp.shaDiff) detailBits.push(`${cmp.shaDiff} SHA diff`);
+            if (cmp.shaDiff) detailBits.push(`${cmp.shaDiff} diff`);
         }
+        const oneLbl = pendingOne && Number(pendingOne.uploaded || 0) > 0 ? `Confirm (${pendingOne.uploaded})` : 'Push Ticker';
+        const oneCls = pendingOne && Number(pendingOne.uploaded || 0) > 0 ? 'cm-btn cm-btn-pri cm-btn-sm' : 'cm-btn cm-btn-sm';
         return `<div class="cm-hf-bar">
             <div class="cm-hf-left">
                 <span class="cm-hf-lbl">HF Archive</span>
@@ -115,8 +162,21 @@
                 <a href="${esc(links.repoUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open Hugging Face dataset repo">Repo ↗</a>
                 <a href="${esc(links.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Browse archived Parquet files for ${esc(links.serverSlug)}/${esc(links.symbolSlug)}">Folder ↗</a>
                 <a href="${esc(links.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a" title="Open ticker manifest JSON on HF">Manifest ↗</a>
+                <button id="tv-cm-hf-push-one" type="button" class="${oneCls}" title="Dry-run then push this ticker's contiguous earliest-to-now verified past data to HF">${esc(oneLbl)}</button>
                 <button id="tv-cm-hf-verify" type="button" class="cm-btn cm-btn-sm" title="Re-fetch fresh manifest directly from Hugging Face (bypasses 15m cache)">${isLoading ? 'Checking…' : 'Verify HF'}</button>
             </div>
+        </div>`;
+    }
+
+    function render5sBackfillRowHtml(defaultYm, dryInfo) {
+        const dYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(defaultYm || '')) ? defaultYm : `${new Date().getUTCFullYear()}-01`;
+        const dryTxt = dryInfo ? ` · Watermark: ${dryInfo.watermark_ym || 'none'}${dryInfo.todo_months?.length ? ` · Next: ${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length}m)` : ' · Up to date'}` : '';
+        return `<div class="cm-5s-bf">
+            <span class="cm-hf-lbl">5s HF Backfill</span>
+            <input id="tv-cm-5s-from" type="month" class="cm-inp" style="height:24px;width:126px;" value="${esc(dYm)}" title="Earliest month to start contiguous oldest-first 5s archival" />
+            <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm" title="Check contiguous oldest-first month queue & safe .tkc deletion watermark without downloading ticks">Preview</button>
+            <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri" title="Exports oldest->newest up to 6 months, stops on first error/low disk (<25GB), pushes 1 atomic commit, deletes only .tkc <= watermark">Backfill → HF</button>
+            ${dryTxt ? `<span class="cm-hf-stat">${esc(dryTxt)}</span>` : ''}
         </div>`;
     }
 
@@ -130,14 +190,71 @@
         const reasons = d?.skipped_reasons && typeof d.skipped_reasons === 'object'
             ? Object.entries(d.skipped_reasons).map(([k, v]) => `${k}: ${v}`).join(', ')
             : '';
-        if (up <= 0) return `Nothing new to push to HF (${sk} skipped${reasons ? ` — ${reasons}` : ''}).`;
-        return `Ready to push ${up} verified chunk(s) (${d.total_mb || 0} MB) in 1 atomic commit. Click "Confirm Push" to upload.`;
+        if (up <= 0) return `Nothing eligible to push to HF (${sk} skipped${reasons ? ` — ${reasons}` : ''}).`;
+        return `Ready to push ${up} contiguous verified chunk(s) (${d.total_mb || 0} MB) in 1 atomic commit. Click Confirm to upload.`;
+    }
+
+    function bindExtraControls(modal, { selected, state, runBusy, fetchRangeForSeries, nowSec, onRefreshHf }) {
+        if (!selected) return;
+        modal.querySelector('#tv-cm-hf-push-one')?.addEventListener('click', () => {
+            const pend = state.hfDryOne && state.hfDryOneKey === selected.key && Number(state.hfDryOne.uploaded || 0) > 0;
+            if (!pend) {
+                runBusy(`Checking ${selected.symbol} contiguous past data for HF…`, async () => {
+                    const out = await publishToHf({ dryRun: true, server: selected.broker, symbol: selected.symbol, include5s: true });
+                    if (!out.ok) return { ok: false, error: out.error };
+                    state.hfDryOne = Number(out.data?.uploaded || 0) > 0 ? out.data : null;
+                    state.hfDryOneKey = state.hfDryOne ? selected.key : '';
+                    return { ok: true, warn: Boolean(state.hfDryOne), msg: formatDryRunSummary(out.data) };
+                });
+            } else {
+                state.hfDryOne = null; state.hfDryOneKey = '';
+                runBusy(`Pushing ${selected.symbol} earliest-to-now to Hugging Face…`, async () => {
+                    const out = await publishToHf({ dryRun: false, server: selected.broker, symbol: selected.symbol, include5s: true });
+                    if (!out.ok) return { ok: false, error: out.error };
+                    await onRefreshHf?.();
+                    const sha = String(out.data?.commit_sha || '').slice(0, 8);
+                    return { ok: true, msg: `${selected.symbol}: pushed ${Number(out.data?.uploaded || 0)} chunk(s) (${out.data?.total_mb || 0} MB)${sha ? ` · ${sha}` : ''}` };
+                });
+            }
+        });
+        modal.querySelector('#tv-cm-5s-sync-2m')?.addEventListener('click', () => {
+            const plan = root.TVPartitionPlan;
+            const prevYm = plan?.currentAndPrevYm?.(nowSec * 1000)?.prevYm;
+            const b = prevYm ? plan?.partitionBoundsMs?.('5S', prevYm) : null;
+            const fSec = b ? Math.floor(b.startMs / 1000) : (nowSec - 62 * 86400);
+            runBusy(`Syncing 5s (Prev + Active Month) for ${selected.symbol}…`, ({ signal, onProgress }) => fetchRangeForSeries(selected.broker, selected.symbol, '5S', fSec, nowSec, false, { signal, onProgress }));
+        });
+        modal.querySelector('#tv-cm-5s-dry')?.addEventListener('click', () => {
+            const ym = String(modal.querySelector('#tv-cm-5s-from')?.value || '').trim();
+            runBusy(`Checking 5s backfill queue for ${selected.symbol} from ${ym}…`, async () => {
+                const out = await backfill5sToHf({ broker: selected.broker, symbol: selected.symbol, earliestYm: ym, maxMonths: 6, dryRun: true });
+                if (!out.ok) return { ok: false, error: out.error };
+                state.bf5sDry = out.data; state.bf5sYm = ym;
+                const todo = out.data?.todo_months || [];
+                return { ok: true, msg: todo.length ? `5s queue: ${todo[0]}..${todo[todo.length - 1]} (${todo.length} mo) · Watermark: ${out.data.watermark_ym || 'none'} · Prev protected: ${out.data.prev_ym_protected}` : `All 5s months up to ${out.data.end_ym} already archived on HF.` };
+            });
+        });
+        modal.querySelector('#tv-cm-5s-run')?.addEventListener('click', () => {
+            const ym = String(modal.querySelector('#tv-cm-5s-from')?.value || '').trim();
+            runBusy(`Backfilling 5s oldest-first for ${selected.symbol} from ${ym} → HF…`, async () => {
+                const out = await backfill5sToHf({ broker: selected.broker, symbol: selected.symbol, earliestYm: ym, maxMonths: 6, dryRun: false, cleanupTkc: true });
+                if (!out.ok) return { ok: false, error: out.error };
+                state.bf5sDry = null; state.bf5sYm = ym;
+                await onRefreshHf?.();
+                const sm = out.data?.staged_months || [];
+                const rm = out.data?.tkc_cleanup?.removed?.length || 0;
+                const wm = out.data?.tkc_cleanup?.watermark_ym || 'none';
+                const stop = out.data?.stopped_reason ? ` · stopped: ${out.data.stopped_reason}` : '';
+                return { ok: !out.data?.stopped_reason, warn: Boolean(out.data?.stopped_reason && sm.length), msg: `5s archived ${sm.length} month(s)${sm.length ? ` (${sm[0]}..${sm[sm.length - 1]})` : ''} · watermark: ${wm} · removed ${rm} .tkc${stop}` };
+            });
+        });
     }
 
     const api = {
-        resolveBridgeTarget, fetchHfStatus, publishToHf,
-        pruneUnavailableGhostSeries, renderToolbarHtml, renderHfLinksCardHtml,
-        renderSkipHfToggleHtml, formatDryRunSummary,
+        resolveBridgeTarget, fetchHfStatus, publishToHf, backfill5sToHf,
+        makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
+        renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,
+        formatDryRunSummary, bindExtraControls,
     };
     if (root) root.TVCacheHfControls = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

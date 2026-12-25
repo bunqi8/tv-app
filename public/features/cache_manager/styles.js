@@ -190,6 +190,7 @@
         .cm-hf-stat{font-size:10.5px;color:var(--fr-mut);font-variant-numeric:tabular-nums;}
         .cm-hf-a{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--fr-bd);background:var(--fr-sub);color:var(--fr-acc);font-size:11px;font-weight:600;text-decoration:none;white-space:nowrap;}
         .cm-hf-a:hover{border-color:var(--fr-acc);background:rgba(37,99,235,.07);}
+        .cm-5s-bf{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--fr-bd);}
         .cm-sw-hf{display:inline-flex;align-items:center;padding:0 4px;height:14px;border-radius:4px;font-size:8.5px;font-weight:800;background:rgba(5,150,105,.15);color:var(--fr-ok);}
         .cm-sw-pill.active .cm-sw-hf{background:rgba(255,255,255,.26);color:#fff;}
         .cm-ptile.hf-only{border:1px dashed rgba(5,150,105,.55);background:rgba(5,150,105,.04);}

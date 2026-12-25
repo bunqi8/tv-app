@@ -111,9 +111,11 @@
         const isYearly = sel.policy === 'yearly' || String(sel.res || '') === '1';
         const isDailyAll = sel.policy === 'single_forever' || String(sel.res || '').toUpperCase() === 'D';
         const isMonthly2m = sel.policy === 'monthly_2m' || /S$/i.test(String(sel.res || ''));
-        if (!keys.length) {
+        const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const hfCmp = h.hfCompare || null;
+        if (!keys.length && !isMonthly2m) {
             const canMig = isBaseTF(sel.res) && Number(sel.barCount || 0) >= 1000 && Boolean(root.TVCacheHub?.migrateToV3);
-            const polText = isYearly ? 'one locked file per year' : (isMonthly2m ? 'previous full month + current active month' : (sel.policy === 'daily' ? 'one file per day' : 'one single forever file'));
+            const polText = isYearly ? 'one locked file per year' : (sel.policy === 'daily' ? 'one file per day' : 'one single forever file');
             return `<div class="cm-card" style="align-items:flex-start;">
                 <span class="cm-card-title">Single-file storage</span>
                 <div style="font-size:11.5px;color:var(--fr-mut);line-height:1.45;">This series is currently stored as one compressed blob (${esc(fmtBytes(sel.totalBytes ?? sel.compressedBytes))}). Splitting it into ${esc(polText)} makes charts load faster and prevents browser memory spikes.</div>
@@ -123,7 +125,6 @@
         const stMode = String(sel.storage || 'opfs').toUpperCase();
         const curYr = new Date().getUTCFullYear();
         const plan = root.TVPartitionPlan;
-        const hfCmp = h.hfCompare || null;
         const hfPartYears = (isYearly && Array.isArray(hfCmp?.hfOnlyParts)) ? hfCmp.hfOnlyParts.filter((k) => /^\d{4}$/.test(k)).map(Number) : [];
         const yearKeys = isYearly ? keys.filter((k) => /^\d{4}$/.test(k)).map(Number).concat(hfPartYears) : [];
         const srvIncYr = Number(sel.inceptionYear || (sel.serverFirstMs > 0 ? new Date(sel.serverFirstMs).getUTCFullYear() : 0));
@@ -133,9 +134,10 @@
         const incMs = Number(sel.serverFirstMs || h.dailyFirstMs || (sel.spanStartSec ? sel.spanStartSec * 1000 : 0));
         const incBadge = incMs > 0 ? `<span class="cm-pill info" title="Anchored to ${esc(sel.inceptionSource || 'daily server history')} — pre-inception years are hidden">Inception: ${esc(h.fmtIst(Math.floor(incMs / 1000)))}</span>` : '';
         const modeTxt = sel.testerMode === 'isolated_tester' ? 'Strategy Tester HCC' : 'Live HCC Sync';
+        const curPrev5s = (isMonthly2m && plan?.currentAndPrevYm) ? [plan.currentAndPrevYm().curYm, plan.currentAndPrevYm().prevYm] : [];
         const allGridIds = isYearly
             ? Array.from({ length: Math.max(1, curYr - minYr + 1) }, (_, i) => String(curYr - i))
-            : Array.from(new Set(keys.concat(hfCmp?.hfOnlyParts || [])));
+            : Array.from(new Set(curPrev5s.concat(keys, hfCmp?.hfOnlyParts || []))).sort().reverse();
         const missingYears = isYearly ? allGridIds.filter((id) => !pMap[id]) : [];
         const tiles = allGridIds.map((pid) => {
             const p = pMap[pid] || null;
@@ -172,20 +174,19 @@
             </button>`;
         }).join('');
         const pickerOpts = isYearly ? allGridIds.map((id) => `<option value="${id}">${id}${pMap[id] ? (pMap[id].state === 'sealed' ? ' (Locked)' : ' (Live)') : ' (Missing)'}</option>`).join('') : '';
-        const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
         const actionRow = isYearly
             ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <select id="tv-cm-year-pick" class="cm-inp" style="height:26px;">${pickerOpts}</select>
                 <button id="tv-cm-year-dl" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Download / Compare Year</button>
                 <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm" title="Re-downloads every cached year one by one, auto-merges pure additions, and asks review before any edit/removal">Full Re-download &amp; Compare</button>
-                ${isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm" title="Syncs 1D from true server inception first, then downloads missing 1m years with HCC verification">Full Sync (1D → 1m)</button>` : ''}
+                ${isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm" title="Syncs 1D from true server inception first, then downloads missing 1m years earliest-to-now and auto-pushes contiguous verified years to HF">Full Sync (1D → 1m → HF)</button>` : ''}
                 ${missingYears.length ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">Download ${missingYears.length} Missing</button>` : ''}
                 ${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>`
             : (isDailyAll
                 ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Re-download &amp; Compare (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet).</span></div>`
                 : (isMonthly2m
-                    ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Refresh Prev + Active</button><span style="font-size:10.5px;color:var(--fr-mut);">MT5 builds 5s from ticks; keeps prev full month + active month (3rd removed on rollover, rest stay on HF).</span></div>`
+                    ? `<div style="display:flex;flex-direction:column;gap:8px;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${isMt5 ? `<button id="tv-cm-5s-sync-2m" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync 5s (Prev + Active)</button>` : ''}${keys.length ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Refresh &amp; Compare</button>` : ''}${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}<span style="font-size:10.5px;color:var(--fr-mut);">Keeps prev full month + active month locally; older months stay on HF.</span></div>${isMt5 && h.bf5sRowHtml ? h.bf5sRowHtml : ''}</div>`
                     : ''));
         const desc = isYearly
             ? `Strictly downloads 1m only (${modeTxt}). Older ~15m/~1h/~1D badges show broker-side spacing inside M1. Past years verify both Y.hcc & (Y+1).hcc and default to Keep Existing on conflicts.`
@@ -254,11 +255,14 @@
             const hasHf = Boolean(h.hfServers && h.hfServers.has(brk));
             return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${brkGaps ? ' warn' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}${hasHf ? `<span class="cm-sw-hf" title="Archived on Hugging Face">HF</span>` : ''}${brkGaps ? `<span class="cm-sw-badge">${brkGaps}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
-        const tfMatches = swTfs.map((tf) => ({ tf, hit: siblings.find((s) => s.broker === sel.broker && (String(s.res).toUpperCase() === tf || (tf === 'D' && String(s.res).toUpperCase() === '1D'))) })).filter((x) => x.hit);
+        const isSelMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const tfMatches = swTfs.map((tf) => ({ tf, hit: siblings.find((s) => s.broker === sel.broker && (String(s.res).toUpperCase() === tf || (tf === 'D' && String(s.res).toUpperCase() === '1D'))) })).filter((x) => x.hit || (isSelMt5 && x.tf === '5S'));
         const tfPills = tfMatches.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">TF</span>${tfMatches.map(({ tf, hit }) => {
             const lbl = tf === '5S' ? '5s' : (tf === 'D' ? '1D' : '1m');
-            const gCnt = gapCountOf(hit);
-            return `<button type="button" class="cm-sw-pill${hit.key === sel.key ? ' active' : ''}${gCnt ? ' warn' : ''}" data-cm-select="${esc(hit.key)}">${lbl}${gCnt ? `<span class="cm-sw-badge">${gCnt}</span>` : ''}</button>`;
+            const tgtKey = hit ? hit.key : `${sel.broker}:${sel.symbol}::5S`;
+            const act = hit ? hit.key === sel.key : tgtKey === sel.key;
+            const gCnt = hit ? gapCountOf(hit) : 0;
+            return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${gCnt ? ' warn' : ''}" data-cm-select="${esc(tgtKey)}">${lbl}${gCnt ? `<span class="cm-sw-badge">${gCnt}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
         const otherGapSibs = siblings.filter((s) => s.key !== sel.key && gapCountOf(s) > 0);
         const totalOtherGaps = otherGapSibs.reduce((sum, s) => sum + gapCountOf(s), 0);

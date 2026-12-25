@@ -331,10 +331,14 @@
         const items = hub?.listUnifiedSeries ? await hub.listUnifiedSeries() : (bc ? await bc.listAllCaches() : []);
         const target = getCurrentChartTarget();
         const chartMatch = matchSeriesForChart(items, target);
-        if (!STATE.selectedKey || !items.some((x) => x.key === STATE.selectedKey)) {
-            STATE.selectedKey = chartMatch ? chartMatch.key : (items[0]?.key || '');
+        const hfCtrl = global.TVCacheHfControls;
+        let selected = items.find((x) => x.key === STATE.selectedKey) || null;
+        if (!selected && STATE.selectedKey.endsWith('::5S') && hfCtrl?.makeVirtual5sSeries) {
+            const pk = parseCacheKey(STATE.selectedKey, items);
+            const baseSib = items.find((x) => x.broker === pk.broker && x.symbol === pk.symbol);
+            if (baseSib) selected = hfCtrl.makeVirtual5sSeries(baseSib);
         }
-        const selected = items.find((x) => x.key === STATE.selectedKey) || null;
+        if (!selected && items.length) { STATE.selectedKey = chartMatch ? chartMatch.key : items[0].key; selected = items.find((x) => x.key === STATE.selectedKey) || null; }
         const bareSymOf = (s) => (CF?.bareSymbol ? CF.bareSymbol(s) : (String(s || '').includes(':') ? String(s).split(':').pop() : String(s || '')).toUpperCase());
         const selBare = selected ? bareSymOf(selected.symbol) : '';
         const siblings = selBare ? items.filter((x) => bareSymOf(x.symbol) === selBare) : [];
@@ -412,7 +416,6 @@
                 if (st) { STATE.hfStatus = st; if (!STATE.busyMsg && modal.isConnected) render(modal, fr, ctx); }
             }).catch(() => {});
         }
-        const hfCtrl = global.TVCacheHfControls;
         if (!STATE.busyMsg && hfCtrl?.pruneUnavailableGhostSeries && items.some((it) => String(it.broker || '').toUpperCase().startsWith('MT5@') && Number(it.totalBars ?? it.barCount ?? 0) === 0 && !it.hasV3)) {
             hfCtrl.pruneUnavailableGhostSeries(items).then((removed) => {
                 if (removed?.length && modal.isConnected) {
@@ -439,11 +442,12 @@
         const selHfMan = selHfKey ? (STATE.hfManMap.get(selHfKey) || null) : null;
         const hfCompare = (selected && hfa?.compareSeriesWithHf) ? hfa.compareSeriesWithHf(selected, selHfMan) : null;
         const hfLinks = (selected && hfa?.getTickerHfLinks) ? hfa.getTickerHfLinks(selected.broker, selected.symbol) : null;
-        const hfCardHtml = hfCtrl?.renderHfLinksCardHtml ? hfCtrl.renderHfLinksCardHtml(selected, hfCompare, hfLinks, Boolean(selHfKey && STATE.hfLoadingKey === selHfKey)) : '';
+        const hfCardHtml = hfCtrl?.renderHfLinksCardHtml ? hfCtrl.renderHfLinksCardHtml(selected, hfCompare, hfLinks, Boolean(selHfKey && STATE.hfLoadingKey === selHfKey), STATE.hfDryOneKey === selected?.key ? STATE.hfDryOne : null) : '';
+        const bf5sRowHtml = (selected && canonRes(selected.res) === '5S' && hfCtrl?.render5sBackfillRowHtml) ? hfCtrl.render5sBackfillRowHtml(STATE.bf5sYm, STATE.bf5sDry) : '';
         const hfToolbarHtml = hfCtrl?.renderToolbarHtml ? hfCtrl.renderToolbarHtml(STATE.hfStatus, STATE.hfDryRun) : '';
         const skipHfHtml = hfCtrl?.renderSkipHfToggleHtml ? hfCtrl.renderSkipHfToggleHtml(STATE.skipHf) : '';
         const detHtml = global.TVCacheDetailView?.renderDetailHtml
-            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, hfCompare, hfServers, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
+            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, bf5sRowHtml, hfCompare, hfServers, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
 
         modal.innerHTML = `${css}${hdHtml}<div class="cm-app">
@@ -698,16 +702,26 @@
             };
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
             document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
-            const runInceptionFirstFullSync = () => runBusy(`Syncing 1D inception → 1m for ${selected.symbol}…`, async ({ signal, onProgress }) => {
-                onProgress({ done: 0, total: 2, label: `${selected.symbol} · Step 1/2: syncing Daily (1D) from server inception…` });
+            const runInceptionFirstFullSync = () => runBusy(`Syncing 1D inception → 1m → HF for ${selected.symbol}…`, async ({ signal, onProgress }) => {
+                onProgress({ done: 0, total: 3, label: `${selected.symbol} · Step 1/3: syncing Daily (1D) from server inception…` });
                 const dOut = await fetchRangeForSeries(selected.broker, selected.symbol, 'D', 0, nowSec, false, { signal, onProgress: (p) => onProgress({ ...p, label: `1D Inception · ${p.label || selected.symbol}` }) });
                 if (dOut?.aborted) return { ok: false, aborted: true };
                 const dStart = Number(dOut?.serverFirstMs || dailyFirstMs || 0);
                 const mStartSec = dStart > 0 ? Math.max(0, Math.floor(dStart / 1000) - 86400) : Math.max(0, selected.spanStartSec || nowSec - 20 * 365 * 86400);
-                onProgress({ done: 1, total: 2, bars: Number(dOut?.barsCount || 0), label: `${selected.symbol} · Step 2/2: syncing 1m years from ${fmtIst(mStartSec)}…` });
+                onProgress({ done: 1, total: 3, bars: Number(dOut?.barsCount || 0), label: `${selected.symbol} · Step 2/3: syncing 1m earliest→now from ${fmtIst(mStartSec)}…` });
                 const mOut = await fetchRangeForSeries(selected.broker, selected.symbol, '1', mStartSec, nowSec, false, { signal, onProgress });
-                return { ok: Boolean(dOut?.ok !== false && mOut?.ok !== false), aborted: Boolean(mOut?.aborted), barsCount: Number(dOut?.barsCount || 0) + Number(mOut?.barsCount || 0), error: mOut?.error || dOut?.error || '', msg: `Synced 1D (${dStart > 0 ? fmtIst(Math.floor(dStart / 1000)) : 'all'}) → 1m (+${Number(mOut?.barsCount || 0).toLocaleString()} bars)` };
+                let hfNote = '';
+                if (!STATE.skipHf && dOut?.ok !== false && mOut?.ok !== false && !mOut?.aborted && hfCtrl?.publishToHf) {
+                    onProgress({ done: 2, total: 3, label: `${selected.symbol} · Step 3/3: checking contiguous HF publish…` });
+                    const dr = await hfCtrl.publishToHf({ dryRun: true, server: selected.broker, symbol: selected.symbol, include5s: false });
+                    if (dr.ok && Number(dr.data?.uploaded || 0) > 0) {
+                        const pb = await hfCtrl.publishToHf({ dryRun: false, server: selected.broker, symbol: selected.symbol, include5s: false });
+                        if (pb.ok) { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); hfNote = ` · HF pushed ${pb.data.uploaded} yr(s)`; }
+                    }
+                }
+                return { ok: Boolean(dOut?.ok !== false && mOut?.ok !== false), aborted: Boolean(mOut?.aborted), barsCount: Number(dOut?.barsCount || 0) + Number(mOut?.barsCount || 0), error: mOut?.error || dOut?.error || '', msg: `Synced 1D (${dStart > 0 ? fmtIst(Math.floor(dStart / 1000)) : 'all'}) → 1m (+${Number(mOut?.barsCount || 0).toLocaleString()} bars)${hfNote}` };
             });
+            hfCtrl?.bindExtraControls?.(modal, { selected, state: STATE, runBusy, fetchRangeForSeries, nowSec, onRefreshHf: () => { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); } });
             document.getElementById('tv-cm-sync-inc-full')?.addEventListener('click', runInceptionFirstFullSync);
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); if (days >= 3650 && canonRes(selected.res) === '1' && String(selected.broker || '').toUpperCase().startsWith('MT5')) { runInceptionFirstFullSync(); return; } runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });
             const dlOneYear = (pid, force) => {
@@ -740,7 +754,7 @@
                 const incCandidates = [Number(selected.inceptionYear || 0), dailyInceptionYear, yrs.length ? Math.min(...yrs) : 0].filter((y) => y >= 1970);
                 const minYr = incCandidates.length ? Math.min(...incCandidates) : curYr;
                 const todo = [];
-                for (let y = curYr; y >= minYr; y--) if (!selected.partitions?.[String(y)]) todo.push(String(y));
+                for (let y = minYr; y <= curYr; y++) if (!selected.partitions?.[String(y)]) todo.push(String(y));
                 if (!todo.length) return;
                 runBusy(`Downloading ${todo.length} missing year(s) for ${selected.symbol}…`, async ({ signal, onProgress }) => {
                     let bars = 0; const errs = [];

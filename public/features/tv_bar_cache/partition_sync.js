@@ -188,6 +188,10 @@
             if (loc.state === 'sealed' && Number(loc.bars || 0) > 0) return false;
             return true;
         });
+        // Download missing partitions strictly earliest-to-now so inception finishes first for contiguous HF archival
+        if (!opts.forceRefresh && todo.length > 1) {
+            todo.sort((a, b) => String(a.part_id).localeCompare(String(b.part_id)));
+        }
         const skippedCount = Math.max(0, scopedParts.length - todo.length);
         const total = todo.length;
         if (!total) {
