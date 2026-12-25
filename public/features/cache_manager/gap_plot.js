@@ -134,7 +134,23 @@
                 ${v.suggested_action === 'resync_year' ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(probe.date.slice(0, 4))}">Compare ${esc(probe.date.slice(0, 4))}</button>` : ''}
             </div>
         </div>` : '';
-        const s1 = steps['1'] || {}, s5 = steps['5'] || {};
+        const s1 = steps['1'] || {}, s4 = steps['4'] || {}, s5 = steps['5'] || {};
+        const hb = s4.hcc_batch && typeof s4.hcc_batch === 'object' ? s4.hcc_batch : null;
+        const hbHtml = hb ? `<div class="cm-pr-verdict ${hb.covered_count > 1 ? 'info' : 'ok'}" style="margin-top:6px;">
+            <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap;">
+                <strong>${esc(hb.hcc_file)} Batch Coverage (${hb.covered_count} open in ${esc(hb.year)})</strong>
+                <span style="font-size:10px;color:var(--fr-mut);">${esc(hb.all_years_note || '')}</span>
+            </div>
+            <div style="font-size:11px;margin-top:2px;opacity:.9;">${esc(hb.batch_note || '')}</div>
+            ${(hb.covered_dates || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">
+                ${hb.covered_dates.slice(0, 12).map((dt) => `<button type="button" class="cm-btn cm-btn-sm ${dt === probe.date ? 'cm-btn-pri' : ''}" style="padding:1px 6px;font-size:10px;" data-cm-probe-date="${esc(dt)}" data-cm-probe-kind="${esc((hb.covered_items || []).find((x) => x.date === dt)?.kind || 'ext_missing_day')}" data-cm-probe-bars="0">${esc(dt)}</button>`).join('')}
+                ${hb.covered_dates.length > 12 ? `<span style="font-size:10px;color:var(--fr-mut);align-self:center;">+${hb.covered_dates.length - 12} more</span>` : ''}
+            </div>` : ''}
+            ${(hb.years_summary || []).length > 1 ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:4px;">Other years: ${hb.years_summary.filter((y) => !y.is_current_target).map((y) => `${esc(y.year)}: ${y.count}`).join(' · ')}</div>` : ''}
+            ${hb.covered_count > 0 ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
+                <button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(hb.year)}">Compare ${esc(hb.year)} (1× for all ${hb.covered_count})</button>
+            </div>` : ''}
+        </div>` : '';
         const mt5D1 = s1.mt5_d1_candles || [], mt5Intra = s1.mt5_intraday_candles || [], extD1 = s5.candles || [];
         const pMode = probe.plotMode || 'side';
         const showPlot = Boolean(mt5D1.length || mt5Intra.length || extD1.length);
@@ -175,6 +191,7 @@
                 ${running ? `<div style="display:flex;justify-content:flex-end;"><button id="tv-cm-probe-stop" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Stop Probe</button></div>` : `<div style="display:flex;justify-content:flex-end;"><button id="tv-cm-probe-rerun" type="button" class="cm-btn cm-btn-sm">↻ Re-run Probe</button></div>`}
             </div>
             <div class="cm-pr-steps">${rows}</div>
+            ${hbHtml}
             ${vHtml}
             ${plotHtml}
         </div>`;

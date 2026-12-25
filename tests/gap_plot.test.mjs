@@ -17,7 +17,17 @@ test('gap_plot renders 5-step progress, verdict card & Side-by-Side / Single / O
             '1': { target_m1_bars: 0, target_d1_bars: 0, mt5_d1_candles: [{ date: '2018-06-08', time_ms: 1, open: 7600, high: 7700, low: 7500, close: 7650 }], mt5_intraday_candles: [] },
             '2': { tf_counts: { M5: 0, M15: 0, H1: 0, D1: 0 }, ticks_count: 0 },
             '3': { ok: false, status: 'service_not_running', note: 'Compiled & ready' },
-            '4': { year: 2018, hcc_bytes: 540000, note: '2018.hcc = 527 KB' },
+            '4': {
+                year: 2018, hcc_ok: true, hcc_bytes: 540000, note: 'OK — 2018.hcc intact',
+                hcc_batch: {
+                    year: 2018, hcc_file: '2018.hcc', covered_count: 5,
+                    covered_dates: ['2018-06-09', '2018-06-10', '2018-06-16', '2018-06-17', '2018-06-23'],
+                    covered_items: [{ date: '2018-06-09', kind: 'ext_missing_day', status: 'open' }],
+                    batch_note: '1 re-download of 2018.hcc covers all 5 open issue(s) in 2018 (5 ext_missing_day)',
+                    all_years_note: '4 .hcc year(s) cover all 13 open issue(s) (2018:5, 2021:5, 2022:1, 2023:2)',
+                    years_summary: [{ year: 2018, count: 5, is_current_target: true }, { year: 2021, count: 5, is_current_target: false }],
+                },
+            },
             '5': { supported: true, provider: 'binance', provider_symbol: 'BTCUSDT', candles: [{ date: '2018-06-08', time_ms: 1, open: 7600, high: 7700, low: 7500, close: 7650 }, { date: '2018-06-09', time_ms: 2, open: 7650, high: 7710, low: 7400, close: 7490 }] },
         },
         verdict: { code: 'confirmed_no_broker_data', severity: 'ok', label: 'Confirmed: No Broker Data', detail: 'All MT5 sources returned 0.', suggested_action: 'accept' },
@@ -27,6 +37,9 @@ test('gap_plot renders 5-step progress, verdict card & Side-by-Side / Single / O
     assert.match(side, /Confirmed: No Broker Data/);
     assert.match(side, /cm-plot-grid/);
     assert.match(side, /binance \(BTCUSDT\)/);
+    assert.match(side, /2018\.hcc Batch Coverage \(5 open in 2018\)/);
+    assert.match(side, /Compare 2018 \(1× for all 5\)/);
+    assert.match(side, /4 \.hcc year\(s\) cover all 13 open issue\(s\)/);
 
     const ov = gp.renderProbeDrawerHtml({ ...probe, plotMode: 'overlay' });
     assert.match(ov, /Normalized % Overlay/);
