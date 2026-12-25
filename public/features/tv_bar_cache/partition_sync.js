@@ -71,7 +71,7 @@
         return hRes.ok ? { ...hRes, transport: 'http' } : hRes;
     }
 
-    async function downloadOneChunk(target, sym, res, p, signal, forceRefresh = false) {
+    async function downloadOneChunk(target, sym, res, p, signal, forceRefresh = false, hfOnly = false) {
         const seriesKey = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${res}`;
         const chunkKey = `${seriesKey}::${p.part_id}`;
         // Same-tab promise coalescing (when non-forceRefresh so independent diff verifies stay isolated)
@@ -84,6 +84,20 @@
                 const loc = curMan?.partitions?.[p.part_id];
                 if (loc && Number(loc.bars || 0) > 0 && (loc.state === 'sealed' || (Date.now() - Number(loc.updated_at || 0)) < 15000)) {
                     return { ok: true, bars: Number(loc.bars), bytes: Number(loc.bytes || 0), partId: p.part_id, storage: loc.storage, state: loc.state, coalescedCrossTab: true };
+                }
+            }
+            // 1. Completed past partitions: try public HF CDN Archive FIRST (and allow 1D when Live MT5 VPS is offline!)
+            if (!forceRefresh && root.TVHfArchiveClient?.tryFetchSealedPartition && root.TVHfArchiveClient.isArchivedPartEligible?.(res, p.part_id) && (hfOnly || String(res || '').toUpperCase() !== 'D')) {
+                const hfRes = await root.TVHfArchiveClient.tryFetchSealedPartition(target.brokerNs, sym, res, p.part_id, signal);
+                if (hfRes?.ok && hfRes.u8) {
+                    const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, hfRes.u8, {
+                        sha256: hfRes.sha256, bars: hfRes.bars, priceScale: hfRes.priceScale, codec: hfRes.codec,
+                        state: hfRes.state, minMs: hfRes.minMs, maxMs: hfRes.maxMs, source: 'hf_archive', forceRefresh: false,
+                    });
+                    if (wr.ok) {
+                        try { _bc?.postMessage({ key: seriesKey, partId: p.part_id, bars: Number(wr.bars ?? hfRes.bars), state: hfRes.state, source: 'hf_archive' }); } catch (_) {}
+                        return { ok: true, bars: Number(wr.bars ?? hfRes.bars), bytes: wr.bytes, partId: p.part_id, storage: wr.storage, state: hfRes.state, source: 'hf_archive' };
+                    }
                 }
             }
             const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}${forceRefresh ? '&force_refresh=1' : ''}`;
@@ -136,9 +150,14 @@
         const normRes = plan.normalizeBaseRes(res);
         if (!normRes) return { handled: false, fallbackReason: `Derived TF '${res}' skipped` };
         opts.onProgress?.({ phase: 'manifest', done: 0, total: 0, skipped: 0, failed: 0, bars: 0, bytes: 0, label: `${sym} · ${normRes} · checking server partitions…`, errors: [] });
-        const mResp = await fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, opts.signal);
+        let mResp = await fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, opts.signal);
         if (mResp.aborted) {
             return { handled: true, aborted: true, downloaded: 0, skippedCount: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
+        }
+        // If Live MT5 VPS is offline/unreachable, fall back cleanly to public HF Archive manifest for past years!
+        if (!mResp.ok && root.TVHfArchiveClient?.buildFallbackManifest) {
+            const hfMan = await root.TVHfArchiveClient.buildFallbackManifest(target.brokerNs, sym, normRes, opts.signal).catch(() => null);
+            if (hfMan?.success) mResp = { ok: true, status: 200, transport: 'hf_archive', data: hfMan };
         }
         if (!mResp.ok) {
             return { handled: false, fallbackReason: mResp.status === 404 ? 'HTTP 404' : (mResp.error || 'Manifest error') };
@@ -183,7 +202,7 @@
                 const idx = cursor++;
                 const p = todo[idx];
                 opts.onProgress?.({ phase: 'downloading', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, partId: p.part_id, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${p.part_id} (${done + 1}/${total})`, errors: errors.slice(0, 3) });
-                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal, Boolean(opts.forceRefresh));
+                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal, Boolean(opts.forceRefresh), mResp.transport === 'hf_archive');
                 done++;
                 if (resOne.aborted) { aborted = true; return; }
                 if (resOne.ok) { totalBars += Number(resOne.bars || 0); totalBytes += Number(resOne.bytes || 0); }

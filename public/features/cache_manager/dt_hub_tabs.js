@@ -9,15 +9,16 @@
         if (typeof root.TVLazyLoadFeature !== 'function') return;
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp3', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps7', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy8', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps8', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy9', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms6', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd7', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm17', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd8', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm18', { immediate: true }).catch(() => {}),
         ]);
     }
 

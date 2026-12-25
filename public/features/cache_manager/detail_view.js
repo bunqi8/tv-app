@@ -155,7 +155,8 @@
             const tip = sealed
                 ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}${hccNote}) — click to re-download & compare changes (safe, default keeps existing)`
                 : `Active window ${pid}${hccNote} — click to re-download & compare changes`;
-            const stTxt = hccWarn ? 'HCC Check' : (sealed ? 'Locked' : 'Live');
+            const srcTag = p.source === 'hf_archive' ? 'HF' : '';
+            const stTxt = hccWarn ? 'HCC Check' : (sealed ? (srcTag ? `Locked · ${srcTag}` : 'Locked') : 'Live');
             return `<button type="button" class="cm-ptile ${hccWarn ? 'hcc-miss' : (sealed ? 'sealed' : 'open')}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
                 <div style="display:flex;align-items:center;gap:4px;width:100%;"><span class="cm-ptile-id">${esc(pid === 'all' ? 'All History' : (pid === 'rolling_30d' ? 'Last 30d' : pid))}</span>${resBadge}</div>
                 <span class="cm-ptile-sub">${esc(fmtBytes(p.bytes || 0))} · ${esc(fmtBarsCompact(p.bars || 0))}</span>

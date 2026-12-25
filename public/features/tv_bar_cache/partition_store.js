@@ -251,6 +251,7 @@
                 codec: String(info.codec || 'parquet_zstd'),
                 price_scale: Number(info.priceScale || 0),
                 state: shouldSeal ? 'sealed' : 'open',
+                source: String(info.source || prevPart?.source || 'live'),
                 storage,
                 updated_at: Date.now(),
             };
