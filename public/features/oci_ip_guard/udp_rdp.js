@@ -16,6 +16,10 @@
     if (root.TVOciIpGuardUdp) return;
 
     const DEFAULT_RDP_PORT = 3389;
+    const DEFAULT_SSH_PORT = 22;
+    const RANDOM_PORT_MIN = 16384;
+    const RANDOM_PORT_MAX = 32767; // Avoids 1-1023, MT5 8101-8108, Linux 32768-60999 & Windows 49152-65535 ephemerals
+    const COMMON_AVOID_PORTS = new Set([22, 3389, 19302, 22000, 25565, 27017]);
     const GUARD_DESC_TCP = 'TV OCI Guard';
     const GUARD_DESC_UDP = 'TV OCI Guard UDP Live';
 
@@ -25,11 +29,49 @@
         return fallback;
     }
 
-    function isValidCustomRdpPort(val) {
+    function isValidCustomPort(val, forbidden = []) {
         const s = String(val == null ? '' : val).trim();
         if (!/^\d+$/.test(s)) return false;
         const n = Number(s);
-        return Number.isInteger(n) && n >= 1 && n <= 65535 && n !== 22;
+        if (!Number.isInteger(n) || n < 1 || n > 65535) return false;
+        return !forbidden.includes(n);
+    }
+
+    function isValidCustomRdpPort(val) {
+        return isValidCustomPort(val, [DEFAULT_SSH_PORT]);
+    }
+
+    /**
+     * Generates a CSPRNG port inside 16384-32767 (below both Linux & Windows ephemeral ranges)
+     * avoiding defaults, common services, and any caller-supplied ports.
+     */
+    function generateRandomPort({ avoid = [] } = {}) {
+        const blocked = new Set(COMMON_AVOID_PORTS);
+        for (const p of (avoid || [])) {
+            const n = Number(p);
+            if (Number.isInteger(n) && n > 0) blocked.add(n);
+        }
+        const span = RANDOM_PORT_MAX - RANDOM_PORT_MIN + 1;
+        const limit = Math.floor(0x100000000 / span) * span;
+        const cryptoObj = (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function')
+            ? crypto
+            : (root && root.crypto && typeof root.crypto.getRandomValues === 'function' ? root.crypto : null);
+        const buf = cryptoObj ? new Uint32Array(1) : null;
+        for (let attempt = 0; attempt < 256; attempt++) {
+            let r;
+            if (cryptoObj && buf) {
+                do { cryptoObj.getRandomValues(buf); r = buf[0]; } while (r >= limit);
+                r = r % span;
+            } else {
+                r = Math.floor(Math.random() * span);
+            }
+            const candidate = RANDOM_PORT_MIN + r;
+            if (!blocked.has(candidate)) return candidate;
+        }
+        for (let p = RANDOM_PORT_MIN; p <= RANDOM_PORT_MAX; p++) {
+            if (!blocked.has(p)) return p;
+        }
+        return RANDOM_PORT_MIN;
     }
 
     function _tokenSortVal(tok) {
@@ -257,17 +299,30 @@
      * IMPORTANT: User should apply the OCI Cloud Shell rule FIRST, then run this script,
      * and only restart TermService once SSH (22) is verified reachable as fallback.
      */
-    function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT) {
+    function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
         const p = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
-        return [
-            `# Run in elevated PowerShell on Windows AFTER updating OCI Firewall for TCP+UDP ${p} (keep SSH 22 open!).`,
+        const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
+        const lines = [
+            `# Run in elevated PowerShell on Windows AFTER updating OCI Firewall (keep old port open until verified!).`,
             `$p = ${p}`,
             `New-NetFirewallRule -DisplayName "TV-RDP-TCP-$p" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
             `New-NetFirewallRule -DisplayName "TV-RDP-UDP-$p" -Direction Inbound -Action Allow -Protocol UDP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
             `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $p`,
-            `Write-Host "RDP port set to $p. Verify OCI allows TCP/UDP $p, then run: Restart-Service TermService -Force"`,
-            `Write-Host "Reconnect using <host>:$p (keep SSH 22 open until verified, then remove old 3389 from OCI)."`,
-        ].join('\n');
+            `Write-Host "RDP port set to $p. After OCI allows TCP/UDP $p, run: Restart-Service TermService -Force"`,
+            `Write-Host "Reconnect using <host>:$p (keep SSH ${sp} open until verified, then remove old 3389 from OCI)."`,
+        ];
+        if (sp !== DEFAULT_SSH_PORT) {
+            lines.push(
+                ``,
+                `# Optional OpenSSH port change (Windows): keep Port 22 until a 2nd terminal connects on ${sp}!`,
+                `$sp = ${sp}`,
+                `New-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $sp -ErrorAction SilentlyContinue | Out-Null`,
+                `# Edit C:\\ProgramData\\ssh\\sshd_config -> add "Port $sp" (keep "Port 22" while testing), then validate:`,
+                `# & "C:\\Windows\\System32\\OpenSSH\\sshd.exe" -t && Restart-Service sshd`,
+                `# Update ~/.ssh/config "Port $sp" (and Linux /etc/ssh/sshd_config if applicable), verify 2nd SSH login, then drop Port 22.`,
+            );
+        }
+        return lines.join('\n');
     }
 
     async function compressPyLinesDeflateCommand(pyLines) {
@@ -288,10 +343,15 @@
 
     root.TVOciIpGuardUdp = {
         DEFAULT_RDP_PORT,
+        DEFAULT_SSH_PORT,
+        RANDOM_PORT_MIN,
+        RANDOM_PORT_MAX,
         GUARD_DESC_TCP,
         GUARD_DESC_UDP,
         normalizeRdpPort,
+        isValidCustomPort,
         isValidCustomRdpPort,
+        generateRandomPort,
         syncRdpPortInTcpPorts,
         parseBracketPortTokens,
         formatRulePortsDisplay,

@@ -320,3 +320,29 @@ print("MULTI_JSON:" + json.dumps({"updates": updates, "sls": sls}))
     const resOne = runMulti(cmdOne, { pick: '2' });
     assert.deepEqual(resOne.updates, ['sl2'], 'Unchecked All VMs keeps interactive single-instance selection');
 });
+
+test('generateRandomPort uses safe non-ephemeral range and OS port script covers custom SSH + RDP', () => {
+    const { udp } = loadGuard();
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+        const p = udp.generateRandomPort({ avoid: [24500, 29100] });
+        assert.ok(p >= 16384 && p <= 32767, `Port out of safe range: ${p}`);
+        assert.notEqual(p, 22);
+        assert.notEqual(p, 3389);
+        assert.notEqual(p, 24500);
+        assert.notEqual(p, 29100);
+        seen.add(p);
+    }
+    assert.ok(seen.size >= 35, `Expected high randomness, got ${seen.size} unique of 40`);
+    assert.equal(udp.isValidCustomPort('24123', [29456]), true);
+    assert.equal(udp.isValidCustomPort('29456', [29456]), false);
+    assert.equal(udp.syncRdpPortInTcpPorts('22,3389', 22, 24123), '3389,24123');
+    assert.equal(udp.syncRdpPortInTcpPorts('3389,24123', 3389, 29456), '24123,29456');
+
+    const ps = udp.buildWindowsRdpPortScript(29456, 24123);
+    assert.match(ps, /\$p = 29456/);
+    assert.match(ps, /TV-RDP-UDP-\$p/);
+    assert.match(ps, /\$sp = 24123/);
+    assert.match(ps, /sshd\.exe" -t/);
+    assert.match(ps, /~\/\.ssh\/config/);
+});

@@ -655,6 +655,7 @@
             mode: 'strict',
             rules: [],
             targetPorts: '22,3389',
+            sshPort: 22,
             rdpPort: 3389,
             udpRdpLiveOnly: false,
             applyAllInstances: true,
@@ -888,9 +889,8 @@
                     enabled: Boolean(parsed.enabled),
                     mode: rawMode,
                     rules: loadedRules,
-                    rdpPort: (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort)
-                        ? root.TVOciIpGuardUdp.normalizeRdpPort(parsed.rdpPort, 3389)
-                        : 3389,
+                    sshPort: (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort) ? root.TVOciIpGuardUdp.normalizeRdpPort(parsed.sshPort, 22) : 22,
+                    rdpPort: (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort) ? root.TVOciIpGuardUdp.normalizeRdpPort(parsed.rdpPort, 3389) : 3389,
                     udpRdpLiveOnly: Boolean(parsed.udpRdpLiveOnly),
                     applyAllInstances: parsed.applyAllInstances !== false,
                     minPrefix: Number(parsed.minPrefix) || 19,
@@ -1598,9 +1598,8 @@
             }
 
             const targetCidrs = targetRules.map((r) => r.cidr);
-            const rdpPort = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort)
-                ? root.TVOciIpGuardUdp.normalizeRdpPort(this.state.rdpPort, 3389)
-                : 3389;
+            const sshPort = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort) ? root.TVOciIpGuardUdp.normalizeRdpPort(this.state.sshPort, 22) : 22;
+            const rdpPort = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort) ? root.TVOciIpGuardUdp.normalizeRdpPort(this.state.rdpPort, 3389) : 3389;
             const udpRdpLiveOnly = Boolean(this.state.udpRdpLiveOnly);
             const liveIpNow = isPublicIpv4(this.state.lastIp) ? String(this.state.lastIp).trim() : '';
             const udpSuffix = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.formatUdpSigSuffix)
@@ -1644,6 +1643,7 @@
             return {
                 mode,
                 targetPorts,
+                sshPort,
                 rdpPort,
                 udpRdpLiveOnly,
                 applyAllInstances: this.state.applyAllInstances !== false,
@@ -2401,6 +2401,7 @@
                     minPrefix: targetsInfo.minPrefix,
                     checkIntervalMin: this.state.checkIntervalMin,
                     targetPorts: targetsInfo.targetPorts,
+                    sshPort: targetsInfo.sshPort,
                     rdpPort: targetsInfo.rdpPort,
                     udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly,
                     applyAllInstances: targetsInfo.applyAllInstances,
@@ -2471,7 +2472,7 @@
                 const appendScriptText = activeScriptTextMode;
                 const exportScriptText = generateCloudShellExportScript();
                 const winRdpScriptText = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildWindowsRdpPortScript)
-                    ? root.TVOciIpGuardUdp.buildWindowsRdpPortScript(targetsInfo.rdpPort)
+                    ? root.TVOciIpGuardUdp.buildWindowsRdpPortScript(targetsInfo.rdpPort, targetsInfo.sshPort)
                     : '';
                 const activeScriptMode = this.scriptMode === 'export'
                     ? 'export'
@@ -2693,7 +2694,7 @@
                                 <div class="oci-seg">
                                     ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict Sync' : 'CIDR Sync'}</button>` : ''}
                                     <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch IPs</button>
-                                    ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}">Win RDP</button>` : ''}
+                                    ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}">${targetsInfo.sshPort !== 22 ? 'OS Ports' : 'Win RDP'}</button>` : ''}
                                 </div>
                             </div>
                             ${activeScriptMode === 'append' ? `
@@ -2738,10 +2739,11 @@
                             </label>
                             <button id="tv-oci-disable" type="button" class="oci-btn-link" style="color:var(--oci-muted);padding:0 2px;" title="Hide & disable OCI Firewall on this browser">Disable</button>
                         </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                            <span style="display:inline-flex;align-items:center;gap:3px;">SSH <input id="tv-oci-ssh-port" type="text" inputmode="numeric" value="${this._esc(targetsInfo.sshPort)}" placeholder="22" title="Custom SSH TCP port (always TCP only)" style="width:46px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;font-variant-numeric:tabular-nums;"><button id="tv-oci-ssh-rand" type="button" class="oci-btn-flat" style="padding:1px 5px;font-size:10px;" title="Generate random SSH port (16384–32767, avoids OS ephemeral & common ports)">Rand</button></span>
+                            <span style="display:inline-flex;align-items:center;gap:3px;">RDP <input id="tv-oci-rdp-port" type="text" inputmode="numeric" value="${this._esc(targetsInfo.rdpPort)}" placeholder="3389" title="Custom RDP port (updates TCP list and live-only UDP rule)" style="width:46px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;font-variant-numeric:tabular-nums;"><button id="tv-oci-rdp-rand" type="button" class="oci-btn-flat" style="padding:1px 5px;font-size:10px;" title="Generate random RDP port (16384–32767, avoids OS ephemeral & common ports)">Rand</button></span>
+                        </div>
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                            <label style="display:inline-flex;align-items:center;gap:4px;">RDP
-                                <input id="tv-oci-rdp-port" type="text" inputmode="numeric" value="${this._esc(targetsInfo.rdpPort)}" placeholder="3389" title="Custom RDP port (updates TCP port list and live-only UDP rule; never 22)" style="width:48px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;font-variant-numeric:tabular-nums;">
-                            </label>
                             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:${targetsInfo.udpRdpLiveOnly ? 'var(--oci-ok)' : 'var(--oci-muted)'};" title="Allow UDP on RDP port for current live IP/32 only. Older IPs and SSH stay TCP only.">
                                 <input id="tv-oci-udp-live" type="checkbox" ${targetsInfo.udpRdpLiveOnly ? 'checked' : ''} style="margin:0;">
                                 <span>UDP Live</span>
@@ -2781,26 +2783,28 @@
             if (mpSel) mpSel.onchange = () => { this.state.minPrefix = Number(mpSel.value); this.state.dismissedIp = ''; this._saveState(); this.render(); };
             const portsInp = q('#tv-oci-ports');
             if (portsInp) portsInp.onchange = () => { this.state.targetPorts = portsInp.value.trim() || '22,3389'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
-            const rdpInp = q('#tv-oci-rdp-port');
-            if (rdpInp) {
-                rdpInp.onchange = () => {
-                    const helper = root.TVOciIpGuardUdp;
-                    if (!helper || !helper.isValidCustomRdpPort(rdpInp.value)) {
-                        this.lastStatusMsg = 'RDP port must be 1–65535 and cannot be 22 (SSH).';
-                        rdpInp.value = String(this.state.rdpPort || 3389);
-                        this.render();
-                        return;
-                    }
-                    const oldP = helper.normalizeRdpPort(this.state.rdpPort, 3389);
-                    const newP = Number(rdpInp.value.trim());
-                    this.state.rdpPort = newP;
-                    this.state.targetPorts = helper.syncRdpPortInTcpPorts(this.state.targetPorts, oldP, newP);
-                    this.state.dismissedIp = '';
-                    this.lastStatusMsg = `RDP port set to ${newP} (TCP list: ${this.state.targetPorts}${this.state.udpRdpLiveOnly ? `, live UDP ${newP}` : ''}). Run OCI script before changing Windows.`;
-                    this._saveState();
-                    this.render();
-                };
-            }
+            const applyPort = (kind, rawVal) => {
+                const h = root.TVOciIpGuardUdp; if (!h) return;
+                const isSsh = kind === 'ssh';
+                const other = h.normalizeRdpPort(isSsh ? this.state.rdpPort : this.state.sshPort, isSsh ? 3389 : 22);
+                const oldP = h.normalizeRdpPort(isSsh ? this.state.sshPort : this.state.rdpPort, isSsh ? 22 : 3389);
+                if (!h.isValidCustomPort(rawVal, [other])) {
+                    this.lastStatusMsg = `${isSsh ? 'SSH' : 'RDP'} port must be 1–65535 and != ${other}.`;
+                    return this.render();
+                }
+                const newP = Number(String(rawVal).trim());
+                if (isSsh) this.state.sshPort = newP; else this.state.rdpPort = newP;
+                this.state.targetPorts = h.syncRdpPortInTcpPorts(this.state.targetPorts, oldP, newP);
+                this.state.dismissedIp = '';
+                this.lastStatusMsg = `${isSsh ? 'SSH' : 'RDP'} port -> ${newP} (TCP: ${this.state.targetPorts}${!isSsh && this.state.udpRdpLiveOnly ? `, live UDP ${newP}` : ''}). Update OCI FIRST, then OS/config.`;
+                this._saveState(); this.render();
+            };
+            const randAvoid = () => [this.state.sshPort || 22, this.state.rdpPort || 3389, ...String(this.state.targetPorts || '').split(',').map((s) => Number(s.trim())).filter(Boolean)];
+            const sshInp = q('#tv-oci-ssh-port'), rdpInp = q('#tv-oci-rdp-port'), sshRnd = q('#tv-oci-ssh-rand'), rdpRnd = q('#tv-oci-rdp-rand');
+            if (sshInp) sshInp.onchange = () => applyPort('ssh', sshInp.value);
+            if (rdpInp) rdpInp.onchange = () => applyPort('rdp', rdpInp.value);
+            if (sshRnd) sshRnd.onclick = () => root.TVOciIpGuardUdp && applyPort('ssh', root.TVOciIpGuardUdp.generateRandomPort({ avoid: randAvoid() }));
+            if (rdpRnd) rdpRnd.onclick = () => root.TVOciIpGuardUdp && applyPort('rdp', root.TVOciIpGuardUdp.generateRandomPort({ avoid: randAvoid() }));
             const udpChk = q('#tv-oci-udp-live');
             if (udpChk) {
                 udpChk.onchange = () => {
