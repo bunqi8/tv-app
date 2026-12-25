@@ -14,11 +14,16 @@
         if (!api) return null;
         const ep = api.getActiveEndpoint?.() || (Array.isArray(api.endpoints) ? api.endpoints.find((e) => e?.url) : null);
         const base = String(ep?.url || api.baseUrl || '').replace(/\/+$/, '');
-        if (!base) return null;
-        const headers = { 'Content-Type': 'application/json' };
-        if (ep?.apiKey) headers['X-API-Key'] = ep.apiKey;
-        else if (api.apiKey) headers['X-API-Key'] = api.apiKey;
-        return { base, headers };
+        const key = String(ep?.apiKey || api.apiKey || '').trim();
+        if (!base || !key) return null;
+        return {
+            base,
+            headers: {
+                'Authorization': `Bearer ${key}`,
+                'X-Bridge-Key': key,
+                'Content-Type': 'application/json',
+            },
+        };
     }
 
     async function fetchJsonTimeout(url, opts, timeoutMs) {
