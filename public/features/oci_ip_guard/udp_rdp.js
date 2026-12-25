@@ -306,42 +306,51 @@
      * IMPORTANT: User should apply the OCI Cloud Shell rule FIRST, then run this script,
      * and only restart TermService once SSH (22) is verified reachable as fallback.
      */
-    /**
-     * Generates a safe, automated, rollback-guarded elevated PowerShell script for Windows
-     * that applies BOTH RDP (TCP+UDP + Registry) and OpenSSH (dynamic sshd.exe path,
-     * backup + `sshd.exe -t` validation + automatic rollback on failure, disables legacy Port 22).
-     */
-    function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
-        const p = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
-        const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
-        const disableOldSsh = sp !== DEFAULT_SSH_PORT ? [
-            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'OpenSSH|TV-SSH-TCP-' -and $_.DisplayName -ne "TV-SSH-TCP-$sp" } | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; if ($pf.LocalPort -eq '22' -or $_.DisplayName -match '^TV-SSH-TCP-') { Disable-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue } }`,
+    function _buildWinRotationLines(p, sp) {
+        const cleanOldRdp = p !== DEFAULT_RDP_PORT ? [
+            `Get-NetFirewallRule -DisplayName 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule -ErrorAction SilentlyContinue`,
+        ] : [
+            `Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Enable-NetFirewallRule -ErrorAction SilentlyContinue`,
+        ];
+        const cleanOldSsh = sp !== DEFAULT_SSH_PORT ? [
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { ($_.DisplayName -match 'OpenSSH|TV-SSH-TCP-') -and $_.DisplayName -ne "TV-SSH-TCP-$sp" } | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; if ($pf.LocalPort -eq '22' -or $_.DisplayName -match '^TV-SSH-TCP-') { Disable-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue } }`,
         ] : [];
         return [
-            `# Run in elevated PowerShell on Windows AFTER OCI Firewall allows TCP ${sp}, TCP+UDP ${p}.`,
             `$ErrorActionPreference = "Stop"`,
             `$sp = ${sp}; $rp = ${p}`,
-            `# 1. Windows Firewall rules (TCP+UDP RDP + TCP SSH; cleans old TV-* rules)`,
             `Get-NetFirewallRule -DisplayName 'TV-RDP-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `Get-NetFirewallRule -DisplayName 'TV-SSH-*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -ne "TV-SSH-TCP-$sp" } | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
             `New-NetFirewallRule -DisplayName "TV-RDP-TCP-$rp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $rp -Profile Any | Out-Null`,
             `New-NetFirewallRule -DisplayName "TV-RDP-UDP-$rp" -Direction Inbound -Action Allow -Protocol UDP -LocalPort $rp -Profile Any | Out-Null`,
             `Get-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
             `New-NetFirewallRule -DisplayName "TV-SSH-TCP-$sp" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $sp -Profile Any | Out-Null`,
-            `# 2. OpenSSH atomic update (resolves ARM64 or System32 sshd.exe, validates with -t, rolls back on error)`,
-            `$cfg = "C:\\ProgramData\\ssh\\sshd_config"; $bak = "$cfg.tv-bak"`,
-            `Copy-Item $cfg $bak -Force`,
+            `$cfg = "C:\\ProgramData\\ssh\\sshd_config"; $bak = "$cfg.tv-bak"; Copy-Item $cfg $bak -Force`,
             `$lines = @("Port $sp") + (Get-Content $cfg | Where-Object { $_ -notmatch '^\\s*#?\\s*Port\\s+\\d+\\s*$' })`,
             `[System.IO.File]::WriteAllLines($cfg, $lines, [System.Text.UTF8Encoding]::new($false))`,
             `$svc = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName`,
             `$exe = if ($svc -match '"([^"]+)"') { $Matches[1] } else { ($svc -split '\\s+')[0] }`,
             `& $exe -t -f $cfg; if ($LASTEXITCODE -ne 0) { Copy-Item $bak $cfg -Force; throw "sshd -t failed; rolled back" }`,
             `Restart-Service sshd -Force`,
-            ...disableOldSsh,
-            `# 3. RDP PortNumber + restart TermService`,
+            ...cleanOldSsh,
+            ...cleanOldRdp,
             `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $rp`,
             `Restart-Service TermService -Force; Start-Sleep -Seconds 2`,
             `Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 22,$sp,3389,$rp } | Sort-Object LocalPort -Unique | ForEach-Object { "LISTEN=" + $_.LocalPort }`,
-            `Write-Host "Done! Reconnect RDP on <host>:$rp and SSH on port $sp (then run Mac Sync & Drop old 22/3389 on OCI)."`,
+        ];
+    }
+
+    /**
+     * Generates a single-line encoded PowerShell script for Windows that enforces strictly
+     * ONE SSH port and ONE RDP port (TCP+UDP), removing/disabling all old TV-*, 22, and 3389 rules.
+     */
+    function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
+        const p = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
+        const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
+        return [
+            `# Elevated PowerShell on Windows AFTER OCI allows TCP ${sp}, TCP+UDP ${p}.`,
+            ..._buildWinRotationLines(p, sp),
+            `Write-Host "Done! ONLY SSH:$sp + RDP:$rp active (then run Mac Sync & Drop old ports on OCI)."`,
         ].join('\n');
     }
 
@@ -361,18 +370,31 @@
         return `python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode("${b64}")))'`;
     }
 
+    function _encodePsUtf16B64(psText) {
+        if (typeof Buffer !== 'undefined') return Buffer.from(psText, 'utf16le').toString('base64');
+        let bin = '';
+        for (let i = 0; i < psText.length; i++) {
+            const c = psText.charCodeAt(i);
+            bin += String.fromCharCode(c & 255, (c >> 8) & 255);
+        }
+        return btoa(bin);
+    }
+
     /**
-     * Generates a zero-secret macOS Terminal command (Python-backed, idempotent, zero TV_DIR required)
-     * that writes the SINGLE SOURCE OF TRUTH ~/.config/tv-vps/connection.json (0600, readable by Mac & agents),
-     * updates ~/.ssh/config `Host oracle-vps` (0600, preserving Include / other hosts), writes
-     * ~/Desktop/Oracle-VPS.rdp (no passwords), and runs live 3s TCP probes for SSH & RDP.
+     * Generates a zero-secret macOS Terminal command (Python-backed, idempotent, zero TV_DIR required).
+     * - Automatically rotates the Windows VPS over the PREVIOUS saved SSH port (no RDP copy-paste!)
+     *   when the target SSH/RDP port changed and the old SSH port is still reachable.
+     * - Writes the SINGLE SOURCE OF TRUTH ~/.config/tv-vps/connection.json (0600),
+     *   updates ~/.ssh/config `Host oracle-vps`, writes ~/Desktop/Oracle-VPS.rdp (no passwords),
+     *   and runs live 3s TCP probes printing OPEN/BLOCKED for the new SSH & RDP ports.
      */
     function buildMacLocalSyncScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
         const rp = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
         const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
+        const winEnc = _encodePsUtf16B64(_buildWinRotationLines(rp, sp).join('\n'));
         const py = [
-            'import datetime,glob,ipaddress,json,os,re,socket,stat,sys',
-            `SP,RP=${sp},${rp}`,
+            'import datetime,ipaddress,json,os,re,socket,stat,subprocess,sys',
+            `SP,RP,WE=${sp},${rp},${JSON.stringify(winEnc)}`,
             'home=os.path.expanduser("~")',
             'cd=os.path.join(home,".config","tv-vps");os.makedirs(cd,mode=0o700,exist_ok=True)',
             'cj=os.path.join(cd,"connection.json")',
@@ -403,6 +425,18 @@
             'kp=prev.get("key_path") or (f"~/.ssh/{kf}" if kf else "")',
             'user=str(prev.get("user") or "Administrator")',
             'cname=str(prev.get("computer_name") or "")',
+            'def chk(pt):',
+            ' if not ip:return "SKIP"',
+            ' s=socket.socket();s.settimeout(3)',
+            ' try:return "OPEN" if s.connect_ex((ip,int(pt)))==0 else "BLOCKED"',
+            ' finally:s.close()',
+            'ps_prev=int(prev.get("ssh_port") or 0);pr_prev=int(prev.get("rdp_port") or 0)',
+            'if ip and (ps_prev!=SP or pr_prev!=RP) and ps_prev and chk(ps_prev)=="OPEN" and os.environ.get("NO_VPS_ROTATE")!="1":',
+            ' print(f"Rotating Windows VPS via SSH :{ps_prev} -> SSH:{SP} RDP:{RP} (old ports disabled)...")',
+            ' kexp=os.path.expanduser(kp) if kp else ""',
+            ' cmd=["ssh","-F","/dev/null","-p",str(ps_prev),"-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ConnectTimeout=10","-o","StrictHostKeyChecking=no"]+(["-i",kexp] if kexp else [])+[f"{user}@{ip}","powershell","-NoProfile","-EncodedCommand",WE]',
+            ' r=subprocess.run(cmd,capture_output=True,text=True,timeout=45)',
+            ' print((r.stdout or r.stderr or "").strip())',
             'host=ip or "<SET_VPS_IP>"',
             'desk=os.path.join(home,"Desktop");os.makedirs(desk,exist_ok=True)',
             'rdpp=os.path.join(desk,"Oracle-VPS.rdp")',
@@ -419,11 +453,6 @@
             ' cfg=(cfg[:hm.start()]+blk+"\\n\\n"+cfg[hm.start():]) if hm else (cfg.rstrip()+"\\n\\n"+blk if cfg.strip() else blk)',
             'open(cfgp,"w").write(cfg.rstrip()+"\\n");os.chmod(cfgp,stat.S_IRUSR|stat.S_IWUSR)',
             'open(rdpp,"w").write(f"full address:s:{host}:{RP}\\nusername:s:{user}\\nenablecredsspsupport:i:1\\nprompt for credentials:i:1\\n")',
-            'def chk(pt):',
-            ' if not ip:return "SKIP"',
-            ' s=socket.socket();s.settimeout(3)',
-            ' try:return "OPEN" if s.connect_ex((ip,pt))==0 else "BLOCKED"',
-            ' finally:s.close()',
             'print(f"Synced SSH={SP} RDP={RP} -> ~/.config/tv-vps/connection.json, ssh oracle-vps, ~/Desktop/Oracle-VPS.rdp")',
             'print(f"Check: SSH {SP}={chk(SP)} | RDP {RP}={chk(RP)}"+("" if ip else " [WARN: host unset; re-run with VPS_IP=<ip>]"))',
         ].join('\n');
