@@ -72,7 +72,7 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.tiersHtml || ''}
+        return `${reviewHtml}${h.repairQueueHtml || ''}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.tiersHtml || ''}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -154,7 +154,7 @@
             ? root.TVCachePartitionsView.renderCompactStripHtml({ sel, h: { ...h, activeTab }, incAudit: h.inceptionAudit, hfLinks: h.hfLinks })
             : '';
         const integrityEmpty = `<div class="cm-card"><div class="cm-card-title">MT5 Integrity &amp; External 1D Audit</div><div style="font-size:11.5px;color:var(--fr-mut);">Click <b>Ext 1D Check</b> above to verify trading-day presence against Binance/Yahoo (±28d schedule + holiday spans, never OHLC).</div></div>`;
-        const renderIntegrityTab = () => `${h.rebuildHtml || ''}${h.anomHtml || integrityEmpty}`;
+        const renderIntegrityTab = () => `${h.repairQueueHtml || ''}${h.rebuildHtml || ''}${h.anomHtml || integrityEmpty}`;
         const body = activeTab === 'partitions' ? renderPartitionsTab(sel, h)
             : (activeTab === 'integrity' ? renderIntegrityTab()
                 : (activeTab === 'activity' ? renderActivityTab(sel, h) : renderOverviewTab(sel, h)));

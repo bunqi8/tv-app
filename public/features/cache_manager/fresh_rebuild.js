@@ -166,9 +166,45 @@
         const job = _job;
         if (!job || job.mode !== '1d1m' || _abort) return;
         const hfCtrl = root.TVCacheHfControls;
+        const rqUi = root.TVCacheRepairQueueUI;
+        const target = hfCtrl?.resolveBridgeTarget?.(job.broker);
+        // Preferred production route: isolated C:\MT5_Repair FIFO queue (Algo OFF, wipes .hcc to 0 B after each ticker!)
+        if (rqUi?.enqueue && target) {
+            job.status = 'running'; job.startedAt = Date.now();
+            job.stages = [
+                { name: '1. Queue on Isolated C:\\MT5_Repair', status: 'run', detail: 'Submitting cold rebuild (live trading untouched)…' },
+                { name: '2. Fresh 1D → Ext 1D → All 1m Years', status: 'pending', detail: 'Waiting in FIFO queue…' },
+                { name: '3. Atomic HF Replace + 0 B Wipe', status: 'pending', detail: 'Wipes .hcc/.hc/.tkc after commit' },
+            ];
+            _maybeRedraw(onUpdate, true);
+            const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild' });
+            if (!enq.ok) {
+                _setStage(0, { status: 'err', detail: enq.error || 'Enqueue failed' });
+                job.status = 'error'; job.finishedAt = Date.now();
+                job.summary = `Could not queue Fresh Rebuild: ${enq.error || 'unknown error'}`;
+                _maybeRedraw(onUpdate, true);
+                return;
+            }
+            const qPos = Number(enq.job?.queue_pos || 0);
+            _setStage(0, { status: 'ok', detail: enq.coalesced ? 'Already queued — coalesced cleanly' : (qPos > 0 ? `Queued #${qPos} in FIFO` : 'Started on C:\\MT5_Repair') });
+            job.status = 'queued_repair';
+            job.repairJobId = enq.job?.job_id || '';
+            job.summary = `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`;
+            rqUi.startPolling(target, () => onUpdate?.(), (fin) => {
+                if (fin?.job_id === job.repairJobId && fin.status === 'done') {
+                    job.status = 'done'; job.finishedAt = Date.now();
+                    job.hfCommitSha = String(fin.result?.published?.commit_sha || '').slice(0, 8);
+                    _setStage(1, { status: fin.result?.verdict === 'needs_review' ? 'warn' : 'ok', detail: fin.result?.verdict === 'needs_review' ? `${fin.result.open_hard_count || 0} missing day(s) need review` : `${Number(fin.result?.total_1m_bars || 0).toLocaleString()} bars verified` });
+                    _setStage(2, { status: fin.result?.verdict === 'needs_review' ? 'skip' : 'ok', detail: fin.cleanup ? `Wiped ${fin.cleanup.removed_files || 0} file(s) → ${fin.cleanup.remaining_bytes || 0} B` : 'Cleaned' });
+                    if (fin.result?.verdict === 'published') hooks.onDoneCaches?.();
+                    onUpdate?.();
+                }
+            });
+            _maybeRedraw(onUpdate, true);
+            return;
+        }
         const sync = root.TVPartitionSync;
         const ps = root.TVPartitionStore;
-        const target = hfCtrl?.resolveBridgeTarget?.(job.broker);
         if (!target || !sync?.fetchManifestWsFirst || !sync?.fetchRawChunkBytes || !ps?.stageRebuildChunk) {
             job.status = 'error'; job.summary = 'MT5 worker or OPFS staging module unavailable.'; _maybeRedraw(onUpdate, true); return;
         }
@@ -382,10 +418,9 @@
                         ? `<div>Rebuilds up to <b>6 months</b> oldest→newest directly from Live MT5 ticks (bypasses HF &amp; cache; ≥25 GB VPS free-disk guard active):</div>
                            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;"><label style="font-size:10.5px;color:var(--fr-mut);">Start month:</label><input id="tv-cm-rb-ym" type="month" class="cm-inp" style="height:24px;width:130px;" value="${esc(j.earliestYm)}" /><span style="font-size:10.5px;color:var(--fr-mut);">Only replaces HF if every month in the batch succeeds.</span></div>`
                         : `<ol style="margin:2px 0 0 18px;padding:0;">
-                            <li>Re-download <b>Daily (1D)</b> fresh from Live MT5 (inception → yesterday).</li>
-                            <li>Verify <b>1D date presence</b> against Binance/Yahoo (±28d schedule + holiday spans, never OHLC).</li>
-                            <li>Re-download <b>all 1m years</b> fresh from Live MT5 &amp; verify against 1D, staged safely in OPFS.</li>
-                            <li><b>Only if 100% verified &amp; 0 errors:</b> atomically replace Hugging Face + swap Browser OPFS cache.</li>
+                            <li>Runs on isolated <b>C:\\MT5_Repair</b> (Algo OFF, live trading untouched; queues FIFO if another rebuild is running).</li>
+                            <li>Re-downloads <b>Daily (1D)</b> fresh, checks <b>1D date presence</b> externally, then pulls <b>all 1m years</b> oldest→newest.</li>
+                            <li><b>Only if 0 unexplained gaps:</b> atomically replaces Hugging Face, then wipes <b>100% of .hcc/.hc/.tkc to 0 B</b> before next ticker.</li>
                            </ol>`}
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
@@ -394,8 +429,8 @@
                 </div>
             </div>`;
         }
-        const badgeCls = j.status === 'done' ? 'ok' : (j.status === 'running' ? 'info' : (j.status === 'review_gaps' ? 'warn' : 'err'));
-        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')));
+        const badgeCls = j.status === 'done' ? 'ok' : ((j.status === 'running' || j.status === 'queued_repair') ? 'info' : (j.status === 'review_gaps' ? 'warn' : 'err'));
+        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)'))));
         const iconMap = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
         const clsMap = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
         const rows = (j.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;">

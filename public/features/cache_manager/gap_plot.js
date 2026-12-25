@@ -11,12 +11,14 @@
     const STEP_DEFS = [
         { n: 1, title: 'Python Live Fetch', sub: 'copy_rates_range + copy_rates_from (±2d, no cache)' },
         { n: 2, title: 'Cross-TF & Tick Proof', sub: 'M5 / M15 / H1 / D1 + copy_ticks_range' },
-        { n: 3, title: 'Native MQL5 Service', sub: 'TVHistoryProbe.ex5 (CopyRates inside terminal64)' },
+        { n: 3, title: 'Native MQL5 Probe', sub: 'TVAsyncBridge v118 read-only CopyRates (or C:\\MT5_Repair)' },
         { n: 4, title: 'Raw .hcc Disk Audit', sub: 'YYYY.hcc + staged Parquet read-only check' },
         { n: 5, title: 'External Feed & Verdict', sub: 'Side-by-side plot candles (visual only, never OHLC gate)' },
     ];
 
-    function renderSvgCandles(candles, { targetDate = '', title = '', w = 240, h = 150, intraday = false }) {
+    function renderSvgCandles(candles, opts = {}) {
+        if (root.TVCacheVisualPlot?.renderSvgCandles) return root.TVCacheVisualPlot.renderSvgCandles(candles, opts);
+        const { targetDate = '', title = '', w = 240, h = 150, intraday = false } = opts;
         const list = Array.isArray(candles) ? candles.filter((c) => Number.isFinite(c?.open) && Number.isFinite(c?.close)) : [];
         if (!list.length) {
             return `<div class="cm-plot-empty"><b>${esc(title)}</b><span>No bars returned for this window.</span></div>`;
@@ -58,6 +60,7 @@
     }
 
     function renderOverlaySvg(mt5Candles, extCandles, targetDate, w = 490, h = 155) {
+        if (root.TVCacheVisualPlot?.renderOverlaySvg) return root.TVCacheVisualPlot.renderOverlaySvg(mt5Candles, extCandles, targetDate, w, h);
         const m = Array.isArray(mt5Candles) ? mt5Candles : [];
         const e = Array.isArray(extCandles) ? extCandles : [];
         if (!m.length && !e.length) return `<div class="cm-plot-empty"><b>Overlay</b><span>No candles returned to overlay.</span></div>`;
@@ -199,16 +202,16 @@
         if (showPlot) {
             if (pMode === 'single') {
                 plotBody = mt5Intra.length
-                    ? renderSvgCandles(mt5Intra, { title: `MT5 Intraday (${probe.date})`, w: 490, h: 165, intraday: true })
-                    : renderSvgCandles(mt5D1, { targetDate: probe.date, title: `MT5 Daily (±3d)`, w: 490, h: 165 });
+                    ? renderSvgCandles(mt5Intra, { title: `MT5 Intraday (${probe.date})`, w: 490, h: 165, intraday: true, plotId: 'plt_s_intra', offsetSec: Number(s1.broker_offset_sec || 0) })
+                    : renderSvgCandles(mt5D1, { targetDate: probe.date, title: `MT5 Daily (±3d)`, w: 490, h: 165, plotId: 'plt_s_d1', offsetSec: Number(s1.broker_offset_sec || 0) });
             } else if (pMode === 'overlay') {
                 plotBody = renderOverlaySvg(mt5D1, extD1, probe.date);
             } else {
                 plotBody = `<div class="cm-plot-grid">
-                    ${renderSvgCandles(mt5D1, { targetDate: probe.date, title: 'MT5 Daily (±3d)' })}
-                    ${renderSvgCandles(extD1, { targetDate: probe.date, title: s5.supported ? `${s5.provider} (${s5.provider_symbol})` : 'External Feed' })}
+                    ${renderSvgCandles(mt5D1, { targetDate: probe.date, title: 'MT5 Daily (±3d)', plotId: 'plt_mt5_d1', syncGroup: 'daily', offsetSec: Number(s1.broker_offset_sec || 0) })}
+                    ${renderSvgCandles(extD1, { targetDate: probe.date, title: s5.supported ? `${s5.provider} (${s5.provider_symbol})` : 'External Feed', plotId: 'plt_ext_d1', syncGroup: 'daily' })}
                 </div>
-                ${mt5Intra.length ? renderSvgCandles(mt5Intra, { title: `MT5 Intraday (${probe.date}) · ${s1.spacing?.step_label || '1m'}`, w: 490, h: 145, intraday: true }) : ''}`;
+                ${mt5Intra.length ? renderSvgCandles(mt5Intra, { title: `MT5 Intraday (${probe.date}) · ${s1.spacing?.step_label || '1m'}`, w: 490, h: 145, intraday: true, plotId: 'plt_mt5_intra', offsetSec: Number(s1.broker_offset_sec || 0) }) : ''}`;
             }
         }
         const plotHtml = showPlot ? `<div class="cm-pr-plot">
@@ -289,6 +292,7 @@
     }
 
     function bindControls(modal, { selected, state, redraw }) {
+        root.TVCacheVisualPlot?.bindCrosshairs?.(modal);
         if (!selected) return;
         const startProbe = (date, kind, localBars) => {
             if (!date || state.probe?.running) return;

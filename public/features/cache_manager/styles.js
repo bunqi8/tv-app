@@ -246,6 +246,16 @@
         .cm-vps-row .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fr-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
         .cm-act-list{display:flex;flex-direction:column;gap:6px;}
         .cm-act-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:var(--fr-bg);border:1px solid var(--fr-bd);font-size:11px;flex-wrap:wrap;}
+        .cm-xh-bar{display:flex;flex-direction:column;gap:1px;min-height:28px;padding:3px 7px;border-radius:5px;background:var(--fr-sub);border:1px solid var(--fr-bd);font-size:9.5px;line-height:1.3;font-variant-numeric:tabular-nums;color:var(--fr-fg);overflow:hidden;}
+        .cm-xh-hint{color:var(--fr-mut);font-size:9.5px;}
+        .cm-xh-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .cm-xh-ohlc{color:var(--fr-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .cm-xh-ohlc .up{color:var(--fr-ok);}.cm-xh-ohlc .dn{color:var(--fr-err);}.cm-xh-gap{color:var(--fr-warn);}
+        .cm-rq-card{border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);padding:8px 11px;display:flex;flex-direction:column;gap:6px;}
+        .cm-rq-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--fr-fg);}
+        .cm-rq-run{padding:6px 8px;border-radius:7px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);}
+        .cm-rq-list,.cm-rq-rec{display:flex;flex-direction:column;gap:4px;}
+        .cm-rq-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 6px;border-radius:6px;background:var(--fr-sub);font-size:10.5px;}
         .tv-cm-t{width:100%;border-collapse:collapse;font-size:11px;}
         .tv-cm-t th{position:sticky;top:0;background:var(--fr-sub);padding:6px 10px;text-align:left;font-size:10px;font-weight:700;color:var(--fr-mut);border-bottom:1px solid var(--fr-bd);white-space:nowrap;}
         .tv-cm-t td{padding:6px 10px;border-bottom:1px solid var(--fr-bd);vertical-align:middle;}
