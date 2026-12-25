@@ -354,7 +354,7 @@ class FyersUI {
         this.replaceAccountId = null;
         modal.style.display = 'flex';
         if (!window.TVBrokerUIKit && typeof window.TVLazyLoadFeature === 'function') {
-            window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk1', { immediate: true })
+            window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261225bk4', { immediate: true })
                 .then(() => { if (modal.style.display !== 'none') this.renderModal(); })
                 .catch(() => {});
         }
