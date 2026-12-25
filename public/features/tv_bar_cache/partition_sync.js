@@ -109,6 +109,17 @@
         if (!remote?.success || !Array.isArray(remote.partitions)) return { handled: false, fallbackReason: remote?.error || 'Invalid manifest' };
         const key = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${normRes}`;
         const localMan = await store.getManifest(key, { fresh: true });
+        if (store.updateManifestMeta && localMan && (remote.server_first_ms > 0 || remote.inception_year > 0 || remote.tester_mode)) {
+            const hccByPart = {};
+            for (const p of remote.partitions) if (p?.part_id && p?.hcc) hccByPart[String(p.part_id)] = p.hcc;
+            store.updateManifestMeta(key, {
+                server_first_ms: Number(remote.server_first_ms || 0),
+                inception_year: Number(remote.inception_year || 0),
+                inception_source: String(remote.inception_source || ''),
+                tester_mode: String(remote.tester_mode || ''),
+                hccByPart,
+            }).catch(() => {});
+        }
         const scopedParts = opts.onlyPartId
             ? remote.partitions.filter((p) => String(p.part_id) === String(opts.onlyPartId))
             : remote.partitions;
@@ -123,7 +134,7 @@
         const total = todo.length;
         if (!total) {
             opts.onProgress?.({ phase: 'done', done: 0, total: 0, skipped: skippedCount, failed: 0, bars: 0, bytes: 0, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · already up to date (${skippedCount} cached)`, errors: [] });
-            return { handled: true, skipped: true, skippedCount, manifestTransport: mResp.transport, downloaded: 0, totalToDownload: 0, barsCount: 0, totalPartitions: scopedParts.length, policy: remote.policy, errors: [] };
+            return { handled: true, skipped: true, skippedCount, manifestTransport: mResp.transport, downloaded: 0, totalToDownload: 0, barsCount: 0, totalPartitions: scopedParts.length, policy: remote.policy, serverFirstMs: Number(remote.server_first_ms || 0), inceptionYear: Number(remote.inception_year || 0), testerMode: String(remote.tester_mode || ''), errors: [] };
         }
 
         let done = 0, failed = 0, totalBars = 0, totalBytes = 0, aborted = false;
@@ -148,7 +159,8 @@
             handled: true, aborted, manifestTransport: mResp.transport, downloaded: done - failed,
             skippedCount, failedCount: failed,
             totalToDownload: total, totalPartitions: scopedParts.length,
-            barsCount: totalBars, bytes: totalBytes, policy: remote.policy, errors,
+            barsCount: totalBars, bytes: totalBytes, policy: remote.policy,
+            serverFirstMs: Number(remote.server_first_ms || 0), inceptionYear: Number(remote.inception_year || 0), testerMode: String(remote.tester_mode || ''), errors,
         };
     }
 

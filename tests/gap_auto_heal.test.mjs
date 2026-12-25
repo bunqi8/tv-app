@@ -6,9 +6,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const GAH = require('../public/features/tv_bar_cache/gap_auto_heal.js');
 
-test('isBaseCacheTF strictly accepts 1m, 1D, 5S/1S/1T and rejects derived TFs', () => {
-    for (const ok of ['1', '1m', 'D', '1D', '5S', '1S', '1T']) assert.equal(GAH.isBaseCacheTF(ok), true, ok);
-    for (const bad of ['2', '3', '5', '15', '30', '60', '240', 'W', '1W', 'M', '1M']) assert.equal(GAH.isBaseCacheTF(bad), false, bad);
+test('isBaseCacheTF strictly accepts 5S, 1m, 1D only and rejects 1S, 1T, and derived TFs', () => {
+    for (const ok of ['1', '1m', 'D', '1D', '5S']) assert.equal(GAH.isBaseCacheTF(ok), true, ok);
+    for (const bad of ['1S', '10S', '1T', '2', '3', '5', '15', '30', '60', '240', 'W', '1W', 'M', '1M']) assert.equal(GAH.isBaseCacheTF(bad), false, bad);
 });
 
 test('planGapChunks merges overlaps, sorts newest-first, chunks at 7d for 1m, and enforces maxGapSec', () => {
@@ -75,7 +75,7 @@ test('strict base-TF write gate and drawer gap/derived controls are wired', () =
     const rca = fs.readFileSync('public/features/indicator_strategy/range_cache_actions.js', 'utf8');
     const rcb = fs.readFileSync('public/features/indicator_strategy/range_cache_bar.js', 'utf8');
     assert.ok(mw.includes('if (!isBaseCacheTF(resolution)) return'));
-    assert.ok(tbc.includes("_cRes === '1' || _cRes === 'D' || _cRes === '5S'"));
+    assert.ok(tbc.includes('if (!isStrict3TF(res)) return'));
     assert.ok(rca.includes('tvrcb-clean-derived') && rca.includes('tvrcb-ah-toggle') && rca.includes('renderGapDetailRowHtml'));
     assert.ok(rcb.includes('data-rcb-gap-exp') && rcb.includes('scheduleAutoHeal') && rcb.includes('tv_bar_cache_updated'));
 });

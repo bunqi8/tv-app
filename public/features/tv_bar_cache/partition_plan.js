@@ -1,8 +1,7 @@
 /* Pure Content-Addressed Partition Planner (`window.TVPartitionPlan`).
  * Zero DOM / `<head>` bytes; mirrors `mt5-bridge-server/partition_export.py` 1:1.
- * Exact base-TF partition rules (derived TFs 2m-4H / W / M strictly rejected):
- *   - 1T / *T (ticks) : daily          (`YYYY-MM-DD`, UTC half-open, 30d TTL unless pinned)
- *   - 5S / *S (secs)  : rolling_30d    (`rolling_30d`, single 30-day rolling file)
+ * Exact strict 3-TF partition rules (ALL other TFs including 1S/1T/2m-4H/W/M strictly rejected):
+ *   - 5S (5s seconds) : rolling_30d    (`rolling_30d`, single 30-day rolling file)
  *   - 1 / 1m          : yearly         (`YYYY`, UTC half-open; closed years sealed)
  *   - D / 1D          : single_forever (`all`, never expires) */
 (function (root) {
@@ -19,9 +18,7 @@
         if (raw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(raw)) return '';
         if (/^(1\s*m|M1|1)$/i.test(raw)) return '1';
         if (/^(1D|D1|D|DAY|DAILY)$/i.test(raw)) return 'D';
-        const u = raw.toUpperCase();
-        if (/^\d*S$/.test(u)) return u.length > 1 ? u : '1S';
-        if (/^\d*T$/.test(u)) return u.length > 1 ? u : '1T';
+        if (/^(5\s*s|S5)$/i.test(raw)) return '5S';
         return '';
     }
 

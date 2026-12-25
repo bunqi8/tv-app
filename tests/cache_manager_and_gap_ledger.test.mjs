@@ -188,8 +188,9 @@ test('Base-TF resolution policy (1m, 1D, 5S 30d), active chart prefix matching, 
     assert.equal(sb.TVCacheManagerUI.isBaseTF('5S'), true);
     assert.equal(sb.TVCacheManagerUI.isBaseTF('5'), false);
 
-    // Save legacy 5m + base 1m + base D + 5S (>30d old bar trimmed to 30d window!)
-    await sb.TVBarCache.saveBars('FYERS', 'MCX:GOLDM26DEC121000PE', '5', [{ time: (nowSec - 3600) * 1000, open: 1, high: 1, low: 1, close: 1, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 300, verifiedHttp200: true });
+    // Strict 3-TF write gate refuses legacy 5m; base 1m, D, and 5S (>30d bar trimmed!) succeed
+    const rej5 = await sb.TVBarCache.saveBars('FYERS', 'MCX:GOLDM26DEC121000PE', '5', [{ time: (nowSec - 3600) * 1000, open: 1, high: 1, low: 1, close: 1, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 300, verifiedHttp200: true });
+    assert.equal(rej5.skippedDerived, true);
     await sb.TVBarCache.saveBars('FYERS', 'MCX:GOLDM26DEC121000PE', '1', [{ time: (nowSec - 3600) * 1000, open: 2, high: 2, low: 2, close: 2, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
     await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', 'D', [{ time: (nowSec - 86400 * 400) * 1000, open: 10, high: 11, low: 9, close: 10, volume: 1 }], { fromSec: nowSec - 86400 * 400, toSec: nowSec - 86400, verifiedHttp200: true });
     await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5S', [
@@ -201,12 +202,13 @@ test('Base-TF resolution policy (1m, 1D, 5S 30d), active chart prefix matching, 
     assert.equal(secRead.bars.length, 1); // >30d 5S bar strictly evicted on save
 
     const list = await sb.TVBarCache.listAllCaches();
+    assert.equal(list.some((x) => x.res === '5'), false);
     const matched = sb.TVCacheManagerUI.matchSeriesForChart(list, target);
     assert.equal(matched?.symbol, 'MCX:GOLDM26DEC121000PE');
     assert.equal(matched?.res, '1');
 
-    // Legacy non-base purge removes ::5 while keeping ::1, ::D, ::5S
-    const removed = await sb.TVCacheManagerUI.purgeLegacyNonBaseSeries(sb.TVBarCache, list);
+    // Legacy non-base purge removes seeded ::5 while keeping ::1, ::D, ::5S
+    const removed = await sb.TVCacheManagerUI.purgeLegacyNonBaseSeries(sb.TVBarCache, [...list, { broker: 'FYERS', symbol: 'MCX:GOLDM26DEC121000PE', res: '5' }]);
     assert.equal(removed, 1);
     const remaining = await sb.TVBarCache.listAllCaches();
     assert.equal(remaining.length, 3);
@@ -449,11 +451,13 @@ test('CacheManagerUI.parseCacheKey parses BROKER:SYMBOL::RES accurately and dele
     );
 
     const nowSec = Math.floor(Date.now() / 1000);
-    await sb.TVBarCache.saveBars('MT5', 'XAUUSD', '5', [{ time: (nowSec - 300) * 1000, open: 2000, high: 2001, low: 1999, close: 2000.5, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
-    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5', [{ time: (nowSec - 300) * 1000, open: 25000, high: 25010, low: 24990, close: 25005, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('MT5', 'XAUUSD', '1', [{ time: (nowSec - 300) * 1000, open: 2000, high: 2001, low: 1999, close: 2000.5, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '1', [{ time: (nowSec - 300) * 1000, open: 25000, high: 25010, low: 24990, close: 25005, volume: 10 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    const bad1t = await sb.TVBarCache.saveBars('MT5', 'XAUUSD', '1T', [{ time: (nowSec - 300) * 1000, open: 2000, high: 2001, low: 1999, close: 2000.5, volume: 1 }], { fromSec: nowSec - 600, toSec: nowSec - 60, verifiedHttp200: true });
+    assert.equal(bad1t.skippedDerived, true);
     assert.equal((await sb.TVBarCache.listAllCaches()).length, 2);
 
-    const t1 = sb.TVCacheManagerUI.parseCacheKey('MT5:XAUUSD::5');
+    const t1 = sb.TVCacheManagerUI.parseCacheKey('MT5:XAUUSD::1');
     await sb.TVBarCache.deleteSeries(t1.broker, t1.symbol, t1.res);
     assert.equal((await sb.TVBarCache.listAllCaches()).length, 1);
 
@@ -477,13 +481,14 @@ test('Opening a ticker resets 7d idle TTL across ALL cached timeframes for that 
     await new Promise((r) => setTimeout(r, 20));
 
     const nowMs = Date.now(), nowSec = Math.floor(nowMs / 1000), staleMs = nowMs - 5 * 86400 * 1000;
-    // Save 3 NIFTY series (1m, 5m legacy, 5S) + 1 unrelated symbol (BANKNIFTY 1m)
+    // Save 2 intraday NIFTY series (1m, 5S) + 1 unrelated symbol (BANKNIFTY 1m); legacy 5m is rejected by strict 3-TF gate
     await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '1', [{ time: (nowSec - 3600) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
-    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5', [{ time: (nowSec - 3600) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
+    const rej5 = await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5', [{ time: (nowSec - 3600) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
+    assert.equal(rej5.skippedDerived, true);
     await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5S', [{ time: (nowSec - 3600) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 10, verifiedHttp200: true });
     await sb.TVBarCache.saveBars('FYERS', 'NSE:BANKNIFTY-INDEX', '1', [{ time: (nowSec - 3600) * 1000, open: 200, high: 201, low: 199, close: 200, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
 
-    // Age all 4 entries back 5 days via direct meta update
+    // Age all entries back 5 days via direct meta update
     const allBefore = await new Promise((res) => { const req = sb.indexedDB.open('tv_compressed_bar_cache_v1', 1); req.onsuccess = (e) => { const q = e.target.result.transaction('meta', 'readonly').objectStore('meta').getAll(); q.onsuccess = () => res(q.result); }; });
     for (const m of allBefore) { m.lastOpenedAt = staleMs; }
     await new Promise((res) => { const req = sb.indexedDB.open('tv_compressed_bar_cache_v1', 1); req.onsuccess = (e) => { const tx = e.target.result.transaction('meta', 'readwrite'); for (const m of allBefore) tx.objectStore('meta').put(m); tx.oncomplete = res; }; });
@@ -491,15 +496,13 @@ test('Opening a ticker resets 7d idle TTL across ALL cached timeframes for that 
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
     await sb.TVBarCache.listAllCaches();
 
-    // Open ONLY bare NIFTY50-INDEX on 1m -> MUST reset 1m, 5m, AND 5S; BANKNIFTY stays stale!
+    // Open ONLY bare NIFTY50-INDEX on 1m -> MUST reset BOTH 1m and 5S; BANKNIFTY stays stale!
     const touched = sb.TVBarCache.touchSymbolAllTimeframes('FYERS', 'NIFTY50-INDEX', nowMs);
-    assert.equal(touched, 3);
+    assert.equal(touched, 2);
     const m1 = await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '1');
-    const m5 = await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '5');
     const m5s = await sb.TVBarCache.getMeta('FYERS', 'NSE:NIFTY50-INDEX', '5S');
     const mBn = await sb.TVBarCache.getMeta('FYERS', 'NSE:BANKNIFTY-INDEX', '1');
     assert.equal(m1.lastOpenedAt, nowMs);
-    assert.equal(m5.lastOpenedAt, nowMs);
     assert.equal(m5s.lastOpenedAt, nowMs);
     assert.equal(mBn.lastOpenedAt, staleMs);
 });

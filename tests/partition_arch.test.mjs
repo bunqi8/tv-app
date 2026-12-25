@@ -6,16 +6,14 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const PP = require('../public/features/tv_bar_cache/partition_plan.js');
 
-test('partition_plan enforces exact policy: 1m=yearly, 1D=all, 5S=rolling_30d, 1T=daily, derived rejected', () => {
+test('partition_plan enforces exact strict 3-TF policy: 1m=yearly, 1D=all, 5S=rolling_30d, all others rejected', () => {
     assert.equal(PP.policyForRes('1').mode, 'yearly');
     assert.equal(PP.policyForRes('1m').mode, 'yearly');
     assert.equal(PP.policyForRes('D').mode, 'single_forever');
     assert.equal(PP.policyForRes('1D').mode, 'single_forever');
     assert.equal(PP.policyForRes('5S').mode, 'rolling_30d');
-    assert.equal(PP.policyForRes('1S').mode, 'rolling_30d');
-    assert.equal(PP.policyForRes('1T').mode, 'daily');
-    for (const bad of ['2', '5', '15', '60', '240', 'W', '1W', 'M', '1M']) {
-        assert.equal(PP.normalizeBaseRes(bad), '', `should reject derived TF ${bad}`);
+    for (const bad of ['1S', '10S', '1T', '100T', '2', '5', '15', '60', '240', 'W', '1W', 'M', '1M']) {
+        assert.equal(PP.normalizeBaseRes(bad), '', `should reject non-3-TF ${bad}`);
         assert.equal(PP.policyForRes(bad), null);
     }
 });
@@ -25,7 +23,7 @@ test('listPartitionsForRange and splitBarsByPartition use strict half-open UTC b
     assert.deepEqual(PP.listPartitionsForRange('1', Date.parse('2024-12-31T23:59:00Z'), Date.parse('2026-01-01T00:01:00Z'), now), ['2024', '2025', '2026']);
     assert.deepEqual(PP.listPartitionsForRange('D', Date.parse('2004-06-11T00:00:00Z'), now, now), ['all']);
     assert.deepEqual(PP.listPartitionsForRange('5S', Date.parse('2025-01-01T00:00:00Z'), now, now), ['rolling_30d']);
-    assert.deepEqual(PP.listPartitionsForRange('1T', now - 2 * PP.DAY_MS, now, now), ['2026-12-22', '2026-12-23', '2026-12-24']);
+    assert.deepEqual(PP.listPartitionsForRange('1T', now - 2 * PP.DAY_MS, now, now), []);
 
     const bars = [
         { time: Date.parse('2025-12-31T23:59:00Z'), open: 1, high: 1, low: 1, close: 1, volume: 1 },
@@ -52,7 +50,7 @@ test('isPartitionSealed seals only closed gapless yearly/daily chunks', () => {
     assert.equal(PP.isPartitionSealed('1', '2026', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('D', 'all', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('5S', 'rolling_30d', now, 0, true), false);
-    assert.equal(PP.isPartitionSealed('1T', '2026-12-22', now, 0, true), true);
+    assert.equal(PP.isPartitionSealed('1T', '2026-12-22', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('1T', '2026-12-24', now, 0, true), false);
 });
 

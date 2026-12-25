@@ -203,7 +203,7 @@
         const c = (raw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(raw)) ? 'M'
             : (/^(\d+)\s*m$/.test(raw) ? RegExp.$1
             : (/^(1D|D1|DAY|DAILY)$/i.test(raw) ? 'D' : (/^(1W|W1|WEEK|WEEKLY)$/i.test(raw) ? 'W' : raw.toUpperCase())));
-        return global.TVGapAutoHeal?.isBaseCacheTF ? global.TVGapAutoHeal.isBaseCacheTF(c) : (c === '1' || c === 'D' || c === '5S' || c === '1S' || c === '1T');
+        return global.TVGapAutoHeal?.isBaseCacheTF ? global.TVGapAutoHeal.isBaseCacheTF(c) : (c === '1' || c === 'D' || c === '5S');
     }
 
     const _lastSaveErrByKey = new Map();

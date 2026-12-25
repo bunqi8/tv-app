@@ -8,8 +8,9 @@
         if (root.TVPartitionPlan?.normalizeBaseRes) return Boolean(root.TVPartitionPlan.normalizeBaseRes(res));
         const raw = String(res || '').trim();
         if (raw === '1M' || /^(1MO|1MN|MN1|MN|MONTH|MONTHLY)$/i.test(raw)) return false;
-        const u = raw.replace(/^(\d+)\s*m$/, '$1').toUpperCase();
-        return u === '1' || u === 'D' || u === '1D' || u === '5S' || u === '1S' || /^\d*T$/.test(u);
+        if (/^(1\s*m|M1|1)$/i.test(raw)) return true;
+        if (/^(1D|D1|D|DAY|DAILY)$/i.test(raw)) return true;
+        return /^(5\s*s|S5)$/i.test(raw);
     }
 
     function policyForRes(res) {
@@ -129,6 +130,10 @@
                 totalBytes,
                 hasV3,
                 partitions: man?.partitions || null,
+                serverFirstMs: Number(man?.server_first_ms || 0),
+                inceptionYear: Number(man?.inception_year || 0),
+                inceptionSource: String(man?.inception_source || ''),
+                testerMode: String(man?.tester_mode || 'live_hcc_sync'),
                 spanStartSec: effStartSec,
                 spanEndSec: effEndSec,
                 engine,
@@ -159,6 +164,10 @@
                 totalBytes: sum.bytes,
                 hasV3: true,
                 partitions: man.partitions || null,
+                serverFirstMs: Number(man.server_first_ms || 0),
+                inceptionYear: Number(man.inception_year || 0),
+                inceptionSource: String(man.inception_source || ''),
+                testerMode: String(man.tester_mode || 'live_hcc_sync'),
                 codec: 'parquet_zstd_i64',
                 compressedBytes: sum.bytes,
                 earliestMs: sum.minMs,
@@ -234,6 +243,10 @@
         return filt.length;
     }
 
+    async function purgeNonBaseSeries() {
+        return cleanLegacyDerived({});
+    }
+
     async function migrateToV3(broker, symbol, res, opts = {}) {
         if (!root.TVPartitionStore?.migrateLegacySeries) return { ok: false, error: 'Partition store unavailable' };
         const out = await root.TVPartitionStore.migrateLegacySeries(broker, symbol, res, opts);
@@ -257,7 +270,7 @@
         return true;
     }
 
-    const api = { isBaseTF, policyForRes, friendlyBrokerName, findMt5AccId, listUnifiedSeries, fillGaps, verifyPartitionRangeMeta, deleteSeries, cleanLegacyDerived, migrateToV3, pruneExpired, flushAll };
+    const api = { isBaseTF, policyForRes, friendlyBrokerName, findMt5AccId, listUnifiedSeries, fillGaps, verifyPartitionRangeMeta, deleteSeries, cleanLegacyDerived, purgeNonBaseSeries, migrateToV3, pruneExpired, flushAll };
     if (root) root.TVCacheHub = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

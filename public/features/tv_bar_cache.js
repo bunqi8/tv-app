@@ -44,7 +44,7 @@
     let _pruneScheduled = false;
     let _clearEpoch = 0, _pqSeq = 0;
 
-    function canonResolution(res) { const s = String(res || '1').toUpperCase().trim(); return s === '1D' || s === 'D' ? 'D' : (s === '1W' || s === 'W' ? 'W' : (s === '1M' || s === 'M' ? 'M' : (s || '1'))); }
+    function canonResolution(res) { const raw = String(res || '1').trim(); if (raw === '1m' || /^M1$/i.test(raw)) return '1'; if (/^5\s*s$/i.test(raw)) return '5S'; const s = raw.toUpperCase(); return s === '1D' || s === 'D' ? 'D' : (s === '1W' || s === 'W' ? 'W' : (s === '1M' || s === 'M' ? 'M' : (s || '1'))); } const isStrict3TF = (res) => { const c = canonResolution(res); return c === '1' || c === 'D' || c === '5S'; };
     function classifyResolution(res) { const s = canonResolution(res); return /^(\d*S|\d*T)$/.test(s) ? 'seconds' : (/^(\d*[DWM])$/.test(s) ? 'daily' : 'intraday'); }
 
     function getResolutionIntervalSec(res) {
@@ -420,8 +420,7 @@
         try { return await next; } finally { if (_writeLocks.get(key) === next) _writeLocks.delete(key); }
     }
 
-    async function saveBars(broker, symbol, res, newBars, coverageInfo = null) {
-        await hydrateMeta();
+    async function saveBars(broker, symbol, res, newBars, coverageInfo = null) { if (!isStrict3TF(res)) return { saved: 0, codec: 'none', confirmedDb: false, skippedDerived: true }; await hydrateMeta();
         const key = makeSeriesKey(broker, symbol, res);
         const tier = classifyResolution(res);
         const nowMs = Date.now(), opEpoch = _clearEpoch;
@@ -758,7 +757,7 @@
             if (Array.isArray(liveBars) && liveBars.length > 0) {
                 const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000), reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
                 const maybeCap = liveBars.length >= Math.max(50, Number(count) || 500);
-                const _cRes = canonResolution(resolution); if (_cRes === '1' || _cRes === 'D' || _cRes === '5S' || _cRes === '1S' || _cRes === '1T') saveBars(brNs, cleanSym, resolution, liveBars, { fromSec: maybeCap ? Math.floor(liveBars[0].time / 1000) : reqFrom, toSec: maybeCap ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqTo, isEnd: false, verifiedHttp200: !maybeCap, maxBarsInChunk: Math.max(50, Number(count) || 500) }).catch(() => {});
+                if (isStrict3TF(resolution)) saveBars(brNs, cleanSym, resolution, liveBars, { fromSec: maybeCap ? Math.floor(liveBars[0].time / 1000) : reqFrom, toSec: maybeCap ? Math.ceil(liveBars[liveBars.length - 1].time / 1000) : reqTo, isEnd: false, verifiedHttp200: !maybeCap, maxBarsInChunk: Math.max(50, Number(count) || 500) }).catch(() => {});
                 return liveBars;
             }
             if (!(opts && opts.noCacheFallback)) { const nowSec = Math.floor(Date.now() / 1000), cached = await readBars(brNs, cleanSym, resolution, from != null ? Number(from) : nowSec - 90 * 86400, to != null ? Number(to) : nowSec); if (cached.bars.length > 0) return cached.bars; }
@@ -767,8 +766,7 @@
         mt5Api._tvBarCacheWrapped = true;
     }
 
-    async function saveRawParquet(broker, symbol, res, payload, info = {}) {
-        await hydrateMeta();
+    async function saveRawParquet(broker, symbol, res, payload, info = {}) { if (!isStrict3TF(res)) return { saved: 0, codec: 'none', confirmedDb: false, skippedDerived: true }; await hydrateMeta();
         const u8 = payload instanceof Uint8Array ? payload : (payload ? new Uint8Array(payload) : null);
         if (!u8 || !u8.byteLength || !(Number(info.barCount) > 0)) return { saved: 0, codec: 'none', confirmedDb: false };
         const key = makeSeriesKey(broker, symbol, res), tier = classifyResolution(res), nowMs = Date.now(), opEpoch = _clearEpoch;

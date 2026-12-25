@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------------------
  * Pure planning helpers + bounded browser healer with per-gap diagnostics.
  * Guarantees:
- *   1. Strict base-TF policy: only `1` (1m), `D` (1D), `5S`/`1S`/`1T` persist.
+ *   1. Strict 3-TF policy: ONLY `1` (1m), `D` (1D), and `5S` (5s) persist.
  *   2. Strict server isolation: matches exact `MT5@<SERVER>` account (never FYERS or another server).
  *   3. Chunked & bounded: `<= 7d` (1m) / `<= 180d` (1D) / `<= 1d` (seconds) per call,
  *      newest-first, max 2 retries per gap per session with backoff (30s / 120s).
@@ -14,7 +14,7 @@
     'use strict';
 
     const PREF_KEY = 'tv_gap_autoheal_v1';
-    const BASE_TFS = new Set(['1', 'D', '5S', '1S', '1T']);
+    const BASE_TFS = new Set(['1', 'D', '5S']);
     const MAX_RETRIES = 2;
     const BACKOFF_MS = [30000, 120000];
     const AUTO_MAX_GAP_SEC = 14 * 86400; // Auto-heal only bounded <= 14d gaps; bigger gaps require explicit click

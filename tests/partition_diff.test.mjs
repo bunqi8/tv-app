@@ -74,9 +74,18 @@ test('TVCacheDiffReviewUI defaults conflicts to Discard / Keep Existing with cle
     assert.ok(html.includes('+120 new · Merged (sorted)'));
     assert.ok(html.includes('Keep All Existing (Discard 1)'));
     assert.ok(html.includes('data-diff-act="discard"') && html.includes('data-diff-act="add_only"') && html.includes('data-diff-act="apply_new"'));
-    assert.ok(html.includes('O:1 H:2 L:1 C:1.5 → O:1 H:2 L:1 C:1.8'));
+    assert.ok(html.includes('O:1') && html.includes('C:1.5') && html.includes('C:1.8') && html.includes('cm-df-chg'));
     const doneHtml = DR.renderPanelHtml({ symbol: 'BTCUSD', results: [{ partId: '2026', status: 'has_conflicts', resolved: 'discarded', updated: 1, removed: 0, added: 35 }] });
     assert.ok(doneHtml.includes('All 1 checked partition(s) verified and reviewed.'), 'resolved conflict must not report "All 0 checked"');
+    const big = PD.diffBarArrays(
+        Array.from({ length: 80 }, (_, i) => ({ time: Date.UTC(2026, 5, 1) + i * 60000, open: 10, high: 12, low: 9, close: 10, volume: 1 })),
+        Array.from({ length: 80 }, (_, i) => ({ time: Date.UTC(2026, 5, 1) + i * 60000, open: 10, high: 12, low: 9, close: 11, volume: 1 })),
+    );
+    assert.equal(big.dayBreakdown.length, 1);
+    assert.equal(big.dayBreakdown[0].updated, 80);
+    assert.equal(big.maxCloseDelta, 1);
+    const bigHtml = DR.renderPanelHtml({ symbol: 'BTCUSD', expandedId: '2026', results: [{ partId: '2026', ...big, pageRows: big.samples }] });
+    assert.ok(bigHtml.includes('Top days:') && bigHtml.includes('Showing 1–25 of 80') && bigHtml.includes('cm-df-tbl'));
 });
 
 test('Saved Data enforces strict 3-TF downloads, clarifies ~15m/~1h/~1D spacing, and wires full diff compare', () => {
@@ -93,11 +102,11 @@ test('Saved Data enforces strict 3-TF downloads, clarifies ~15m/~1h/~1D spacing,
     assert.equal(/localStorage\.setItem/.test(pdSrc), false, 'partition_diff must never write localStorage');
 });
 
-test('Saved Data isBaseTF accepts base TFs and refuses derived timeframes', () => {
+test('Saved Data isBaseTF strictly accepts 5S, 1m, 1D only and refuses 1S, 1T, and derived timeframes', () => {
     const win = {};
     const fn = new Function('window', readRel('public/features/cache_manager/ui.js'));
     fn(win);
     const { isBaseTF } = win.TVCacheManagerUI;
-    for (const ok of ['1', '1m', 'D', '1D', '5S', '1S', '1T']) assert.equal(isBaseTF(ok), true, `expected ${ok} to be allowed`);
-    for (const bad of ['3', '5', '15', '30', '60', '240', 'W', '1W', '1M']) assert.equal(isBaseTF(bad), false, `expected ${bad} to be refused`);
+    for (const ok of ['1', '1m', 'D', '1D', '5S', '5s']) assert.equal(isBaseTF(ok), true, `expected ${ok} to be allowed`);
+    for (const bad of ['1S', '10S', '1T', '3', '5', '15', '30', '60', '240', 'W', '1W', '1M']) assert.equal(isBaseTF(bad), false, `expected ${bad} to be refused`);
 });

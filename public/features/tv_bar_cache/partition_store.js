@@ -416,9 +416,30 @@
         });
     }
 
+    async function updateManifestMeta(key, patch = {}) {
+        if (!key || !patch || typeof patch !== 'object') return null;
+        return withSeriesLock(key, async () => {
+            const cur = await getManifest(key, { fresh: true });
+            if (!cur) return null;
+            const next = { ...cur, partitions: { ...(cur.partitions || {}) } };
+            for (const f of ['server_first_ms', 'inception_year', 'inception_source', 'tester_mode']) {
+                if (patch[f] !== undefined && patch[f] !== '' && patch[f] !== 0) next[f] = patch[f];
+            }
+            if (patch.hccByPart && typeof patch.hccByPart === 'object') {
+                for (const [pid, hcc] of Object.entries(patch.hccByPart)) {
+                    if (next.partitions[pid] && hcc && typeof hcc === 'object') {
+                        next.partitions[pid] = { ...next.partitions[pid], hcc };
+                    }
+                }
+            }
+            await putManifest(next);
+            return next;
+        });
+    }
+
     const api = {
         DB_NAME, OPFS_ROOT, sha256Hex,
-        getManifest, putManifest, listManifests, summarizeManifest,
+        getManifest, putManifest, updateManifestMeta, listManifests, summarizeManifest,
         getChunkForDiff, encodeMergedBars,
         writeRawChunk, saveBars, readBars, migrateLegacySeries, deleteSeries,
     };
