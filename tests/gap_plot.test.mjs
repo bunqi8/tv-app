@@ -39,6 +39,7 @@ test('gap_plot renders 5-step progress, verdict card & Side-by-Side / Single / O
     assert.match(side, /binance \(BTCUSDT\)/);
     assert.match(side, /2018\.hcc Batch Coverage \(5 open in 2018\)/);
     assert.match(side, /Compare 2018 \(1× for all 5\)/);
+    assert.match(side, /Queue Repair \(2018\.hcc\)/);
     assert.match(side, /4 \.hcc year\(s\) cover all 13 open issue\(s\)/);
 
     const ov = gp.renderProbeDrawerHtml({ ...probe, plotMode: 'overlay' });

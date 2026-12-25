@@ -136,6 +136,13 @@
         </div>` : '';
         const s1 = steps['1'] || {}, s4 = steps['4'] || {}, s5 = steps['5'] || {};
         const hb = s4.hcc_batch && typeof s4.hcc_batch === 'object' ? s4.hcc_batch : null;
+        const rep = probe.repairStatus || null;
+        const repJobs = rep ? [rep.running_job, ...(rep.queued_jobs || []), ...(rep.recent_jobs || [])].filter(Boolean) : [];
+        const myRep = repJobs.find((j) => j.symbol === probe.symbol && (j.years || []).includes(Number(hb?.year || probe.date.slice(0, 4))));
+        const repHtml = myRep ? `<div style="font-size:10px;margin-top:5px;padding:4px 6px;border-radius:6px;background:var(--fr-sub);color:var(--fr-fg);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:center;">
+            <span><strong>Repair Terminal:</strong> ${esc(myRep.status)}${myRep.phase ? ` · ${esc(myRep.phase)}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${myRep.cleanup ? ` · cleaned ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left` : ''}${myRep.error ? ` · ${esc(myRep.error)}` : ''}</span>
+            ${(myRep.status === 'queued' || myRep.status === 'running') ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="padding:1px 6px;font-size:10px;">Cancel</button>` : ''}
+        </div>` : (probe.repairMsg ? `<div style="font-size:10px;margin-top:4px;color:var(--fr-mut);">${esc(probe.repairMsg)}</div>` : '');
         const hbHtml = hb ? `<div class="cm-pr-verdict ${hb.covered_count > 1 ? 'info' : 'ok'}" style="margin-top:6px;">
             <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap;">
                 <strong>${esc(hb.hcc_file)} Batch Coverage (${hb.covered_count} open in ${esc(hb.year)})</strong>
@@ -149,7 +156,9 @@
             ${(hb.years_summary || []).length > 1 ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:4px;">Other years: ${hb.years_summary.filter((y) => !y.is_current_target).map((y) => `${esc(y.year)}: ${y.count}`).join(' · ')}</div>` : ''}
             ${hb.covered_count > 0 ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
                 <button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(hb.year)}">Compare ${esc(hb.year)} (1× for all ${hb.covered_count})</button>
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-repair-year="${esc(hb.year)}" data-cm-repair-dates="${esc((hb.covered_dates || []).join(','))}">Queue Repair (${esc(hb.hcc_file)})</button>
             </div>` : ''}
+            ${repHtml}
         </div>` : '';
         const mt5D1 = s1.mt5_d1_candles || [], mt5Intra = s1.mt5_intraday_candles || [], extD1 = s5.candles || [];
         const pMode = probe.plotMode || 'side';
@@ -258,6 +267,62 @@
         modal.querySelector('#tv-cm-probe-rerun')?.addEventListener('click', () => { if (state.probe?.date) startProbe(state.probe.date, state.probe.kind, state.probe.localBars); });
         modal.querySelectorAll('[data-cm-plot-mode]').forEach((b) => {
             b.onclick = () => { if (state.probe) { state.probe.plotMode = b.getAttribute('data-cm-plot-mode') || 'side'; redraw(); } };
+        });
+        const pollRepair = (target) => {
+            if (state._repairPollTimer) { clearTimeout(state._repairPollTimer); state._repairPollTimer = null; }
+            const tick = async () => {
+                if (!state.probe) return;
+                try {
+                    const resp = await fetch(`${target.base}/api/hf/v3/repair/status`, { headers: target.headers });
+                    const j = await resp.json().catch(() => ({}));
+                    if (resp.ok && state.probe) {
+                        state.probe.repairStatus = j;
+                        redraw();
+                        if (j.running_job || (j.queued_count || 0) > 0) {
+                            state._repairPollTimer = setTimeout(tick, 3000);
+                        }
+                    }
+                } catch (_) { /* silent stop on transient disconnect */ }
+            };
+            state._repairPollTimer = setTimeout(tick, 1200);
+        };
+        modal.querySelectorAll('[data-cm-repair-year]').forEach((b) => {
+            b.onclick = async () => {
+                const target = root.TVCacheHfControls?.resolveBridgeTarget?.(selected.broker);
+                if (!target || !state.probe) return;
+                const yr = Number(b.getAttribute('data-cm-repair-year') || 0);
+                const dates = (b.getAttribute('data-cm-repair-dates') || '').split(',').filter(Boolean);
+                state.probe.repairMsg = `Queueing ${yr}.hcc on isolated Repair Terminal…`;
+                redraw();
+                try {
+                    const resp = await fetch(`${target.base}/api/hf/v3/repair/enqueue`, {
+                        method: 'POST', headers: target.headers,
+                        body: JSON.stringify({ symbol: selected.symbol, account_id: target.accountId || '', years: [yr], dates }),
+                    });
+                    const j = await resp.json().catch(() => ({}));
+                    if (resp.ok && j.status) {
+                        state.probe.repairStatus = j.status;
+                        state.probe.repairMsg = '';
+                        redraw();
+                        pollRepair(target);
+                    } else {
+                        state.probe.repairMsg = j?.detail || `HTTP ${resp.status}`;
+                        redraw();
+                    }
+                } catch (err) {
+                    state.probe.repairMsg = String(err?.message || err);
+                    redraw();
+                }
+            };
+        });
+        modal.querySelectorAll('[data-cm-repair-cancel]').forEach((b) => {
+            b.onclick = async () => {
+                const target = root.TVCacheHfControls?.resolveBridgeTarget?.(selected.broker);
+                const jid = b.getAttribute('data-cm-repair-cancel') || '';
+                if (!target || !jid) return;
+                await fetch(`${target.base}/api/hf/v3/repair/cancel`, { method: 'POST', headers: target.headers, body: JSON.stringify({ job_id: jid }) }).catch(() => {});
+                pollRepair(target);
+            };
         });
     }
 
