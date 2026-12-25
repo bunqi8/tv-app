@@ -69,6 +69,29 @@ test('TVDockPeek.buildPeekRows & buildExposureSummary keep USD and INR strictly 
     assert.equal(exp.hasInr, true);
     assert.ok(Math.abs(exp.usdPnl - (-85.9)) < 0.01);
     assert.equal(exp.inrPnl, 250);
+
+    // Flat accounts (posCount === 0) with stale/transient pnl mismatch must never corrupt exposure pill
+    const flatGlitch = loadModule('public/features/bottom_dock/dock_peek.js', {
+        MT5API: { accounts: [{ id: 'm1', balance: 99625, equity: 41925, is_connected: true }], getActiveAccount: () => ({ id: 'm1' }) },
+        FyersAPI: { getAccounts: () => [], getActiveAccountId: () => '', isAccountExpired: () => false },
+        TVBrokerPanel: {
+            getMt5Accounts: () => [{ id: 'm1', currency: 'USD' }],
+            getMt5AccountMetrics: () => ({ equity: 41925, unrealizedPnl: -57700, currencySym: '$', positions: [], orders: [] }),
+            getBrokerSnapshot: () => ({ connected: true, unrealizedPnl: -12000, positions: [] }),
+        },
+    }).TVDockPeek.buildExposureSummary();
+    assert.equal(flatGlitch.hasUsd, false);
+    assert.equal(flatGlitch.hasInr, false);
+
+    // Fyers modal z-index matches MT5 Fleet Manager (above crosshair rail 10045), and fetchBars hoists pathAndQuery outside try
+    const fyersUi = read('public/fyers_ui.js');
+    assert.ok(fyersUi.includes('z-index: 999999;'), 'Fyers modal must sit above crosshair quick rail (10045)');
+    const mt5Api = read('public/mt5_api.js');
+    const fbIdx = mt5Api.indexOf('async fetchBars(');
+    const tryIdx = mt5Api.indexOf('// 2. HTTP REST fallback', fbIdx);
+    const pqIdx = mt5Api.indexOf('const pathAndQuery =', tryIdx);
+    const innerTryIdx = mt5Api.indexOf('try {', tryIdx);
+    assert.ok(pqIdx > tryIdx && pqIdx < innerTryIdx, 'pathAndQuery must be hoisted above try so Gist recovery retry does not throw ReferenceError');
 });
 
 test('dock_styles.js provides left-grouped desktop tabs, flat borderless mobile 4-slot bar, Tools sheet, and single dot', () => {

@@ -4754,15 +4754,15 @@
             }
 
             // 2. HTTP REST fallback (matches 12s backend bar fetch + auto-recovers rotated tunnel URLs)
+            if (!ep || !ep.url) return [];
+            const accParam = acc ? `&account_id=${encodeURIComponent(acc.id)}` : '';
+            let rangeParams = '';
+            if (from && to) {
+                rangeParams = `&from=${Math.floor(from)}&to=${Math.ceil(to)}`;
+            }
+            const pathAndQuery = `/api/bars?symbol=${encodeURIComponent(cleanSym)}&resolution=${encodeURIComponent(resolution)}&count=${count}${rangeParams}${accParam}`;
+            const httpTimeout = opts?.httpTimeoutMs || (isFastBoot ? 5500 : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000));
             try {
-                if (!ep || !ep.url) return [];
-                const accParam = acc ? `&account_id=${encodeURIComponent(acc.id)}` : '';
-                let rangeParams = '';
-                if (from && to) {
-                    rangeParams = `&from=${Math.floor(from)}&to=${Math.ceil(to)}`;
-                }
-                const pathAndQuery = `/api/bars?symbol=${encodeURIComponent(cleanSym)}&resolution=${encodeURIComponent(resolution)}&count=${count}${rangeParams}${accParam}`;
-                const httpTimeout = opts?.httpTimeoutMs || (isFastBoot ? 5500 : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000));
                 const doFetchBars = (base) => fetch(`${String(base).replace(/\/+$/, '')}${pathAndQuery}`, {
                     headers: this.getReqHeaders(ep),
                     signal: AbortSignal.timeout(httpTimeout)
@@ -4794,7 +4794,8 @@
                         }
                     } catch (_) {}
                 }
-                console.warn('[MT5API] fetchBars failed, using fallback:', e);
+                const errName = (e && e.name) || 'Error';
+                console.warn(`[MT5API] fetchBars(${cleanSym} ${resolution}, ${httpTimeout}ms) failed, using fallback: ${errName}: ${(e && e.message) || e}`);
                 return [];
             }
         }

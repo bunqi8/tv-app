@@ -113,14 +113,17 @@
         let usdPnl = 0, inrPnl = 0, hasUsd = false, hasInr = false;
         const mt5Rows = buildPeekRows('mt5', deps);
         for (const r of mt5Rows) {
-            if (r.posCount > 0 || Math.abs(r.pnl) >= 0.005) {
-                if (r.sym === '₹') { inrPnl += r.pnl; hasInr = true; }
-                else { usdPnl += r.pnl; hasUsd = true; }
+            const p = Number(r.pnl);
+            if (r.posCount > 0 && Number.isFinite(p)) {
+                if (r.sym === '₹') { inrPnl += p; hasInr = true; }
+                else { usdPnl += p; hasUsd = true; }
             }
         }
         const fSnap = bp.getBrokerSnapshot('fyers');
-        if (fSnap && fSnap.connected && (Math.abs(Number(fSnap.unrealizedPnl || 0)) >= 0.005 || (fSnap.positions || []).some((p) => Number(p.netQty || 0) !== 0))) {
-            inrPnl += Number(fSnap.unrealizedPnl || 0);
+        const fOpenCount = (fSnap?.positions || []).filter((p) => Number(p.netQty || 0) !== 0).length;
+        const fPnl = Number(fSnap?.unrealizedPnl || 0);
+        if (fSnap && fSnap.connected && fOpenCount > 0 && Number.isFinite(fPnl)) {
+            inrPnl += fPnl;
             hasInr = true;
         }
         return { usdPnl, inrPnl, hasUsd, hasInr };

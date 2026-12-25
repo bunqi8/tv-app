@@ -2515,10 +2515,10 @@
 
             const balance = Number(acc.balance || 0);
             const serverEq = acc.equity != null ? Number(acc.equity) : balance;
-            if (positions.length === 0 && Math.abs(serverEq - balance) >= 0.005) {
+            if (positions.length === 0 && serverEq > 0 && Math.abs(serverEq - balance) >= 0.005) {
                 unrealizedPnl = serverEq - balance;
             }
-            const equity = positions.length > 0 ? (balance + unrealizedPnl) : serverEq;
+            const equity = positions.length > 0 ? (balance + unrealizedPnl) : (serverEq > 0 ? serverEq : balance);
             const margin = Number(acc.margin || 0);
             const freeMargin = acc.margin_free != null ? Number(acc.margin_free) : Math.max(0, equity - margin);
             const marginPct = margin > 0 ? (equity / margin) * 100 : (equity > 0 ? 100 : 0);

@@ -148,12 +148,12 @@
             @media (max-width: 768px) {
                 #broker-manager-modal { padding: 0 !important; align-items: stretch !important; justify-content: stretch !important; }
                 .tv-bm-shell {
-                    width: 100vw !important; max-width: 100vw !important; height: 100% !important; max-height: 100% !important;
+                    width: 100% !important; max-width: 100% !important; height: 100% !important; max-height: 100% !important;
                     border-radius: 0 !important; border: none !important; box-shadow: none !important;
                 }
-                .tv-bm-header { padding: 11px 14px 8px 14px; }
+                .tv-bm-header { padding: max(11px, env(safe-area-inset-top, 0px)) 14px 8px 14px; }
                 .tv-bm-tabs { padding: 0 12px 8px 12px; gap: 6px; }
-                .tv-bm-body { padding: 12px; }
+                .tv-bm-body { padding: 12px 12px max(16px, env(safe-area-inset-bottom, 0px)) 12px; }
                 .tv-bm-card { padding: 11px 12px; }
                 .tv-bm-acc-actions {
                     width: 100%; flex-wrap: wrap; gap: 5px; padding-top: 4px;

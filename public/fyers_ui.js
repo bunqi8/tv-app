@@ -324,14 +324,13 @@ class FyersUI {
             modal.id = this.modalId;
             modal.style.cssText = `
                 position: fixed;
-                top: 0;
-                left: 0;
-                width: 100vw;
-                height: 100vh;
-                background: rgba(0, 0, 0, 0.65);
+                inset: 0;
+                padding: 16px;
+                box-sizing: border-box;
+                background: rgba(11, 15, 25, 0.72);
                 backdrop-filter: blur(3px);
                 -webkit-backdrop-filter: blur(3px);
-                z-index: 10000;
+                z-index: 999999;
                 display: flex;
                 align-items: center;
                 justify-content: center;
