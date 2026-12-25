@@ -157,17 +157,8 @@
                         if (this.viewMode === 'details') {
                             this.updateLiveDetailsFinancials();
                         } else if (this.viewMode === 'list') {
-                            const modal = document.getElementById(this.modalId);
-                            const renderedCards = modal ? modal.querySelectorAll('.mt5-account-card') : [];
-                            const accounts = (window.MT5API && window.MT5API.accounts) ? window.MT5API.accounts : [];
-                            const uniqueAccountsCount = new Set(accounts.map(a => `${String(a.login || '').trim()}::${String(a.server || '').trim().toLowerCase()}`)).size;
-                            const hasEmptyPlaceholder = modal ? Boolean(modal.querySelector('.mt5-modal-body div[style*="dashed"]')) : false;
-                            const isFiltered = Boolean(this.fleetSearchQuery || (this.fleetFilter && this.fleetFilter !== 'all'));
-                            if (!isFiltered && (renderedCards.length !== uniqueAccountsCount || (hasEmptyPlaceholder && accounts.length > 0))) {
-                                this.renderModal();
-                            } else {
-                                this.updateFleetCardsInPlace();
-                            }
+                            if (window.TVMt5FleetUI?.syncListModalLive) window.TVMt5FleetUI.syncListModalLive(this);
+                            else this.updateFleetCardsInPlace();
                         } else if (this.viewMode === 'details') {
                             this.updateLiveDetailsFinancials();
                         } else if (this.viewMode === 'bridges' || this.viewMode === 'routing') {
@@ -643,7 +634,7 @@
 
             modal.style.display = 'flex';
             if (!(window.TVMt5FleetUI && window.TVMt5FleetUI.isReady && window.TVMt5FleetUI.isReady()) && typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm8', { immediate: true }).catch(() => {});
+                window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261226fm10', { immediate: true }).catch(() => {});
             }
             this.renderModal();
 
@@ -671,6 +662,9 @@
         closeModal() {
             this.isOpen = false;
             this.accumulatedOcrText = '';
+            if (window.TVMt5FleetUI && typeof window.TVMt5FleetUI.stopLiveWatch === 'function') {
+                window.TVMt5FleetUI.stopLiveWatch(this);
+            }
             const modal = document.getElementById(this.modalId);
             if (modal) modal.style.display = 'none';
         }
@@ -702,6 +696,9 @@
                 modal.innerHTML = window.TVMt5FleetUI.buildModalHtml(this, theme, accounts, activeAcc, endpoints, discoveryAuthors);
                 this.bindEvents(modal);
                 window.TVMt5FleetUI.bindFleetEnhancements(this, modal);
+                if (typeof window.TVMt5FleetUI.ensureLiveWatch === 'function') {
+                    window.TVMt5FleetUI.ensureLiveWatch(this);
+                }
                 this._restoreModalScroll(modal, scrollMap);
                 return;
             }
