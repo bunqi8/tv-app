@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 
@@ -345,4 +347,50 @@ test('generateRandomPort uses safe non-ephemeral range and OS port script covers
     assert.match(ps, /\$sp = 24123/);
     assert.match(ps, /sshd\.exe" -t/);
     assert.match(ps, /~\/\.ssh\/config/);
+});
+
+test('buildMacLocalSyncScript idempotently updates .env, ~/.ssh/config, and Desktop RDP file', () => {
+    const { udp } = loadGuard();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-oci-macsync-'));
+    try {
+        const fakeHome = path.join(tmp, 'home');
+        const fakeTv = path.join(tmp, 'tv');
+        fs.mkdirSync(path.join(fakeHome, '.ssh'), { recursive: true });
+        fs.mkdirSync(path.join(fakeHome, 'Desktop'), { recursive: true });
+        fs.mkdirSync(fakeTv, { recursive: true });
+        fs.writeFileSync(path.join(fakeTv, '.env'), 'SAMPLE_KEY=dummy_keep\nORACLE_SSH_PORT=22\n');
+        fs.writeFileSync(path.join(fakeTv, 'oracle_public_ip.serect'), '1.1.1.1\n');
+        fs.writeFileSync(path.join(fakeHome, '.ssh', 'config'), 'Host mac\n  HostName example.local\n');
+
+        const cmd = udp.buildMacLocalSyncScript(29456, 24123);
+        const match = cmd.match(/^python3 -c '([\s\S]+)'$/);
+        assert.ok(match);
+        execFileSync('python3', ['-c', match[1]], {
+            env: { ...process.env, HOME: fakeHome, TV_DIR: fakeTv },
+            encoding: 'utf8',
+        });
+        execFileSync('python3', ['-c', match[1]], {
+            env: { ...process.env, HOME: fakeHome, TV_DIR: fakeTv },
+            encoding: 'utf8',
+        });
+
+        const envTxt = fs.readFileSync(path.join(fakeTv, '.env'), 'utf8');
+        assert.match(envTxt, /SAMPLE_KEY=dummy_keep/);
+        assert.equal((envTxt.match(/^ORACLE_SSH_PORT=24123$/gm) || []).length, 1);
+        assert.equal((envTxt.match(/^ORACLE_RDP_PORT=29456$/gm) || []).length, 1);
+        assert.equal(fs.statSync(path.join(fakeTv, '.env')).mode & 0o777, 0o600);
+
+        const sshTxt = fs.readFileSync(path.join(fakeHome, '.ssh', 'config'), 'utf8');
+        assert.match(sshTxt, /Host mac/);
+        assert.equal((sshTxt.match(/Host oracle-vps/g) || []).length, 1);
+        assert.match(sshTxt, /HostName 1\.1\.1\.1/);
+        assert.match(sshTxt, /Port 24123/);
+
+        const rdpTxt = fs.readFileSync(path.join(fakeHome, 'Desktop', 'Oracle-VPS.rdp'), 'utf8');
+        assert.match(rdpTxt, /full address:s:1\.1\.1\.1:29456/);
+        assert.match(rdpTxt, /username:s:Administrator/);
+        assert.doesNotMatch(rdpTxt, /password/i);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 });

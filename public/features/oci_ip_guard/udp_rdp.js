@@ -341,6 +341,65 @@
         return `python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode("${b64}")))'`;
     }
 
+    /**
+     * Generates a zero-secret macOS Terminal command (Python-backed, idempotent) that saves
+     * ORACLE_SSH_PORT / ORACLE_RDP_PORT in .env (for agent SSH), updates ~/.ssh/config `Host oracle-vps`,
+     * and writes ~/Desktop/Oracle-VPS.rdp (no passwords stored; IP resolved locally from oracle_public_ip.serect).
+     */
+    function buildMacLocalSyncScript(rdpPort = DEFAULT_RDP_PORT, sshPort = DEFAULT_SSH_PORT) {
+        const rp = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
+        const sp = normalizeRdpPort(sshPort, DEFAULT_SSH_PORT);
+        const py = [
+            'import ipaddress,os,re,stat',
+            `SP,RP=${sp},${rp}`,
+            'home=os.path.expanduser("~")',
+            'cands=[os.environ.get("TV_DIR",""),os.getcwd(),os.path.join(home,"tv"),"/mac/tv",os.path.join(home,"Desktop","tv"),os.path.join(home,"Documents","tv"),os.path.join(home,"Projects","tv")]',
+            'tv=next((d for d in cands if d and (os.path.isfile(os.path.join(d,".env")) or os.path.isfile(os.path.join(d,"oracle_public_ip.serect")) or os.path.isfile(os.path.join(d,"archive","root_leftovers","oracle_public_ip.serect")))),"")',
+            'if not tv:raise SystemExit("Set TV_DIR=/path/to/tv and re-run.")',
+            'def find_ip():',
+            ' for rel in ("oracle_public_ip.serect",os.path.join("archive","root_leftovers","oracle_public_ip.serect")):',
+            '  p=os.path.join(tv,rel)',
+            '  if os.path.isfile(p):',
+            '   for m in re.findall(r"\\d{1,3}(?:\\.\\d{1,3}){3}",open(p,errors="ignore").read()):',
+            '    try:',
+            '     a=ipaddress.ip_address(m)',
+            '     if a.is_global:return str(a)',
+            '    except Exception:pass',
+            ' return ""',
+            'ip=find_ip()',
+            'envp=os.path.join(tv,".env")',
+            'lines=open(envp).read().splitlines() if os.path.isfile(envp) else []',
+            'for k,v in (("ORACLE_SSH_PORT",str(SP)),("ORACLE_RDP_PORT",str(RP))):',
+            ' hit=False;out=[]',
+            ' for ln in lines:',
+            '  if ln.startswith(k+"="):out.append(f"{k}={v}");hit=True',
+            '  else:out.append(ln)',
+            ' if not hit:out.append(f"{k}={v}")',
+            ' lines=out',
+            'open(envp,"w").write("\\n".join(lines)+"\\n");os.chmod(envp,stat.S_IRUSR|stat.S_IWUSR)',
+            'ssh_dir=os.path.join(home,".ssh");os.makedirs(ssh_dir,mode=0o700,exist_ok=True)',
+            'keys=[f for f in sorted(os.listdir(ssh_dir)) if not f.endswith(".pub") and f not in ("config","known_hosts","known_hosts.old","authorized_keys") and os.path.isfile(os.path.join(ssh_dir,f))]',
+            'kf=next((f for f in keys if "oracle" in f.lower()),next((f for f in keys if f.endswith(".key") or f.startswith("id_")),""))',
+            'id_ln=f"\\n  IdentityFile ~/.ssh/{kf}" if kf else ""',
+            'cfgp=os.path.join(ssh_dir,"config")',
+            'cfg=open(cfgp).read() if os.path.isfile(cfgp) else ""',
+            'host=ip or "<SET_VPS_IP>"',
+            'b1,b2="# BEGIN TV-ORACLE-VPS","# END TV-ORACLE-VPS"',
+            'blk=f"{b1}\\nHost oracle-vps\\n  HostName {host}\\n  Port {SP}\\n  User Administrator{id_ln}\\n  IdentitiesOnly yes\\n  IdentityAgent none\\n{b2}"',
+            'pat=re.escape(b1)+r"[\\s\\S]*?"+re.escape(b2)',
+            'cfg=re.sub(pat,blk,cfg) if re.search(pat,cfg) else (blk+"\\n\\n"+cfg.lstrip())',
+            'open(cfgp,"w").write(cfg.rstrip()+"\\n");os.chmod(cfgp,stat.S_IRUSR|stat.S_IWUSR)',
+            'desk=os.path.join(home,"Desktop");os.makedirs(desk,exist_ok=True)',
+            'rdpp=os.path.join(desk,"Oracle-VPS.rdp")',
+            'open(rdpp,"w").write(f"full address:s:{host}:{RP}\\nusername:s:Administrator\\nenablecredsspsupport:i:1\\nprompt for credentials:i:1\\n")',
+            'print(f"Synced ports SSH={SP}, RDP={RP} -> .env, ~/.ssh/config (ssh oracle-vps), ~/Desktop/Oracle-VPS.rdp" + ("" if ip else " [WARN: set HostName/address manually]"))',
+        ].join('\n');
+        const b64 = (typeof Buffer !== 'undefined')
+            ? Buffer.from(py, 'utf8').toString('base64')
+            : btoa(unescape(encodeURIComponent(py)));
+        return `python3 -c 'import base64;exec(base64.b64decode("${b64}").decode())'`;
+    }
+
     root.TVOciIpGuardUdp = {
         DEFAULT_RDP_PORT,
         DEFAULT_SSH_PORT,
@@ -360,6 +419,7 @@
         buildCloudShellAppendPyLines,
         buildCloudShellExportPyLines,
         buildWindowsRdpPortScript,
+        buildMacLocalSyncScript,
         compressPyLinesDeflateCommand,
     };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2474,12 +2474,15 @@
                 const winRdpScriptText = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildWindowsRdpPortScript)
                     ? root.TVOciIpGuardUdp.buildWindowsRdpPortScript(targetsInfo.rdpPort, targetsInfo.sshPort)
                     : '';
+                const macSyncScriptText = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildMacLocalSyncScript)
+                    ? root.TVOciIpGuardUdp.buildMacLocalSyncScript(targetsInfo.rdpPort, targetsInfo.sshPort)
+                    : '';
                 const activeScriptMode = this.scriptMode === 'export'
                     ? 'export'
-                    : (this.scriptMode === 'winrdp' && winRdpScriptText ? 'winrdp' : (appendScriptText ? 'append' : 'export'));
+                    : (this.scriptMode === 'winrdp' && winRdpScriptText ? 'winrdp' : (this.scriptMode === 'macsync' && macSyncScriptText ? 'macsync' : (appendScriptText ? 'append' : 'export')));
                 const activeScriptText = activeScriptMode === 'export'
                     ? exportScriptText
-                    : (activeScriptMode === 'winrdp' ? winRdpScriptText : appendScriptText);
+                    : (activeScriptMode === 'winrdp' ? winRdpScriptText : (activeScriptMode === 'macsync' ? macSyncScriptText : appendScriptText));
 
                 const vaultBadgeText = !this.state.vaultGistId
                     ? 'Off'
@@ -2588,14 +2591,14 @@
                                 <div style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;">
                                     <code style="color:${r.isLive ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
                                     ${srcTag}
-                                    <span style="color:var(--oci-muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this._esc(fmtPorts(r.ports || '22,3389', r.proto, r.isLive))}</span>
+                                    <span style="color:var(--oci-muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this._esc(fmtPorts(targetsInfo.targetPorts, r.proto, r.isLive))}</span>
                                 </div>
                                 ${canDelete ? `<button class="tv-oci-del-ip" data-ip="${this._esc(rawIp)}" type="button" aria-label="Remove IP" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:12px;padding:0 3px;">✕</button>` : ''}
                             </div>
                         `;
                     }
                     const coversLive = Boolean(r.coversLive);
-                    const pLabel = fmtPorts(r.ports || '22,3389', r.proto, false);
+                    const pLabel = fmtPorts(targetsInfo.targetPorts, r.proto, false);
                     const udpNote = coversLive && targetsInfo.udpRdpLiveOnly && targetsInfo.liveIp
                         ? ` · Live +UDP ${targetsInfo.rdpPort} (${targetsInfo.liveIp}/32)`
                         : (coversLive ? ' · Live IP' : '');
@@ -2687,14 +2690,15 @@
                     <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
                         <summary style="width:100%;justify-content:space-between;font-weight:600;">
                             <span>OCI Cloud Shell Scripts</span>
-                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : (activeScriptMode === 'winrdp' ? `Win RDP :${targetsInfo.rdpPort}` : `${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'} (${targetsInfo.targetCidrs.length})`)} ▾</span>
+                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : (activeScriptMode === 'winrdp' ? `Win RDP :${targetsInfo.rdpPort}` : (activeScriptMode === 'macsync' ? 'Mac / Agent Sync' : `${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'} (${targetsInfo.targetCidrs.length})`))} ▾</span>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <div class="oci-seg">
-                                    ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict Sync' : 'CIDR Sync'}</button>` : ''}
-                                    <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch IPs</button>
+                                    ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'}</button>` : ''}
+                                    <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch</button>
                                     ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}">${targetsInfo.sshPort !== 22 ? 'OS Ports' : 'Win RDP'}</button>` : ''}
+                                    ${macSyncScriptText ? `<button id="tv-oci-sc-tab-macsync" type="button" class="${activeScriptMode === 'macsync' ? 'active' : ''}">Mac Sync</button>` : ''}
                                 </div>
                             </div>
                             ${activeScriptMode === 'append' ? `
@@ -2706,11 +2710,13 @@
                                     : ''}</div>
                             ` : (activeScriptMode === 'winrdp'
                                 ? `<div style="font-size:10.5px;color:var(--oci-muted);">Apply OCI script FIRST, then run in elevated PowerShell on Windows before restarting TermService.</div>`
-                                : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP/UDP rules from Cloud Shell.</div>`)}
+                                : (activeScriptMode === 'macsync'
+                                    ? `<div style="font-size:10.5px;color:var(--oci-muted);">Saves ORACLE_SSH_PORT &amp; ORACLE_RDP_PORT to .env (for agent SSH), updates <code>ssh oracle-vps</code>, and writes ~/Desktop/Oracle-VPS.rdp (no passwords).</div>`
+                                    : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP/UDP rules from Cloud Shell.</div>`))}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                                <span style="font-size:10px;color:var(--oci-muted);">${activeScriptMode === 'winrdp' ? 'Run in elevated PowerShell on Windows.' : 'Paste into OCI Console → Cloud Shell (&gt;_).'}</span>
-                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : (activeScriptMode === 'winrdp' ? 'Copy Win Script' : (targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script'))}</button>
+                                <span style="font-size:10px;color:var(--oci-muted);">${activeScriptMode === 'winrdp' ? 'Elevated PowerShell on Windows.' : (activeScriptMode === 'macsync' ? 'Paste in Mac Terminal.' : 'Paste into OCI Console → Cloud Shell (&gt;_).')}</span>
+                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : (activeScriptMode === 'winrdp' ? 'Copy Win Script' : (activeScriptMode === 'macsync' ? 'Copy Mac Sync' : (targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script')))}</button>
                             </div>
                         </div>
                     </details>
@@ -2795,8 +2801,9 @@
                 const newP = Number(String(rawVal).trim());
                 if (isSsh) this.state.sshPort = newP; else this.state.rdpPort = newP;
                 this.state.targetPorts = h.syncRdpPortInTcpPorts(this.state.targetPorts, oldP, newP);
+                this.state.rules = (this.state.rules || []).map((r) => (r && String(r.proto || 'TCP').toUpperCase() === 'TCP' ? { ...r, ports: this.state.targetPorts } : r));
                 this.state.dismissedIp = '';
-                this.lastStatusMsg = `${isSsh ? 'SSH' : 'RDP'} port -> ${newP} (TCP: ${this.state.targetPorts}${!isSsh && this.state.udpRdpLiveOnly ? `, live UDP ${newP}` : ''}). Update OCI FIRST, then OS/config.`;
+                this.lastStatusMsg = `${isSsh ? 'SSH' : 'RDP'} port -> ${newP} (TCP: ${this.state.targetPorts}${!isSsh && this.state.udpRdpLiveOnly ? `, live UDP ${newP}` : ''}). Run OCI script, then OS Ports -> Mac Sync.`;
                 this._saveState(); this.render();
             };
             const randAvoid = () => [this.state.sshPort || 22, this.state.rdpPort || 3389, ...String(this.state.targetPorts || '').split(',').map((s) => Number(s.trim())).filter(Boolean)];
@@ -2841,7 +2848,7 @@
             if (activeScriptText) {
                 const copyLabel = this.scriptMode === 'export'
                     ? 'OCI Export Script'
-                    : (this.scriptMode === 'winrdp' ? 'Windows RDP Port Script' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
+                    : (this.scriptMode === 'winrdp' ? 'Windows RDP Port Script' : (this.scriptMode === 'macsync' ? 'Mac Local Port Sync' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script')));
                 bind('#tv-oci-copy-script', async () => this._copyText(this.scriptMode === 'append' ? await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances }) : activeScriptText, copyLabel));
             }
             const scDet = q('#tv-oci-script-det');
@@ -2943,6 +2950,7 @@
             bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-winrdp', () => { this.scriptMode = 'winrdp'; this.isScriptOpen = true; this.render(); });
+            bind('#tv-oci-sc-tab-macsync', () => { this.scriptMode = 'macsync'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             const slInp = q('#tv-oci-sl-ocid');
             if (slInp) {
