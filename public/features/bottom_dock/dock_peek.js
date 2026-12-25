@@ -224,7 +224,65 @@
         }
     }
 
-    const api = { formatCompactMoney, buildPeekRows, buildExposureSummary, open, close, isOpen: () => Boolean(_card) };
+    function openToolsSheet() {
+        if (_openKey === '__tools__') { close(); return; }
+        close();
+        _openKey = '__tools__';
+        const frDotCol = (typeof document !== 'undefined' && document.getElementById('tv-fr-hud-dot')?.style?.background) || '#089981';
+        const commitDot = typeof document !== 'undefined' ? document.querySelector('#tv-commit-pill span') : null;
+        const commitCol = commitDot?.style?.background || '#089981';
+        const buildSha = root.__TV_LOADED_BUILD__?.short_sha || '';
+        const dock = root.TVBottomDock;
+        const dockOpen = Boolean(dock?.isOpen);
+        const dockFull = Boolean(dock?.isFullscreen);
+        const activeBroker = ['mt5', 'fyers', 'paper'].includes(dock?.activeTabId) ? dock.activeTabId : (dock?.getPreferredBrokerTabId?.() || 'mt5');
+
+        const bd = document.createElement('div');
+        bd.id = 'tv-de-peek-backdrop';
+        bd.onclick = close;
+        document.body.appendChild(bd);
+        _backdrop = bd;
+
+        const card = document.createElement('div');
+        card.id = 'tv-de-peek-card';
+        card.className = 'is-sheet';
+        const row = (act, dot, title, sub) => `<button type="button" class="tv-de-pk-row" data-tool="${esc(act)}"><span style="display:flex;align-items:center;gap:9px;min-width:0;"><span style="width:8px;height:8px;border-radius:50%;background:${dot};flex-shrink:0;"></span><span style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:13px;font-weight:700;">${esc(title)}</span><span style="font-size:10.5px;opacity:0.7;">${esc(sub)}</span></span></span><span style="opacity:0.5;font-size:14px;">›</span></button>`;
+        card.innerHTML = `<div class="tv-de-pk-hdr"><span>Tools &amp; Status</span><button type="button" data-close="1" style="border:none;background:transparent;color:inherit;font-size:16px;cursor:pointer;padding:0 6px;">×</button></div>
+            <div class="tv-de-pk-rows">
+                ${row('console', frDotCol, 'Console & Diagnostics', 'Live logs, errors, memory & network inspector')}
+                ${row('deploy', commitCol, 'Deploy & Branches', buildSha ? `Active build ${buildSha} · preview switcher` : 'Check updates, branches & CI status')}
+                ${row('accounts', '#2962ff', 'Switch Accounts', 'Compare balances & open positions across accounts')}
+                ${row('holidays', '#f59e0b', 'Holidays & Events', 'Market schedule, special sessions & high-impact news')}
+            </div>
+            <div class="tv-de-pk-actions">
+                <button type="button" class="tv-de-pk-act" data-tool="toggle">${dockOpen ? 'Collapse Panel' : 'Expand Panel'}</button>
+                <button type="button" class="tv-de-pk-act" data-tool="fullscreen">${dockFull ? 'Exit Fullscreen' : 'Fullscreen'}</button>
+            </div>`;
+        document.body.appendChild(card);
+        _card = card;
+
+        card.querySelector('[data-close="1"]')?.addEventListener('click', close);
+        card.querySelectorAll('[data-tool]').forEach((el) => el.addEventListener('click', () => {
+            const act = el.dataset.tool;
+            close();
+            if (act === 'console') root.FlightRecorder?.toggleInspectorModal?.();
+            else if (act === 'deploy') root.TVCommitStatus?.togglePopover?.();
+            else if (act === 'accounts') open(activeBroker, document.getElementById('tv-de-mob-tools-btn') || document.body, { force: true });
+            else if (act === 'holidays') {
+                const sym = root.tvWidget?.activeChart?.()?.symbol?.() || '';
+                const go = () => root.TVHolidayCalendarModal?.open?.(sym, null);
+                if (root.TVHolidayCalendarModal) go();
+                else if (typeof root.TVLazyLoadFeature === 'function') root.TVLazyLoadFeature('features/holiday_calendar_modal.js?v=20261225hcme', { immediate: true }).then(go).catch(() => {});
+            } else if (act === 'toggle') dock?.toggleOpen?.();
+            else if (act === 'fullscreen') dock?.toggleFullscreen?.();
+        }));
+        if (typeof window !== 'undefined') {
+            _escHandler = (e) => { if (e && e.key === 'Escape') close(); };
+            window.addEventListener('keydown', _escHandler);
+        }
+    }
+
+    const api = { formatCompactMoney, buildPeekRows, buildExposureSummary, open, openToolsSheet, close, isOpen: () => Boolean(_card) };
     if (root) root.TVDockPeek = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

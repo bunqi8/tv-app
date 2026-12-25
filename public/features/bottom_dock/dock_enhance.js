@@ -36,7 +36,7 @@
     function getEffectiveStripHeight(baseH = 34) {
         if (!isTouchCompact()) return 32;
         const safe = _safeInsetPx || measureSafeBottomPx();
-        return 43 + Math.max(6, safe);
+        return 44 + Math.max(4, safe);
     }
 
     function compactMobileTitle(rawTitle, id) {
@@ -45,7 +45,31 @@
         if (/^5ers\s*bootcamp/i.test(s)) return '5ers';
         if (/^metaquotes-demo/i.test(s)) return 'MQ-Demo';
         if (/^deriv-demo/i.test(s)) return 'Deriv';
-        return s.replace(/Simulator$/i, '').replace(/BootCamp$/i, '').trim() || (id === 'paper' ? 'Paper' : id.toUpperCase());
+        return s.replace(/Simulator$/i, '').replace(/BootCamp$/i, '').replace(/\s+Touch$/i, '').trim() || (id === 'paper' ? 'Paper' : id.toUpperCase());
+    }
+
+    function ensureMobileToolsBtn(dock) {
+        if (!dock?.stripEl || dock.stripEl.querySelector('#tv-de-mob-tools-btn')) return;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'tv-de-mob-tools-btn';
+        b.title = 'Console, Deploy, Accounts & Tools';
+        b.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg><span>Tools</span><span id="tv-de-mob-tools-dot"></span>`;
+        b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            root.TVDockPeek?.openToolsSheet?.();
+        });
+        dock.stripEl.appendChild(b);
+    }
+
+    function syncToolsAlertDot() {
+        if (typeof document === 'undefined') return;
+        const dot = document.getElementById('tv-de-mob-tools-dot');
+        if (!dot) return;
+        const frCol = String(document.getElementById('tv-fr-hud-dot')?.style?.background || '');
+        const isBad = /242,\s*54,\s*69|f23645|dc2626|217,\s*119,\s*6|d97706|f59e0b/i.test(frCol);
+        dot.style.display = isBad ? 'block' : 'none';
+        dot.style.background = /242|f23645|dc2626/i.test(frCol) ? '#f23645' : '#d97706';
     }
 
     function ensureSwipeHandle(dock) {
@@ -112,17 +136,13 @@
 
         const mobView = document.createElement('span');
         mobView.className = 'tv-de-mob-view';
-        mobView.innerHTML = `<span class="tv-de-m1"><span class="tv-de-mdot"></span><span class="tv-de-mico"></span><span class="tv-de-mttl"></span></span><span class="tv-de-m2"><span class="tv-de-mbal"></span><span class="tv-de-mbdg" style="display:none;"></span></span>`;
+        mobView.innerHTML = `<span class="tv-de-m1"><span class="tv-de-mdot"></span><span class="tv-de-mttl"></span></span><span class="tv-de-m2"><span class="tv-de-mbal"></span><span class="tv-de-mbdg" style="display:none;"></span></span>`;
         btn.appendChild(mobView);
         refs._deMobView = mobView;
         refs._deMDot = mobView.querySelector('.tv-de-mdot');
-        refs._deMIco = mobView.querySelector('.tv-de-mico');
         refs._deMTtl = mobView.querySelector('.tv-de-mttl');
         refs._deMBal = mobView.querySelector('.tv-de-mbal');
         refs._deMBdg = mobView.querySelector('.tv-de-mbdg');
-        const origIcon = Array.from(btn.children).find((el) => el.tagName === 'SPAN' && el.querySelector && el.querySelector('svg, img'));
-        if (origIcon && refs._deMIco) refs._deMIco.innerHTML = origIcon.innerHTML;
-        else if (refs._deMIco && dock?.tabs?.get?.(id)?.icon) refs._deMIco.innerHTML = dock.tabs.get(id).icon;
 
         if (['mt5', 'fyers', 'paper'].includes(id)) {
             const peekBtn = document.createElement('button');
@@ -235,11 +255,12 @@
         const expHtml = expParts.length ? `<span class="tv-de-exp-pill" title="Combined open floating P&L across live accounts (currencies kept separate)">${expParts.join(' · ')}</span>` : '';
 
         const sig = `${target}|${expHtml}`;
-        if (_ctxBarEl.dataset.sig === sig) return;
+        if (_ctxBarEl.dataset.sig === sig) { syncToolsAlertDot(); return; }
         _ctxBarEl.dataset.sig = sig;
         _ctxBarEl.innerHTML = `${expHtml}<button type="button" class="tv-de-ctx-btn" data-act="peek" title="Switch accounts & compare balances">Accounts ▾</button>`;
         const actBtn = _ctxBarEl.querySelector('[data-act="peek"]');
         if (actBtn) actBtn.addEventListener('click', () => pk.open(target, actBtn));
+        syncToolsAlertDot();
     }
 
     async function loadDepsAndInit(dock) {
@@ -255,7 +276,9 @@
         _ready = true;
         measureSafeBottomPx();
         ensureSwipeHandle(dock);
+        ensureMobileToolsBtn(dock);
         bindSwipe(dock);
+        syncToolsAlertDot();
         if (dock?.tabs && dock?.tabEls) {
             for (const [id, refs] of dock.tabEls.entries()) {
                 enhanceTab(dock, id, refs, dock.tabs.get(id));

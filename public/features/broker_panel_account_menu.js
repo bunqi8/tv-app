@@ -138,11 +138,6 @@
             .tv-dock-tab-btn.is-degraded { --tv-dock-tab-accent: #d97706 !important; background: rgba(245,158,11,0.08) !important; border-color: rgba(245,158,11,0.42) !important; }
             .tv-dock-tab-btn.is-algo-off { --tv-dock-tab-accent: #f23645 !important; border-color: rgba(242,54,69,0.42) !important; }
             .tv-dock-tab-btn.is-inspecting { border-style: dashed !important; border-color: rgba(41,98,255,0.55) !important; }
-            .tv-dock-tab-btn::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: none; }
-            .tv-dock-tab-btn[data-dock-tab="mt5"]::before, .tv-dock-tab-btn[data-dock-tab="fyers"]::before { display: inline-block; background: #089981; }
-            .tv-dock-tab-btn.is-offline::before, .tv-dock-tab-btn.is-algo-off::before { background: #f23645 !important; }
-            .tv-dock-tab-btn.is-degraded::before { background: #f59e0b !important; }
-            .tv-dock-tab-btn.is-paper-active::before { display: inline-block; background: #7c3aed; }
         `;
         let st = document.getElementById(STYLE_ID);
         if (!st) {
