@@ -256,7 +256,8 @@
             { id: 'paper', lbl: 'Paper', rows: allRows.filter((r) => r.broker === 'paper') },
         ].filter((g) => g.rows.length > 0);
         const stratRows = allRows.filter((r) => r.isStrat);
-        const showSearch = allRows.length >= SEARCH_MIN_ROWS;
+        const nonStratCount = allRows.length - stratRows.length;
+        const showSearch = nonStratCount >= SEARCH_MIN_ROWS;
         const title = safeKey === 'all' ? 'All Accounts' : (safeKey === 'mt5' ? 'MT5 Accounts' : (safeKey === 'fyers' ? 'FYERS Accounts' : 'Paper Accounts'));
         const manageLabel = safeKey === 'fyers' ? 'Manage FYERS…' : (safeKey === 'paper' ? 'Manage Paper…' : 'Manage…');
 

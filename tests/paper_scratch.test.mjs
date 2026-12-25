@@ -138,7 +138,7 @@ test('TVDockPeek excludes scratch accounts, collapses strategy runs, and fixes c
     assert.ok(ds.includes('flex-shrink: 0; box-sizing: border-box;') && ds.includes('.tv-de-pk-row.tv-de-pk-hidden { display: none !important; }'), 'dock_styles must prevent top-row clipping');
 
     const asw = read('public/features/account_switcher_ui.js');
-    assert.ok(asw.includes('#tv-paper-sw-enter:hover { background: rgba(124,58,237,0.12) !important;'), 'Use Paper Here hover must remain readable (no purple-on-blue)');
+    assert.ok(asw.includes('#tv-acc-sw-paper-box #tv-paper-sw-enter:hover { background: rgba(124,58,237,0.12) !important;'), 'Use Paper Here hover must beat .tv-pm-pri:hover specificity (no purple-on-blue)');
 
     const pa = read('public/features/paper_accounts.js');
     assert.ok(pa.includes("const isEphemeralPaperId = (id)") && !pa.includes("isEphemeralPaperId(acc.id)) return;"), 'paper_accounts must keep live tick fills enabled for paper_scratch_ while skipping persistence');

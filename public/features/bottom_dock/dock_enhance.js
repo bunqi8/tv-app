@@ -571,8 +571,8 @@
         try {
             if (typeof root.TVLazyLoadFeature === 'function') {
                 await Promise.all([
-                    root.TVLazyLoadFeature('features/bottom_dock/dock_styles.js?v=20261225dp2', { immediate: true }),
-                    root.TVLazyLoadFeature('features/bottom_dock/dock_peek.js?v=20261225dp2', { immediate: true }),
+                    root.TVLazyLoadFeature('features/bottom_dock/dock_styles.js?v=20261225dp3', { immediate: true }),
+                    root.TVLazyLoadFeature('features/bottom_dock/dock_peek.js?v=20261225dp3', { immediate: true }),
                 ]);
             }
         } catch (_) {}

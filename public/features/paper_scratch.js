@@ -22,6 +22,8 @@
 
     let _persistTimer = null;
     let _ctxTimer = null;
+    let _observer = null;
+    let _inObs = false;
     let _wired = false;
     let _pendingSwitchCtx = null;
     let _dismissedCtxKey = '';
@@ -440,20 +442,36 @@
         }
     }
 
+    function watchSlot() {
+        if (_observer || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+        const slot = document.getElementById('tv-dock-slot-paper');
+        if (!slot) return;
+        _observer = new MutationObserver(() => {
+            if (_inObs) return;
+            _inObs = true;
+            _observer.disconnect();
+            try { if (!slot.querySelector(`#${BAR_ID}`)) syncBanner(); }
+            finally { _inObs = false; _observer.takeRecords?.(); _observer.observe(slot, { childList: true, subtree: true }); }
+        });
+        _observer.observe(slot, { childList: true, subtree: true });
+    }
+
     function init() {
         if (_wired) return;
         _wired = true;
         restoreIfAny();
         injectStyles();
         syncBanner();
+        watchSlot();
         watchContext();
         if (typeof root.addEventListener === 'function') {
-            root.addEventListener('tv_paper_mode_changed', () => syncBanner());
-            root.addEventListener('tv_paper_state_updated', () => syncBanner());
-            root.addEventListener('tv_bottom_dock_tab_changed', () => syncBanner());
+            root.addEventListener('tv_paper_mode_changed', () => { watchSlot(); syncBanner(); });
+            root.addEventListener('tv_paper_state_updated', () => { watchSlot(); syncBanner(); });
+            root.addEventListener('tv_bottom_dock_tab_changed', () => { watchSlot(); syncBanner(); });
             root.addEventListener('mt5_account_switched', () => onChartContextChanged());
             root.addEventListener('fyers_account_switched', () => onChartContextChanged());
         }
+        if (typeof setTimeout === 'function') setTimeout(() => { watchSlot(); syncBanner(); }, 900);
     }
 
     const api = {

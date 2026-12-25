@@ -89,11 +89,16 @@
             .tv-asw-scroll::-webkit-scrollbar { width: 5px; }
             .tv-asw-scroll::-webkit-scrollbar-thumb { background: ${border}; border-radius: 999px; }
             #tv-acc-sw-paper-box { margin: 0 !important; padding: 0 !important; border: none !important; background: transparent !important; }
-            #tv-paper-sw-enter { background: transparent !important; color: #7c3aed !important; border-color: rgba(124,58,237,0.34) !important; font-size: 10px !important; padding: 2px 7px !important; }
-            #tv-paper-sw-enter:hover { background: rgba(124,58,237,0.12) !important; border-color: #7c3aed !important; color: ${dark ? '#ddd6fe' : '#6d28d9'} !important; }
-            #tv-paper-sw-enter:active { transform: scale(0.97); }
-            .tv-asw-scr-btn { height: 20px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 700; cursor: pointer; border: 1px solid rgba(124,58,237,0.36); background: transparent; color: ${dark ? '#c4b5fd' : '#7c3aed'}; flex-shrink: 0; }
+            #tv-acc-sw-paper-box #tv-paper-sw-enter { background: transparent !important; color: #7c3aed !important; border-color: rgba(124,58,237,0.34) !important; font-size: 10px !important; padding: 2px 7px !important; }
+            #tv-acc-sw-paper-box #tv-paper-sw-enter:hover { background: rgba(124,58,237,0.12) !important; border-color: #7c3aed !important; color: ${dark ? '#ddd6fe' : '#6d28d9'} !important; }
+            #tv-acc-sw-paper-box #tv-paper-sw-enter:active { transform: scale(0.97); }
+            .tv-paper-sw-row.tv-asw-is-scratch { flex-wrap: wrap !important; row-gap: 6px !important; }
+            .tv-asw-scr-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding-top: 5px; border-top: 1px dashed rgba(124,58,237,0.28); }
+            .tv-asw-scr-hint { font-size: 10px; color: ${muted}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .tv-asw-scr-acts { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+            .tv-asw-scr-btn { height: 22px; padding: 0 8px; border-radius: 5px; font-size: 10px; font-weight: 700; cursor: pointer; border: 1px solid rgba(124,58,237,0.36); background: transparent; color: ${dark ? '#c4b5fd' : '#7c3aed'}; flex-shrink: 0; }
             .tv-asw-scr-btn.is-save { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+            .tv-asw-scr-btn.is-save:hover { background: #6d28d9; border-color: #6d28d9; }
             .tv-asw-scr-btn.is-disc:hover { border-color: #f23645; color: #f23645; }
             .tv-asw-row, .tv-paper-sw-row, .tv-acc-sw-fyers-row {
                 display: flex !important; align-items: center !important; justify-content: space-between !important;
@@ -273,16 +278,31 @@
             if (subLine && /^\s*\d+:\d+\s*·\s*[A-Z]{3}\s*$/.test(String(subLine.textContent || ''))) {
                 subLine.classList?.add('tv-asw-hide-noise');
             }
-            if (String(pid || '').startsWith('paper_scratch_') && el.children?.[1] && !el.querySelector?.('.tv-asw-scr-btn')) {
+            if (String(pid || '').startsWith('paper_scratch_') && !el.querySelector?.('.tv-asw-scr-bar')) {
+                el.classList?.add('tv-asw-is-scratch');
+                if (titleLine?.children) {
+                    for (let i = 0; i < titleLine.children.length; i++) {
+                        if (/TAB ACTIVE/i.test(String(titleLine.children[i]?.textContent || ''))) titleLine.children[i].classList?.add('tv-asw-hide-noise');
+                    }
+                }
                 if (typeof document !== 'undefined' && document.createElement) {
-                    const rw = el.children[1];
+                    const acc = global.PaperTrading?.getAccounts?.()?.find((a) => a && String(a.id) === String(pid));
+                    const bar = document.createElement('div');
+                    bar.className = 'tv-asw-scr-bar';
+                    const hint = document.createElement('span');
+                    hint.className = 'tv-asw-scr-hint';
+                    hint.textContent = acc?.boundServer ? `Tab-only · ${acc.boundServer}` : 'Tab-only temporary';
+                    const acts = document.createElement('div');
+                    acts.className = 'tv-asw-scr-acts';
                     const sb = document.createElement('button');
                     sb.type = 'button'; sb.className = 'tv-asw-scr-btn is-save'; sb.textContent = 'Save';
                     sb.onclick = (e) => { e.stopPropagation(); const p = el.closest?.('.tv-asw-pop'); if (p) p.style.display = 'none'; global.TVPaperScratch?.saveToPermanent?.(); };
                     const db = document.createElement('button');
                     db.type = 'button'; db.className = 'tv-asw-scr-btn is-disc'; db.textContent = 'Discard';
                     db.onclick = (e) => { e.stopPropagation(); const p = el.closest?.('.tv-asw-pop'); if (p) p.style.display = 'none'; global.TVPaperScratch?.discard?.(); };
-                    rw.appendChild(sb); rw.appendChild(db);
+                    acts.appendChild(sb); acts.appendChild(db);
+                    bar.appendChild(hint); bar.appendChild(acts);
+                    el.appendChild(bar);
                 }
             }
         }

@@ -484,7 +484,7 @@
             .tv-de-pk-search:focus { border-color: #2962ff; box-shadow: 0 0 0 3px rgba(41, 98, 255, 0.14); }
             .tv-de-pk-grp { font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--tv-dock-muted, #64748b); padding: 6px 3px 3px; flex-shrink: 0; }
             .tv-de-pk-grp:first-child { padding-top: 1px; }
-            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 4px; max-height: min(56vh, 380px); overflow-y: auto; overflow-x: hidden; padding: 1px 2px 1px 0; scrollbar-width: thin; }
+            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 4px; max-height: min(64vh, 460px); overflow-y: auto; overflow-x: hidden; padding: 1px 2px 1px 0; scrollbar-width: thin; }
             .tv-de-pk-row {
                 display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; flex-shrink: 0; box-sizing: border-box;
                 min-height: 44px; padding: 7px 9px; border-radius: 8px;
