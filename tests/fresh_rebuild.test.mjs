@@ -28,8 +28,9 @@ test('fresh_rebuild.js never writes localStorage and enforces strict 1D+1m gate 
     const full = { inception_year: 2024, timeframes: { '1D': { all: { sealed: true } }, '1m': { '2024': { sealed: true }, '2025': { sealed: true } } } };
     assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'hl_incomplete', status: 'open' }] }, nowSec }).ready, true);
 
-    // Open hard missing_day blocks 5s; accepted unlocks it
+    // Open hard missing_day blocks 5s; explicit 'issue' blocks 5s; accepted unlocks it
     assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'ext_missing_day', status: 'open' }] }, nowSec }).ready, false);
+    assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'ext_missing_day', status: 'issue' }] }, nowSec }).ready, false);
     assert.equal(FRB.check5sPrerequisite({ hfMan: full, sel: selMt5, anomalies: { items: [{ date: '2024-05-01', kind: 'ext_missing_day', status: 'accepted' }] }, nowSec }).ready, true);
 });
 

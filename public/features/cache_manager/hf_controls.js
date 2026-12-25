@@ -67,16 +67,21 @@
         return { ok: true, data: r.data };
     }
 
-    async function setAnomalyAccepted(brokerNs, symbol, date, kind, accept, note = '') {
+    async function setAnomalyStatus(brokerNs, symbol, date, kind, status, note = '') {
         const ck = _anomKey(brokerNs, symbol);
         if (!ck) return { ok: false, error: 'MT5-only' };
         const t = resolveBridgeTarget(brokerNs);
         if (!t) return { ok: false, error: 'MT5 worker not connected' };
-        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || ''), date: String(date || ''), kind: String(kind || ''), accept: Boolean(accept), note: String(note || '') });
+        const eff = (status === 'accepted' || status === 'issue' || status === 'open') ? status : 'accepted';
+        const body = JSON.stringify({ symbol: String(symbol || ''), account_id: String(t.accountId || ''), date: String(date || ''), kind: String(kind || ''), status: eff, accept: eff === 'accepted', note: String(note || '') });
         const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies/accept`, { method: 'POST', headers: t.headers, body }, 10000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Update failed' };
         _setCachedAnom(ck, r.data);
         return { ok: true, data: r.data };
+    }
+
+    async function setAnomalyAccepted(brokerNs, symbol, date, kind, accept, note = '') {
+        return setAnomalyStatus(brokerNs, symbol, date, kind, accept ? 'accepted' : 'open', note);
     }
 
     async function fetchVpsStorageStats(brokerNs, symbol, force = false) {
@@ -300,11 +305,12 @@
             ? (rbDisabled ? `Locked: ${(pr5s.blockers || []).join(' · ')}` : 'Fresh 5s rebuild from Live MT5 ticks (replaces HF & refreshes Browser Cache after confirmation)')
             : 'Fresh Reset: re-download 1D + all 1m years from Live MT5, verify, replace HF & swap Browser Cache (with confirmation)';
         const rbBtn = `<button id="tv-cm-fresh-rebuild" type="button" class="cm-btn cm-btn-sm${rbDisabled ? '' : ' cm-btn-warn'}"${rbDisabled ? ' disabled style="opacity:.52;cursor:not-allowed;"' : ''} title="${esc(rbTitle)}">${is5s ? (rbDisabled ? '5s Rebuild 🔒' : 'Fresh Rebuild 5s') : 'Fresh Rebuild'}</button>`;
+        const hardCnt = Number(anom?.hard_count ?? (Number(anom?.open_count || 0) + Number(anom?.issue_count || 0)));
         const extPill = anom
-            ? (Number(anom.open_count || 0) > 0
-                ? `<span class="cm-pill warn" title="Unresolved 1m-vs-1D or External 1D day-presence gap(s)">${Number(anom.open_count)} gap${Number(anom.open_count) === 1 ? '' : 's'}</span>`
-                : (anom.ext_verified_through
-                    ? `<span class="cm-pill ok" title="Trading-day presence verified via ${esc(anom.ext_provider || 'public feed')} (±1d TZ tolerance, no OHLC comparison)">Ext 1D ✓ thru ${esc(anom.ext_verified_through)}</span>`
+            ? (hardCnt > 0
+                ? `<span class="cm-pill ${Number(anom.issue_count || 0) > 0 ? 'err' : 'warn'}" title="Unresolved 1m-vs-1D or External 1D day-presence gap(s)">${hardCnt} gap${hardCnt === 1 ? '' : 's'}</span>`
+                : ((anom.ext_verified_through || anom.ext_checked_through)
+                    ? `<span class="cm-pill ok" title="Trading-day presence verified via ${esc(anom.ext_provider || 'public feed')} (±28d broker schedule + holiday span classifier, no OHLC comparison)">Ext 1D ✓ thru ${esc(anom.ext_verified_through || anom.ext_checked_through)}</span>`
                     : ''))
             : '';
         return `<div class="cm-hf-bar">
@@ -451,7 +457,11 @@
             : '';
         const anomalies = getCachedAnomalies(selected?.broker, selected?.symbol);
         const anomHtml = (anomalies && ci?.renderAnomaliesHtml)
-            ? ci.renderAnomaliesHtml({ sel: selected, anomalies, expanded: state.anomOpen === undefined ? Number(anomalies.open_count || 0) > 0 : Boolean(state.anomOpen) })
+            ? ci.renderAnomaliesHtml({
+                sel: selected, anomalies,
+                expanded: state.anomOpen === undefined ? Number(anomalies.hard_count ?? anomalies.open_count ?? 0) > 0 : Boolean(state.anomOpen),
+                closuresOpen: Boolean(state.anomClosuresOpen),
+            })
             : '';
         const pid = String(state.inspectedPartId || '');
         const tfDir = String(selected?.res || '').toUpperCase() === '5S' ? '5S' : (String(selected?.res || '').toUpperCase() === 'D' ? '1D' : '1m');
@@ -512,13 +522,25 @@
             });
         });
         modal.querySelector('#tv-cm-anom-toggle')?.addEventListener('click', () => { state.anomOpen = !modal.querySelector('#tv-cm-anom-body'); redraw(); });
+        modal.querySelector('#tv-cm-anom-closures-toggle')?.addEventListener('click', () => { state.anomClosuresOpen = !state.anomClosuresOpen; redraw(); });
+        modal.querySelectorAll('[data-cm-anom-status]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const ds = b.getAttribute('data-cm-anom-date') || '', kind = b.getAttribute('data-cm-anom-kind') || '', st = b.getAttribute('data-cm-anom-status') || 'accepted';
+                const lblMap = { accepted: 'Marking valid closure', issue: 'Flagging real issue', open: 'Reopening' };
+                runBusy(`${lblMap[st] || 'Updating'} ${ds} for ${selected.symbol}…`, async () => {
+                    const out = await setAnomalyStatus(selected.broker, selected.symbol, ds, kind, st, st === 'accepted' ? 'Marked valid closure by user' : (st === 'issue' ? 'Confirmed real missing data issue by user' : ''));
+                    return out.ok ? { ok: true, msg: `${ds} → ${st === 'accepted' ? 'Valid' : (st === 'issue' ? 'Real Issue' : 'Open')} (${out.data.open_count} open, ${out.data.issue_count || 0} issue, ${out.data.accepted_count} valid).` } : { ok: false, error: out.error };
+                });
+            };
+        });
         modal.querySelectorAll('[data-cm-anom-acc]').forEach((b) => {
             b.onclick = () => {
                 if (!selected) return;
                 const ds = b.getAttribute('data-cm-anom-acc') || '', kind = b.getAttribute('data-cm-anom-kind') || '';
                 runBusy(`Accepting gap ${ds} for ${selected.symbol}…`, async () => {
-                    const out = await setAnomalyAccepted(selected.broker, selected.symbol, ds, kind, true, 'Accepted by user');
-                    return out.ok ? { ok: true, msg: `Accepted ${ds} (${out.data.open_count} open, ${out.data.accepted_count} accepted).` } : { ok: false, error: out.error };
+                    const out = await setAnomalyStatus(selected.broker, selected.symbol, ds, kind, 'accepted', 'Marked valid closure by user');
+                    return out.ok ? { ok: true, msg: `Accepted ${ds} (${out.data.open_count} open, ${out.data.accepted_count} valid).` } : { ok: false, error: out.error };
                 });
             };
         });
@@ -527,8 +549,8 @@
                 if (!selected) return;
                 const ds = b.getAttribute('data-cm-anom-open') || '', kind = b.getAttribute('data-cm-anom-kind') || '';
                 runBusy(`Reopening ${ds} for ${selected.symbol}…`, async () => {
-                    const out = await setAnomalyAccepted(selected.broker, selected.symbol, ds, kind, false);
-                    return out.ok ? { ok: true, msg: `Reopened ${ds} (${out.data.open_count} open, ${out.data.accepted_count} accepted).` } : { ok: false, error: out.error };
+                    const out = await setAnomalyStatus(selected.broker, selected.symbol, ds, kind, 'open');
+                    return out.ok ? { ok: true, msg: `Reopened ${ds} (${out.data.open_count} open, ${out.data.accepted_count} valid).` } : { ok: false, error: out.error };
                 });
             };
         });
@@ -546,7 +568,7 @@
 
     const api = {
         resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, cleanupDerivedHcCache, queueSafeHccCleanup,
-        getCachedAnomalies, clearAnomaliesCache, fetchAnomalies, probeAnomaliesIfStale, verifyDailyExternal, setAnomalyAccepted,
+        getCachedAnomalies, clearAnomaliesCache, fetchAnomalies, probeAnomaliesIfStale, verifyDailyExternal, setAnomalyStatus, setAnomalyAccepted,
         publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,

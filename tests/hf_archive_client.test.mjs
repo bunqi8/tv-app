@@ -476,7 +476,8 @@ test('MT5-only External 1D check & anomaly ledger never run or render for Fyers'
 
         const anomHtml = CI.renderAnomaliesHtml({ sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD' }, anomalies: led, expanded: true });
         assert.match(anomHtml, /2024-05-01/);
-        assert.match(anomHtml, /Accept Gap/);
+        assert.match(anomHtml, /Mark Valid/);
+        assert.match(anomHtml, /Real Issue/);
         assert.match(anomHtml, /2024-03-07/);
         assert.match(anomHtml, /Reopen/);
 

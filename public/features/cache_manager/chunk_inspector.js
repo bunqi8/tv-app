@@ -266,14 +266,19 @@
         </div>`;
     }
 
-    function renderAnomaliesHtml({ sel, anomalies, expanded = false }) {
+    function renderAnomaliesHtml({ sel, anomalies, expanded = false, closuresOpen = false }) {
         if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !anomalies) return '';
         const openN = Number(anomalies.open_count || 0);
+        const issueN = Number(anomalies.issue_count || 0);
+        const softN = Number(anomalies.soft_count || 0);
         const accN = Number(anomalies.accepted_count || 0);
+        const closures = Array.isArray(anomalies.closures) ? anomalies.closures : [];
+        const cloN = Number(anomalies.closure_count ?? closures.length);
         const items = Array.isArray(anomalies.items) ? anomalies.items : [];
-        if (openN === 0 && accN === 0 && !items.length) return '';
+        if (openN === 0 && issueN === 0 && softN === 0 && accN === 0 && cloN === 0 && !items.length) return '';
         const kindMap = {
-            ext_missing_day: { cls: 'warn', lbl: 'Missing 1D' },
+            ext_missing_day: { cls: 'warn', lbl: 'Unexplained 1D' },
+            mt5_d1_glitch: { cls: 'err', lbl: '1D Missing (1m Exists)' },
             missing_day: { cls: 'err', lbl: 'Missing 1m' },
             empty_year: { cls: 'err', lbl: 'Empty Year' },
             low_bars: { cls: 'info', lbl: 'Low 1m Bars' },
@@ -281,30 +286,53 @@
         };
         const rows = expanded ? items.map((it) => {
             const km = kindMap[it.kind] || { cls: 'warn', lbl: String(it.kind || 'Anomaly') };
-            const isAcc = it.status === 'accepted';
-            const btn = isAcc
-                ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-open="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Reopen</button>`
-                : `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-acc="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Accept Gap</button>`;
+            const st = String(it.status || 'open');
+            const badgeCls = st === 'accepted' ? 'ok' : (st === 'issue' ? 'err' : km.cls);
+            const badgeLbl = st === 'accepted' ? `${km.lbl} · Valid` : (st === 'issue' ? `${km.lbl} · Real Issue` : km.lbl);
+            const acts = st === 'accepted'
+                ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Real Issue</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Reopen</button>`
+                : (st === 'issue'
+                    ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Clear</button>`
+                    : `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Confirmed holiday or expected broker closure">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Flag as real missing data issue (blocks 5s Rebuild)">Real Issue</button>`);
             return `<div class="cm-vps-row" style="flex-wrap:wrap;">
-                <span class="mono" style="font-weight:700;">${esc(it.date)}</span>
-                <span class="cm-pill ${isAcc ? 'ok' : km.cls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(isAcc ? `${km.lbl} · Accepted` : km.lbl)}</span>
+                <span class="mono" style="font-weight:700;">${esc(it.date)}${it.end_date && it.end_date !== it.date ? `..${esc(it.end_date.slice(5))}` : ''}</span>
+                <span class="cm-pill ${badgeCls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(badgeLbl)}</span>
                 ${Number(it.m1_bars || 0) > 0 ? `<span class="cm-hf-stat">${Number(it.m1_bars).toLocaleString()} bars</span>` : ''}
                 <span class="cm-hf-stat" style="flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.note || '')}">${esc(it.note || '')}</span>
-                ${btn}
+                <div style="display:flex;gap:4px;">${acts}</div>
+            </div>`;
+        }).join('') : '';
+        const closureRows = (expanded && closuresOpen && closures.length) ? closures.map((c) => {
+            const dLbl = c.end_date && c.end_date !== c.date ? `${c.date}..${c.end_date.slice(5)}` : c.date;
+            return `<div class="cm-vps-row" style="flex-wrap:wrap;opacity:.85;">
+                <span class="mono">${esc(dLbl)}</span>
+                <span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;">Valid · Auto-Closed</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:120px;" title="${esc(c.note || '')}">${esc(c.note || '')}</span>
+                <button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}" title="Override auto-classification if you believe this was a real outage">Flag Real Issue</button>
             </div>`;
         }).join('') : '';
         const provTxt = anomalies.ext_provider ? ` · ${anomalies.ext_provider}` : '';
-        const thruTxt = anomalies.ext_verified_through ? ` · thru ${anomalies.ext_verified_through}` : '';
-        return `<div class="cm-vps-inv" style="${openN > 0 ? 'border-color:rgba(217,119,6,.45);' : ''}">
+        const chkTxt = anomalies.ext_checked_through ? ` · checked ${anomalies.ext_checked_through}` : '';
+        const hardN = openN + issueN;
+        const summaryParts = [];
+        if (issueN > 0) summaryParts.push(`${issueN} real issue`);
+        summaryParts.push(`${openN} open`);
+        if (softN > 0) summaryParts.push(`${softN} soft`);
+        summaryParts.push(`${accN} valid`);
+        if (cloN > 0) summaryParts.push(`${cloN} auto-closed`);
+        return `<div class="cm-vps-inv" style="${hardN > 0 ? 'border-color:rgba(217,119,6,.45);' : ''}">
             <div class="cm-ci-hd">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span class="cm-hf-lbl">MT5 Integrity Anomalies</span>
-                    <span class="cm-pill ${openN > 0 ? 'warn' : 'ok'}">${openN} open · ${accN} accepted</span>
-                    <span class="cm-hf-stat">${esc(`Ext 1D${provTxt}${thruTxt}`)}</span>
+                    <span class="cm-pill ${hardN > 0 ? (issueN > 0 ? 'err' : 'warn') : 'ok'}">${esc(summaryParts.join(' · '))}</span>
+                    <span class="cm-hf-stat">${esc(`Ext 1D${provTxt}${chkTxt}`)}</span>
                 </div>
-                <button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length})`}</button>
+                <div style="display:flex;gap:5px;">
+                    ${(expanded && cloN > 0) ? `<button id="tv-cm-anom-closures-toggle" type="button" class="cm-btn cm-btn-sm">${closuresOpen ? 'Hide Closures' : `Closures (${cloN})`}</button>` : ''}
+                    <button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length + cloN})`}</button>
+                </div>
             </div>
-            ${expanded ? `<div id="tv-cm-anom-body" class="cm-vps-list">${rows || '<div class="cm-ci-empty" style="padding:8px;">No records.</div>'}</div>` : ''}
+            ${expanded ? `<div id="tv-cm-anom-body" class="cm-vps-list">${rows || (!cloN ? '<div class="cm-ci-empty" style="padding:8px;">All clear — zero unexplained gaps.</div>' : '<div class="cm-ci-empty" style="padding:8px;">Zero unexplained gaps. Auto-classified closures are valid &amp; non-blocking.</div>')}${closureRows}</div>` : ''}
         </div>`;
     }
 

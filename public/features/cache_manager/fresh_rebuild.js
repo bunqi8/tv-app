@@ -8,7 +8,7 @@
     'use strict';
 
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const HARD_KINDS = new Set(['ext_missing_day', 'missing_day', 'empty_year']);
+    const HARD_KINDS = new Set(['ext_missing_day', 'mt5_d1_glitch', 'missing_day', 'empty_year']);
     let _job = null; // Single active/last-report rebuild job in memory
     let _abort = null;
     let _lastDrawMs = 0;
@@ -44,7 +44,7 @@
             for (let y = incYr; y <= prevYr; y++) if (!sealed1m.has(y)) missingYears.push(y);
         }
         const openHardGaps = (Array.isArray(anomalies?.items) ? anomalies.items : [])
-            .filter((it) => it && it.status === 'open' && HARD_KINDS.has(it.kind)).length;
+            .filter((it) => it && (it.status === 'open' || it.status === 'issue') && HARD_KINDS.has(it.kind)).length;
         const blockers = [];
         if (!has1d) blockers.push('1D not verified & archived on HF yet');
         if (!incYr || incYr > prevYr) blockers.push('1m inception year not archived on HF yet');
@@ -213,7 +213,9 @@
             } else {
                 const ed = ext.data || {};
                 const missN = (ed.missing_in_mt5 || []).length;
-                _setStage(1, { status: missN ? 'warn' : 'ok', detail: missN ? `${missN} missing day(s) vs ${ed.provider} (${ed.provider_symbol}) · ${ed.checked_from}..${ed.checked_to}` : `100% matched ${ed.provider} (${ed.mt5_days}/${ed.ext_days} days · ${ed.checked_from}..${ed.checked_to})` });
+                const cloN = (ed.auto_closures || []).length;
+                const cloTxt = cloN ? ` (${cloN} holiday/weekend closure${cloN === 1 ? '' : 's'} auto-verified)` : '';
+                _setStage(1, { status: missN ? 'warn' : 'ok', detail: missN ? `${missN} unexplained day(s) vs ${ed.provider} (${ed.provider_symbol})${cloTxt}` : `100% verified vs ${ed.provider} (${ed.mt5_days}/${ed.ext_days} days)${cloTxt}` });
             }
 
             // Stage 3: Fresh 1m Years oldest -> newest & 1m-vs-1D parity
@@ -225,26 +227,37 @@
             const parts = mMan.data.partitions.slice().sort((a, b) => String(a.part_id).localeCompare(String(b.part_id)));
             job.meta1m = { server_first_ms: incMs || Number(mMan.data.server_first_ms || 0), inception_year: incYr || Number(mMan.data.inception_year || 0), inception_source: 'mt5_fresh_rebuild', tester_mode: String(mMan.data.tester_mode || '') };
             let totBars1m = 0, totBytes1m = 0;
+            // Pipeline: overlap OPFS SHA-256 staging of year Y with HTTP fetch of year Y+1 (max 1 year in transit!)
+            let prevStageProm = null;
+            const stageOne = async (rRaw) => {
+                const rStg = await ps.stageRebuildChunk(job.broker, job.symbol, '1', rRaw.partId, rRaw.u8, { sha256: rRaw.sha256 }, job.token);
+                if (!rStg.ok) throw new Error(`1m ${rRaw.partId} staging failed: ${rStg.error}`);
+                job.staged1m.push({ partId: rRaw.partId, storage: rStg.storage, sha256: rStg.sha256, bytes: rStg.bytes, bars: rRaw.bars, minMs: rRaw.minMs, maxMs: rRaw.maxMs, codec: rRaw.codec, priceScale: rRaw.priceScale, state: rRaw.state });
+                totBytes1m += Number(rStg.bytes || 0);
+            };
             for (let i = 0; i < parts.length; i++) {
                 if (ctrl?.signal?.aborted) throw new Error('ABORTED');
                 const p = parts[i];
                 _setStage(2, { status: 'run', detail: `Year ${p.part_id} (${i + 1}/${parts.length}) · ${totBars1m.toLocaleString()} bars staged…` });
                 _maybeRedraw(onUpdate, false);
                 const rRaw = await sync.fetchRawChunkBytes(target, job.symbol, '1', p, ctrl?.signal, true);
+                if (prevStageProm) await prevStageProm;
                 if (rRaw.aborted) throw new Error('ABORTED');
                 if (!rRaw.ok || rRaw.empty || !rRaw.u8 || !(rRaw.bars > 0)) throw new Error(`1m year ${p.part_id} failed: ${rRaw.error || '0 bars'}`);
-                const rStg = await ps.stageRebuildChunk(job.broker, job.symbol, '1', rRaw.partId, rRaw.u8, { sha256: rRaw.sha256 }, job.token);
-                if (!rStg.ok) throw new Error(`1m ${p.part_id} staging failed: ${rStg.error}`);
-                job.staged1m.push({ partId: rRaw.partId, storage: rStg.storage, sha256: rStg.sha256, bytes: rStg.bytes, bars: rRaw.bars, minMs: rRaw.minMs, maxMs: rRaw.maxMs, codec: rRaw.codec, priceScale: rRaw.priceScale, state: rRaw.state });
                 totBars1m += Number(rRaw.bars || 0);
-                totBytes1m += Number(rStg.bytes || 0);
+                prevStageProm = stageOne(rRaw);
             }
+            if (prevStageProm) await prevStageProm;
             const anom = await hfCtrl.fetchAnomalies(job.broker, job.symbol, true);
-            const openHard = (Array.isArray(anom?.items) ? anom.items : []).filter((it) => it && it.status === 'open' && HARD_KINDS.has(it.kind));
+            const allAnom = Array.isArray(anom?.items) ? anom.items : [];
+            const openHard = allAnom.filter((it) => it && (it.status === 'open' || it.status === 'issue') && HARD_KINDS.has(it.kind));
+            const softCnt = Number(anom?.soft_count ?? allAnom.filter((it) => it && it.status === 'open' && (it.kind === 'low_bars' || it.kind === 'hl_incomplete')).length);
+            const cloCnt = Number(anom?.closure_count ?? 0);
             job.openHard = openHard;
+            const auditBits = [`${openHard.length} hard`, `${softCnt} soft`, cloCnt ? `${cloCnt} auto-closed` : ''].filter(Boolean).join(', ');
             _setStage(2, {
                 status: openHard.length ? 'warn' : 'ok',
-                detail: `${parts.length}/${parts.length} yrs staged · ${totBars1m.toLocaleString()} bars · ${_fmtMb(totBytes1m)}${openHard.length ? ` · ${openHard.length} open missing-day gap(s)` : ' · 0 hard gaps'}`,
+                detail: `${parts.length}/${parts.length} yrs staged · ${totBars1m.toLocaleString()} bars · ${_fmtMb(totBytes1m)} · ${auditBits}`,
             });
             if (openHard.length > 0) {
                 job.status = 'review_gaps';
@@ -363,7 +376,6 @@
             return `<div class="cm-vps-inv" style="border-color:rgba(217,119,6,.55);background:rgba(217,119,6,.05);">
                 <div class="cm-ci-hd">
                     <span style="font-size:12px;font-weight:800;color:var(--fr-fg);">${is5s ? 'Confirm Fresh 5s Rebuild (Ticks → HF → Browser)' : 'Confirm Fresh Rebuild from Live MT5 (1D → 1m → HF → Browser)'}</span>
-                    <button id="tv-cm-rb-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>
                 </div>
                 <div style="font-size:11px;color:var(--fr-fg);line-height:1.45;">
                     ${is5s
@@ -371,14 +383,14 @@
                            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;"><label style="font-size:10.5px;color:var(--fr-mut);">Start month:</label><input id="tv-cm-rb-ym" type="month" class="cm-inp" style="height:24px;width:130px;" value="${esc(j.earliestYm)}" /><span style="font-size:10.5px;color:var(--fr-mut);">Only replaces HF if every month in the batch succeeds.</span></div>`
                         : `<ol style="margin:2px 0 0 18px;padding:0;">
                             <li>Re-download <b>Daily (1D)</b> fresh from Live MT5 (inception → yesterday).</li>
-                            <li>Verify <b>1D date presence</b> against Binance/Yahoo (never OHLC).</li>
+                            <li>Verify <b>1D date presence</b> against Binance/Yahoo (±28d schedule + holiday spans, never OHLC).</li>
                             <li>Re-download <b>all 1m years</b> fresh from Live MT5 &amp; verify against 1D, staged safely in OPFS.</li>
                             <li><b>Only if 100% verified &amp; 0 errors:</b> atomically replace Hugging Face + swap Browser OPFS cache.</li>
                            </ol>`}
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                     <button id="tv-cm-rb-confirm" type="button" class="cm-btn cm-btn-sm cm-btn-pri">${is5s ? 'Confirm Fresh 5s Rebuild' : 'Confirm Fresh Rebuild'}</button>
-                    <button id="tv-cm-rb-cancel2" type="button" class="cm-btn cm-btn-sm">Cancel</button>
+                    <button id="tv-cm-rb-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>
                 </div>
             </div>`;
         }
@@ -391,11 +403,17 @@
             <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${esc(s.name)}</span>
             <span class="cm-hf-stat" style="margin-left:auto;text-align:right;">${esc(s.detail)}</span>
         </div>`).join('');
-        const gapBox = j.status === 'review_gaps' && j.openHard.length ? `<div style="display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:7px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.32);font-size:10.5px;">
-            <b style="color:var(--fr-warn);">Missing day(s) found (${j.openHard.length}):</b>
-            <div>${j.openHard.slice(0, 12).map((g) => `<span class="cm-pill warn" style="margin:2px 4px 2px 0;height:18px;font-size:9.5px;">${esc(g.date)} · ${esc(g.kind)}</span>`).join('')}${j.openHard.length > 12 ? ` (+${j.openHard.length - 12} more)` : ''}</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
-                <button id="tv-cm-rb-accept-finish" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Accept Gaps &amp; Complete Replace</button>
+        const gapBox = j.status === 'review_gaps' && j.openHard.length ? `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:7px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.32);font-size:10.5px;">
+            <b style="color:var(--fr-warn);">Triage ${j.openHard.length} unexplained gap(s) — mark Valid Closure or Real Issue:</b>
+            <div class="cm-vps-list" style="max-height:140px;">${j.openHard.slice(0, 12).map((g) => `<div class="cm-vps-row" style="gap:6px;flex-wrap:wrap;">
+                <span class="mono" style="font-weight:700;">${esc(g.date)}</span>
+                <span class="cm-pill ${g.status === 'issue' ? 'err' : 'warn'}" style="height:17px;font-size:9.5px;padding:0 5px;">${esc(g.status === 'issue' ? 'Real Issue' : (g.kind || 'gap'))}</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(g.note || '')}">${esc(g.note || '')}</span>
+                <button type="button" class="cm-btn cm-btn-sm" data-cm-rb-verdict="accepted" data-cm-rb-date="${esc(g.date)}" data-cm-rb-kind="${esc(g.kind)}">Valid</button>
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rb-verdict="issue" data-cm-rb-date="${esc(g.date)}" data-cm-rb-kind="${esc(g.kind)}">Real Issue</button>
+            </div>`).join('')}${j.openHard.length > 12 ? `<div class="cm-ci-empty" style="padding:5px 8px;">+${j.openHard.length - 12} more in MT5 Integrity Anomalies below.</div>` : ''}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button id="tv-cm-rb-accept-finish" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Mark All Valid &amp; Complete Replace</button>
                 <button id="tv-cm-rb-discard" type="button" class="cm-btn cm-btn-sm">Discard (Keep Existing)</button>
             </div>
         </div>` : '';
@@ -427,8 +445,25 @@
             openConfirm(selected, is5s ? '5s' : '1d1m', { defaultYm, repoUrl });
             redraw();
         });
-        modal.querySelectorAll('#tv-cm-rb-cancel, #tv-cm-rb-cancel2, #tv-cm-rb-close').forEach((b) => {
+        modal.querySelectorAll('#tv-cm-rb-cancel, #tv-cm-rb-close').forEach((b) => {
             b.onclick = () => { if (!_abort) { _job = null; redraw(); } };
+        });
+        modal.querySelectorAll('[data-cm-rb-verdict]').forEach((b) => {
+            b.onclick = async () => {
+                if (!_job || _abort) return;
+                const ds = b.getAttribute('data-cm-rb-date') || '', kind = b.getAttribute('data-cm-rb-kind') || '', verdict = b.getAttribute('data-cm-rb-verdict') || 'accepted';
+                const hfCtrl = root.TVCacheHfControls;
+                const out = hfCtrl?.setAnomalyStatus ? await hfCtrl.setAnomalyStatus(_job.broker, _job.symbol, ds, kind, verdict, verdict === 'accepted' ? 'Marked valid closure during Fresh Rebuild' : 'Flagged real missing data issue during Fresh Rebuild') : { ok: false };
+                if (out?.ok) {
+                    if (verdict === 'accepted') _job.openHard = _job.openHard.filter((g) => !(g.date === ds && g.kind === kind));
+                    else { const hit = _job.openHard.find((g) => g.date === ds && g.kind === kind); if (hit) hit.status = 'issue'; }
+                    if (_job.openHard.length === 0) {
+                        const target = hfCtrl?.resolveBridgeTarget?.(_job.broker);
+                        if (target) { _setStage(1, { status: 'ok', detail: 'All gaps triaged as valid' }); await _publishAndSwap1d1m(_job, target, redraw, { onDoneCaches }); return; }
+                    }
+                }
+                redraw();
+            };
         });
         modal.querySelector('#tv-cm-rb-stop')?.addEventListener('click', () => { _abort?.abort(); });
         modal.querySelector('#tv-cm-rb-discard')?.addEventListener('click', async () => {
