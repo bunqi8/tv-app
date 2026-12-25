@@ -9,7 +9,7 @@ function mkEl(tag = 'div', cls = '') {
     const el = {
         tagName: tag.toUpperCase(),
         id: '',
-        className: cls,
+        _className: cls,
         style: {},
         dataset: {},
         value: '',
@@ -67,6 +67,14 @@ function mkEl(tag = 'div', cls = '') {
             if (!el.parentNode) return null;
             const i = el.parentNode.children.indexOf(el);
             return i >= 0 ? (el.parentNode.children[i + 1] || null) : null;
+        }
+    });
+    Object.defineProperty(el, 'className', {
+        get: () => el._className,
+        set(v) {
+            el._className = String(v || '');
+            classes.clear();
+            el._className.split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
         }
     });
     Object.defineProperty(el, 'firstChild', { get: () => el.children[0] || null });
@@ -157,13 +165,13 @@ test('TVAccountSwitcherUI scales cleanly to 100 Paper + 100 MT5 accounts with co
 
     assert.equal(ctx.TVAccountSwitcherUI.enhance(pop), true);
 
-    // 1. Default view collapses 100 Paper -> 8, 100 MT5 -> 8 + 1 pinned ACTIVE = 17 visible
+    // 1. Default view opens on Live tab (no Paper clutter!), collapses 100 MT5 -> 8 + 1 pinned ACTIVE = 9 visible
     const shownDefault = pop.querySelectorAll('.tv-paper-sw-row, .tv-acc-sw-row').filter((r) => r.style.display !== 'none');
-    assert.equal(shownDefault.length, 17);
+    assert.equal(shownDefault.length, 9);
     const activeRow = pop.querySelector('.tv-acc-sw-row.is-current');
     assert.ok(activeRow && activeRow.textContent.includes('1042') && activeRow.style.display !== 'none');
 
-    // 2. Search instantly filters across all 200 accounts (even collapsed ones!)
+    // 2. Search (> 8 rows) instantly filters across all 200 accounts (Live + Paper, even collapsed ones!)
     const inp = pop.querySelector('.tv-asw-search');
     inp.value = '1099';
     inp.oninput();
@@ -171,13 +179,17 @@ test('TVAccountSwitcherUI scales cleanly to 100 Paper + 100 MT5 accounts with co
     assert.equal(afterSearch.length, 1);
     assert.ok(afterSearch[0].textContent.includes('#1099'));
 
-    // 3. Clearing search + clicking Paper tab shows all 100 Paper accounts and 0 MT5
+    // 3. Clearing search + clicking Paper tab shows 8 collapsed Paper rows; clicking Show More reveals all 100 (0 MT5)
     inp.value = '';
     inp.oninput();
     const paperTab = pop.querySelector('.tv-asw-tab[data-filter="paper"]');
     paperTab.onclick({ stopPropagation() {} });
     const paperVis = pop.querySelectorAll('.tv-paper-sw-row').filter((r) => r.style.display !== 'none');
     const mt5Vis = pop.querySelectorAll('.tv-acc-sw-row').filter((r) => r.style.display !== 'none');
-    assert.equal(paperVis.length, 100);
+    assert.equal(paperVis.length, 8);
     assert.equal(mt5Vis.length, 0);
+    const moreBtn = pop.querySelector('.tv-asw-more[data-kind="paper"]');
+    assert.ok(moreBtn, 'Paper > 8 must show expandable Show More button');
+    moreBtn.onclick({ stopPropagation() {} });
+    assert.equal(pop.querySelectorAll('.tv-paper-sw-row').filter((r) => r.style.display !== 'none').length, 100);
 });
