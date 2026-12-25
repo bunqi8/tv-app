@@ -393,6 +393,25 @@
         await idbOp(MAN_STORE, 'readwrite', (st) => st.delete(key));
     }
 
+    async function evictPartition(key, partId, opts = {}) {
+        const pid = String(partId || '');
+        if (!pid) return { ok: false, error: 'Missing partition id' };
+        const man = await getManifest(key, { fresh: true });
+        const meta = man?.partitions?.[pid];
+        if (!meta) return { ok: false, error: 'Not cached locally' };
+        if (opts.requireHfVerified !== false && opts.hfVerified !== true) {
+            return { ok: false, error: 'Refused: partition is not verified on Hugging Face' };
+        }
+        if (meta.state !== 'sealed' && opts.allowOpen !== true) {
+            return { ok: false, error: 'Refused: active/live partition cannot be evicted' };
+        }
+        await delChunkBytes(key, pid);
+        const nextParts = { ...(man.partitions || {}) };
+        delete nextParts[pid];
+        const ok = await putManifest({ ...man, partitions: nextParts });
+        return { ok, evicted: pid, freedBytes: Number(meta.bytes || 0) };
+    }
+
     async function getChunkForDiff(broker, symbol, res, partId) {
         const plan = P();
         const normRes = plan?.normalizeBaseRes(res);

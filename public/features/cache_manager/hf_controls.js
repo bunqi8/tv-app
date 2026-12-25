@@ -452,8 +452,10 @@
         }
         const rebuildHtml = (selected && frb?.renderPanelHtml) ? frb.renderPanelHtml(selected) : '';
         const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, invOpen: state.drawerRight === 'vps', fmtBytes, fmtBarsCompact }) : '';
-        const vpsInvHtml = (vpsStats?.success && ci?.renderVpsInventoryHtml)
-            ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes })
+        const vpsInvHtml = vpsStats?.success
+            ? (root.TVCacheVpsDrawer?.renderVpsDrawerHtml
+                ? root.TVCacheVpsDrawer.renderVpsDrawerHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), sortBy: String(state.vpsInvSort || 'largest'), query: String(state.vpsInvQuery || ''), fmtBytes })
+                : (ci?.renderVpsInventoryHtml ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes }) : ''))
             : '';
         const anomalies = getCachedAnomalies(selected?.broker, selected?.symbol);
         const hardCnt = Number(anomalies?.hard_count ?? (Number(anomalies?.open_count || 0) + Number(anomalies?.issue_count || 0)));
@@ -481,12 +483,16 @@
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
             ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
             : '';
-        return { rebuildHtml, tiersHtml, vpsInvHtml, anomHtml, anomMeta, inspectorHtml, workflow5sHtml };
+        return { rebuildHtml, tiersHtml, vpsInvHtml, anomHtml, anomMeta, anomalies, inspectorHtml, workflow5sHtml };
     }
 
     function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
         modal.querySelector('#tv-cm-vps-inv-toggle')?.addEventListener('click', () => { state.drawerRight = state.drawerRight === 'vps' ? '' : 'vps'; redraw(); });
+        modal.querySelector('#tv-cm-cloud-menu-btn')?.addEventListener('click', (e) => { e.stopPropagation(); state.cloudMenuOpen = !state.cloudMenuOpen; redraw(); });
         modal.querySelectorAll('[data-cm-inv-flt]').forEach((b) => { b.onclick = () => { state.vpsInvFilter = b.getAttribute('data-cm-inv-flt') || 'all'; redraw(); }; });
+        modal.querySelector('#tv-cm-vps-sort')?.addEventListener('change', (e) => { state.vpsInvSort = e.target.value || 'largest'; redraw(); });
+        const vpsSearch = modal.querySelector('#tv-cm-vps-search');
+        if (vpsSearch) vpsSearch.oninput = () => { const pos = vpsSearch.selectionStart || 0; state.vpsInvQuery = vpsSearch.value; Promise.resolve(redraw()).then(() => { const n = document.getElementById('tv-cm-vps-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
         modal.querySelectorAll('[data-cm-anom-flt]').forEach((b) => { b.onclick = () => { state.anomFilter = b.getAttribute('data-cm-anom-flt') || 'all'; redraw(); }; });
         modal.querySelector('#tv-cm-vps-inv-refresh')?.addEventListener('click', () => {
             if (!selected) return;
