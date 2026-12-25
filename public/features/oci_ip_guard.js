@@ -811,7 +811,7 @@
         const pSpec = parsePortSpec(opts.targetPorts || '22,3389');
         const portRanges = pSpec.all ? [[null, null]] : (pSpec.ranges.length > 0 ? pSpec.ranges : [[22, 22], [3389, 3389]]);
         const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(opts.securityListOcid || '').trim()) ? String(opts.securityListOcid).trim() : '';
-        return root.TVOciIpGuardUdp.buildCloudShellAppendPyLines({ cleanCidrs, portRanges, cleanOcid, modeNorm, effectiveStrictExact: modeNorm === 'strict' || Boolean(opts.strictExactOnly), pruneWideCidrs: opts.pruneWideCidrs, liveIp: isPublicIpv4(opts.liveIp) ? String(opts.liveIp).trim() : '', rdpPort: opts.rdpPort, udpRdpLiveOnly: opts.udpRdpLiveOnly, applyAllInstances: opts.applyAllInstances !== false, resolverLines: buildCompactOciResolverLines() });
+        return root.TVOciIpGuardUdp.buildCloudShellAppendPyLines({ cleanCidrs, portRanges, cleanOcid, modeNorm, effectiveStrictExact: modeNorm === 'strict' || Boolean(opts.strictExactOnly), pruneWideCidrs: opts.pruneWideCidrs, liveIp: isPublicIpv4(opts.liveIp) ? String(opts.liveIp).trim() : '', rdpPort: opts.rdpPort, udpRdpLiveOnly: opts.udpRdpLiveOnly, applyAllInstances: opts.applyAllInstances !== false, pruneOldDefaultPorts: Boolean(opts.pruneOldDefaultPorts), resolverLines: buildCompactOciResolverLines() });
     }
 
     function generateCloudShellAppendScript(opts = {}) {
@@ -1647,6 +1647,7 @@
                 rdpPort,
                 udpRdpLiveOnly,
                 applyAllInstances: this.state.applyAllInstances !== false,
+                pruneOldDefaultPorts: Boolean(this.pruneOldDefaultPorts),
                 liveIp: liveIpNow,
                 minPrefix,
                 knownIps,
@@ -2322,6 +2323,7 @@
                 rdpPort: targetsInfo.rdpPort,
                 udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly,
                 applyAllInstances: targetsInfo.applyAllInstances,
+                pruneOldDefaultPorts: targetsInfo.pruneOldDefaultPorts,
             });
 
             // 2. Non-Intrusive Single-Line Toast (only rebuild when signature changes)
@@ -2363,7 +2365,7 @@
                             </div>
                         `;
                         const banCopy = this.banner.querySelector('#tv-oci-ban-copy-script');
-                        if (banCopy) banCopy.onclick = async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
+                        if (banCopy) banCopy.onclick = async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances, pruneOldDefaultPorts: targetsInfo.pruneOldDefaultPorts }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
                         this.banner.querySelector('#tv-oci-ban-synced').onclick = () => this.markCloudSynced(targetsInfo);
                         this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
                         this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
@@ -2405,6 +2407,7 @@
                     rdpPort: targetsInfo.rdpPort,
                     udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly,
                     applyAllInstances: targetsInfo.applyAllInstances,
+                    pruneOldDefaultPorts: targetsInfo.pruneOldDefaultPorts,
                     lastIp: this.state.lastIp,
                     lastIpSource: this.state.lastIpSource,
                     lastCheckedAt: this.state.lastCheckedAt,
@@ -2703,6 +2706,7 @@
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (${targetsInfo.applyAllInstances ? 'blank = all instances' : 'blank = pick by Instance'})" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
+                                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer;color:${targetsInfo.pruneOldDefaultPorts ? 'var(--oci-warn)' : 'var(--oci-muted)'};"><input id="tv-oci-prune-old-ports" type="checkbox" ${targetsInfo.pruneOldDefaultPorts ? 'checked' : ''} style="margin:0;"><span>Drop old TCP 22 / 3389 &amp; stale guard ports (only after new ports work!)</span></label>
                                 <div style="font-size:10.5px;color:var(--oci-muted);">${targetsInfo.applyAllInstances ? 'Applies to all instances (no prompt). ' : 'Prompts instance/SL. '}${targetsInfo.mode === 'strict'
                                     ? `TCP on ${targetsInfo.targetCidrs.length} exact IP(s) · deletes wide TCP CIDRs.`
                                     : `TCP on ${targetsInfo.targetCidrs.length} dynamic CIDR(s) · deletes TCP /32s.`}${targetsInfo.udpRdpLiveOnly
@@ -2842,14 +2846,14 @@
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
             if (appendScriptText) {
-                bind('#tv-oci-copy-sync-script', async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
+                bind('#tv-oci-copy-sync-script', async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances, pruneOldDefaultPorts: targetsInfo.pruneOldDefaultPorts }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
             }
             bind('#tv-oci-mark-synced', () => this.markCloudSynced(targetsInfo));
             if (activeScriptText) {
                 const copyLabel = this.scriptMode === 'export'
                     ? 'OCI Export Script'
                     : (this.scriptMode === 'winrdp' ? 'Windows RDP Port Script' : (this.scriptMode === 'macsync' ? 'Mac Local Port Sync' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script')));
-                bind('#tv-oci-copy-script', async () => this._copyText(this.scriptMode === 'append' ? await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances }) : activeScriptText, copyLabel));
+                bind('#tv-oci-copy-script', async () => this._copyText(this.scriptMode === 'append' ? await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, applyAllInstances: targetsInfo.applyAllInstances, pruneOldDefaultPorts: targetsInfo.pruneOldDefaultPorts }) : activeScriptText, copyLabel));
             }
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
@@ -2950,6 +2954,8 @@
             bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-winrdp', () => { this.scriptMode = 'winrdp'; this.isScriptOpen = true; this.render(); });
+            const prOldChk = q('#tv-oci-prune-old-ports');
+            if (prOldChk) prOldChk.onchange = () => { this.pruneOldDefaultPorts = Boolean(prOldChk.checked); this.lastStatusMsg = this.pruneOldDefaultPorts ? 'Old TCP 22 / 3389 & stale guard ports will be removed on next OCI script run.' : 'Old TCP 22 / 3389 rules kept safely.'; this.render(); };
             bind('#tv-oci-sc-tab-macsync', () => { this.scriptMode = 'macsync'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             const slInp = q('#tv-oci-sl-ocid');

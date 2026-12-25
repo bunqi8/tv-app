@@ -185,6 +185,7 @@
         rdpPort = DEFAULT_RDP_PORT,
         udpRdpLiveOnly = false,
         applyAllInstances = true,
+        pruneOldDefaultPorts = false,
         resolverLines = [],
     } = {}) {
         const cidrsPy = cleanCidrs.map((c) => JSON.stringify(c)).join(',');
@@ -192,13 +193,14 @@
 
         const umFlag = udpRdpLiveOnly ? 1 : 0;
         const aiFlag = applyAllInstances !== false ? 1 : 0;
+        const pdFlag = pruneOldDefaultPorts ? 1 : 0;
         const validUdpLive = Boolean(udpRdpLiveOnly && liveIp);
         const uPort = validUdpLive ? normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT) : 0;
         const uCidr = validUdpLive ? `${liveIp}/32` : '';
 
         return [
             'import ipaddress,json,os,subprocess,sys,tempfile',
-            `CS=[${cidrsPy}];TR=[${targetRangesPy}];EM=${JSON.stringify(modeNorm)};SE=${effectiveStrictExact ? '1' : '0'};PW=${modeNorm === 'strict' || pruneWideCidrs ? '1' : '0'};P32=${modeNorm === 'cidr' ? '1' : '0'};UM=${umFlag};AI=${aiFlag};UL=${JSON.stringify(uCidr)};UP=${uPort};sl=${JSON.stringify(cleanOcid)}`,
+            `CS=[${cidrsPy}];TR=[${targetRangesPy}];EM=${JSON.stringify(modeNorm)};SE=${effectiveStrictExact ? '1' : '0'};PW=${modeNorm === 'strict' || pruneWideCidrs ? '1' : '0'};P32=${modeNorm === 'cidr' ? '1' : '0'};UM=${umFlag};AI=${aiFlag};PD=${pdFlag};UL=${JSON.stringify(uCidr)};UP=${uPort};sl=${JSON.stringify(cleanOcid)}`,
             `N=ipaddress.ip_network;K="destination-port-range";ST="source-type";CB="CIDR_BLOCK";GD=${JSON.stringify(GUARD_DESC_TCP)}`,
             'gp=lambda r:str(r.get("protocol","")).lower()',
             'dr=lambda r,k:(r.get(k) or {}).get(K)',
@@ -243,9 +245,14 @@
             ' for r in ex:',
             '  p=gp(r);sr=str(r.get("source") or "").strip();rn=nt(sr) if ok_s(r) else None;rm=0;lb=sr',
             '  if rn and rn.version==4:',
-            '   if (PW or P32) and p in ("6","all") and ov(r,p) and ((PW and 0<rn.prefixlen<32) or (P32 and rn.prefixlen==32)):rm=1',
+            '   ig=str(r.get("description") or "").startswith(GD)',
+            '   if p in ("6","all"):',
+            '    if (PW or P32) and ov(r,p) and ((PW and 0<rn.prefixlen<32) or (P32 and rn.prefixlen==32)):rm=1',
+            '    elif PD and p=="6":',
+            '     d=dr(r,"tcp-options");rng=(int(d.get("min",0)),int(d.get("max",0))) if d else None',
+            '     if rng and all(t0 is not None for t0,t1 in TR) and rng not in TR:',
+            '      if ig or (rng in ((22,22),(3389,3389)) and (rn.prefixlen==0 or rn.is_global)):rm=1;lb=f"tcp:{sr}:{rng[0]}"',
             '   elif p=="17":',
-            '    ig=str(r.get("description") or "").startswith(GD)',
             '    if not un:rm=1 if (not UM and ig) else 0',
             '    elif not uok(r):',
             '     d=dr(r,"udp-options");rm=1 if (ig or (bool(d) and int(d.get("min",0))<=UP<=int(d.get("max",0)) and (rn.prefixlen==0 or rn.is_global))) else 0',

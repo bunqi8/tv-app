@@ -394,3 +394,47 @@ test('buildMacLocalSyncScript idempotently updates .env, ~/.ssh/config, and Desk
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 });
+
+test('pruneOldDefaultPorts defaults OFF to prevent lockout and removes stale 22/3389 + old guard TCP ports when enabled', async () => {
+    const { math } = loadGuard();
+    const slOcid = 'ocid1.securitylist.oc1.phx.test123';
+    const existing = [
+        { protocol: '6', source: '1.1.1.1/32', 'source-type': 'CIDR_BLOCK', description: 'SSH Remote', 'tcp-options': { 'destination-port-range': { min: 22, max: 22 } } },
+        { protocol: '6', source: '1.1.1.1/32', 'source-type': 'CIDR_BLOCK', description: 'RDP', 'tcp-options': { 'destination-port-range': { min: 3389, max: 3389 } } },
+        { protocol: '6', source: '1.1.1.1/32', 'source-type': 'CIDR_BLOCK', description: 'TV OCI Guard', 'tcp-options': { 'destination-port-range': { min: 20111, max: 20111 } } },
+        { protocol: '6', source: '1.1.1.1/32', 'source-type': 'CIDR_BLOCK', description: 'HTTPS App', 'tcp-options': { 'destination-port-range': { min: 443, max: 443 } } },
+        { protocol: '6', source: '100.64.0.0/10', 'source-type': 'CIDR_BLOCK', description: 'Tailscale SSH', 'tcp-options': { 'destination-port-range': { min: 22, max: 22 } } },
+    ];
+    const cmdKeep = await math.generateCompactCloudShellAppendScript({
+        cidrs: ['1.1.1.1/32'],
+        targetPorts: '16714,19530',
+        securityListOcid: slOcid,
+        enforceMode: 'strict',
+        liveIp: '1.1.1.1',
+        rdpPort: 16714,
+        udpRdpLiveOnly: true,
+    });
+    const afterKeep = runCloudShellScript(cmdKeep, existing, 3600);
+    assert.ok(afterKeep.some((r) => r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 22), 'Default keeps 22 until user opts in');
+    assert.ok(afterKeep.some((r) => r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 3389), 'Default keeps 3389 until user opts in');
+
+    const cmdDrop = await math.generateCompactCloudShellAppendScript({
+        cidrs: ['1.1.1.1/32'],
+        targetPorts: '16714,19530',
+        securityListOcid: slOcid,
+        enforceMode: 'strict',
+        liveIp: '1.1.1.1',
+        rdpPort: 16714,
+        udpRdpLiveOnly: true,
+        pruneOldDefaultPorts: true,
+    });
+    const afterDrop = runCloudShellScript(cmdDrop, afterKeep, 3600);
+    assert.equal(afterDrop.some((r) => r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 22), false, 'Old public TCP 22 dropped');
+    assert.equal(afterDrop.some((r) => r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 3389), false, 'Old public TCP 3389 dropped');
+    assert.equal(afterDrop.some((r) => r.source === '1.1.1.1/32' && r['tcp-options']?.['destination-port-range']?.min === 20111), false, 'Old TV OCI Guard TCP port dropped');
+    assert.ok(afterDrop.some((r) => r['tcp-options']?.['destination-port-range']?.min === 443), 'Unrelated HTTPS 443 preserved');
+    assert.ok(afterDrop.some((r) => r.source === '100.64.0.0/10' && r['tcp-options']?.['destination-port-range']?.min === 22), 'Non-global SSH 22 preserved');
+    assert.ok(afterDrop.some((r) => r.protocol === '6' && r['tcp-options']?.['destination-port-range']?.min === 16714));
+    assert.ok(afterDrop.some((r) => r.protocol === '6' && r['tcp-options']?.['destination-port-range']?.min === 19530));
+    assert.ok(afterDrop.some((r) => r.protocol === '17' && r.source === '1.1.1.1/32' && r['udp-options']?.['destination-port-range']?.min === 16714));
+});
