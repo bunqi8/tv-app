@@ -92,6 +92,16 @@ test('TVDockPeek.buildPeekRows & buildExposureSummary keep USD and INR strictly 
     const pqIdx = mt5Api.indexOf('const pathAndQuery =', tryIdx);
     const innerTryIdx = mt5Api.indexOf('try {', tryIdx);
     assert.ok(pqIdx > tryIdx && pqIdx < innerTryIdx, 'pathAndQuery must be hoisted above try so Gist recovery retry does not throw ReferenceError');
+
+    // Unified switcher: exact currency formatting, 'all' rows across brokers, and SS2 flex row preservation
+    assert.equal(pk.formatExactMoney(94484.72, '$'), '$94,484.72');
+    assert.equal(pk.formatExactMoney(-135.9, '$', true), '−$135.90');
+    assert.equal(pk.formatExactMoney(100000, '₹'), '₹1,00,000.00');
+    const allRows = pk.buildPeekRows('all');
+    assert.equal(allRows.length, 4);
+    assert.deepEqual([...new Set(allRows.map((r) => r.broker))].sort(), ['fyers', 'mt5', 'paper']);
+    const aswSrc = read('public/features/account_switcher_ui.js');
+    assert.ok(aswSrc.includes("r.style.display = visible ? 'flex' : 'none'"), 'account_switcher_ui must keep display:flex on visible rows');
 });
 
 test('dock_styles.js provides left-grouped desktop tabs, flat borderless mobile 4-slot bar, Tools sheet, and single dot', () => {

@@ -11,7 +11,7 @@
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            /* Desktop: sleek left-grouped tabs with dynamic icon-only collapse */
+            /* Desktop: pixel-aligned 34px strip with unified 24px control geometry & crisp hover/press */
             @media (min-width: 721px) {
                 .tv-dock-tab-group[data-dock-group="paper"],
                 .tv-dock-tab-group[data-dock-group="strategy"] {
@@ -21,105 +21,44 @@
                 .tv-dock-tab-group[data-dock-group="paper"] { order: 30 !important; }
                 .tv-dock-tab-group[data-dock-group="strategy"] { order: 40 !important; }
                 .tv-dock-tab-group.is-before-paper::after { display: block !important; }
-                #tv-dock-strip { height: 32px; min-height: 32px; max-height: 32px; flex: 0 0 32px; gap: 4px; }
-                .tv-dock-tab-group {
-                    position: relative;
-                    transition: flex-basis 160ms cubic-bezier(0.2, 0.8, 0.2, 1), margin 160ms ease;
-                }
-                .tv-dock-tab-group.has-next-visible-tab { margin-right: 10px !important; }
-                .tv-dock-tab-group.has-next-visible-tab::after { right: -5px !important; top: 7px !important; bottom: 7px !important; }
+                #tv-dock-strip { height: 34px !important; min-height: 34px !important; max-height: 34px !important; flex: 0 0 34px !important; align-items: center !important; padding: 0 8px !important; gap: 4px !important; }
+                #tv-dock-tabs { align-items: center !important; height: 100% !important; }
+                .tv-dock-tab-group { position: relative; align-items: center !important; gap: 1px !important; transition: flex-basis 160ms cubic-bezier(0.2, 0.8, 0.2, 1), margin 160ms ease; }
+                .tv-dock-tab-group.has-next-visible-tab { margin-right: 11px !important; }
+                .tv-dock-tab-group.has-next-visible-tab::after { right: -6px !important; top: 9px !important; bottom: 9px !important; }
                 .tv-dock-tab-group[data-de-collapsed="1"].has-next-visible-tab { margin-right: 3px !important; }
                 .tv-dock-tab-group[data-de-collapsed="1"].has-next-visible-tab::after { display: none !important; }
                 .tv-dock-tab-btn {
-                    gap: 6px;
-                    padding: 0 9px;
-                    height: 25px;
-                    border-radius: 6px;
-                    font-variant-numeric: tabular-nums;
-                    transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), padding 160ms ease;
+                    gap: 6px; padding: 0 9px; height: 24px !important; margin: 0 !important; align-self: center !important;
+                    border-radius: 6px; font-variant-numeric: tabular-nums;
+                    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 80ms ease, width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), padding 160ms ease;
                 }
-                .tv-dock-tab-btn.is-chart-broker:not(.is-selected-open):not(.is-selected-closed) {
-                    box-shadow: inset 0 -2px 0 var(--tv-de-ctx-accent, rgba(41, 98, 255, 0.55));
-                }
+                .tv-dock-tab-btn:not(.is-selected-open):not(.is-selected-closed):hover { transform: translateY(-0.5px); }
+                .tv-dock-tab-btn:active { transform: scale(0.97) !important; }
+                .tv-dock-tab-btn.is-selected-closed { box-shadow: inset 0 -2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)), 0 1px 2px rgba(41, 98, 255, 0.14) !important; }
+                .tv-dock-tab-btn.is-selected-open { height: 29px !important; margin: 5px 0 0 0 !important; align-self: flex-end !important; border-radius: 7px 7px 0 0 !important; }
+                .tv-dock-tab-btn.is-chart-broker:not(.is-selected-open):not(.is-selected-closed) { box-shadow: inset 0 -2px 0 var(--tv-de-ctx-accent, rgba(41, 98, 255, 0.52)); }
+                #tv-dock-right { display: inline-flex !important; align-items: center !important; gap: 4px !important; height: 100% !important; padding-left: 6px !important; }
+                #tv-dock-status-slot { display: inline-flex !important; align-items: center !important; gap: 4px !important; }
+                #tv-commit-pill, #tv-fr-hud-pill, #tv-oci-ip-pill { height: 24px !important; border-radius: 6px !important; box-sizing: border-box !important; }
+                .tv-dock-win-btn { width: 24px !important; height: 24px !important; border-radius: 6px !important; transition: background-color 110ms ease, color 110ms ease, transform 80ms ease !important; }
+                .tv-dock-win-btn:active { transform: scale(0.93) !important; }
                 /* Desktop icon-only collapsed tab chip */
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn {
-                    width: 34px !important;
-                    min-width: 34px !important;
-                    max-width: 34px !important;
-                    padding: 0 !important;
-                    gap: 0 !important;
-                    justify-content: center !important;
-                    position: relative !important;
-                    overflow: visible !important;
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn > :not(.tv-de-desk-ico):not(.tv-de-dot):not(.tv-dock-tab-badge) {
-                    display: none !important;
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-desk-ico {
-                    opacity: 0.82;
-                    transform: scale(1.06);
-                    transition: opacity 0.12s ease, transform 0.12s ease;
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn:hover .tv-de-desk-ico {
-                    opacity: 1;
-                    transform: scale(1.12);
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-dot {
-                    position: absolute !important;
-                    right: 4px !important;
-                    bottom: 3px !important;
-                    width: 6.5px !important;
-                    height: 6.5px !important;
-                    box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important;
-                    z-index: 2;
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-badge {
-                    position: absolute !important;
-                    top: -1px !important;
-                    right: -3px !important;
-                    margin: 0 !important;
-                    min-width: 14px !important;
-                    height: 14px !important;
-                    padding: 0 3px !important;
-                    font-size: 8.5px !important;
-                    line-height: 14px !important;
-                    display: inline-flex !important;
-                    align-items: center !important;
-                    justify-content: center !important;
-                    box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important;
-                    z-index: 3;
-                }
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-peek-btn,
-                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-quick-jumps {
-                    display: none !important;
-                }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn { width: 34px !important; min-width: 34px !important; max-width: 34px !important; padding: 0 !important; gap: 0 !important; justify-content: center !important; position: relative !important; overflow: visible !important; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn > :not(.tv-de-desk-ico):not(.tv-de-dot):not(.tv-dock-tab-badge) { display: none !important; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-desk-ico { opacity: 0.82; transform: scale(1.06); transition: opacity 120ms ease, transform 120ms ease; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-btn:hover .tv-de-desk-ico { opacity: 1; transform: scale(1.12); }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-dot { position: absolute !important; right: 4px !important; bottom: 2.5px !important; width: 6.5px !important; height: 6.5px !important; box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important; z-index: 2; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-badge { position: absolute !important; top: -2px !important; right: -3px !important; margin: 0 !important; min-width: 14px !important; height: 14px !important; padding: 0 3px !important; font-size: 8.5px !important; line-height: 14px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; box-shadow: 0 0 0 1.5px var(--tv-dock-strip-bg, #f1f4f9) !important; z-index: 3; }
+                .tv-dock-tab-group[data-de-collapsed="1"] .tv-de-peek-btn, .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-quick-jumps { display: none !important; }
                 #tv-de-tab-toggle-btn {
-                    display: inline-flex !important;
-                    align-items: center;
-                    justify-content: center;
-                    width: 24px;
-                    height: 24px;
-                    margin-left: 2px;
-                    padding: 0;
-                    border: none;
-                    border-radius: 6px;
-                    background: transparent;
-                    color: var(--tv-dock-muted, #64748b);
-                    cursor: pointer;
-                    flex-shrink: 0;
-                    opacity: 0.78;
-                    transition: background 0.12s ease, opacity 0.12s ease, color 0.12s ease;
+                    display: inline-flex !important; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0 2px; padding: 0;
+                    border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--tv-dock-muted, #64748b);
+                    cursor: pointer; flex-shrink: 0; opacity: 0.8; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease, color 120ms ease, transform 80ms ease;
                 }
-                #tv-de-tab-toggle-btn:hover {
-                    opacity: 1;
-                    background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.12));
-                    color: var(--tv-dock-text, #131722);
-                }
-                #tv-de-tab-toggle-btn.is-compact {
-                    color: #2962ff;
-                    background: rgba(41, 98, 255, 0.08);
-                    opacity: 1;
-                }
+                #tv-de-tab-toggle-btn:hover { opacity: 1; background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.12)); border-color: var(--tv-dock-border, rgba(100, 116, 139, 0.22)); color: var(--tv-dock-text, #131722); }
+                #tv-de-tab-toggle-btn:active { transform: scale(0.93); }
+                #tv-de-tab-toggle-btn.is-compact { color: #2962ff; background: rgba(41, 98, 255, 0.08); border-color: rgba(41, 98, 255, 0.3); opacity: 1; }
             }
 
             /* Consistent single status dot */
@@ -173,74 +112,25 @@
             .tv-dock-tab-btn.tv-de-has-dot::before { display: none !important; content: none !important; }
             .tv-dock-tab-btn.tv-de-has-dot .tv-dock-tab-sub.tv-de-hide-ws { display: none !important; }
 
-            /* Subtle Quick-Peek chevron inside expanded desktop broker tab groups */
-            .tv-de-peek-btn {
-                display: inline-flex;
-                align-items: center;
-                justify-content: center;
-                width: 18px;
-                height: 22px;
-                padding: 0;
-                margin-left: -2px;
-                border: none;
-                border-radius: 5px;
-                background: transparent;
-                color: var(--tv-dock-muted, #64748b);
-                cursor: pointer;
-                flex-shrink: 0;
-                opacity: 0.72;
-                transition: background 0.12s ease, opacity 0.12s ease, color 0.12s ease;
-            }
-            .tv-de-peek-btn:hover {
-                opacity: 1;
-                background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.12));
-                color: var(--tv-dock-text, #131722);
-            }
+            .tv-de-peek-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 24px; padding: 0; margin: 0; border: none; border-radius: 5px; background: transparent; color: var(--tv-dock-muted, #64748b); cursor: pointer; flex-shrink: 0; opacity: 0.72; transition: background 110ms ease, opacity 110ms ease, color 110ms ease, transform 80ms ease; }
+            .tv-de-peek-btn:hover { opacity: 1; background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.14)); color: var(--tv-dock-text, #131722); }
+            .tv-de-peek-btn:active { transform: scale(0.9); }
 
-            /* Right-side desktop context actions + separate USD/INR exposure summary */
-            #tv-de-context-bar {
-                display: none;
-                align-items: center;
-                gap: 5px;
-                margin-right: 6px;
-                flex-shrink: 0;
-            }
-            @media (min-width: 960px) {
-                #tv-de-context-bar { display: inline-flex; }
-            }
+            /* Right-side desktop context actions + exposure chip (unified 24px / 6px geometry) */
+            #tv-de-context-bar { display: none; align-items: center; gap: 4px; margin-right: 4px; flex-shrink: 0; }
+            @media (min-width: 960px) { #tv-de-context-bar { display: inline-flex; } }
             .tv-de-ctx-btn {
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                height: 24px;
-                padding: 0 8px;
-                border-radius: 6px;
-                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.25));
-                background: transparent;
-                color: var(--tv-dock-text, #131722);
-                font-size: 11px;
-                font-weight: 600;
-                cursor: pointer;
-                white-space: nowrap;
-                font-variant-numeric: tabular-nums;
-                transition: background 0.12s ease, border-color 0.12s ease;
+                display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 6px;
+                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.28)); background: var(--tv-dock-panel-bg, #ffffff);
+                color: var(--tv-dock-text, #131722); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+                font-variant-numeric: tabular-nums; transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease, box-shadow 120ms ease;
             }
-            .tv-de-ctx-btn:hover {
-                background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.08));
-                border-color: rgba(41, 98, 255, 0.45);
-            }
+            .tv-de-ctx-btn:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.08)); border-color: rgba(41, 98, 255, 0.45); box-shadow: 0 1px 3px rgba(41, 98, 255, 0.12); transform: translateY(-0.5px); }
+            .tv-de-ctx-btn:active { transform: scale(0.96); }
             .tv-de-exp-pill {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                height: 24px;
-                padding: 0 8px;
-                border-radius: 999px;
-                background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.08));
-                font-size: 10.5px;
-                font-weight: 700;
-                font-variant-numeric: tabular-nums;
-                white-space: nowrap;
+                display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px;
+                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.2)); background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.08));
+                font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; box-sizing: border-box;
             }
             .tv-de-pos { color: #089981; }
             .tv-de-neg { color: #f23645; }
@@ -580,59 +470,41 @@
                 will-change: opacity;
             }
             #tv-de-peek-card {
-                position: fixed;
-                z-index: 100085;
-                min-width: 280px;
-                max-width: min(360px, calc(100vw - 16px));
-                border-radius: 12px;
-                padding: 10px;
-                box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
-                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.26));
-                background: var(--tv-dock-panel-bg, #ffffff);
-                color: var(--tv-dock-text, #131722);
-                font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
-                box-sizing: border-box;
-                transform: translateZ(0);
-                backface-visibility: hidden;
-                isolation: isolate;
-                contain: layout paint;
+                position: fixed; z-index: 100085; width: min(390px, calc(100vw - 16px)); max-width: calc(100vw - 16px);
+                border-radius: 12px; padding: 11px; box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(15, 23, 42, 0.08);
+                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.22)); background: var(--tv-dock-panel-bg, #ffffff);
+                color: var(--tv-dock-text, #131722); font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
+                box-sizing: border-box; transform: translateZ(0); backface-visibility: hidden; isolation: isolate; contain: layout paint;
             }
-            #tv-de-peek-card button {
-                outline: none;
-                -webkit-tap-highlight-color: transparent;
-            }
-            #tv-de-peek-card button:focus-visible {
-                box-shadow: 0 0 0 2px rgba(41, 98, 255, 0.38);
-            }
-            #tv-de-peek-card.is-sheet {
-                left: 8px !important;
-                right: 8px !important;
-                max-width: none !important;
-                bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 10px)) !important;
-                border-radius: 16px;
-                padding: 12px;
-            }
-            .tv-de-pk-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; font-weight: 700; }
-            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 5px; max-height: min(46vh, 300px); overflow-y: auto; }
+            #tv-de-peek-card button { outline: none; -webkit-tap-highlight-color: transparent; transition: background-color 110ms ease, border-color 110ms ease, transform 75ms ease, color 110ms ease; }
+            #tv-de-peek-card button:focus-visible { box-shadow: 0 0 0 2px rgba(41, 98, 255, 0.38); }
+            #tv-de-peek-card.is-sheet { left: 8px !important; right: 8px !important; width: auto !important; max-width: none !important; bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 10px)) !important; border-radius: 16px; padding: 12px; }
+            .tv-de-pk-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12.5px; font-weight: 700; }
+            .tv-de-pk-search { width: 100%; height: 30px; padding: 0 10px; margin-bottom: 6px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.24)); background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.06)); color: inherit; font-size: 11.5px; outline: none; }
+            .tv-de-pk-search:focus { border-color: #2962ff; box-shadow: 0 0 0 3px rgba(41, 98, 255, 0.14); }
+            .tv-de-pk-filters { display: flex; gap: 4px; margin-bottom: 7px; flex-wrap: wrap; }
+            .tv-de-pk-flt { height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.24)); background: transparent; color: var(--tv-dock-muted, #64748b); font-size: 10.5px; font-weight: 700; cursor: pointer; }
+            .tv-de-pk-flt:hover { border-color: rgba(41, 98, 255, 0.42); color: inherit; }
+            .tv-de-pk-flt.is-on { background: #2962ff; border-color: #2962ff; color: #fff; }
+            .tv-de-pk-rows { display: flex; flex-direction: column; gap: 5px; max-height: min(48vh, 320px); overflow-y: auto; padding-right: 1px; scrollbar-width: thin; }
             .tv-de-pk-row {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 8px;
-                width: 100%;
-                min-height: 40px;
-                padding: 6px 8px;
-                border-radius: 8px;
-                border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.2));
-                background: transparent;
-                color: inherit;
-                cursor: pointer;
-                text-align: left;
-                font-variant-numeric: tabular-nums;
+                display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 7px 9px;
+                border-radius: 8px; border: 1px solid var(--tv-dock-border, rgba(100, 116, 139, 0.18)); background: transparent;
+                color: inherit; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums;
             }
-            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 46px; }
-            .tv-de-pk-row.is-active { border-color: rgba(41, 98, 255, 0.55); background: rgba(41, 98, 255, 0.08); }
-            .tv-de-pk-row:hover { background: var(--tv-dock-hover-bg, rgba(100, 116, 139, 0.08)); }
+            #tv-de-peek-card.is-sheet .tv-de-pk-row { min-height: 48px; }
+            .tv-de-pk-row:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.06)); border-color: rgba(41, 98, 255, 0.34); transform: translateY(-0.5px); }
+            .tv-de-pk-row:active { transform: scale(0.99); }
+            .tv-de-pk-row.is-active { border-color: rgba(41, 98, 255, 0.48); background: rgba(41, 98, 255, 0.075); box-shadow: inset 3px 0 0 #2962ff; }
+            .tv-de-pk-row[data-broker="paper"].is-active { border-color: rgba(124, 58, 237, 0.5); background: rgba(124, 58, 237, 0.08); box-shadow: inset 3px 0 0 #7c3aed; }
+            .tv-de-pk-row.is-kbd { outline: 2px solid #2962ff; outline-offset: -1px; }
+            .tv-de-pk-tag { font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 4px; letter-spacing: 0.02em; text-transform: uppercase; background: rgba(100, 116, 139, 0.14); color: var(--tv-dock-muted, #64748b); flex-shrink: 0; }
+            .tv-de-pk-tag.is-active { background: #2962ff; color: #fff; }
+            .tv-de-pk-tag.is-paper { background: rgba(124, 58, 237, 0.15); color: #7c3aed; }
+            .theme-dark .tv-de-pk-tag.is-paper { color: #c4b5fd; }
+            .tv-de-pk-tag.is-cnt { background: rgba(41, 98, 255, 0.12); color: #2962ff; }
+            .tv-de-pk-act:hover { background: var(--tv-dock-hover-bg, rgba(41, 98, 255, 0.08)); border-color: rgba(41, 98, 255, 0.4); }
+            .tv-de-pk-act:active { transform: scale(0.96); }
             .tv-de-pk-seg {
                 display: flex;
                 gap: 4px;

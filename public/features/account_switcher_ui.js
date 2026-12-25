@@ -101,17 +101,22 @@
                 background: ${subtle} !important;
             }
             .tv-asw-row, .tv-paper-sw-row, .tv-acc-sw-fyers-row {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 8px !important;
                 position: relative !important;
-                padding: 6px 8px !important; margin-bottom: 3px !important;
-                border-radius: 7px !important;
-                border: 1px solid transparent !important;
+                padding: 7px 9px !important; margin-bottom: 4px !important;
+                border-radius: 8px !important;
+                border: 1px solid ${border} !important;
                 background: ${bg} !important;
-                transition: background-color 80ms ease, border-color 80ms ease, transform 70ms ease, box-shadow 80ms ease !important;
+                transition: background-color 110ms ease, border-color 110ms ease, transform 75ms ease, box-shadow 110ms ease !important;
                 cursor: pointer;
             }
             .tv-asw-row:hover, .tv-paper-sw-row:hover, .tv-acc-sw-fyers-row:hover {
                 background: ${hover} !important;
-                border-color: rgba(41,98,255,0.28) !important;
+                border-color: rgba(41,98,255,0.34) !important;
+                transform: translateY(-0.5px);
             }
             .tv-asw-row:active, .tv-paper-sw-row:active, .tv-acc-sw-fyers-row:active {
                 transform: scale(0.992);
@@ -291,7 +296,7 @@
                         visible = false; liveHidden++;
                     }
                 }
-                r.style.display = visible ? '' : 'none';
+                r.style.display = visible ? 'flex' : 'none';
                 r.classList.remove('is-kbd');
                 if (visible) {
                     shown++;

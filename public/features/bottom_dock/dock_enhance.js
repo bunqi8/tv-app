@@ -103,7 +103,7 @@
     }
 
     function getEffectiveStripHeight() {
-        if (!isTouchCompact()) return 32;
+        if (!isTouchCompact()) return 34;
         const safe = _safeInsetPx || measureSafeBottomPx();
         return 44 + Math.max(4, safe);
     }
@@ -554,11 +554,11 @@
             if (exp.hasUsd) expParts.push(`<span class="${exp.usdPnl >= 0 ? 'tv-de-pos' : 'tv-de-neg'}">${pk.formatCompactMoney(exp.usdPnl, '$', true)}</span>`);
             if (exp.hasInr) expParts.push(`<span class="${exp.inrPnl >= 0 ? 'tv-de-pos' : 'tv-de-neg'}">${pk.formatCompactMoney(exp.inrPnl, '₹', true)}</span>`);
             const expHtml = expParts.length ? `<span class="tv-de-exp-pill" title="Combined open floating P&L across live accounts (currencies kept separate)">${expParts.join(' · ')}</span>` : '';
-            const sig = `${target}|${expHtml}`;
+            const sig = `all|${expHtml}`;
             if (_ctxBarEl.dataset.sig !== sig) {
                 _ctxBarEl.dataset.sig = sig;
-                _ctxBarEl.innerHTML = `${expHtml}<button type="button" class="tv-de-ctx-btn" data-act="peek" title="Switch accounts & compare balances">Accounts ▾</button>`;
-                _ctxBarEl.querySelector('[data-act="peek"]')?.addEventListener('click', (e) => pk.open(target, e.currentTarget));
+                _ctxBarEl.innerHTML = `${expHtml}<button type="button" class="tv-de-ctx-btn" data-act="peek" title="Unified account switcher across MT5, FYERS & Paper SIM">Accounts ▾</button>`;
+                _ctxBarEl.querySelector('[data-act="peek"]')?.addEventListener('click', (e) => { e.stopPropagation(); pk.open('all', e.currentTarget); });
             }
         }
         syncToolsAlertDot();
