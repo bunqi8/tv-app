@@ -136,3 +136,43 @@ test('bottom_dock.js lazily wires TVDockEnhance and stays under gesture-safe doc
     assert.ok(bd.includes('window.TVDockEnhance?.enhanceTab'), 'must enhance tab buttons in-place');
     assert.ok(bd.includes('window.TVDockEnhance?.renderContextBar'), 'must render right-side context bar');
 });
+
+test('TVDockEnhance.buildTabDetailRight fills active tab meta, labels counts cleanly, and dock_peek stops propagation', () => {
+    const { TVDockEnhance: de } = loadModule('public/features/bottom_dock/dock_enhance.js');
+    const { TVDockPeek: pk } = loadModule('public/features/bottom_dock/dock_peek.js');
+    const mt5 = de.buildTabDetailRight({
+        id: 'mt5',
+        tab: { badge: '3', otherActiveCount: 1 },
+        mt5Metrics: { currencySym: '$', balance: 5120.33, unrealizedPnl: -135.9, positions: [{}, {}, {}], orders: [] },
+        formatMoney: pk.formatCompactMoney,
+    });
+    assert.equal(mt5.badgeText, '3P');
+    assert.equal(mt5.otherChip, '+1');
+    assert.match(mt5.rightMeta, /^-2\.7% · Bal \$5,120$/);
+    assert.equal(mt5.rightMetaColor, '#f23645');
+
+    const fyersFlat = de.buildTabDetailRight({
+        id: 'fyers',
+        tab: { badge: '', otherActiveCount: 0 },
+        snap: { positions: [], orders: [], holdings: [], unrealizedPnl: 0, balance: 6323.85, equity: 6323.85 },
+        formatMoney: pk.formatCompactMoney,
+    });
+    assert.equal(fyersFlat.rightMeta, 'View-Only · Flat');
+
+    const paperOther = de.buildTabDetailRight({
+        id: 'paper',
+        tab: { badge: '3', otherActiveCount: 1 },
+        snap: { positions: [], balance: 100000, unrealizedPnl: 0, currencySym: '$', activeOverview: { otherSummaryText: 'Trendline: 3P/0O' } },
+        formatMoney: pk.formatCompactMoney,
+    });
+    assert.equal(paperOther.badgeText, '3P');
+    assert.equal(paperOther.otherChip, '+1');
+    assert.equal(paperOther.rightMeta, 'Other: 3P/0O');
+
+    const peekSrc = read('public/features/bottom_dock/dock_peek.js');
+    assert.ok(peekSrc.includes("card.addEventListener('pointerdown', (e) => e.stopPropagation())"), 'must stop pointerdown bubble on sheet');
+    assert.ok(peekSrc.includes("const act = el.dataset.tool;") && peekSrc.includes('e.stopPropagation();'), 'Deploy & Branches click must not bubble to document outside-closer');
+
+    const bsSrc = read('public/build_status.js');
+    assert.ok(bsSrc.includes('skipPreviews: true'), 'togglePopover must not double-fetch previews.json');
+});

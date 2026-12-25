@@ -524,7 +524,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 const cdn = getActiveCdn();
                 const hasPat = this._hasAnyGitHubToken();
                 if (window.TVBranchSwitcher?.fetchPreviews) { this._lastPreviewsAutoAt = Date.now(); window.TVBranchSwitcher.fetchPreviews(true).then(() => { if (this.isPopoverOpen) { this.render(); this.syncPosition(); } }).catch(() => {}); }
-                this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
+                this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat, skipPreviews: true });
                 if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshHfSpacesVisibility === 'function') {
                     window.TVBranchSwitcher.refreshHfSpacesVisibility(false).then(() => {
                         if (this.isPopoverOpen) {
@@ -537,7 +537,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             }
         }
 
-        async refresh({ checkRemote = false, force = false } = {}) {
+        async refresh({ checkRemote = false, force = false, skipPreviews = false } = {}) {
             if (this.isChecking && !force && (Date.now() - (this._checkingSince || 0)) < 12000) return;
             this.isChecking = true;
             this._checkingSince = Date.now();
@@ -549,7 +549,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 }
             }, 12500);
             this.render();
-            const previewsP = ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function')
+            const previewsP = (!skipPreviews && (this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function')
                 ? window.TVBranchSwitcher.fetchPreviews(Boolean(force)).then(() => { if (this.isPopoverOpen) this.render(); }).catch(() => null)
                 : Promise.resolve(null);
             try {

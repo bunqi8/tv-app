@@ -215,9 +215,9 @@
             card.style.bottom = `${Math.max(44, Math.round((root.innerHeight || 800) - rect.top + 8))}px`;
         }
 
-        card.querySelector('[data-close="1"]')?.addEventListener('click', close);
-        card.querySelectorAll('[data-acc]').forEach((el) => el.addEventListener('click', () => switchAccount(key, el.dataset.acc)));
-        card.querySelectorAll('[data-sub]').forEach((el) => el.addEventListener('click', () => jumpTo(key, el.dataset.sub)));
+        card.querySelector('[data-close="1"]')?.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+        card.querySelectorAll('[data-acc]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); switchAccount(key, el.dataset.acc); }));
+        card.querySelectorAll('[data-sub]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); jumpTo(key, el.dataset.sub); }));
         if (typeof window !== 'undefined') {
             _escHandler = (e) => { if (e && e.key === 'Escape') close(); };
             window.addEventListener('keydown', _escHandler);
@@ -264,12 +264,18 @@
         document.body.appendChild(card);
         _card = card;
 
-        card.querySelector('[data-close="1"]')?.addEventListener('click', close);
-        card.querySelectorAll('[data-tabmode]').forEach((el) => el.addEventListener('click', () => {
+        card.addEventListener('pointerdown', (e) => e.stopPropagation());
+        card.addEventListener('mousedown', (e) => e.stopPropagation());
+        card.querySelector('[data-close="1"]')?.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+        card.querySelectorAll('[data-tabmode]').forEach((el) => el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            el.blur?.();
             root.TVDockEnhance?.setTabMode?.(el.dataset.tabmode);
             card.querySelectorAll('[data-tabmode]').forEach((b) => b.classList.toggle('is-on', b.dataset.tabmode === el.dataset.tabmode));
         }));
-        card.querySelectorAll('[data-tool]').forEach((el) => el.addEventListener('click', () => {
+        card.querySelectorAll('[data-tool]').forEach((el) => el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            e.preventDefault();
             const act = el.dataset.tool;
             close();
             if (act === 'console') root.FlightRecorder?.toggleInspectorModal?.();

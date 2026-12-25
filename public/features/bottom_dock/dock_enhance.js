@@ -133,6 +133,72 @@
         return Math.min(310, Math.max(128, Math.ceil(title.length * 7 + live.length * 6.8 + (bdg ? 26 : 0) + other + subW + simW + 64)));
     }
 
+    function buildTabDetailRight({ id, tab, snap, mt5Metrics, formatMoney } = {}) {
+        const fmt = typeof formatMoney === 'function' ? formatMoney : (v, s) => `${s}${Math.round(Number(v || 0))}`;
+        const rawBdg = String(tab?.badge || '').trim();
+        const otherCnt = Number(tab?.otherActiveCount || 0);
+        const badgeText = /^\d+$/.test(rawBdg) ? `${rawBdg}P` : rawBdg;
+        let rightMeta = '';
+        let rightMetaColor = '';
+
+        if (id === 'mt5' && mt5Metrics) {
+            const sym = mt5Metrics.currencySym || '$';
+            const bal = Number(mt5Metrics.balance || 0);
+            const pnl = Number(mt5Metrics.unrealizedPnl || 0);
+            const posLen = Array.isArray(mt5Metrics.positions) ? mt5Metrics.positions.length : 0;
+            const ordLen = Array.isArray(mt5Metrics.orders) ? mt5Metrics.orders.length : 0;
+            if (Math.abs(pnl) >= 0.01 && bal > 0) {
+                const pct = (pnl / bal) * 100;
+                rightMeta = `${pct > 0 ? '+' : ''}${pct.toFixed(1)}% · Bal ${fmt(bal, sym, false)}`;
+                rightMetaColor = pct >= 0 ? '#089981' : '#f23645';
+            } else if (bal > 0) {
+                rightMeta = (posLen || ordLen) ? `${posLen}P${ordLen ? `·${ordLen}O` : ''}` : `Bal ${fmt(bal, sym, false)}`;
+            }
+        } else if (id === 'fyers' && snap) {
+            const posLen = Array.isArray(snap.positions) ? snap.positions.filter((p) => Number(p.netQty || 0) !== 0).length : 0;
+            const ordLen = Array.isArray(snap.orders) ? snap.orders.length : 0;
+            const holdLen = Array.isArray(snap.holdings) ? snap.holdings.length : 0;
+            const pnl = Number(snap.unrealizedPnl || 0);
+            const bal = Number(snap.balance || 0);
+            const eq = Number(snap.equity || 0);
+            if (Math.abs(pnl) >= 0.01 && (bal || eq) > 0) {
+                const pct = (pnl / (bal || eq)) * 100;
+                rightMeta = `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+                rightMetaColor = pct >= 0 ? '#089981' : '#f23645';
+            } else if (holdLen > 0) {
+                rightMeta = `${posLen}P · ${holdLen}H`;
+            } else if (posLen > 0 || ordLen > 0) {
+                rightMeta = `${posLen}P · ${ordLen}O`;
+            } else {
+                rightMeta = 'View-Only · Flat';
+            }
+        } else if (id === 'paper' && snap) {
+            const ov = snap.activeOverview || null;
+            const curPos = Array.isArray(snap.positions) ? snap.positions.length : 0;
+            const bal = Number(snap.balance || 0);
+            const pnl = Number(snap.unrealizedPnl || 0);
+            const sym = snap.currencySym || '$';
+            if (curPos === 0 && otherCnt > 0) {
+                const sumTxt = ov?.otherSummaryText ? ov.otherSummaryText.replace(/^.*?:\s*/, '') : `${otherCnt} active`;
+                rightMeta = `Other: ${sumTxt.slice(0, 14)}`;
+                rightMetaColor = '#d97706';
+            } else if (Math.abs(pnl) >= 0.01 && bal > 0) {
+                const pct = (pnl / bal) * 100;
+                rightMeta = `${pct > 0 ? '+' : ''}${pct.toFixed(1)}% · Bal ${fmt(bal, sym, false)}`;
+                rightMetaColor = pct >= 0 ? '#089981' : '#f23645';
+            } else {
+                rightMeta = curPos > 0 ? `${curPos}P open` : 'Sim · Flat';
+            }
+        }
+        return {
+            badgeText,
+            otherChip: otherCnt > 0 ? `+${otherCnt}` : '',
+            rightMeta,
+            rightMetaColor,
+            rawCount: rawBdg,
+        };
+    }
+
     function parseLiveSplit(rawSrc, pk) {
         const s = String(rawSrc || '').trim();
         if (!s) return { main: '', delta: '' };
@@ -329,8 +395,8 @@
         const mobView = document.createElement('span');
         mobView.className = 'tv-de-mob-view';
         mobView.innerHTML = `<span class="tv-de-mob-exp">
-            <span class="tv-de-m1"><span class="tv-de-m1-ico"></span><span class="tv-de-mdot"></span><span class="tv-de-mttl"></span>${id === 'paper' ? '<span class="tv-de-sim-tag">SIM</span>' : ''}<span class="tv-de-mbdg" style="display:none;"></span></span>
-            <span class="tv-de-m2"><span class="tv-de-mbal"></span><span class="tv-de-mdelta" style="display:none;"></span><span class="tv-de-msub" style="display:none;"></span></span>
+            <span class="tv-de-m1"><span class="tv-de-m1-ico"></span><span class="tv-de-mdot"></span><span class="tv-de-mttl"></span>${id === 'paper' ? '<span class="tv-de-sim-tag">SIM</span>' : ''}<span class="tv-de-mbdg" style="display:none;"></span><span class="tv-de-mother" style="display:none;"></span></span>
+            <span class="tv-de-m2"><span class="tv-de-mbal"></span><span class="tv-de-mdelta" style="display:none;"></span><span class="tv-de-msub" style="display:none;"></span><span class="tv-de-mmore" style="display:none;"></span></span>
         </span>
         <span class="tv-de-mob-ico"><span class="tv-de-mico-svg"></span><span class="tv-de-mico-dot"></span><span class="tv-de-mico-bdg" style="display:none;"></span></span>`;
         btn.appendChild(mobView);
@@ -342,6 +408,8 @@
         refs._deMDelta = mobView.querySelector('.tv-de-mdelta');
         refs._deMSub = mobView.querySelector('.tv-de-msub');
         refs._deMBdg = mobView.querySelector('.tv-de-mbdg');
+        refs._deMOther = mobView.querySelector('.tv-de-mother');
+        refs._deMMore = mobView.querySelector('.tv-de-mmore');
         refs._deMIcoSvg = mobView.querySelector('.tv-de-mico-svg');
         refs._deMIcoDot = mobView.querySelector('.tv-de-mico-dot');
         refs._deMIcoBdg = mobView.querySelector('.tv-de-mico-bdg');
@@ -433,13 +501,37 @@
                     refs._deMSub.style.display = 'inline-block';
                 } else refs._deMSub.style.display = 'none';
             }
-            const bdg = String(tab.badge || '').trim();
-            for (const el of [refs._deMBdg, refs._deMIcoBdg]) {
-                if (!el) continue;
-                if (bdg) {
-                    if (el.textContent !== bdg) el.textContent = bdg;
-                    el.style.display = 'inline-block';
-                } else el.style.display = 'none';
+            const bp = root.TVBrokerPanel;
+            const mt5Metrics = (id === 'mt5' && bp?.getMt5AccountMetrics && root.MT5API?.getActiveAccount)
+                ? bp.getMt5AccountMetrics(root.MT5API.getActiveAccount())
+                : null;
+            const snap = (id !== 'mt5' && bp?.getBrokerSnapshot) ? bp.getBrokerSnapshot(id) : null;
+            const detail = buildTabDetailRight({ id, tab, snap, mt5Metrics, formatMoney: root.TVDockPeek?.formatCompactMoney });
+
+            if (refs._deMBdg) {
+                if (detail.badgeText) {
+                    if (refs._deMBdg.textContent !== detail.badgeText) refs._deMBdg.textContent = detail.badgeText;
+                    refs._deMBdg.style.display = 'inline-block';
+                } else refs._deMBdg.style.display = 'none';
+            }
+            if (refs._deMOther) {
+                if (detail.otherChip) {
+                    if (refs._deMOther.textContent !== detail.otherChip) refs._deMOther.textContent = detail.otherChip;
+                    refs._deMOther.style.display = 'inline-block';
+                } else refs._deMOther.style.display = 'none';
+            }
+            if (refs._deMMore) {
+                if (detail.rightMeta) {
+                    if (refs._deMMore.textContent !== detail.rightMeta) refs._deMMore.textContent = detail.rightMeta;
+                    if (refs._deMMore.style.color !== (detail.rightMetaColor || '')) refs._deMMore.style.color = detail.rightMetaColor || '';
+                    refs._deMMore.style.display = 'inline-block';
+                } else refs._deMMore.style.display = 'none';
+            }
+            if (refs._deMIcoBdg) {
+                if (detail.rawCount) {
+                    if (refs._deMIcoBdg.textContent !== detail.rawCount) refs._deMIcoBdg.textContent = detail.rawCount;
+                    refs._deMIcoBdg.style.display = 'inline-block';
+                } else refs._deMIcoBdg.style.display = 'none';
             }
         }
     }
@@ -517,6 +609,7 @@
         enhanceTab,
         renderContextBar,
         computeTabLayout,
+        buildTabDetailRight,
         applyResponsiveTabCollapse,
         getTabMode,
         setTabMode,
