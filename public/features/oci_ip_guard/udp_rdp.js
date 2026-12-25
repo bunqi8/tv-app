@@ -308,13 +308,13 @@
      */
     function _buildWinRotationLines(p, sp) {
         const cleanOldRdp = p !== DEFAULT_RDP_PORT ? [
-            `Get-NetFirewallRule -DisplayName 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule -ErrorAction SilentlyContinue`,
-            `Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'RemoteDesktop-UserMode-In-*' -or $_.DisplayName -like 'Remote Desktop - User Mode*' } | Disable-NetFirewallRule -ErrorAction SilentlyContinue`,
         ] : [
-            `Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Enable-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'RemoteDesktop-UserMode-In-*' -or $_.DisplayName -like 'Remote Desktop - User Mode*' } | Enable-NetFirewallRule -ErrorAction SilentlyContinue`,
         ];
         const cleanOldSsh = sp !== DEFAULT_SSH_PORT ? [
-            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { ($_.DisplayName -match 'OpenSSH|TV-SSH-TCP-') -and $_.DisplayName -ne "TV-SSH-TCP-$sp" } | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; if ($pf.LocalPort -eq '22' -or $_.DisplayName -match '^TV-SSH-TCP-') { Disable-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue } }`,
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^TV-SSH-' -and $_.DisplayName -ne "TV-SSH-TCP-$sp" } | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+            `Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'OpenSSH' } | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; if ($pf.LocalPort -eq '22') { Disable-NetFirewallRule -Name $_.Name -ErrorAction SilentlyContinue } }`,
         ] : [];
         return [
             `$ErrorActionPreference = "Stop"`,
@@ -337,6 +337,7 @@
             `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $rp`,
             `Restart-Service TermService -Force; Start-Sleep -Seconds 2`,
             `Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 22,$sp,3389,$rp } | Sort-Object LocalPort -Unique | ForEach-Object { "LISTEN=" + $_.LocalPort }`,
+            `$oldOn = @(Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow -ErrorAction SilentlyContinue | Where-Object { $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue; $pf.LocalPort -in '22','3389' -and ($pf.LocalPort -notin @("$sp","$rp")) }).Count; "OLD_ALLOW_COUNT=$oldOn"`,
         ];
     }
 
@@ -454,7 +455,9 @@
             'open(cfgp,"w").write(cfg.rstrip()+"\\n");os.chmod(cfgp,stat.S_IRUSR|stat.S_IWUSR)',
             'open(rdpp,"w").write(f"full address:s:{host}:{RP}\\nusername:s:{user}\\nenablecredsspsupport:i:1\\nprompt for credentials:i:1\\n")',
             'print(f"Synced SSH={SP} RDP={RP} -> ~/.config/tv-vps/connection.json, ssh oracle-vps, ~/Desktop/Oracle-VPS.rdp")',
-            'print(f"Check: SSH {SP}={chk(SP)} | RDP {RP}={chk(RP)}"+("" if ip else " [WARN: host unset; re-run with VPS_IP=<ip>]"))',
+            's_ok,r_ok=chk(SP),chk(RP)',
+            'print(f"Check: SSH {SP}={s_ok} | RDP {RP}={r_ok}"+("" if ip else " [WARN: host unset; re-run with VPS_IP=<ip>]"))',
+            'if s_ok=="OPEN" and r_ok=="OPEN":print("Next: tick Keep ONLY current SSH+RDP ports in OCI Firewall -> Copy Strict Script -> Cloud Shell.")',
         ].join('\n');
         const b64 = (typeof Buffer !== 'undefined')
             ? Buffer.from(py, 'utf8').toString('base64')

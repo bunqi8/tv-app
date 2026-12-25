@@ -347,6 +347,8 @@ test('generateRandomPort uses safe non-ephemeral range and OS port script covers
     assert.match(ps, /TV-SSH-TCP-\$sp/);
     assert.match(ps, /TV-SSH-\*/);
     assert.match(ps, /RemoteDesktop-UserMode-In-\*/);
+    assert.match(ps, /Remote Desktop - User Mode\*/);
+    assert.match(ps, /OLD_ALLOW_COUNT=/);
     assert.match(ps, /Win32_Service -Filter "Name='sshd'"/);
     assert.match(ps, /& \$exe -t -f \$cfg/);
     assert.match(ps, /Restart-Service TermService -Force/);

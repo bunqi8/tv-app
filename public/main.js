@@ -1072,9 +1072,9 @@ const _tvAppBootOnLoad = function() {
             window.__tvOciGuardStarted = true;
             Promise.all([
                 window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {}),
-                window.TVLazyLoadFeature('features/oci_ip_guard/udp_rdp.js?v=20261225oci8', { immediate: true }).catch(() => {}),
+                window.TVLazyLoadFeature('features/oci_ip_guard/udp_rdp.js?v=20261225oci9', { immediate: true }).catch(() => {}),
             ])
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261225oci34', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261225oci35', { immediate: true }))
                 .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
                 .catch(() => {});
         }

@@ -2700,7 +2700,7 @@
                                 <div class="oci-seg">
                                     ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'}</button>` : ''}
                                     <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch</button>
-                                    ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}">${targetsInfo.sshPort !== 22 ? 'OS Ports' : 'Win RDP'}</button>` : ''}
+                                    ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}" title="Fallback only if SSH is down">Win (Fallback)</button>` : ''}
                                     ${macSyncScriptText ? `<button id="tv-oci-sc-tab-macsync" type="button" class="${activeScriptMode === 'macsync' ? 'active' : ''}">Mac Sync</button>` : ''}
                                 </div>
                             </div>
