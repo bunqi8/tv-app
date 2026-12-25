@@ -129,6 +129,7 @@ test('classifyPartitionResolution, sealed immutability, open OPFS gap fix, and y
     assert.ok(hubSrc.includes('verifiedSpans') && hubSrc.includes('p.bars || 0) >= 400000'), 'cache_hub must include verified open OPFS partitions to kill false active-year gaps');
 
     const detSrc = readRel('public/features/cache_manager/detail_view.js');
+    const pvSrc = readRel('public/features/cache_manager/partitions_view.js');
     const ciSrc = readRel('public/features/cache_manager/chunk_inspector.js');
-    assert.ok(detSrc.includes('tv-cm-year-pick') && detSrc.includes('data-cm-part-inspect') && ciSrc.includes('data-cm-part-dl') && detSrc.includes('cm-ptile-res') && detSrc.includes('Compare Daily (1 file)'), 'detail_view + chunk_inspector must expose year picker, clickable inspector tiles, download action, resolution badges, and 1D single-file diff sync');
+    assert.ok(detSrc.includes('TVCachePartitionsView') && pvSrc.includes('data-cm-part-inspect') && ciSrc.includes('data-cm-part-dl') && pvSrc.includes('cm-ptile-res') && pvSrc.includes('tv-cm-diff-full') && pvSrc.includes('tv-cm-batch-evict'), 'detail_view + partitions_view + chunk_inspector must expose Table/Grid/Matrix inspector, download action, resolution badges, compare-all, and safe HF-backed local eviction');
 });

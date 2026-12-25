@@ -96,10 +96,11 @@ test('TVCacheDiffReviewUI defaults conflicts to Discard / Keep Existing with cle
 test('Saved Data enforces strict 3-TF downloads, clarifies ~15m/~1h/~1D spacing, and wires full diff compare', () => {
     const uiSrc = readRel('public/features/cache_manager/ui.js');
     const detSrc = readRel('public/features/cache_manager/detail_view.js');
+    const pvSrc = readRel('public/features/cache_manager/partitions_view.js');
     const pdSrc = readRel('public/features/tv_bar_cache/partition_diff.js');
     assert.ok(uiSrc.includes('if (!isBaseTF(res))'), 'fetchRangeForSeries must refuse derived timeframes');
-    assert.ok(uiSrc.includes('tv-cm-diff-full') && uiSrc.includes('runDiffVerify') && uiSrc.includes('clearDiffReview'), 'Saved Data must wire full/year diff verify and discard cleanup');
-    assert.ok(detSrc.includes('Downloaded strictly as 1m (M1)') && detSrc.includes('isBrokerCoarse'), 'detail_view must label coarse broker M1 spacing as ~15m/~1h/~1D');
+    assert.ok(pvSrc.includes('tv-cm-diff-full') && uiSrc.includes('runDiffVerify') && uiSrc.includes('clearDiffReview'), 'Saved Data must wire full/year diff verify and discard cleanup');
+    assert.ok(pvSrc.includes('isCoarse') && pvSrc.includes('~${r.resLbl}'), 'partitions_view must label coarse broker M1 spacing as ~15m/~1h/~1D');
     assert.ok(!detSrc.includes('Auto-clean in ${lbl}'), 'Retention card must not truncate with "Auto-clean in 6d 23..."');
     assert.ok(uiSrc.includes('else if (out.warn)') && uiSrc.includes('clearDiffReview, parseCacheKey'), 'ui.js must show amber warning banner on conflicts and export clearDiffReview');
     const hubTabsSrc = readRel('public/features/cache_manager/dt_hub_tabs.js');
