@@ -126,7 +126,7 @@
         if (typeof global.TVLazyLoadFeature === 'function') {
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy6', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff1', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru2', { immediate: true }).catch(() => {}));
             if (!global.TVPaperHistoryPrefetch) loads.push(global.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }).catch(() => {}));
         }
         if (loads.length) await Promise.all(loads);

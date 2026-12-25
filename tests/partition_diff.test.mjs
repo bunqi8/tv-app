@@ -75,6 +75,8 @@ test('TVCacheDiffReviewUI defaults conflicts to Discard / Keep Existing with cle
     assert.ok(html.includes('Keep All Existing (Discard 1)'));
     assert.ok(html.includes('data-diff-act="discard"') && html.includes('data-diff-act="add_only"') && html.includes('data-diff-act="apply_new"'));
     assert.ok(html.includes('O:1 H:2 L:1 C:1.5 → O:1 H:2 L:1 C:1.8'));
+    const doneHtml = DR.renderPanelHtml({ symbol: 'BTCUSD', results: [{ partId: '2026', status: 'has_conflicts', resolved: 'discarded', updated: 1, removed: 0, added: 35 }] });
+    assert.ok(doneHtml.includes('All 1 checked partition(s) verified and reviewed.'), 'resolved conflict must not report "All 0 checked"');
 });
 
 test('Saved Data enforces strict 3-TF downloads, clarifies ~15m/~1h/~1D spacing, and wires full diff compare', () => {

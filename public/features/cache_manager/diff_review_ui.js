@@ -18,7 +18,9 @@
         if (!reviewState || !Array.isArray(reviewState.results) || !reviewState.results.length) return '';
         const list = reviewState.results;
         const conflicts = list.filter((r) => r.status === 'has_conflicts' && !r.resolved);
-        const autoCount = list.filter((r) => r.status === 'identical' || r.status === 'additive_only' || r.status === 'downloaded').length;
+        const resolvedCount = list.filter((r) => Boolean(r.resolved)).length;
+        const autoCount = list.filter((r) => !r.resolved && (r.status === 'identical' || r.status === 'additive_only' || r.status === 'downloaded')).length;
+        const errCount = list.filter((r) => !r.resolved && r.status === 'error').length;
         const rows = list.map((r) => {
             const pid = r.partId === 'all' ? 'All History' : (r.partId === 'rolling_30d' ? 'Last 30d' : r.partId);
             if (r.resolved) {
@@ -74,7 +76,11 @@
             : `<button type="button" class="cm-btn cm-btn-sm" id="tv-cm-diff-close">Close Report</button>`;
         const subtitle = conflicts.length
             ? `${conflicts.length} year(s) have edits or removals — defaulted to Discard (Keep Existing). Review before applying.`
-            : `All ${autoCount} checked partition(s) verified cleanly.`;
+            : (errCount
+                ? `${autoCount + resolvedCount} verified · ${errCount} failed (see below).`
+                : (resolvedCount
+                    ? `All ${autoCount + resolvedCount} checked partition(s) verified and reviewed.`
+                    : `All ${autoCount} checked partition(s) verified cleanly.`));
         return `<div class="cm-card cm-diff-box">
             <div class="cm-card-hd">
                 <div><span class="cm-card-title">Re-download Diff Report · ${esc(reviewState.symbol)}</span><div style="font-size:10.5px;color:var(--fr-mut);margin-top:2px;">${esc(subtitle)}</div></div>
