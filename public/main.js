@@ -1070,8 +1070,11 @@ const _tvAppBootOnLoad = function() {
         waitForChartToolbars(2400).then(() => {
         if (!window.__tvOciGuardStarted) {
             window.__tvOciGuardStarted = true;
-            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261210oci26', { immediate: true }))
+            Promise.all([
+                window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {}),
+                window.TVLazyLoadFeature('features/oci_ip_guard/udp_rdp.js?v=20261225oci1', { immediate: true }).catch(() => {}),
+            ])
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261225oci27', { immediate: true }))
                 .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
                 .catch(() => {});
         }

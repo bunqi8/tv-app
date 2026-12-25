@@ -1,0 +1,303 @@
+/**
+ * OCI IP Guard — Live-IP-Only RDP UDP & Custom RDP Port Helpers
+ * Loaded lazily alongside oci_ip_vault.js before oci_ip_guard.js.
+ *
+ * Security invariants:
+ * - SSH (22) and all historical/non-live IPs stay strictly TCP-only.
+ * - When `udpRdpLiveOnly` is enabled, UDP is allowed ONLY on `<liveIp>/32`
+ *   and ONLY for `rdpPort` (even in CIDR mode).
+ * - Whenever `liveIp` or `rdpPort` changes, stale UDP rules covering `rdpPort`
+ *   (and stale "TV OCI Guard" UDP rules on old ports) are pruned while TCP
+ *   rules and unrelated UDP/ICMP/private-VCN rules stay intact.
+ */
+(function (root) {
+    'use strict';
+
+    if (root.TVOciIpGuardUdp) return;
+
+    const DEFAULT_RDP_PORT = 3389;
+    const GUARD_DESC_TCP = 'TV OCI Guard';
+    const GUARD_DESC_UDP = 'TV OCI Guard UDP Live';
+
+    function normalizeRdpPort(val, fallback = DEFAULT_RDP_PORT) {
+        const n = Number(String(val == null ? '' : val).trim());
+        if (Number.isInteger(n) && n >= 1 && n <= 65535) return n;
+        return fallback;
+    }
+
+    function isValidCustomRdpPort(val) {
+        const s = String(val == null ? '' : val).trim();
+        if (!/^\d+$/.test(s)) return false;
+        const n = Number(s);
+        return Number.isInteger(n) && n >= 1 && n <= 65535 && n !== 22;
+    }
+
+    function _tokenSortVal(tok) {
+        const m = String(tok).match(/^(\d+)/);
+        return m ? Number(m[1]) : 0;
+    }
+
+    /**
+     * Replaces `oldRdpPort` with `newRdpPort` in a comma-separated TCP ports string,
+     * preserving ranges (e.g. "8000-8010") and SSH ("22"). Appends `newRdpPort` if missing.
+     */
+    function syncRdpPortInTcpPorts(portsStr, oldRdpPort, newRdpPort) {
+        const target = normalizeRdpPort(newRdpPort, DEFAULT_RDP_PORT);
+        const oldP = normalizeRdpPort(oldRdpPort, DEFAULT_RDP_PORT);
+        const raw = String(portsStr || '').trim();
+        if (/^all$/i.test(raw)) return 'All';
+        const out = new Set();
+        let replaced = false;
+        for (const part of (raw || `22,${oldP}`).split(',')) {
+            const p = part.trim();
+            if (!p) continue;
+            if (/^\d+$/.test(p)) {
+                const n = Number(p);
+                if (n === oldP && oldP !== target) {
+                    out.add(String(target));
+                    replaced = true;
+                } else {
+                    out.add(String(n));
+                    if (n === target) replaced = true;
+                }
+            } else {
+                out.add(p);
+            }
+        }
+        if (!replaced) out.add(String(target));
+        return Array.from(out).sort((a, b) => _tokenSortVal(a) - _tokenSortVal(b)).join(',');
+    }
+
+    function parseBracketPortTokens(bracketStr, fallbackPorts = '22,3389') {
+        const s = String(bracketStr || '').trim();
+        if (!s) return { tcp: [fallbackPorts], udp: [] };
+        const tcp = [];
+        const udp = [];
+        for (const part of s.split(',')) {
+            const p = part.trim();
+            if (!p) continue;
+            const uMatch = p.match(/^(?:udp|u)\s*:\s*(.+)$/i);
+            if (uMatch) {
+                const val = uMatch[1].trim();
+                if (val) udp.push(val);
+                continue;
+            }
+            const tMatch = p.match(/^(?:tcp|t)\s*:\s*(.+)$/i);
+            tcp.push((tMatch ? tMatch[1] : p).trim());
+        }
+        return { tcp: tcp.filter(Boolean), udp: udp.filter(Boolean) };
+    }
+
+    function formatRulePortsDisplay(ports, { proto = 'TCP', isLive = false, udpRdpLiveOnly = false, rdpPort = DEFAULT_RDP_PORT } = {}) {
+        const pStr = String(ports || '22,3389');
+        const pr = String(proto || 'TCP').toUpperCase();
+        if (pr === 'UDP') return `UDP ${pStr}`;
+        if (udpRdpLiveOnly) {
+            return isLive ? `${pStr} · +UDP ${normalizeRdpPort(rdpPort)}` : `${pStr} · TCP`;
+        }
+        return pStr;
+    }
+
+    function formatUdpSigSuffix({ udpRdpLiveOnly = false, rdpPort = DEFAULT_RDP_PORT, liveIp = '' } = {}) {
+        if (!udpRdpLiveOnly) return '';
+        const rp = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
+        const ip = String(liveIp || '').trim();
+        return `|udp:${rp}@${ip}`;
+    }
+
+    function parseCloudSyncedSigWithUdp(sig, parseCidrFn) {
+        const raw = String(sig || '').trim();
+        if (!raw) return null;
+        const parts = raw.split('|');
+        if (parts.length < 4) return null;
+        const mode = parts[0] === 'cidr' ? 'cidr' : (parts[0] === 'strict' ? 'strict' : '');
+        if (!mode) return null;
+        const targetPorts = String(parts[1] || '').trim();
+        const minPrefix = Number(parts[2]) || 32;
+        let udpRdpLiveOnly = false;
+        let udpPort = 0;
+        let udpLiveIp = '';
+        let cidrSlice = parts.slice(3);
+        const last = cidrSlice[cidrSlice.length - 1] || '';
+        const um = last.match(/^udp:(\d+)@(.*)$/);
+        if (um) {
+            udpRdpLiveOnly = true;
+            udpPort = Number(um[1]) || 0;
+            udpLiveIp = String(um[2] || '').trim();
+            cidrSlice = cidrSlice.slice(0, -1);
+        }
+        const cidrs = cidrSlice.join('|').split(',').map((s) => s.trim()).filter(Boolean);
+        const cidrSet = new Set(cidrs);
+        const cidrObjs = typeof parseCidrFn === 'function' ? cidrs.map((c) => parseCidrFn(c)).filter(Boolean) : [];
+        return { mode, targetPorts, minPrefix, cidrs, cidrSet, cidrObjs, udpRdpLiveOnly, udpPort, udpLiveIp };
+    }
+
+    function buildCloudShellAppendPyLines({
+        cleanCidrs = [],
+        portRanges = [[22, 22], [3389, 3389]],
+        cleanOcid = '',
+        modeNorm = 'strict',
+        effectiveStrictExact = true,
+        pruneWideCidrs = false,
+        liveIp = '',
+        rdpPort = DEFAULT_RDP_PORT,
+        udpRdpLiveOnly = false,
+        resolverLines = [],
+    } = {}) {
+        const cidrsPy = cleanCidrs.map((c) => JSON.stringify(c)).join(',');
+        const targetRangesPy = portRanges.map(([lo, hi]) => `(${lo === null ? 'None' : lo},${hi === null ? 'None' : hi})`).join(',');
+
+        const umFlag = udpRdpLiveOnly ? 1 : 0;
+        const validUdpLive = Boolean(udpRdpLiveOnly && liveIp);
+        const uPort = validUdpLive ? normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT) : 0;
+        const uCidr = validUdpLive ? `${liveIp}/32` : '';
+
+        return [
+            'import ipaddress,json,os,subprocess,sys,tempfile',
+            `CS=[${cidrsPy}];TR=[${targetRangesPy}];EM=${JSON.stringify(modeNorm)};SE=${effectiveStrictExact ? '1' : '0'};PW=${modeNorm === 'strict' || pruneWideCidrs ? '1' : '0'};P32=${modeNorm === 'cidr' ? '1' : '0'};UM=${umFlag};UL=${JSON.stringify(uCidr)};UP=${uPort};sl=${JSON.stringify(cleanOcid)}`,
+            `N=ipaddress.ip_network;K="destination-port-range";ST="source-type";CB="CIDR_BLOCK";GD=${JSON.stringify(GUARD_DESC_TCP)}`,
+            'gp=lambda r:str(r.get("protocol","")).lower()',
+            'dr=lambda r,k:(r.get(k) or {}).get(K)',
+            'def nt(s):',
+            ' try:return N(str(s or "").strip(),strict=False)',
+            ' except:return None',
+            ...resolverLines,
+            'if not sl:',
+            ' _,sls,_=resolve_net()',
+            ' if not sls:raise SystemExit("No Security Lists found")',
+            ' if len(sls)==1:sl=sls[0]',
+            ' else:',
+            '  for k,s in enumerate(sls,1):print(f"[{k}] {R([\'network\',\'security-list\',\'get\',\'--security-list-id\',s]).get(\'data\',{}).get(\'display-name\')} ({s})",file=sys.stderr)',
+            '  sl=sls[int(P("SL #: ","OCI_SL_PICK"))-1]',
+            'cur=R(["network","security-list","get","--security-list-id",sl]).get("data",{})',
+            'ex=list(cur.get("ingress-security-rules") or [])',
+            'def ok_s(r):return r.get(ST) in (None,CB) and bool(r.get("source"))',
+            'def ov(r,p):',
+            ' if p=="all":return True',
+            ' d=dr(r,"tcp-options")',
+            ' if not d:return True',
+            ' a,b=int(d.get("min",0)),int(d.get("max",0))',
+            ' return any(t0 is None or max(a,int(t0))<=min(b,int(t1)) for t0,t1 in TR)',
+            'def cv(r,n,lo,hi):',
+            ' p=gp(r);rn=nt(r.get("source")) if ok_s(r) and p in ("6","all") else None',
+            ' if not rn or rn.prefixlen==0 or (n!=rn if SE else not n.subnet_of(rn)):return False',
+            ' d=dr(r,"tcp-options") if p!="all" else None',
+            ' return True if not d else lo is not None and int(d.get("min",0))<=lo and hi<=int(d.get("max",0))',
+            'add=[]',
+            'for c in CS:',
+            ' cn=N(c,strict=False)',
+            ' for lo,hi in TR:',
+            '  if any(cv(r,cn,lo,hi) for r in ex):continue',
+            '  u={"description":GD,"is-stateless":False,"protocol":"6","source":c,ST:CB}',
+            '  if lo is not None:u["tcp-options"]={K:{"min":int(lo),"max":int(hi)}}',
+            '  ex.append(u);add.append(f"{c}:{lo}-{hi}" if lo is not None else c)',
+            'un=nt(UL) if UL and UP else None',
+            'def uok(r):',
+            ' d=dr(r,"udp-options") if un and ok_s(r) and gp(r)=="17" else None',
+            ' return bool(d) and nt(r.get("source"))==un and int(d.get("min",0))==UP and int(d.get("max",0))==UP',
+            'prn=[];kp=[]',
+            'for r in ex:',
+            ' p=gp(r);sr=str(r.get("source") or "").strip();rn=nt(sr) if ok_s(r) else None;rm=0;lb=sr',
+            ' if rn and rn.version==4:',
+            '  if (PW or P32) and p in ("6","all") and ov(r,p) and ((PW and 0<rn.prefixlen<32) or (P32 and rn.prefixlen==32)):rm=1',
+            '  elif p=="17":',
+            '   ig=str(r.get("description") or "").startswith(GD)',
+            '   if not un:rm=1 if (not UM and ig) else 0',
+            '   elif not uok(r):',
+            '    d=dr(r,"udp-options");rm=1 if (ig or (bool(d) and int(d.get("min",0))<=UP<=int(d.get("max",0)) and (rn.prefixlen==0 or rn.is_global))) else 0',
+            '   lb="udp:"+sr',
+            ' (prn.append(lb) if rm else kp.append(r))',
+            'ex=kp',
+            'if un and not any(uok(r) for r in ex):',
+            ` ex.append({"description":${JSON.stringify(GUARD_DESC_UDP)},"is-stateless":False,"protocol":"17","source":UL,ST:CB,"udp-options":{K:{"min":UP,"max":UP}}});add.append(f"{UL}:udp/{UP}")`,
+            'if not add and not prn:print("OCI already synced; 0 changes.")',
+            'else:',
+            ' print(f"Updating {cur.get(\'display-name\')} [{EM}]: +{len(add)} {add}, -{len(prn)} {prn}")',
+            ' with tempfile.NamedTemporaryFile("w",suffix=".json",delete=False) as tf:json.dump(ex,tf);tp=tf.name',
+            ' try:subprocess.check_call(["oci","network","security-list","update","--security-list-id",sl,"--ingress-security-rules",f"file://{tp}","--force"],stdout=subprocess.DEVNULL);print("OCI updated.")',
+            ' finally:',
+            '  if os.path.exists(tp):os.remove(tp)',
+        ];
+    }
+
+    function buildCloudShellExportPyLines(resolverLines = []) {
+        return [
+            'import ipaddress,json,os,subprocess,sys',
+            ...resolverLines,
+            'ch,sls,nsgs=resolve_net()',
+            'out,seen=[],set()',
+            'def add(r,tag):',
+            ' pr=str(r.get("protocol","")).lower();sr=str(r.get("source") or "").strip();st=str(r.get("source-type") or "CIDR_BLOCK")',
+            ' if not sr or st!="CIDR_BLOCK" or pr not in ("6","17","all"):return',
+            ' try:',
+            '  n=ipaddress.ip_network(sr,strict=False)',
+            '  if n.version!=4:return',
+            ' except Exception:return',
+            ' ok="udp-options" if pr=="17" else "tcp-options"',
+            ' d=(r.get(ok) or {}).get("destination-port-range")',
+            ' ps="All" if (pr=="all" or not d) else (str(d.get("min")) if d.get("min")==d.get("max") else f"{d.get(\'min\')}-{d.get(\'max\')}")',
+            ' tagp=f"udp:{ps}" if pr=="17" else ps',
+            ' k=(str(n),pr,ps)',
+            ' if k in seen:return',
+            ' seen.add(k);ds=str(r.get("description") or tag or "").replace("#","").strip()',
+            ' out.append(f"{n} [{tagp}]"+(f" # {ds}" if ds else ""))',
+            'for s in sls:',
+            ' for r in (R(["network","security-list","get","--security-list-id",s]).get("data",{}).get("ingress-security-rules") or []):add(r,"")',
+            'for n in nsgs:',
+            ' for r in R(["network","nsg","rules","list","--nsg-id",n,"--direction","INGRESS","--all"]).get("data",[]):add(r,"NSG")',
+            'print(f"# {ch.get(\'display-name\')} ({len(out)} rules):",file=sys.stderr)',
+            'print("\\n".join(out))',
+        ];
+    }
+
+    /**
+     * Generates a safe Windows PowerShell script to change the RDP listening port.
+     * IMPORTANT: User should apply the OCI Cloud Shell rule FIRST, then run this script,
+     * and only restart TermService once SSH (22) is verified reachable as fallback.
+     */
+    function buildWindowsRdpPortScript(rdpPort = DEFAULT_RDP_PORT) {
+        const p = normalizeRdpPort(rdpPort, DEFAULT_RDP_PORT);
+        return [
+            `# Run in elevated PowerShell on Windows AFTER updating OCI Firewall for TCP+UDP ${p} (keep SSH 22 open!).`,
+            `$p = ${p}`,
+            `New-NetFirewallRule -DisplayName "TV-RDP-TCP-$p" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
+            `New-NetFirewallRule -DisplayName "TV-RDP-UDP-$p" -Direction Inbound -Action Allow -Protocol UDP -LocalPort $p -ErrorAction SilentlyContinue | Out-Null`,
+            `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name PortNumber -Value $p`,
+            `Write-Host "RDP port set to $p. Verify OCI allows TCP/UDP $p, then run: Restart-Service TermService -Force"`,
+            `Write-Host "Reconnect using <host>:$p (keep SSH 22 open until verified, then remove old 3389 from OCI)."`,
+        ].join('\n');
+    }
+
+    async function compressPyLinesDeflateCommand(pyLines) {
+        if (typeof CompressionStream === 'undefined' || typeof Blob === 'undefined' || typeof Response === 'undefined') {
+            return '';
+        }
+        const src = Array.isArray(pyLines) ? pyLines.join('\n') : String(pyLines || '');
+        if (!src) return '';
+        const stream = new Blob([src]).stream().pipeThrough(new CompressionStream('deflate'));
+        const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        }
+        const b64 = (typeof btoa === 'function') ? btoa(bin) : Buffer.from(buf).toString('base64');
+        return `python3 -c 'import base64,zlib;exec(zlib.decompress(base64.b64decode("${b64}")))'`;
+    }
+
+    root.TVOciIpGuardUdp = {
+        DEFAULT_RDP_PORT,
+        GUARD_DESC_TCP,
+        GUARD_DESC_UDP,
+        normalizeRdpPort,
+        isValidCustomRdpPort,
+        syncRdpPortInTcpPorts,
+        parseBracketPortTokens,
+        formatRulePortsDisplay,
+        formatUdpSigSuffix,
+        parseCloudSyncedSigWithUdp,
+        buildCloudShellAppendPyLines,
+        buildCloudShellExportPyLines,
+        buildWindowsRdpPortScript,
+        compressPyLinesDeflateCommand,
+    };
+})(typeof window !== 'undefined' ? window : globalThis);

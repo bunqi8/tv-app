@@ -166,6 +166,7 @@
             const deduped = [];
             for (const item of cur) {
                 const parent = deduped.find((k) => {
+                    if (k.proto !== item.proto) return false;
                     if (preserveStrict32 && item.prefix === 32 && k.prefix < 32) return false;
                     return cidrContainsCidr(k, item);
                 });
@@ -184,14 +185,14 @@
             for (let i = 0; i < deduped.length; i++) {
                 const a = deduped[i];
                 const b = deduped[i + 1];
-                if (b && a.prefix === b.prefix && a.prefix > 0 && !(preserveStrict32 && a.prefix === 32)) {
+                if (b && a.proto === b.proto && a.prefix === b.prefix && a.prefix > 0 && !(preserveStrict32 && a.prefix === 32)) {
                     const blockSize = Math.pow(2, 32 - a.prefix);
                     const parentMask = prefixToMask(a.prefix - 1);
                     if (((a.base & parentMask) >>> 0) === ((b.base & parentMask) >>> 0) && ((b.base - a.base) === blockSize)) {
                         const supernet = parseCidr(`${uint32ToIp((a.base & parentMask) >>> 0)}/${a.prefix - 1}`);
                         next.push({
                             ...supernet,
-                            proto: (a.proto === b.proto) ? a.proto : 'TCP',
+                            proto: a.proto,
                             ports: mergePortStrings(a.ports, b.ports),
                             desc: a.desc || b.desc || '',
                         });
@@ -381,7 +382,7 @@
                         const proto = (cols[cidrIdx + 1] || 'TCP').toUpperCase();
                         const dstPorts = (proto === 'TCP' || proto === 'UDP') ? (cols[cidrIdx + 3] || 'All') : (cols[cidrIdx + 2] || '');
                         const desc = cols[cidrIdx + 5] || cols[cidrIdx + 4] || '';
-                        if (proto === 'ICMP' || (proto !== 'TCP' && !/all/i.test(proto))) {
+                        if (proto === 'ICMP' || (proto !== 'TCP' && proto !== 'UDP' && !/all/i.test(proto))) {
                             skipped.push({ cidr, proto, reason: `${proto} rule` });
                         } else if (!portsOverlap(dstPorts, targetPorts)) {
                             skipped.push({ cidr, proto, reason: `ports ${dstPorts} != ${targetPorts}` });
@@ -430,7 +431,7 @@
                         }
                         i = j;
 
-                        if (proto === 'ICMP' || (proto !== 'TCP' && proto !== 'ALL')) {
+                        if (proto === 'ICMP' || (proto !== 'TCP' && proto !== 'UDP' && proto !== 'ALL')) {
                             skipped.push({ cidr, proto, reason: `${proto} rule` });
                         } else if (!portsOverlap(dstPorts, targetPorts)) {
                             skipped.push({ cidr, proto, reason: `ports ${dstPorts} != ${targetPorts}` });
@@ -455,9 +456,15 @@
                 if (!body) continue;
 
                 let linePorts = targetPorts || '22,3389';
+                let udpLinePorts = '';
                 const portBracket = body.match(/\[([^\]]+)\]/);
                 if (portBracket) {
-                    linePorts = portBracket[1].trim() || linePorts;
+                    const tok = portBracket[1].trim();
+                    const splitP = root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.parseBracketPortTokens
+                        ? root.TVOciIpGuardUdp.parseBracketPortTokens(tok, linePorts)
+                        : { tcp: tok ? [tok] : [linePorts], udp: [] };
+                    linePorts = splitP.tcp.join(',');
+                    udpLinePorts = splitP.udp.join(',');
                     body = (body.slice(0, portBracket.index) + body.slice(portBracket.index + portBracket[0].length)).trim();
                 }
 
@@ -466,7 +473,8 @@
                     if (!t) continue;
                     const parsed = parseCidr(t);
                     if (parsed) {
-                        imported.push({ cidr: parsed.cidr, proto: 'TCP', ports: linePorts, desc });
+                        if (linePorts) imported.push({ cidr: parsed.cidr, proto: 'TCP', ports: linePorts, desc });
+                        if (udpLinePorts) imported.push({ cidr: parsed.cidr, proto: 'UDP', ports: udpLinePorts, desc });
                     } else {
                         invalid.push(t);
                     }
@@ -520,7 +528,7 @@
             };
         }
 
-        const portFiltered = consolidated.filter((r) => portsOverlap(r.ports, targetPorts));
+        const portFiltered = consolidated.filter((r) => r.proto !== 'UDP' && portsOverlap(r.ports, targetPorts));
         const cidrMatches = portFiltered.filter((r) => cidrContainsIp(r, ipUint));
         const strictMatches = portFiltered.filter((r) => r.prefix === 32 && r.base === ipUint);
         const isZeroAll = cidrMatches.some((r) => r.prefix === 0);
@@ -647,6 +655,8 @@
             mode: 'strict',
             rules: [],
             targetPorts: '22,3389',
+            rdpPort: 3389,
+            udpRdpLiveOnly: false,
             minPrefix: 19,
             newPrefix: 24,
             checkIntervalMin: 30,
@@ -678,6 +688,9 @@
     }
 
     function parseCloudSyncedSig(sig) {
+        if (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.parseCloudSyncedSigWithUdp) {
+            return root.TVOciIpGuardUdp.parseCloudSyncedSigWithUdp(sig, parseCidr);
+        }
         const raw = String(sig || '').trim();
         if (!raw) return null;
         const parts = raw.split('|');
@@ -689,7 +702,7 @@
         const cidrs = parts.slice(3).join('|').split(',').map((s) => s.trim()).filter(Boolean);
         const cidrSet = new Set(cidrs);
         const cidrObjs = cidrs.map((c) => parseCidr(c)).filter(Boolean);
-        return { mode, targetPorts, minPrefix, cidrs, cidrSet, cidrObjs };
+        return { mode, targetPorts, minPrefix, cidrs, cidrSet, cidrObjs, udpRdpLiveOnly: false, udpPort: 0, udpLiveIp: '' };
     }
 
     /**
@@ -786,132 +799,38 @@
      * Security List via active Compute VNIC (or explicit OCID), enforces strict or CIDR rules cleanly
      * with zero /32-vs-CIDR mix, and applies the update atomically.
      */
-    function generateCloudShellAppendScript({
-        cidrs = [],
-        targetPorts = '22,3389',
-        securityListOcid = '',
-        strictExactOnly = false,
-        pruneWideCidrs = false,
-        enforceMode = 'append',
-    } = {}) {
+    function _prepareCloudShellAppendLines(opts = {}) {
         const cleanCidrs = [];
-        for (const c of cidrs) {
-            const p = parseCidr(c);
-            if (p && !cleanCidrs.includes(p.cidr)) cleanCidrs.push(p.cidr);
-        }
-        if (cleanCidrs.length === 0) return '';
+        for (const c of (opts.cidrs || [])) { const p = parseCidr(c); if (p && !cleanCidrs.includes(p.cidr)) cleanCidrs.push(p.cidr); }
+        if (cleanCidrs.length === 0 || !(root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildCloudShellAppendPyLines)) return null;
+        const modeNorm = (opts.enforceMode === 'strict' || (opts.enforceMode === 'append' && (opts.strictExactOnly || opts.pruneWideCidrs))) ? 'strict' : (opts.enforceMode === 'cidr' ? 'cidr' : 'append');
+        const pSpec = parsePortSpec(opts.targetPorts || '22,3389');
+        const portRanges = pSpec.all ? [[null, null]] : (pSpec.ranges.length > 0 ? pSpec.ranges : [[22, 22], [3389, 3389]]);
+        const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(opts.securityListOcid || '').trim()) ? String(opts.securityListOcid).trim() : '';
+        return root.TVOciIpGuardUdp.buildCloudShellAppendPyLines({ cleanCidrs, portRanges, cleanOcid, modeNorm, effectiveStrictExact: modeNorm === 'strict' || Boolean(opts.strictExactOnly), pruneWideCidrs: opts.pruneWideCidrs, liveIp: isPublicIpv4(opts.liveIp) ? String(opts.liveIp).trim() : '', rdpPort: opts.rdpPort, udpRdpLiveOnly: opts.udpRdpLiveOnly, resolverLines: buildCompactOciResolverLines() });
+    }
 
-        const modeNorm = (enforceMode === 'strict' || (enforceMode === 'append' && (strictExactOnly || pruneWideCidrs)))
-            ? 'strict'
-            : (enforceMode === 'cidr' ? 'cidr' : 'append');
-        const effectiveStrictExact = modeNorm === 'strict' || Boolean(strictExactOnly);
+    function generateCloudShellAppendScript(opts = {}) {
+        const pyLines = _prepareCloudShellAppendLines(opts);
+        return pyLines ? buildSingleLinePyCommand(pyLines) : '';
+    }
 
-        const pSpec = parsePortSpec(targetPorts);
-        const portRanges = pSpec.all
-            ? [[null, null]]
-            : (pSpec.ranges.length > 0 ? pSpec.ranges : [[22, 22], [3389, 3389]]);
-
-        const targetsPy = cleanCidrs.flatMap((c) =>
-            portRanges.map(([lo, hi]) => `(${JSON.stringify(c)},${lo === null ? 'None' : lo},${hi === null ? 'None' : hi})`)
-        ).join(',');
-        const targetRangesPy = portRanges.map(([lo, hi]) => `(${lo === null ? 'None' : lo},${hi === null ? 'None' : hi})`).join(',');
-
-        const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(securityListOcid || '').trim())
-            ? String(securityListOcid).trim()
-            : '';
-
-        const pyLines = [
-            'import ipaddress,json,os,subprocess,sys,tempfile',
-            `T=[${targetsPy}];TR=[${targetRangesPy}];EM=${JSON.stringify(modeNorm)};SE=${effectiveStrictExact ? 'True' : 'False'};PW=${modeNorm === 'strict' || pruneWideCidrs ? 'True' : 'False'};P32=${modeNorm === 'cidr' ? 'True' : 'False'};sl=${JSON.stringify(cleanOcid)}`,
-            ...buildCompactOciResolverLines(),
-            'if not sl:',
-            ' _,sls,_=resolve_net()',
-            ' if not sls:raise SystemExit("No Security Lists found")',
-            ' if len(sls)==1:sl=sls[0]',
-            ' else:',
-            '  for k,s in enumerate(sls,1):print(f"[{k}] {R([\'network\',\'security-list\',\'get\',\'--security-list-id\',s]).get(\'data\',{}).get(\'display-name\')} ({s})",file=sys.stderr)',
-            '  sl=sls[int(P("SL #: ","OCI_SL_PICK"))-1]',
-            'cur=R(["network","security-list","get","--security-list-id",sl]).get("data",{})',
-            'ex=list(cur.get("ingress-security-rules") or [])',
-            'def ov(r,pr):',
-            ' if pr=="all":return True',
-            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
-            ' if not d:return True',
-            ' lo,hi=int(d.get("min",0)),int(d.get("max",0))',
-            ' return any(t0 is None or max(lo,int(t0))<=min(hi,int(t1)) for t0,t1 in TR)',
-            'def cv(r,n,lo,hi):',
-            ' if r.get("source-type") not in (None,"CIDR_BLOCK") or not r.get("source"):return False',
-            ' pr=str(r.get("protocol","")).lower()',
-            ' if pr not in ("6","all"):return False',
-            ' try:rn=ipaddress.ip_network(r["source"],strict=False)',
-            ' except Exception:return False',
-            ' if rn.prefixlen==0:return False',
-            ' if SE:',
-            '  if n!=rn:return False',
-            ' elif not n.subnet_of(rn):return False',
-            ' if pr=="all":return True',
-            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
-            ' return (True if not d else lo is not None and int(d.get("min",0))<=lo and hi<=int(d.get("max",0)))',
-            'add=[]',
-            'for c,lo,hi in T:',
-            ' n=ipaddress.ip_network(c,strict=False)',
-            ' if any(cv(r,n,lo,hi) for r in ex):continue',
-            ' u={"description":"TV OCI Guard","is-stateless":False,"protocol":"6","source":c,"source-type":"CIDR_BLOCK"}',
-            ' if lo is not None:u["tcp-options"]={"destination-port-range":{"min":int(lo),"max":int(hi)}}',
-            ' ex.append(u);add.append(f"{c}:{lo}-{hi}" if lo is not None else c)',
-            'prn=[]',
-            'if PW or P32:',
-            ' kp=[]',
-            ' for r in ex:',
-            '  st=r.get("source-type");pr=str(r.get("protocol","")).lower();sr=str(r.get("source") or "").strip();rm=False',
-            '  if st in (None,"CIDR_BLOCK") and sr and pr in ("6","all") and ov(r,pr):',
-            '   try:',
-            '    rn=ipaddress.ip_network(sr,strict=False)',
-            '    if rn.version==4 and ((PW and 0<rn.prefixlen<32) or (P32 and rn.prefixlen==32)):rm=True',
-            '   except Exception:pass',
-            '  (prn.append(sr) if rm else kp.append(r))',
-            ' ex=kp',
-            'if not add and not prn:print("OCI already synced; 0 changes.")',
-            'else:',
-            ' print(f"Updating {cur.get(\'display-name\')} [{EM}]: +{len(add)} {add}, -{len(prn)} {prn}")',
-            ' with tempfile.NamedTemporaryFile("w",suffix=".json",delete=False) as tf:json.dump(ex,tf);tp=tf.name',
-            ' try:subprocess.check_call(["oci","network","security-list","update","--security-list-id",sl,"--ingress-security-rules",f"file://{tp}","--force"],stdout=subprocess.DEVNULL);print("OCI updated.")',
-            ' finally:',
-            '  if os.path.exists(tp):os.remove(tp)',
-        ];
+    async function generateCompactCloudShellAppendScript(opts = {}) {
+        const pyLines = _prepareCloudShellAppendLines(opts);
+        if (!pyLines) return '';
+        const h = root.TVOciIpGuardUdp;
+        if (h && h.compressPyLinesDeflateCommand) { try { const d = await h.compressPyLinesDeflateCommand(pyLines); if (d) return d; } catch (_) {} }
         return buildSingleLinePyCommand(pyLines);
     }
 
     /**
-     * Generates a compact single-line read-only Cloud Shell script to export active VNIC TCP rules.
+     * Generates a compact single-line read-only Cloud Shell script to export active VNIC TCP/UDP rules.
      */
     function generateCloudShellExportScript() {
-        const pyLines = [
-            'import ipaddress,json,os,subprocess,sys',
-            ...buildCompactOciResolverLines(),
-            'ch,sls,nsgs=resolve_net()',
-            'out,seen=[],set()',
-            'def add(r,tag):',
-            ' pr=str(r.get("protocol","")).lower();sr=str(r.get("source") or "").strip();st=str(r.get("source-type") or "CIDR_BLOCK")',
-            ' if not sr or st!="CIDR_BLOCK" or pr not in ("6","all"):return',
-            ' try:',
-            '  n=ipaddress.ip_network(sr,strict=False)',
-            '  if n.version!=4:return',
-            ' except Exception:return',
-            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
-            ' ps="All" if (pr=="all" or not d) else (str(d.get("min")) if d.get("min")==d.get("max") else f"{d.get(\'min\')}-{d.get(\'max\')}")',
-            ' k=(str(n),ps)',
-            ' if k in seen:return',
-            ' seen.add(k);ds=str(r.get("description") or tag or "").replace("#","").strip()',
-            ' out.append(f"{n} [{ps}]"+(f" # {ds}" if ds else ""))',
-            'for s in sls:',
-            ' for r in (R(["network","security-list","get","--security-list-id",s]).get("data",{}).get("ingress-security-rules") or []):add(r,"")',
-            'for n in nsgs:',
-            ' for r in R(["network","nsg","rules","list","--nsg-id",n,"--direction","INGRESS","--all"]).get("data",[]):add(r,"NSG")',
-            'print(f"# {ch.get(\'display-name\')} ({len(out)} rules):",file=sys.stderr)',
-            'print("\\n".join(out))',
-        ];
-        return buildSingleLinePyCommand(pyLines);
+        if (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildCloudShellExportPyLines) {
+            return buildSingleLinePyCommand(root.TVOciIpGuardUdp.buildCloudShellExportPyLines(buildCompactOciResolverLines()));
+        }
+        return '';
     }
 
     class OciIpGuard {
@@ -966,6 +885,10 @@
                     enabled: Boolean(parsed.enabled),
                     mode: rawMode,
                     rules: loadedRules,
+                    rdpPort: (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort)
+                        ? root.TVOciIpGuardUdp.normalizeRdpPort(parsed.rdpPort, 3389)
+                        : 3389,
+                    udpRdpLiveOnly: Boolean(parsed.udpRdpLiveOnly),
                     minPrefix: Number(parsed.minPrefix) || 19,
                     newPrefix: Number(parsed.newPrefix) || 24,
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
@@ -1671,21 +1594,34 @@
             }
 
             const targetCidrs = targetRules.map((r) => r.cidr);
-            const targetSig = `${mode}|${targetPorts}|${mode === 'cidr' ? minPrefix : 32}|${targetCidrs.join(',')}`;
+            const rdpPort = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.normalizeRdpPort)
+                ? root.TVOciIpGuardUdp.normalizeRdpPort(this.state.rdpPort, 3389)
+                : 3389;
+            const udpRdpLiveOnly = Boolean(this.state.udpRdpLiveOnly);
+            const liveIpNow = isPublicIpv4(this.state.lastIp) ? String(this.state.lastIp).trim() : '';
+            const udpSuffix = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.formatUdpSigSuffix)
+                ? root.TVOciIpGuardUdp.formatUdpSigSuffix({ udpRdpLiveOnly, rdpPort, liveIp: liveIpNow })
+                : '';
+            const targetSig = `${mode}|${targetPorts}|${mode === 'cidr' ? minPrefix : 32}|${targetCidrs.join(',')}${udpSuffix}`;
             const prevSyncedSig = String(this.state.cloudSyncedSig || '');
             let needsSync = targetCidrs.length > 0 && targetSig !== prevSyncedSig;
             let vaultLockedAssumedSynced = false;
             if (needsSync && prevSyncedSig && !this._unlockedHistory && this.state.vaultGistId && !this.state.localRulesDirty) {
                 const parsedSynced = parseCloudSyncedSig(prevSyncedSig);
                 const expectedPrefix = mode === 'cidr' ? minPrefix : 32;
+                const udpMatch = Boolean(parsedSynced) && (
+                    Boolean(parsedSynced.udpRdpLiveOnly) === udpRdpLiveOnly &&
+                    (!udpRdpLiveOnly || (parsedSynced.udpPort === rdpPort && parsedSynced.udpLiveIp === liveIpNow))
+                );
                 if (
                     parsedSynced &&
+                    udpMatch &&
                     parsedSynced.mode === mode &&
                     parsedSynced.targetPorts === targetPorts &&
                     parsedSynced.minPrefix === expectedPrefix &&
                     parsedSynced.cidrs.length >= targetCidrs.length
                 ) {
-                    const liveIp = isPublicIpv4(this.state.lastIp) ? String(this.state.lastIp).trim() : '';
+                    const liveIp = liveIpNow;
                     const liveUint = liveIp ? ipToUint32(liveIp) : null;
                     const liveCovered = !liveIp || (
                         mode === 'strict'
@@ -1704,6 +1640,9 @@
             return {
                 mode,
                 targetPorts,
+                rdpPort,
+                udpRdpLiveOnly,
+                liveIp: liveIpNow,
                 minPrefix,
                 knownIps,
                 targetRules,
@@ -2374,6 +2313,9 @@
                 targetPorts: targetsInfo.targetPorts,
                 securityListOcid: this.state.securityListOcid || '',
                 enforceMode: targetsInfo.mode,
+                liveIp: targetsInfo.liveIp,
+                rdpPort: targetsInfo.rdpPort,
+                udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly,
             });
 
             // 2. Non-Intrusive Single-Line Toast (only rebuild when signature changes)
@@ -2415,7 +2357,7 @@
                             </div>
                         `;
                         const banCopy = this.banner.querySelector('#tv-oci-ban-copy-script');
-                        if (banCopy) banCopy.onclick = () => this._copyText(activeScriptTextMode, targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
+                        if (banCopy) banCopy.onclick = async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
                         this.banner.querySelector('#tv-oci-ban-synced').onclick = () => this.markCloudSynced(targetsInfo);
                         this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
                         this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
@@ -2453,6 +2395,8 @@
                     minPrefix: targetsInfo.minPrefix,
                     checkIntervalMin: this.state.checkIntervalMin,
                     targetPorts: targetsInfo.targetPorts,
+                    rdpPort: targetsInfo.rdpPort,
+                    udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly,
                     lastIp: this.state.lastIp,
                     lastIpSource: this.state.lastIpSource,
                     lastCheckedAt: this.state.lastCheckedAt,
@@ -2471,7 +2415,7 @@
                     pendingRetiredCount,
                     unlockedTick: this._vaultUnlockTick,
                     hasTokenReady,
-                    rules: (this.state.rules || []).map((r) => [r.cidr, r.ports, r.desc]),
+                    rules: (this.state.rules || []).map((r) => [r.cidr, r.proto, r.ports, r.desc]),
                 });
                 if (popSig === this._lastPopSig) return;
                 this._lastPopSig = popSig;
@@ -2480,7 +2424,11 @@
                     : 'Never';
                 const showEditor = Boolean(this.isEditingRules);
                 const rulesText = (this.state.rules || [])
-                    .map((r) => `${r.cidr}${r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : ''}${r.desc ? ` # ${r.desc}` : ''}`)
+                    .map((r) => {
+                        const pr = String(r.proto || 'TCP').toUpperCase();
+                        const pTag = pr === 'UDP' ? ` [udp:${r.ports || targetsInfo.rdpPort}]` : (r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : '');
+                        return `${r.cidr}${pTag}${r.desc ? ` # ${r.desc}` : ''}`;
+                    })
                     .join('\n');
 
                 let statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-subtle);color:var(--oci-muted);font-size:10.5px;font-weight:600;">Idle</span>`;
@@ -2515,8 +2463,15 @@
 
                 const appendScriptText = activeScriptTextMode;
                 const exportScriptText = generateCloudShellExportScript();
-                const activeScriptMode = (this.scriptMode === 'export' || !appendScriptText) ? 'export' : 'append';
-                const activeScriptText = activeScriptMode === 'export' ? exportScriptText : appendScriptText;
+                const winRdpScriptText = (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.buildWindowsRdpPortScript)
+                    ? root.TVOciIpGuardUdp.buildWindowsRdpPortScript(targetsInfo.rdpPort)
+                    : '';
+                const activeScriptMode = this.scriptMode === 'export'
+                    ? 'export'
+                    : (this.scriptMode === 'winrdp' && winRdpScriptText ? 'winrdp' : (appendScriptText ? 'append' : 'export'));
+                const activeScriptText = activeScriptMode === 'export'
+                    ? exportScriptText
+                    : (activeScriptMode === 'winrdp' ? winRdpScriptText : appendScriptText);
 
                 const vaultBadgeText = !this.state.vaultGistId
                     ? 'Off'
@@ -2608,6 +2563,9 @@
                     `;
                 }
 
+                const fmtPorts = (pStr, proto, isLive) => (root.TVOciIpGuardUdp && root.TVOciIpGuardUdp.formatRulePortsDisplay)
+                    ? root.TVOciIpGuardUdp.formatRulePortsDisplay(pStr, { proto, isLive, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly, rdpPort: targetsInfo.rdpPort })
+                    : (pStr || '22,3389');
                 const rulesPreviewHtml = targetRules.map((r) => {
                     if (targetsInfo.mode === 'strict') {
                         const rawIp = r.cidr.split('/')[0];
@@ -2622,18 +2580,22 @@
                                 <div style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;">
                                     <code style="color:${r.isLive ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
                                     ${srcTag}
-                                    <span style="color:var(--oci-muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this._esc(r.ports || '22,3389')}</span>
+                                    <span style="color:var(--oci-muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this._esc(fmtPorts(r.ports || '22,3389', r.proto, r.isLive))}</span>
                                 </div>
                                 ${canDelete ? `<button class="tv-oci-del-ip" data-ip="${this._esc(rawIp)}" type="button" aria-label="Remove IP" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:12px;padding:0 3px;">✕</button>` : ''}
                             </div>
                         `;
                     }
                     const coversLive = Boolean(r.coversLive);
+                    const pLabel = fmtPorts(r.ports || '22,3389', r.proto, false);
+                    const udpNote = coversLive && targetsInfo.udpRdpLiveOnly && targetsInfo.liveIp
+                        ? ` · Live +UDP ${targetsInfo.rdpPort} (${targetsInfo.liveIp}/32)`
+                        : (coversLive ? ' · Live IP' : '');
                     return `
                         <div class="oci-row-hover" style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;border-top:1px solid var(--oci-border);border-left:2px solid ${coversLive ? 'var(--oci-ok)' : 'transparent'};font-size:11px;">
                             <div style="display:flex;align-items:baseline;gap:6px;min-width:0;overflow:hidden;">
                                 <code style="color:${coversLive ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
-                                <span style="color:var(--oci-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.size.toLocaleString()} IPs · ${this._esc(r.ports || '22,3389')}${coversLive ? ' · Live IP' : ''}</span>
+                                <span style="color:var(--oci-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.size.toLocaleString()} IPs · ${this._esc(pLabel)}${this._esc(udpNote)}</span>
                             </div>
                         </div>
                     `;
@@ -2717,51 +2679,68 @@
                     <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
                         <summary style="width:100%;justify-content:space-between;font-weight:600;">
                             <span>OCI Cloud Shell Scripts</span>
-                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : `${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'} (${targetsInfo.targetCidrs.length})`} ▾</span>
+                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : (activeScriptMode === 'winrdp' ? `Win RDP :${targetsInfo.rdpPort}` : `${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'} (${targetsInfo.targetCidrs.length})`)} ▾</span>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <div class="oci-seg">
                                     ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict Sync' : 'CIDR Sync'}</button>` : ''}
-                                    <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch Instance IPs</button>
+                                    <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch IPs</button>
+                                    ${winRdpScriptText ? `<button id="tv-oci-sc-tab-winrdp" type="button" class="${activeScriptMode === 'winrdp' ? 'active' : ''}">Win RDP</button>` : ''}
                                 </div>
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (blank = pick by Instance)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
                                 <div style="font-size:10.5px;color:var(--oci-muted);">${targetsInfo.mode === 'strict'
-                                    ? `Adds ${targetsInfo.targetCidrs.length} exact IP(s) and deletes ALL wide CIDRs on Cloud.`
-                                    : `Adds ${targetsInfo.targetCidrs.length} dynamic CIDR(s) and deletes ALL single-IP (/32) rules on Cloud.`}</div>
-                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP rules from Cloud Shell.</div>`}
+                                    ? `TCP on ${targetsInfo.targetCidrs.length} exact IP(s) · deletes wide TCP CIDRs.`
+                                    : `TCP on ${targetsInfo.targetCidrs.length} dynamic CIDR(s) · deletes TCP /32s.`}${targetsInfo.udpRdpLiveOnly
+                                    ? (targetsInfo.liveIp ? ` UDP ${targetsInfo.rdpPort} on ${targetsInfo.liveIp}/32 only (discards older UDP).` : ` UDP ${targetsInfo.rdpPort} waits for live IP.`)
+                                    : ''}</div>
+                            ` : (activeScriptMode === 'winrdp'
+                                ? `<div style="font-size:10.5px;color:var(--oci-muted);">Apply OCI script FIRST, then run in elevated PowerShell on Windows before restarting TermService.</div>`
+                                : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP/UDP rules from Cloud Shell.</div>`)}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                                <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
-                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : (targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script')}</button>
+                                <span style="font-size:10px;color:var(--oci-muted);">${activeScriptMode === 'winrdp' ? 'Run in elevated PowerShell on Windows.' : 'Paste into OCI Console → Cloud Shell (&gt;_).'}</span>
+                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : (activeScriptMode === 'winrdp' ? 'Copy Win Script' : (targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script'))}</button>
                             </div>
                         </div>
                     </details>
 
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);font-size:10.5px;color:var(--oci-muted);">
-                        <label style="display:inline-flex;align-items:center;gap:4px;">Auto
-                            <select id="tv-oci-interval" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
-                                <option value="15" ${this.state.checkIntervalMin === 15 ? 'selected' : ''}>15m</option>
-                                <option value="30" ${this.state.checkIntervalMin === 30 ? 'selected' : ''}>30m</option>
-                                <option value="60" ${this.state.checkIntervalMin === 60 ? 'selected' : ''}>60m</option>
-                                <option value="0" ${this.state.checkIntervalMin === 0 ? 'selected' : ''}>Manual</option>
-                            </select>
-                        </label>
-                        <label style="display:inline-flex;align-items:center;gap:4px;">Cap
-                            <select id="tv-oci-minpref" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
-                                <option value="18" ${this.state.minPrefix === 18 ? 'selected' : ''}>/18</option>
-                                <option value="19" ${this.state.minPrefix === 19 ? 'selected' : ''}>/19</option>
-                                <option value="20" ${this.state.minPrefix === 20 ? 'selected' : ''}>/20</option>
-                                <option value="22" ${this.state.minPrefix === 22 ? 'selected' : ''}>/22</option>
-                                <option value="24" ${this.state.minPrefix === 24 ? 'selected' : ''}>/24</option>
-                            </select>
-                        </label>
-                        <label style="display:inline-flex;align-items:center;gap:4px;min-width:0;">Ports
-                            <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389" style="width:62px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;">
-                        </label>
-                        <button id="tv-oci-disable" type="button" class="oci-btn-link" style="color:var(--oci-muted);padding:0 2px;" title="Hide & disable OCI Firewall on this browser">Disable</button>
+                    <div style="display:flex;flex-direction:column;gap:5px;padding:7px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);font-size:10.5px;color:var(--oci-muted);">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <label style="display:inline-flex;align-items:center;gap:4px;">Auto
+                                <select id="tv-oci-interval" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
+                                    <option value="15" ${this.state.checkIntervalMin === 15 ? 'selected' : ''}>15m</option>
+                                    <option value="30" ${this.state.checkIntervalMin === 30 ? 'selected' : ''}>30m</option>
+                                    <option value="60" ${this.state.checkIntervalMin === 60 ? 'selected' : ''}>60m</option>
+                                    <option value="0" ${this.state.checkIntervalMin === 0 ? 'selected' : ''}>Manual</option>
+                                </select>
+                            </label>
+                            <label style="display:inline-flex;align-items:center;gap:4px;">Cap
+                                <select id="tv-oci-minpref" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
+                                    <option value="18" ${this.state.minPrefix === 18 ? 'selected' : ''}>/18</option>
+                                    <option value="19" ${this.state.minPrefix === 19 ? 'selected' : ''}>/19</option>
+                                    <option value="20" ${this.state.minPrefix === 20 ? 'selected' : ''}>/20</option>
+                                    <option value="22" ${this.state.minPrefix === 22 ? 'selected' : ''}>/22</option>
+                                    <option value="24" ${this.state.minPrefix === 24 ? 'selected' : ''}>/24</option>
+                                </select>
+                            </label>
+                            <label style="display:inline-flex;align-items:center;gap:4px;min-width:0;">Ports
+                                <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389" style="width:62px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;">
+                            </label>
+                            <button id="tv-oci-disable" type="button" class="oci-btn-link" style="color:var(--oci-muted);padding:0 2px;" title="Hide & disable OCI Firewall on this browser">Disable</button>
+                        </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <label style="display:inline-flex;align-items:center;gap:4px;">RDP
+                                <input id="tv-oci-rdp-port" type="text" inputmode="numeric" value="${this._esc(targetsInfo.rdpPort)}" placeholder="3389" title="Custom RDP port (updates TCP port list and live-only UDP rule; never 22)" style="width:48px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;font-variant-numeric:tabular-nums;">
+                            </label>
+                            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:${targetsInfo.udpRdpLiveOnly ? 'var(--oci-ok)' : 'var(--oci-muted)'};" title="Allow UDP on RDP port for current live IP/32 only. Older IPs and SSH stay TCP only.">
+                                <input id="tv-oci-udp-live" type="checkbox" ${targetsInfo.udpRdpLiveOnly ? 'checked' : ''} style="margin:0;">
+                                <span>UDP Live Only</span>
+                            </label>
+                            <span style="font-size:9.5px;white-space:nowrap;">${targetsInfo.udpRdpLiveOnly ? `SSH TCP · Live +U:${targetsInfo.rdpPort}` : 'TCP only'}</span>
+                        </div>
                     </div>
 
                     ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
@@ -2792,6 +2771,38 @@
             if (mpSel) mpSel.onchange = () => { this.state.minPrefix = Number(mpSel.value); this.state.dismissedIp = ''; this._saveState(); this.render(); };
             const portsInp = q('#tv-oci-ports');
             if (portsInp) portsInp.onchange = () => { this.state.targetPorts = portsInp.value.trim() || '22,3389'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
+            const rdpInp = q('#tv-oci-rdp-port');
+            if (rdpInp) {
+                rdpInp.onchange = () => {
+                    const helper = root.TVOciIpGuardUdp;
+                    if (!helper || !helper.isValidCustomRdpPort(rdpInp.value)) {
+                        this.lastStatusMsg = 'RDP port must be 1–65535 and cannot be 22 (SSH).';
+                        rdpInp.value = String(this.state.rdpPort || 3389);
+                        this.render();
+                        return;
+                    }
+                    const oldP = helper.normalizeRdpPort(this.state.rdpPort, 3389);
+                    const newP = Number(rdpInp.value.trim());
+                    this.state.rdpPort = newP;
+                    this.state.targetPorts = helper.syncRdpPortInTcpPorts(this.state.targetPorts, oldP, newP);
+                    this.state.dismissedIp = '';
+                    this.lastStatusMsg = `RDP port set to ${newP} (TCP list: ${this.state.targetPorts}${this.state.udpRdpLiveOnly ? `, live UDP ${newP}` : ''}). Run OCI script before changing Windows.`;
+                    this._saveState();
+                    this.render();
+                };
+            }
+            const udpChk = q('#tv-oci-udp-live');
+            if (udpChk) {
+                udpChk.onchange = () => {
+                    this.state.udpRdpLiveOnly = Boolean(udpChk.checked);
+                    this.state.dismissedIp = '';
+                    this.lastStatusMsg = this.state.udpRdpLiveOnly
+                        ? `Live-only UDP ${this.state.rdpPort || 3389} enabled (older IPs & SSH stay TCP only).`
+                        : 'UDP disabled (TV OCI Guard UDP rules will be pruned on next sync).';
+                    this._saveState();
+                    this.render();
+                };
+            }
 
             this.pop.querySelectorAll('.tv-oci-del-ip').forEach((btn) => {
                 btn.onclick = () => this._removeSavedIp(btn.getAttribute('data-ip'));
@@ -2799,11 +2810,14 @@
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
             if (appendScriptText) {
-                bind('#tv-oci-copy-sync-script', () => this._copyText(appendScriptText, targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
+                bind('#tv-oci-copy-sync-script', async () => this._copyText(await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly }), targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
             }
             bind('#tv-oci-mark-synced', () => this.markCloudSynced(targetsInfo));
             if (activeScriptText) {
-                bind('#tv-oci-copy-script', () => this._copyText(activeScriptText, this.scriptMode === 'export' ? 'OCI Export Script' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script')));
+                const copyLabel = this.scriptMode === 'export'
+                    ? 'OCI Export Script'
+                    : (this.scriptMode === 'winrdp' ? 'Windows RDP Port Script' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
+                bind('#tv-oci-copy-script', async () => this._copyText(this.scriptMode === 'append' ? await generateCompactCloudShellAppendScript({ cidrs: targetsInfo.targetCidrs, targetPorts: targetsInfo.targetPorts, securityListOcid: this.state.securityListOcid || '', enforceMode: targetsInfo.mode, liveIp: targetsInfo.liveIp, rdpPort: targetsInfo.rdpPort, udpRdpLiveOnly: targetsInfo.udpRdpLiveOnly }) : activeScriptText, copyLabel));
             }
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
@@ -2903,6 +2917,7 @@
             });
             bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
+            bind('#tv-oci-sc-tab-winrdp', () => { this.scriptMode = 'winrdp'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             const slInp = q('#tv-oci-sl-ocid');
             if (slInp) {
@@ -2964,6 +2979,7 @@
         parseOciOrPlainInput,
         evaluateGuardState,
         generateCloudShellAppendScript,
+        generateCompactCloudShellAppendScript,
         generateCloudShellExportScript,
     };
 
