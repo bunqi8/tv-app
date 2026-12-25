@@ -110,10 +110,10 @@
         const keys = pMap ? Object.keys(pMap).sort().reverse() : [];
         const isYearly = sel.policy === 'yearly' || String(sel.res || '') === '1';
         const isDailyAll = sel.policy === 'single_forever' || String(sel.res || '').toUpperCase() === 'D';
-        const isRolling30 = sel.policy === 'rolling_30d' || /S$/i.test(String(sel.res || ''));
+        const isMonthly2m = sel.policy === 'monthly_2m' || /S$/i.test(String(sel.res || ''));
         if (!keys.length) {
             const canMig = isBaseTF(sel.res) && Number(sel.barCount || 0) >= 1000 && Boolean(root.TVCacheHub?.migrateToV3);
-            const polText = isYearly ? 'one locked file per year' : (isRolling30 ? 'a single rolling 30-day file' : (sel.policy === 'daily' ? 'one file per day' : 'one single forever file'));
+            const polText = isYearly ? 'one locked file per year' : (isMonthly2m ? 'previous full month + current active month' : (sel.policy === 'daily' ? 'one file per day' : 'one single forever file'));
             return `<div class="cm-card" style="align-items:flex-start;">
                 <span class="cm-card-title">Single-file storage</span>
                 <div style="font-size:11.5px;color:var(--fr-mut);line-height:1.45;">This series is currently stored as one compressed blob (${esc(fmtBytes(sel.totalBytes ?? sel.compressedBytes))}). Splitting it into ${esc(polText)} makes charts load faster and prevents browser memory spikes.</div>
@@ -182,14 +182,14 @@
             </div>`
             : (isDailyAll
                 ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Re-download &amp; Compare (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet).</span></div>`
-                : (isRolling30
-                    ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Refresh &amp; Compare 30d</button><span style="font-size:10.5px;color:var(--fr-mut);">MT5 builds 5s from ticks (copy_ticks_range); older bars auto-trim.</span></div>`
+                : (isMonthly2m
+                    ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Refresh Prev + Active</button><span style="font-size:10.5px;color:var(--fr-mut);">MT5 builds 5s from ticks; keeps prev full month + active month (3rd removed on rollover, rest stay on HF).</span></div>`
                     : ''));
         const desc = isYearly
             ? `Strictly downloads 1m only (${modeTxt}). Older ~15m/~1h/~1D badges show broker-side spacing inside M1. Past years verify both Y.hcc & (Y+1).hcc and default to Keep Existing on conflicts.`
-            : (isDailyAll ? 'Strictly downloads 1D only into one permanent file (all.parquet). Daily defines the true inception anchor for 1m full syncs.' : 'Strictly downloads 5s only into one rolling 30-day file.');
+            : (isDailyAll ? 'Strictly downloads 1D only into one permanent file (all.parquet). Daily defines the true inception anchor for 1m full syncs.' : 'Strictly downloads 5s only into monthly files (prev full month + active month locally; older months archived on HF).');
         return `${h.reviewHtml || ''}${h.hfCardHtml || ''}<div class="cm-card">
-            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m Only · Sealed Past Years' : (isDailyAll ? '1D Single File' : '5s Rolling 30d')}</span></div></div>
+            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m Only · Sealed Past Years' : (isDailyAll ? '1D Single File' : '5s Prev + Active Month')}</span></div></div>
             <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)}</div>
             ${actionRow}
             <div class="cm-part-grid">${tiles}</div>

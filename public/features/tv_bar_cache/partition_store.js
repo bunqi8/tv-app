@@ -1,7 +1,7 @@
 /* OPFS + IndexedDB Partitioned Parquet Store (`window.TVPartitionStore`).
  * Stores base-TF market data cleanly using `TVPartitionPlan`:
  *   - 1T / *T  : daily          (`YYYY-MM-DD.parquet`)
- *   - 5S / *S  : rolling_30d    (`rolling_30d.parquet`, single 30-day rolling file)
+ *   - 5S / *S  : monthly_2m     (`YYYY-MM.parquet`, prev full month + active month; 3rd pruned instantly)
  *   - 1 / 1m   : yearly         (`YYYY.parquet`, sealed immutable past years)
  *   - D / 1D   : single_forever (`all.parquet`, never expires)
  * Uses OPFS primary (outside V8 heap, zero IDB structured-clone stalls) with automatic
@@ -238,7 +238,7 @@
             }
             const storage = await putChunkBytes(key, partId, bytes);
             if (!storage) return { ok: false, error: 'Storage write failed' };
-            const shouldSeal = pol.mode === 'yearly' || pol.mode === 'daily'
+            const shouldSeal = pol.mode === 'yearly' || pol.mode === 'daily' || pol.mode === 'monthly_2m'
                 ? Boolean(info.state === 'sealed' || (incBars > 0 && plan.isPartitionSealed(normRes, partId, Date.now(), 0, true)))
                 : false;
             man.storage = storage;
@@ -259,6 +259,12 @@
                 const cutoff = new Date(Date.now() - plan.ROLLING_30D_MS).toISOString().slice(0, 10);
                 for (const pid of Object.keys(man.partitions)) {
                     if (pid < cutoff) { await delChunkBytes(key, pid); delete man.partitions[pid]; }
+                }
+            } else if (pol.mode === 'monthly_2m' && plan.currentAndPrevYm) {
+                const { prevYm } = plan.currentAndPrevYm(Date.now());
+                // Strictly keep prev full month + current active month; remove 3rd-oldest & legacy rolling_30d instantly!
+                for (const pid of Object.keys(man.partitions)) {
+                    if (pid === 'rolling_30d' || pid < prevYm) { await delChunkBytes(key, pid); delete man.partitions[pid]; }
                 }
             }
             const ok = await putManifest(man);
@@ -364,9 +370,9 @@
                     continue;
                 }
             }
-            if (plan.policyForRes(normRes)?.mode === 'rolling_30d') {
-                const cutoff = nowMs - plan.ROLLING_30D_MS;
-                merged = merged.filter((b) => Number(b.time) >= cutoff);
+            if (plan.policyForRes(normRes)?.mode === 'monthly_2m' && plan.currentAndPrevYm) {
+                const { prevYm } = plan.currentAndPrevYm(nowMs);
+                if (pid === 'rolling_30d' || pid < prevYm) continue;
             }
             if (!merged.length) continue;
             const enc = await encodePartitionParquet(db, merged, plan.safeDirToken(key), pid);

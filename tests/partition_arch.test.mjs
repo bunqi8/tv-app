@@ -6,12 +6,12 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const PP = require('../public/features/tv_bar_cache/partition_plan.js');
 
-test('partition_plan enforces exact strict 3-TF policy: 1m=yearly, 1D=all, 5S=rolling_30d, all others rejected', () => {
+test('partition_plan enforces exact strict 3-TF policy: 1m=yearly, 1D=all, 5S=monthly_2m, all others rejected', () => {
     assert.equal(PP.policyForRes('1').mode, 'yearly');
     assert.equal(PP.policyForRes('1m').mode, 'yearly');
     assert.equal(PP.policyForRes('D').mode, 'single_forever');
     assert.equal(PP.policyForRes('1D').mode, 'single_forever');
-    assert.equal(PP.policyForRes('5S').mode, 'rolling_30d');
+    assert.equal(PP.policyForRes('5S').mode, 'monthly_2m');
     for (const bad of ['1S', '10S', '1T', '100T', '2', '5', '15', '60', '240', 'W', '1W', 'M', '1M']) {
         assert.equal(PP.normalizeBaseRes(bad), '', `should reject non-3-TF ${bad}`);
         assert.equal(PP.policyForRes(bad), null);
@@ -22,7 +22,7 @@ test('listPartitionsForRange and splitBarsByPartition use strict half-open UTC b
     const now = Date.parse('2026-12-24T17:00:00Z');
     assert.deepEqual(PP.listPartitionsForRange('1', Date.parse('2024-12-31T23:59:00Z'), Date.parse('2026-01-01T00:01:00Z'), now), ['2024', '2025', '2026']);
     assert.deepEqual(PP.listPartitionsForRange('D', Date.parse('2004-06-11T00:00:00Z'), now, now), ['all']);
-    assert.deepEqual(PP.listPartitionsForRange('5S', Date.parse('2025-01-01T00:00:00Z'), now, now), ['rolling_30d']);
+    assert.deepEqual(PP.listPartitionsForRange('5S', Date.parse('2025-01-01T00:00:00Z'), now, now), ['2026-11', '2026-12']);
     assert.deepEqual(PP.listPartitionsForRange('1T', now - 2 * PP.DAY_MS, now, now), []);
 
     const bars = [
@@ -33,23 +33,26 @@ test('listPartitionsForRange and splitBarsByPartition use strict half-open UTC b
     assert.equal(m.get('2025').length, 1);
     assert.equal(m.get('2026').length, 1);
 
-    // rolling_30d trims bars older than 30d automatically
+    // monthly_2m keeps strictly prev full month (2026-11) + active current month (2026-12); drops 3rd (2026-10)
     const secBars = [
-        { time: now - 35 * PP.DAY_MS, open: 1, high: 1, low: 1, close: 1, volume: 1 },
-        { time: now - 2 * PP.DAY_MS, open: 2, high: 2, low: 2, close: 2, volume: 1 },
+        { time: Date.parse('2026-10-31T23:59:55Z'), open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { time: Date.parse('2026-11-01T00:00:00Z'), open: 2, high: 2, low: 2, close: 2, volume: 1 },
+        { time: Date.parse('2026-12-24T16:59:55Z'), open: 3, high: 3, low: 3, close: 3, volume: 1 },
     ];
     const sm = PP.splitBarsByPartition('5S', secBars, now);
-    assert.equal(sm.get('rolling_30d').length, 1);
-    assert.equal(sm.get('rolling_30d')[0].close, 2);
+    assert.equal(sm.has('2026-10'), false);
+    assert.equal(sm.get('2026-11').length, 1);
+    assert.equal(sm.get('2026-12').length, 1);
 });
 
-test('isPartitionSealed seals only closed gapless yearly/daily chunks', () => {
+test('isPartitionSealed seals only closed gapless yearly/monthly chunks', () => {
     const now = Date.parse('2026-12-24T17:00:00Z');
     assert.equal(PP.isPartitionSealed('1', '2025', now, 0, true), true);
     assert.equal(PP.isPartitionSealed('1', '2025', now, 1, true), false);
     assert.equal(PP.isPartitionSealed('1', '2026', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('D', 'all', now, 0, true), false);
-    assert.equal(PP.isPartitionSealed('5S', 'rolling_30d', now, 0, true), false);
+    assert.equal(PP.isPartitionSealed('5S', '2026-11', now, 0, true), true);
+    assert.equal(PP.isPartitionSealed('5S', '2026-12', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('1T', '2026-12-22', now, 0, true), false);
     assert.equal(PP.isPartitionSealed('1T', '2026-12-24', now, 0, true), false);
 });
@@ -110,7 +113,7 @@ test('classifyPartitionResolution, sealed immutability, open OPFS gap fix, and y
     assert.equal(PP.classifyPartitionResolution('1', '2019', { bars: 24843 }), '15m');
     assert.equal(PP.classifyPartitionResolution('1', '2026', { bars: 507464 }), '1m');
     assert.equal(PP.classifyPartitionResolution('D', 'all', { bars: 5680 }), '1D');
-    assert.equal(PP.classifyPartitionResolution('5S', 'rolling_30d', { bars: 2000 }), '5S');
+    assert.equal(PP.classifyPartitionResolution('5S', '2026-11', { bars: 2000 }), '5S');
 
     const readRel = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
     const storeSrc = readRel('public/features/tv_bar_cache/partition_store.js');

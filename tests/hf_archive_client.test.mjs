@@ -32,8 +32,14 @@ test('TVHfArchiveClient rejects SHA mismatch and builds offline fallback manifes
     const prevStore = globalThis.TVPartitionStore;
     const sampleBytes = new Uint8Array([80, 65, 82, 49, 1, 2, 3]);
     globalThis.TVPartitionStore = { sha256Hex: async () => 'deadbeef' };
+    let manifestHits = 0;
     globalThis.fetch = async (url) => {
-        if (String(url).includes('/manifests/')) {
+        const u = String(url);
+        if (u.endsWith('/catalog.json') || u.includes('/catalog.json?')) {
+            return { ok: true, status: 200, json: async () => ({ symbols: { 'fivepercentonline-real/BTCUSD': {} } }) };
+        }
+        if (u.includes('/manifests/')) {
+            manifestHits++;
             return {
                 ok: true, status: 200,
                 json: async () => ({
@@ -49,6 +55,11 @@ test('TVHfArchiveClient rejects SHA mismatch and builds offline fallback manifes
         return { ok: true, status: 200, arrayBuffer: async () => sampleBytes.buffer };
     };
     try {
+        // Unarchived server MUST return null from catalog.json check with ZERO manifest 404 requests!
+        const missing = await HFA.fetchSymbolManifest('MT5@DERIV-DEMO', 'BTCUSD');
+        assert.equal(missing, null);
+        assert.equal(manifestHits, 0, 'unarchived deriv-demo must never trigger manifest 404');
+
         const bad = await HFA.tryFetchSealedPartition('MT5@FIVEPERCENTONLINE-REAL', 'BTCUSD', '1', '2025');
         assert.equal(bad.ok, false);
         assert.equal(bad.reason, 'sha_mismatch');

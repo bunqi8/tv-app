@@ -13,6 +13,8 @@
     const MAN_TTL_MS = 15 * 60 * 1000;
     const MISS_TTL_MS = 10 * 60 * 1000;
     const _manCache = new Map(); // `${repo}::${srv}/${sym}` -> { atMs, miss, data }
+    const _catCache = new Map(); // `${repo}` -> { atMs, miss, data }
+    const _catInFlight = new Map(); // repo -> Promise
 
     function sanitizeServerSlug(brokerOrServer) {
         const raw = String(brokerOrServer || '').replace(/^MT5@/i, '').trim().toLowerCase();
@@ -80,6 +82,35 @@
         };
     }
 
+    async function fetchCatalog(brokerNs, signal, opts = {}) {
+        const repo = repoForBroker(brokerNs);
+        const hit = _catCache.get(repo);
+        if (!opts?.force && hit && (Date.now() - hit.atMs) < (hit.miss ? MISS_TTL_MS : MAN_TTL_MS)) {
+            return hit.miss ? null : hit.data;
+        }
+        if (!opts?.force && _catInFlight.has(repo)) return _catInFlight.get(repo);
+        const rawBase = `https://huggingface.co/datasets/${repo}/resolve/main/catalog.json`;
+        const url = opts?.force ? `${rawBase}?t=${Date.now()}` : rawBase;
+        const p = (async () => {
+            const resp = await fetchWithTimeout(url, signal);
+            if (!resp || !resp.ok) {
+                _catCache.set(repo, { atMs: Date.now(), miss: true, data: null });
+                return null;
+            }
+            try {
+                const data = await resp.json();
+                if (data && typeof data.symbols === 'object') {
+                    _catCache.set(repo, { atMs: Date.now(), miss: false, data });
+                    return data;
+                }
+            } catch (_) {}
+            _catCache.set(repo, { atMs: Date.now(), miss: true, data: null });
+            return null;
+        })().finally(() => { _catInFlight.delete(repo); });
+        _catInFlight.set(repo, p);
+        return p;
+    }
+
     async function fetchSymbolManifest(brokerNs, symbol, signal, opts = {}) {
         const repo = repoForBroker(brokerNs);
         const srv = sanitizeServerSlug(brokerNs);
@@ -88,6 +119,13 @@
         const hit = _manCache.get(ck);
         if (!opts?.force && hit && (Date.now() - hit.atMs) < (hit.miss ? MISS_TTL_MS : MAN_TTL_MS)) {
             return hit.miss ? null : hit.data;
+        }
+        // Pre-check catalog.json first (1 tiny 200 OK JSON) so unarchived servers/tickers NEVER trigger red 404s!
+        const cat = await fetchCatalog(brokerNs, signal, opts);
+        if (cat && cat.symbols && !cat.symbols[`${srv}/${sym}`]) {
+            _manCache.set(ck, { atMs: Date.now(), miss: true, data: null });
+            if (_manCache.size > 150) _manCache.delete(_manCache.keys().next().value);
+            return null;
         }
         const rawBase = `https://huggingface.co/datasets/${repo}/resolve/main/manifests/${srv}/${sym}.json`;
         const url = opts?.force ? `${rawBase}?t=${Date.now()}` : rawBase;
@@ -217,12 +255,12 @@
         };
     }
 
-    function clearCache() { _manCache.clear(); }
+    function clearCache() { _manCache.clear(); _catCache.clear(); _catInFlight.clear(); }
 
     const api = {
         DEFAULT_MT5_REPO, DEFAULT_FYERS_REPO,
         sanitizeServerSlug, sanitizeSymbolSlug, repoForBroker, tfDirForRes,
-        isArchivedPartEligible, getTickerHfLinks, fetchSymbolManifest,
+        isArchivedPartEligible, getTickerHfLinks, fetchCatalog, fetchSymbolManifest,
         compareSeriesWithHf, tryFetchSealedPartition, buildFallbackManifest, clearCache,
     };
     if (root) root.TVHfArchiveClient = api;
