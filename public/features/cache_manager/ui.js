@@ -100,7 +100,7 @@
             if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls4', { immediate: true }).catch(() => {}));
             if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261225cpv2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVpsDrawer) loads.push(global.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261225cvd1', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheGapPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261225cgp1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheGapPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261225cgp2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci6', { immediate: true }).catch(() => {}));
             if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261225frb2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc12', { immediate: true }).catch(() => {}));

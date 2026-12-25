@@ -90,7 +90,8 @@
         if (n === 1) return `M1=${d.target_m1_bars ?? 0} · D1=${d.target_d1_bars ?? 0} · from()=${d.copy_rates_from_day_bars ?? 0}${d.spacing?.is_uniform_coarse ? ` · ${d.spacing.step_label} uniform (${d.spacing.span_hours}h)` : ''}${d.elapsed_ms ? ` · ${d.elapsed_ms}ms` : ''}`;
         if (n === 2) {
             const t = d.tf_counts || {};
-            return `M5=${t.M5 ?? 0} · M15=${t.M15 ?? 0} · H1=${t.H1 ?? 0} · D1=${t.D1 ?? 0} · ticks=${d.ticks_count ?? '?'}${d.elapsed_ms ? ` · ${d.elapsed_ms}ms` : ''}`;
+            const tk = d.ticks_count >= 0 ? `ticks=${d.ticks_count}` : `ticks=skipped (no .tkc)`;
+            return `M5=${t.M5 ?? 0} · M15=${t.M15 ?? 0} · H1=${t.H1 ?? 0} · D1=${t.D1 ?? 0} · ${tk}${d.elapsed_ms ? ` · ${d.elapsed_ms}ms` : ''}`;
         }
         if (n === 3) return d.ok ? `Native M1=${d.data?.m1_bars ?? 0}, M5=${d.data?.m5_bars ?? 0}, H1=${d.data?.h1_bars ?? 0}, ticks=${d.data?.ticks ?? 0}` : (d.note || d.status || 'Not running');
         if (n === 4) return d.note || `${d.year}.hcc = ${d.hcc_bytes || 0} B · staged M1=${d.staged_1m_day_bars || 0}`;
