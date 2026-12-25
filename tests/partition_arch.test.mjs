@@ -127,5 +127,5 @@ test('classifyPartitionResolution, sealed immutability, open OPFS gap fix, and y
     assert.ok(hubSrc.includes('verifiedSpans') && hubSrc.includes('p.bars || 0) >= 400000'), 'cache_hub must include verified open OPFS partitions to kill false active-year gaps');
 
     const detSrc = readRel('public/features/cache_manager/detail_view.js');
-    assert.ok(detSrc.includes('tv-cm-year-pick') && detSrc.includes('data-cm-part-dl') && detSrc.includes('cm-ptile-res') && detSrc.includes('Sync Full History (1 file)'), 'detail_view must expose year picker, missing year tiles, resolution badges, and 1D single-file sync');
+    assert.ok(detSrc.includes('tv-cm-year-pick') && detSrc.includes('data-cm-part-dl') && detSrc.includes('cm-ptile-res') && detSrc.includes('Re-download &amp; Compare (1 file)'), 'detail_view must expose year picker, missing year tiles, resolution badges, and 1D single-file diff sync');
 });

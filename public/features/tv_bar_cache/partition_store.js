@@ -386,9 +386,40 @@
         await idbOp(MAN_STORE, 'readwrite', (st) => st.delete(key));
     }
 
+    async function getChunkForDiff(broker, symbol, res, partId) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes) return null;
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        const man = await getManifest(key, { fresh: true });
+        const meta = man?.partitions?.[partId];
+        if (!meta) return null;
+        const bytes = await getChunkBytes(key, partId, meta.storage || man?.storage);
+        return bytes ? { bytes, meta, key } : null;
+    }
+
+    async function encodeMergedBars(broker, symbol, res, partId, bars, opts = {}) {
+        const plan = P();
+        const normRes = plan?.normalizeBaseRes(res);
+        if (!normRes || !Array.isArray(bars) || !bars.length) return { ok: false, error: 'Empty merge' };
+        let db = root.db;
+        if (!db && typeof root._tvWaitForDuckDB === 'function') db = await root._tvWaitForDuckDB(8000);
+        if (!db) return { ok: false, error: 'DuckDB unavailable' };
+        const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
+        const enc = await encodePartitionParquet(db, bars, plan.safeDirToken(key), partId);
+        if (!enc.u8) return { ok: false, error: 'Parquet encode failed' };
+        const sealed = Boolean(opts.sealed ?? plan.isPartitionSealed(normRes, partId, Date.now(), 0, true));
+        return writeRawChunk(broker, symbol, normRes, partId, enc.u8, {
+            bars: enc.bars, minMs: enc.minMs, maxMs: enc.maxMs,
+            codec: enc.codec, priceScale: enc.priceScale,
+            state: sealed ? 'sealed' : 'open', forceRefresh: Boolean(opts.forceRefresh),
+        });
+    }
+
     const api = {
         DB_NAME, OPFS_ROOT, sha256Hex,
         getManifest, putManifest, listManifests, summarizeManifest,
+        getChunkForDiff, encodeMergedBars,
         writeRawChunk, saveBars, readBars, migrateLegacySeries, deleteSeries,
     };
     if (root) root.TVPartitionStore = api;

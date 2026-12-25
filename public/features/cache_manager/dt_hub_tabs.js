@@ -9,11 +9,14 @@
         if (typeof root.TVLazyLoadFeature !== 'function') return;
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp2', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps5', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps6', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy6', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch9', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms3', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm13', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms4', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd5', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm14', { immediate: true }).catch(() => {}),
         ]);
     }
 
@@ -76,6 +79,10 @@
         };
         if (btnT) btnT.onclick = () => switchTo('timing');
         if (btnC) btnC.onclick = () => switchTo('cache');
+        if (!closeBtn.dataset.cmDiffCleanup) {
+            closeBtn.dataset.cmDiffCleanup = '1';
+            closeBtn.addEventListener('click', () => root.TVCacheManagerUI?.clearDiffReview?.());
+        }
         switchTo(defaultTab === 'cache' ? 'cache' : 'timing');
     }
 

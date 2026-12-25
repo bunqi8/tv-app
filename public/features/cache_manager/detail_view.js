@@ -33,7 +33,7 @@
         if (it.tier === 'daily') return { main: 'Kept Forever', sub: 'Daily history never auto-deletes' };
         if (it.tier === 'seconds') return { main: 'Last 30 Days', sub: it.ttlInfo?.label || 'Older bars trimmed automatically' };
         const lbl = String(it.ttlInfo?.label || '').replace(/^\d+d idle ·\s*/i, '');
-        return { main: lbl ? `Auto-clean in ${lbl}` : 'Auto-clean (7d idle)', sub: 'Opening chart resets timer' };
+        return { main: lbl || '7d idle TTL', sub: 'Opening chart resets timer' };
     }
 
     function friendlyActivityBadge(c, fmtDur) {
@@ -68,10 +68,11 @@
         const toDateVal = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
         const defFrom = toDateVal(minS || nowSec - 90 * 86400);
         const defTo = toDateVal(maxS || nowSec);
+        const reviewHtml = h.reviewHtml || '';
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${unusedNotice}${gapAlert}
+        return `${reviewHtml}${unusedNotice}${gapAlert}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -97,7 +98,7 @@
                 <span style="color:var(--fr-mut);">→</span>
                 <input id="tv-cm-to" type="date" class="cm-inp" value="${defTo}" />
                 <button id="tv-cm-fetch-range" type="button" class="cm-btn cm-btn-pri">Download Missing</button>
-                <button id="tv-cm-force-range" type="button" class="cm-btn">Re-download</button>
+                <button id="tv-cm-force-range" type="button" class="cm-btn" title="Downloads fresh data and compares before changing local files (default = Keep Existing)">Re-download &amp; Compare</button>
             </div>
         </div>`;
     }
@@ -138,38 +139,38 @@
             }
             const sealed = p.state === 'sealed';
             const resLbl = plan?.classifyPartitionResolution ? plan.classifyPartitionResolution(sel.res, pid, p) : '';
-            const isConfirm = Boolean(sealed && confirmPartId === pid);
             const isFull = resLbl === '1m' || resLbl === '1D' || resLbl === '5S' || resLbl === '1S';
-            const resBadge = resLbl ? `<span class="cm-ptile-res${isFull ? ' full' : ''}" title="${resLbl !== '1m' && isYearly ? `Broker stores ${pid} at ~${resLbl} resolution (verified)` : `${resLbl} resolution`}">${esc(resLbl)}</span>` : '';
-            const tip = isConfirm
-                ? `Click again to force re-download locked year ${pid}`
-                : (sealed
-                    ? `Locked (${resLbl || 'verified'}) — click twice to force re-download ${pid}`
-                    : `Click to refresh active window ${pid}`);
-            const stTxt = isConfirm ? 'Confirm?' : (sealed ? 'Locked' : 'Live');
-            return `<button type="button" class="cm-ptile ${isConfirm ? 'confirm' : (sealed ? 'sealed' : 'open')}" data-cm-part-redl="${esc(pid)}" data-cm-sealed="${sealed ? '1' : '0'}" title="${esc(tip)}">
+            const isBrokerCoarse = Boolean(isYearly && resLbl && resLbl !== '1m');
+            const badgeTxt = isBrokerCoarse ? `~${resLbl}` : resLbl;
+            const resBadge = badgeTxt ? `<span class="cm-ptile-res${isFull && !isBrokerCoarse ? ' full' : ''}" title="${isBrokerCoarse ? `Downloaded strictly as 1m (M1) — broker only stores ~${resLbl} spacing for ${pid}` : `${resLbl} resolution`}">${esc(badgeTxt)}</span>` : '';
+            const tip = sealed
+                ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}) — click to re-download & compare changes (safe, default keeps existing)`
+                : `Active window ${pid} — click to re-download & compare changes`;
+            const stTxt = sealed ? 'Locked' : 'Live';
+            return `<button type="button" class="cm-ptile ${sealed ? 'sealed' : 'open'}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
                 <div style="display:flex;align-items:center;gap:4px;width:100%;"><span class="cm-ptile-id">${esc(pid === 'all' ? 'All History' : (pid === 'rolling_30d' ? 'Last 30d' : pid))}</span>${resBadge}</div>
                 <span class="cm-ptile-sub">${esc(fmtBytes(p.bytes || 0))} · ${esc(fmtBarsCompact(p.bars || 0))}</span>
                 <span class="cm-ptile-st">${esc(stTxt)}</span>
             </button>`;
         }).join('');
-        const pickerOpts = isYearly ? Array.from({ length: curYr - 2003 }, (_, i) => curYr - i).map((y) => `<option value="${y}">${y}${pMap[String(y)] ? (pMap[String(y)].state === 'sealed' ? ' (Locked)' : ' (Live)') : ' (+)'}</option>`).join('') : '';
+        const pickerOpts = isYearly ? Array.from({ length: curYr - 2003 }, (_, i) => curYr - i).map((y) => `<option value="${y}">${y}${pMap[String(y)] ? (pMap[String(y)].state === 'sealed' ? ' (Locked)' : ' (Live)') : ' (Missing)'}</option>`).join('') : '';
         const actionRow = isYearly
             ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <select id="tv-cm-year-pick" class="cm-inp" style="height:26px;">${pickerOpts}</select>
-                <button id="tv-cm-year-dl" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Download Year</button>
-                ${missingYears.length ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">Download ${missingYears.length} Missing Year${missingYears.length === 1 ? '' : 's'}</button>` : ''}
+                <button id="tv-cm-year-dl" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Download / Compare Year</button>
+                <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm" title="Re-downloads every cached year one by one, auto-merges pure additions, and asks review before any edit/removal">Full Re-download &amp; Compare</button>
+                ${missingYears.length ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">Download ${missingYears.length} Missing</button>` : ''}
             </div>`
             : (isDailyAll
-                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-sync-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync Full History (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays compact in one forever file.</span></div>`
+                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Re-download &amp; Compare (1 file)</button><span style="font-size:10.5px;color:var(--fr-mut);">Daily stays in one permanent file (all.parquet).</span></div>`
                 : (isRolling30
-                    ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-sync-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Refresh Last 30d</button><span style="font-size:10.5px;color:var(--fr-mut);">Older 5s bars auto-trim to cap storage.</span></div>`
+                    ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Refresh &amp; Compare 30d</button><span style="font-size:10.5px;color:var(--fr-mut);">Older 5s bars auto-trim to cap storage.</span></div>`
                     : ''));
         const desc = isYearly
-            ? 'Completed years seal permanently once downloaded so background sync never modifies them. Click any missing year to download, or click a Locked year twice to force refresh.'
-            : (isDailyAll ? 'Daily history is stored in one single permanent file (`all.parquet`).' : 'Rolling 30-day file auto-updates with recent bars.');
-        return `<div class="cm-card">
-            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><span class="cm-pill ok">${isYearly ? 'Sealed Past Years' : (isDailyAll ? 'Single File' : 'Rolling 30d')}</span></div>
+            ? 'Strictly downloads 1m only (other intraday timeframes derive automatically). Older ~15m/~1h/~1D badges show broker-side spacing inside M1. Click any year to verify changes safely — conflicts discard by default unless confirmed.'
+            : (isDailyAll ? 'Strictly downloads 1D only into one permanent file (all.parquet). Re-downloads compare before applying.' : 'Strictly downloads 5s only into one rolling 30-day file.');
+        return `${h.reviewHtml || ''}<div class="cm-card">
+            <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><span class="cm-pill ok">${isYearly ? '1m Only · Sealed Past Years' : (isDailyAll ? '1D Single File' : '5s Rolling 30d')}</span></div>
             <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)}</div>
             ${actionRow}
             <div class="cm-part-grid">${tiles}</div>

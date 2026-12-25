@@ -152,7 +152,39 @@
         };
     }
 
-    const api = { CONCURRENCY, fetchManifestWsFirst, syncSeriesPartitions };
+    async function fetchRawChunkBytes(target, sym, res, p, signal, forceRefresh = true) {
+        const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}${forceRefresh ? '&force_refresh=1' : ''}`;
+        for (let attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+            if (signal?.aborted) return { ok: false, aborted: true };
+            try {
+                const resp = await fetch(url, { method: 'GET', headers: target.headers, signal });
+                if (!resp?.ok) throw new Error(`HTTP ${resp?.status || 0}`);
+                const ct = String(resp.headers.get('Content-Type') || '');
+                if (ct.includes('application/json')) {
+                    const j = await resp.json();
+                    return { ok: true, empty: true, bars: Number(j.bars || 0), partId: p.part_id, u8: null };
+                }
+                const u8 = new Uint8Array(await resp.arrayBuffer());
+                const sha256 = String(resp.headers.get('X-Content-SHA256') || p.sha256 || '').toLowerCase();
+                const bars = Number(resp.headers.get('X-Bar-Count') || p.bars || 0);
+                const priceScale = Number(resp.headers.get('X-Price-Scale') || p.price_scale || 0);
+                const codec = String(resp.headers.get('X-Parquet-Codec') || p.codec || 'parquet_zstd');
+                const rawState = String(resp.headers.get('X-Partition-State') || p.state || 'open');
+                const autoSeal = Boolean(bars > 0 && root.TVPartitionPlan?.isPartitionSealed?.(res, p.part_id, Date.now(), 0, true));
+                const state = (rawState === 'sealed' || autoSeal) ? 'sealed' : 'open';
+                const minMs = Number(resp.headers.get('X-Earliest-Ms') || p.min_ms || 0);
+                const maxMs = Number(resp.headers.get('X-Latest-Ms') || p.max_ms || 0);
+                return { ok: true, empty: false, partId: p.part_id, u8, sha256, bars, priceScale, codec, state, minMs, maxMs };
+            } catch (err) {
+                if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true };
+                if (attempt >= MAX_CHUNK_RETRIES) return { ok: false, error: String(err?.message || err), partId: p.part_id };
+                await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+            }
+        }
+        return { ok: false, error: 'Retry exhausted', partId: p.part_id };
+    }
+
+    const api = { CONCURRENCY, fetchManifestWsFirst, fetchRawChunkBytes, syncSeriesPartitions };
     if (root) root.TVPartitionSync = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
