@@ -119,15 +119,16 @@
         await idbOp(CHK_STORE, 'readwrite', (st) => st.delete(chunkId(key, partId)));
     }
 
-    async function withPartLock(key, partId, fn) {
-        if (root.TVBarCacheTabSync?.withCrossTabLock) return root.TVBarCacheTabSync.withCrossTabLock(`${key}::${partId}`, fn);
+    async function withSeriesLock(key, fn) {
+        if (root.TVBarCacheTabSync?.withCrossTabLock) return root.TVBarCacheTabSync.withCrossTabLock(`part_man::${key}`, fn);
         return fn();
     }
 
-    async function getManifest(key) {
-        if (_manCache.has(key)) return _manCache.get(key);
+    async function getManifest(key, opts = {}) {
+        if (!opts.fresh && _manCache.has(key)) return _manCache.get(key);
         const rec = await idbOp(MAN_STORE, 'readonly', (st) => st.get(key));
         if (rec) _manCache.set(key, rec);
+        else _manCache.delete(key);
         return rec || null;
     }
 
@@ -217,21 +218,27 @@
         const normRes = plan?.normalizeBaseRes(res);
         if (!normRes) return { ok: false, error: `Derived TF '${res}' rejected` };
         const key = `${String(broker || '').toUpperCase()}:${String(symbol || '').toUpperCase()}::${normRes}`;
-        return withPartLock(key, partId, async () => {
+        return withSeriesLock(key, async () => {
             const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
             const gotSha = await sha256Hex(bytes);
             if (info.sha256 && gotSha && gotSha !== String(info.sha256).toLowerCase()) {
                 return { ok: false, error: 'SHA-256 mismatch' };
             }
+            const pol = plan.policyForRes(normRes);
+            // Always re-read fresh manifest from IDB under series lock so sibling tabs never clobber partitions
+            const man = (await getManifest(key, { fresh: true })) || { schema_ver: plan.SCHEMA_VER, key, broker: String(broker || '').toUpperCase(), symbol: String(symbol || '').toUpperCase(), res: normRes, policy: pol.mode, tier: pol.tier, tz_basis: 'utc_epoch_ms', storage: 'opfs', partitions: {} };
+            const prevPart = man.partitions?.[partId] || null;
+            const incBars = Number(info.bars || 0);
+            if (prevPart && Number(prevPart.bars || 0) > incBars && !info.forceRefresh) {
+                return { ok: true, skippedDowngrade: true, storage: prevPart.storage || man.storage || 'opfs', sha256: prevPart.sha256 || '', bytes: Number(prevPart.bytes || 0), bars: Number(prevPart.bars || 0), partId };
+            }
             const storage = await putChunkBytes(key, partId, bytes);
             if (!storage) return { ok: false, error: 'Storage write failed' };
-            const pol = plan.policyForRes(normRes);
-            const man = (await getManifest(key)) || { schema_ver: plan.SCHEMA_VER, key, broker: String(broker || '').toUpperCase(), symbol: String(symbol || '').toUpperCase(), res: normRes, policy: pol.mode, tier: pol.tier, tz_basis: 'utc_epoch_ms', storage, partitions: {} };
             man.storage = storage;
             man.partitions[partId] = {
                 sha256: gotSha || String(info.sha256 || ''),
                 bytes: bytes.byteLength,
-                bars: Number(info.bars || 0),
+                bars: incBars,
                 min_ms: Number(info.minMs || 0),
                 max_ms: Number(info.maxMs || 0),
                 codec: String(info.codec || 'parquet_zstd'),
@@ -332,7 +339,7 @@
         const buckets = plan.splitBarsByPartition(normRes, closedBars, nowMs);
         let written = 0, totalBytes = 0;
         for (const [pid, incBars] of buckets.entries()) {
-            const man = await getManifest(key);
+            const man = await getManifest(key, { fresh: true });
             const existingMeta = man?.partitions?.[pid];
             let merged = incBars;
             if (existingMeta) {
@@ -343,6 +350,8 @@
                     for (const b of oldBars) map.set(Number(b.time), b);
                     for (const b of incBars) map.set(Number(b.time), b);
                     merged = Array.from(map.values()).sort((a, b) => a.time - b.time);
+                } else if (Number(existingMeta.bars || 0) > incBars.length) {
+                    continue;
                 }
             }
             if (plan.policyForRes(normRes)?.mode === 'rolling_30d') {

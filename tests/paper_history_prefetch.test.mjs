@@ -539,8 +539,11 @@ test('partition_sync emits live progress + forceRefresh/onlyPartId, and prefetch
             { forceRefresh: true, onlyPartId: '2024' }
         );
         assert.equal(resForce.downloaded, 1);
-        assert.ok(fetchedUrls.some((u) => u.includes('part_id=2024')));
+        assert.ok(fetchedUrls.some((u) => u.includes('part_id=2024') && u.includes('force_refresh=1')));
         assert.equal(fetchedUrls.some((u) => u.includes('part_id=2025')), false);
+
+        const psStoreSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache/partition_store.js'), 'utf8');
+        assert.ok(psStoreSrc.includes('getManifest(key, { fresh: true })') && psStoreSrc.includes('skippedDowngrade: true'), 'partition_store must lock per series, read fresh manifest, and prevent bar-count downgrades');
 
         const tgt = php.resolveMt5BridgeTargetForBroker('MT5@DERIV-DEMO', null);
         assert.equal(tgt?.accountId, 'a2');

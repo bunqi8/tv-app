@@ -120,7 +120,7 @@
     async function ensureSyncDeps() {
         const loads = [];
         if (typeof global.TVLazyLoadFeature === 'function') {
-            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy3', { immediate: true }).catch(() => {}));
+            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy4', { immediate: true }).catch(() => {}));
             if (!global.TVPaperHistoryPrefetch) loads.push(global.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }).catch(() => {}));
         }
         if (loads.length) await Promise.all(loads);

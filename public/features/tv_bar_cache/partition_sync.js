@@ -55,8 +55,8 @@
         return hRes.ok ? { ...hRes, transport: 'http' } : hRes;
     }
 
-    async function downloadOneChunk(target, sym, res, p, signal) {
-        const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}`;
+    async function downloadOneChunk(target, sym, res, p, signal, forceRefresh = false) {
+        const url = `${target.base}/api/history/partitions/chunk?symbol=${encodeURIComponent(sym)}&part_id=${encodeURIComponent(p.part_id)}&resolution=${encodeURIComponent(res)}&from_ts=${Number(p.from_ts || 0)}&to_ts=${Number(p.to_ts || 0)}&account_id=${encodeURIComponent(target.accountId || '')}${forceRefresh ? '&force_refresh=1' : ''}`;
         for (let attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
             if (signal?.aborted) return { ok: false, aborted: true };
             try {
@@ -75,9 +75,9 @@
                 const state = String(resp.headers.get('X-Partition-State') || p.state || 'open');
                 const minMs = Number(resp.headers.get('X-Earliest-Ms') || p.min_ms || 0);
                 const maxMs = Number(resp.headers.get('X-Latest-Ms') || p.max_ms || 0);
-                const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, u8, { sha256: hdrSha, bars, priceScale, codec, state, minMs, maxMs });
+                const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, u8, { sha256: hdrSha, bars, priceScale, codec, state, minMs, maxMs, forceRefresh });
                 if (!wr.ok) throw new Error(wr.error || 'Chunk write failed');
-                return { ok: true, bars, bytes: wr.bytes, partId: p.part_id, storage: wr.storage };
+                return { ok: true, bars: Number(wr.bars ?? bars), bytes: wr.bytes, partId: p.part_id, storage: wr.storage, skippedDowngrade: Boolean(wr.skippedDowngrade) };
             } catch (err) {
                 if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true };
                 if (attempt >= MAX_CHUNK_RETRIES) return { ok: false, error: String(err?.message || err), partId: p.part_id };
@@ -106,7 +106,7 @@
         const remote = mResp.data;
         if (!remote?.success || !Array.isArray(remote.partitions)) return { handled: false, fallbackReason: remote?.error || 'Invalid manifest' };
         const key = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${normRes}`;
-        const localMan = await store.getManifest(key);
+        const localMan = await store.getManifest(key, { fresh: true });
         const scopedParts = opts.onlyPartId
             ? remote.partitions.filter((p) => String(p.part_id) === String(opts.onlyPartId))
             : remote.partitions;
@@ -133,7 +133,7 @@
                 const idx = cursor++;
                 const p = todo[idx];
                 opts.onProgress?.({ phase: 'downloading', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, partId: p.part_id, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${p.part_id} (${done + 1}/${total})`, errors: errors.slice(0, 3) });
-                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal);
+                const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal, Boolean(opts.forceRefresh));
                 done++;
                 if (resOne.aborted) { aborted = true; return; }
                 if (resOne.ok) { totalBars += Number(resOne.bars || 0); totalBytes += Number(resOne.bytes || 0); }
