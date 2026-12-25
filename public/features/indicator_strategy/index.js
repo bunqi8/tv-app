@@ -130,7 +130,7 @@
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_plan.js?v=20261225pp2`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_store.js?v=20261225ps5`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/partition_sync.js?v=20261225psy5`, { immediate: true }),
-                root.TVLazyLoadFeature(`features/tv_bar_cache/cache_hub.js?v=20261225ch8`, { immediate: true }),
+                root.TVLazyLoadFeature(`features/tv_bar_cache/cache_hub.js?v=20261225ch9`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/parquet_delta.js?v=20261224pd2`, { immediate: true }),
                 root.TVLazyLoadFeature(`features/tv_bar_cache/gap_auto_heal.js?v=20261225gah4`, { immediate: true }),
                 root.TVLazyLoadFeature(`${BASE}range_cache_math.js?v=20261224rcm2`, { immediate: true }),

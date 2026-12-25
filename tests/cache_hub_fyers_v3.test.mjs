@@ -158,6 +158,44 @@ test('Re-dl avoids destructive resetSeriesCoverage, run_cache falls back to list
     }
 });
 
+test('listUnifiedSeries clears stale covered and pre-inception failedSpans while keeping real uncovered ones', async () => {
+    const startSec = Math.floor(Date.UTC(2013, 10, 14) / 1000);
+    globalThis.TVBarCache = {
+        listAllCaches: async () => [{
+            key: 'MT5@5ERS:BTCUSD::1', broker: 'MT5@5ERS', symbol: 'BTCUSD', res: '1',
+            barCount: 100000, compressedBytes: 1000000, earliestMs: startSec * 1000, latestMs: Date.UTC(2026, 11, 24),
+            spanStartSec: startSec, spanEndSec: Math.floor(Date.UTC(2026, 11, 24) / 1000), ranges: [],
+            internalGaps: [],
+            failedSpans: [
+                { from: Math.floor(Date.UTC(2006, 11, 30) / 1000), to: Math.floor(Date.UTC(2013, 5, 10) / 1000) },
+                { from: Math.floor(Date.UTC(2013, 5, 17) / 1000), to: Math.floor(Date.UTC(2014, 5, 10) / 1000) },
+                { from: Math.floor(Date.UTC(2026, 7, 26) / 1000), to: Math.floor(Date.UTC(2026, 8, 30) / 1000) },
+                { from: Math.floor(Date.UTC(2018, 0, 1) / 1000), to: Math.floor(Date.UTC(2018, 5, 1) / 1000), error: 'real_missing' },
+            ],
+        }],
+    };
+    globalThis.TVPartitionStore = {
+        listManifests: async () => [{
+            key: 'MT5@5ERS:BTCUSD::1', broker: 'MT5@5ERS', symbol: 'BTCUSD', res: '1', policy: 'yearly', storage: 'opfs', updatedAt: 200,
+            partitions: {
+                '2013': { bars: 48, bytes: 3000, state: 'sealed' },
+                '2014': { bars: 365, bytes: 6000, state: 'sealed' },
+                '2026': { bars: 507000, bytes: 7900000, min_ms: Date.UTC(2026, 0, 1), max_ms: Date.UTC(2026, 11, 24), state: 'open' },
+            },
+        }],
+        summarizeManifest: () => ({ partCount: 3, sealedCount: 2, openCount: 1, bars: 507413, bytes: 7909000, minMs: startSec * 1000, maxMs: Date.UTC(2026, 11, 24), policy: 'yearly', storage: 'opfs' }),
+    };
+    try {
+        const list = await HUB.listUnifiedSeries();
+        const b = list.find((it) => it.key === 'MT5@5ERS:BTCUSD::1');
+        assert.equal(b.failedSpans.length, 1);
+        assert.equal(b.failedSpans[0].error, 'real_missing');
+    } finally {
+        delete globalThis.TVBarCache;
+        delete globalThis.TVPartitionStore;
+    }
+});
+
 test('verifyPartitionRangeMeta restores contiguous OPFS range meta and surfaces real sub-gaps', async () => {
     const restoredCalls = [];
     const baseMs = Date.UTC(2026, 0, 1, 0, 0);

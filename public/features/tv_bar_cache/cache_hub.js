@@ -63,6 +63,7 @@
             const effEndSec = dataEndMs > 0 ? Math.ceil(dataEndMs / 1000) : Number(it.spanEndSec || 0);
             let effRanges = Array.isArray(it.ranges) ? it.ranges.slice() : [];
             let effGaps = Array.isArray(it.internalGaps) ? it.internalGaps : [];
+            let effFailedSpans = Array.isArray(it.failedSpans) ? it.failedSpans : [];
             if (hasV3 && man?.partitions && typeof man.partitions === 'object') {
                 const verifiedSpans = [];
                 for (const [pid, p] of Object.entries(man.partitions)) {
@@ -105,12 +106,24 @@
                         if (cur < effEndSec - 60) gOut.push({ from: cur, to: effEndSec });
                         effGaps = gOut;
                     }
+                    // Drop stale failedSpans already covered by verified OPFS partitions (or pre-inception before sealed history)
+                    if (effFailedSpans.length) {
+                        const hasSealed = Object.values(man.partitions).some((p) => p && p.state === 'sealed' && Number(p.bars || 0) > 0);
+                        effFailedSpans = effFailedSpans.filter((fs) => {
+                            const f = Number(fs?.from || 0), t = Number(fs?.to || 0);
+                            if (!(t > f)) return false;
+                            if (hasSealed && effStartSec > 0 && t <= effStartSec + 86400) return false;
+                            const clampF = (hasSealed && effStartSec > 0 && f < effStartSec) ? effStartSec : f;
+                            return !mergedR.some((r) => clampF >= r.start - 60 && t <= r.end + 60);
+                        });
+                    }
                 }
             }
             return {
                 ...it,
                 ranges: effRanges,
                 internalGaps: effGaps,
+                failedSpans: effFailedSpans,
                 friendlyBroker: friendlyBrokerName(it.broker),
                 totalBars,
                 totalBytes,
