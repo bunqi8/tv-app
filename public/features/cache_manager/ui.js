@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), vpsStatsMap: new Map(), vpsProbed: new Map(), vpsLoadingKey: '', vpsInvOpen: false, vpsInvFilter: 'all', inspectedPartId: '', autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, leftOpen: null, drawerRight: '', anomFilter: '', manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), vpsStatsMap: new Map(), vpsProbed: new Map(), vpsLoadingKey: '', vpsInvFilter: 'all', inspectedPartId: '', autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
     const clearDiffReview = () => {
         if (STATE.diffReview?.results) for (const r of STATE.diffReview.results) { r.stagedNewBytes = null; r.stagedOldBytes = null; }
         STATE.diffReview = null;
@@ -19,67 +19,37 @@
 
     function resToBaseTF(res) {
         const r = canonRes(res);
-        if (r === '5S' || r.endsWith('S')) return '5S';
-        if (r === 'D' || r.endsWith('D') || r.endsWith('W') || r.endsWith('M')) return 'D';
-        return /^\d+$/.test(r) ? '1' : r;
+        return (r === '5S' || r.endsWith('S')) ? '5S' : ((r === 'D' || r.endsWith('D') || r.endsWith('W') || r.endsWith('M')) ? 'D' : (/^\d+$/.test(r) ? '1' : r));
     }
-
-    function isBaseTF(res) {
-        const r = canonRes(res);
-        return r === '1' || r === 'D' || r === '5S';
-    }
-
+    const isBaseTF = (res) => { const r = canonRes(res); return r === '1' || r === 'D' || r === '5S'; };
     function fmtRes(res) {
         const r = canonRes(res);
-        if (r === 'D') return '1D';
-        if (r === '5S') return '5s';
-        if (r === '1S') return '1s';
-        if (r.endsWith('T')) return 'Ticks';
-        if (r.endsWith('W') || r.endsWith('M')) return r;
+        if (r === 'D') return '1D'; if (r === '5S') return '5s'; if (r === '1S') return '1s';
+        if (r.endsWith('T')) return 'Ticks'; if (r.endsWith('W') || r.endsWith('M')) return r;
         const m = Number(r);
         return (Number.isFinite(m) && m > 0) ? (m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`) : r;
     }
-
     function fmtTfName(res) {
         const r = canonRes(res);
-        if (r === '1') return '1m Intraday';
-        if (r === 'D') return 'Daily';
-        if (r === '5S') return '5s Seconds';
-        if (r === '1S') return '1s Seconds';
-        if (r.endsWith('T')) return 'Tick Data';
-        return `${fmtRes(res)} (Legacy)`;
+        if (r === '1') return '1m Intraday'; if (r === 'D') return 'Daily'; if (r === '5S') return '5s Seconds'; if (r === '1S') return '1s Seconds';
+        return r.endsWith('T') ? 'Tick Data' : `${fmtRes(res)} (Legacy)`;
     }
-
     function fmtIst(sec, withTime = false) {
         if (!sec || !Number.isFinite(Number(sec))) return '—';
         try {
-            const opts = withTime
-                ? { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }
-                : { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' };
+            const opts = withTime ? { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false } : { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' };
             return new Date(Number(sec) * 1000).toLocaleString('en-IN', opts);
         } catch (_) { return new Date(Number(sec) * 1000).toISOString().slice(0, withTime ? 16 : 10); }
     }
-
     function fmtDur(sec) {
         const s = Math.max(0, Math.round(Number(sec || 0)));
-        if (s >= 86400 * 365) return `${(s / (86400 * 365)).toFixed(1)}y`;
-        if (s >= 86400) return `${Math.round(s / 86400)}d`;
-        if (s >= 3600) return `${Math.round(s / 3600)}h`;
-        return `${Math.max(1, Math.round(s / 60))}m`;
+        return s >= 86400 * 365 ? `${(s / (86400 * 365)).toFixed(1)}y` : (s >= 86400 ? `${Math.round(s / 86400)}d` : (s >= 3600 ? `${Math.round(s / 3600)}h` : `${Math.max(1, Math.round(s / 60))}m`));
     }
-
     function fmtBarsCompact(n) {
         const v = Number(n || 0);
-        if (v >= 1000000) return `${(v / 1000000).toFixed(v >= 10000000 ? 1 : 2).replace(/\.?0+$/, '')}M`;
-        if (v >= 1000) return `${(v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '')}K`;
-        return String(Math.round(v));
+        return v >= 1000000 ? `${(v / 1000000).toFixed(v >= 10000000 ? 1 : 2).replace(/\.?0+$/, '')}M` : (v >= 1000 ? `${(v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '')}K` : String(Math.round(v)));
     }
-
-    function fmtBytes(b) {
-        const n = Number(b || 0);
-        if (n >= 1048576) return `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB`;
-        return n >= 1024 ? `${(n / 1024).toFixed(0)} KB` : `${n} B`;
-    }
+    const fmtBytes = (b) => { const n = Number(b || 0); return n >= 1048576 ? `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB` : (n >= 1024 ? `${(n / 1024).toFixed(0)} KB` : `${n} B`); };
 
     function getCurrentChartTarget() {
         try {
@@ -126,9 +96,11 @@
             if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionStore?.stageRebuildChunk) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps10', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci4', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheInceptionAudit) loads.push(global.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci5', { immediate: true }).catch(() => {}));
             if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261225frb2', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc10', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc11', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheDiffReviewUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}));
@@ -379,7 +351,8 @@
         const groups = CF ? CF.groupItemsBySymbol(filtered, target) : [];
         const allGroupsCount = CF ? CF.groupItemsBySymbol(items, target).length : items.length;
 
-        const css = global.TVCacheManagerStyles?.CSS_TEXT || '';
+        const css = (global.TVCacheManagerStyles?.CSS_TEXT || '') + (global.TVCacheLayoutShell?.LAYOUT_CSS || '');
+        if (STATE.leftOpen === null) STATE.leftOpen = typeof window === 'undefined' ? true : window.innerWidth > 960;
         const ahOn = global.TVGapAutoHeal?.isAutoHealEnabled ? global.TVGapAutoHeal.isAutoHealEnabled() : true;
         const hdHtml = ctx.embedded ? '' : `<div class="fr-hd"><span>Saved Data &amp; Gaps</span><div style="display:flex;gap:6px;"><button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${ctx.sizeBtnLabel}</button><button id="tv-fr-btn-close-inspector" type="button" class="fr-btn-sm">Close</button></div></div>${ctx.crashHtml || ''}${ctx.tabsRibbonHtml}`;
         const listHtml = groups.length ? groups.map((g) => {
@@ -458,19 +431,21 @@
         const hfToolbarHtml = hfCtrl?.renderToolbarHtml ? hfCtrl.renderToolbarHtml(STATE.hfStatus, STATE.hfDryRun) : '';
         const skipHfHtml = hfCtrl?.renderSkipHfToggleHtml ? hfCtrl.renderSkipHfToggleHtml(STATE.skipHf) : '';
         const extraUi = hfCtrl?.buildExtraUiParts ? hfCtrl.buildExtraUiParts({ selected, state: STATE, hfMan: selHfMan, hfCompare, hfLinks, vpsStats: selVpsStats, vpsLoading: STATE.vpsLoadingKey === selHfKey, skipHfHtml, fmtBytes, fmtBarsCompact }) : {};
+        const incApi = global.TVCacheInceptionAudit;
+        const inceptionAudit = (selected && incApi?.computeInceptionAudit) ? incApi.computeInceptionAudit({ sel: selected, dailyFirstMs, hfMan: selHfMan, vpsStats: selVpsStats }) : null;
+        const inceptionHtml = (inceptionAudit && incApi?.renderInceptionCardHtml) ? incApi.renderInceptionCardHtml(inceptionAudit) : '';
         const detHtml = global.TVCacheDetailView?.renderDetailHtml
-            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, hfCompare, hfServers, vpsStats: selVpsStats, inspectedPartId: STATE.inspectedPartId, ...extraUi, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
+            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, hfCompare, hfServers, vpsStats: selVpsStats, inspectedPartId: STATE.inspectedPartId, inceptionAudit, inceptionHtml, ...extraUi, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
+        const ls = global.TVCacheLayoutShell;
+        const drawerHtml = ls?.renderDrawerRightHtml ? ls.renderDrawerRightHtml(STATE.drawerRight === 'chunk' && extraUi.inspectorHtml ? { open: true, title: `${selected?.symbol || ''} · Chunk Inspector`, sub: `${friendlyBrk(selected || {})} · ${fmtTfName(selected?.res || '1')}`, bodyHtml: extraUi.inspectorHtml } : (STATE.drawerRight === 'vps' && extraUi.vpsInvHtml ? { open: true, title: `${selected?.symbol || ''} · MT5 VPS Disk`, sub: `${friendlyBrk(selected || {})} · .hcc / .tkc / .hc inventory`, bodyHtml: extraUi.vpsInvHtml } : { open: false })) : '';
+        const popHtml = (STATE.snapsOpen && snapHtml && ls?.renderPopupHtml) ? ls.renderPopupHtml({ open: true, title: 'Strategy Account Storage', sub: snapBytes ? `${snapBytes} protected from auto-expiry` : 'Saved strategy accounts', bodyHtml: snapHtml }) : '';
 
         modal.innerHTML = `${css}${hdHtml}<div class="cm-app">
             <div class="cm-top">
                 <div class="cm-stats">
-                    <span class="cm-stat-strong">${allGroupsCount} ticker${allGroupsCount === 1 ? '' : 's'}</span>
-                    <span class="cm-dotsep">·</span>
-                    <span class="cm-stat-strong">${items.length} dataset${items.length === 1 ? '' : 's'}</span>
-                    <span class="cm-dotsep">·</span>
-                    <span class="cm-stat-strong">${esc(fmtBytes(totalBytes))}</span>
-                    <span class="cm-dotsep">·</span>
+                    <button id="tv-cm-left-toggle" type="button" class="cm-rail-btn${STATE.leftOpen ? ' active' : ''}" title="Show or hide ticker sidebar">◧ Tickers</button>
+                    <span class="cm-stat-strong">${allGroupsCount} ticker${allGroupsCount === 1 ? '' : 's'}</span><span class="cm-dotsep">·</span><span class="cm-stat-strong">${items.length} dataset${items.length === 1 ? '' : 's'}</span><span class="cm-dotsep">·</span><span class="cm-stat-strong">${esc(fmtBytes(totalBytes))}</span><span class="cm-dotsep">·</span>
                     <span class="cm-pill ${gapSeries.length ? 'warn' : 'ok'}">${gapSeries.length ? `${gapSeries.length} need repair` : 'All healthy'}</span>
                 </div>
                 <div class="cm-actions">
@@ -491,18 +466,16 @@
                 <div class="cm-busy-bar"><span id="tv-cm-busy-fill" style="width:${STATE.busyProg?.total ? Math.round((STATE.busyProg.done / STATE.busyProg.total) * 100) : 12}%"></span></div>
                 <div class="cm-busy-sub"><span id="tv-cm-busy-sub">Preparing…</span></div>
             </div>` : (STATE.lastResult ? `<div class="cm-res ${STATE.lastResult.ok ? 'ok' : (STATE.lastResult.warn ? 'warn' : 'err')}"><span>${esc(STATE.lastResult.msg)}</span><button id="tv-cm-res-close" type="button" class="cm-btn cm-btn-sm">Dismiss</button></div>` : '')}
-            <div class="cm-split">
-                <div class="cm-list-pane">
-                    <div class="cm-list-hd">
-                        ${filterBarHtml}
-                        <input id="tv-cm-search" type="text" class="cm-search" value="${esc(STATE.search)}" placeholder="Search symbol, server, or TF…" />
-                    </div>
+            <div class="cm-shell${STATE.leftOpen ? '' : ' left-closed'}">
+                <div id="tv-cm-left-backdrop" class="cm-left-backdrop"></div>
+                <aside class="cm-left-rail">
+                    <div class="cm-list-hd">${filterBarHtml}<input id="tv-cm-search" type="text" class="cm-search" value="${esc(STATE.search)}" placeholder="Search symbol, server, or TF…" /></div>
                     <div class="cm-list-scroll">${listHtml}</div>
-                    ${snapHtml ? `<div class="cm-list-ft"><span style="color:var(--fr-mut);">Strategy accounts protected${snapBytes ? ` · <b>${esc(snapBytes)}</b>` : ''}</span><button id="tv-cm-snaps-btn" type="button" class="cm-btn cm-btn-sm">${STATE.snapsOpen ? 'Hide' : 'Manage'}</button></div>` : ''}
-                </div>
-                ${detHtml}
+                    ${snapHtml ? `<div class="cm-list-ft"><span style="color:var(--fr-mut);">Strategy accounts protected${snapBytes ? ` · <b>${esc(snapBytes)}</b>` : ''}</span><button id="tv-cm-snaps-btn" type="button" class="cm-btn cm-btn-sm">Manage</button></div>` : ''}
+                </aside>
+                <main class="cm-main">${detHtml}</main>
+                ${drawerHtml}${popHtml}
             </div>
-            ${STATE.snapsOpen && snapHtml ? `<div class="cm-snap-drawer">${snapHtml}</div>` : ''}
         </div>`;
 
         const redraw = () => render(modal, fr, ctx);
@@ -543,7 +516,8 @@
         document.getElementById('tv-cm-only-chart')?.addEventListener('click', () => { STATE.filters.onlyChart = !STATE.filters.onlyChart; STATE.filters.openMenu = ''; redraw(); });
         document.getElementById('tv-cm-filter-reset')?.addEventListener('click', () => { STATE.filters = null; STATE.search = ''; redraw(); });
         modal.querySelector('.cm-app')?.addEventListener('click', (e) => { if (STATE.filters?.openMenu && !e.target.closest?.('.cm-ms-wrap')) { STATE.filters.openMenu = ''; redraw(); } });
-        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) { clearDiffReview(); STATE.inspectedPartId = ''; } STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; redraw(); }; });
+        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) { clearDiffReview(); STATE.inspectedPartId = ''; STATE.drawerRight = ''; STATE.anomFilter = ''; } STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; if (typeof window !== 'undefined' && window.innerWidth <= 960) STATE.leftOpen = false; redraw(); }; });
+        ls?.bindShellControls?.(modal, { onCloseDrawer: () => { STATE.drawerRight = ''; STATE.inspectedPartId = ''; redraw(); }, onClosePopup: () => { STATE.snapsOpen = false; redraw(); }, onToggleLeft: () => { STATE.leftOpen = !STATE.leftOpen; redraw(); }, onCloseLeftMobile: () => { STATE.leftOpen = false; redraw(); } });
         modal.querySelectorAll('[data-cm-subtab]').forEach((b) => { b.onclick = () => { STATE.subtab = b.getAttribute('data-cm-subtab') || 'overview'; redraw(); }; });
         document.getElementById('tv-cm-ah-toggle')?.addEventListener('click', () => { global.TVGapAutoHeal?.setAutoHealEnabled?.(!(global.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true)); redraw(); });
         modal.querySelectorAll('[data-cm-skip-hf]').forEach((chk) => { chk.onchange = () => { STATE.skipHf = Boolean(chk.checked); redraw(); }; });
@@ -752,8 +726,8 @@
                     return out;
                 });
             };
-            modal.querySelectorAll('[data-cm-part-inspect]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-inspect') || ''; STATE.inspectedPartId = STATE.inspectedPartId === pid ? '' : pid; redraw(); }; });
-            document.getElementById('tv-cm-ci-close')?.addEventListener('click', () => { STATE.inspectedPartId = ''; redraw(); });
+            modal.querySelectorAll('[data-cm-part-inspect]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-inspect') || ''; if (STATE.drawerRight === 'chunk' && STATE.inspectedPartId === pid) { STATE.drawerRight = ''; STATE.inspectedPartId = ''; } else { STATE.inspectedPartId = pid; STATE.drawerRight = 'chunk'; } redraw(); }; });
+            document.getElementById('tv-cm-ci-close')?.addEventListener('click', () => { STATE.inspectedPartId = ''; STATE.drawerRight = ''; redraw(); });
             modal.querySelectorAll('[data-cm-part-dl]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-dl') || ''; if (pid) dlOneYear(pid, false); }; });
             modal.querySelectorAll('[data-cm-part-mt5]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-mt5') || ''; if (pid) (selected.partitions?.[pid] ? runDiffVerify([pid], `Comparing ${selected.symbol} (${pid}) w/ MT5…`) : dlOneYear(pid, false, true)); }; });
             modal.querySelectorAll('[data-cm-part-verify]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-verify') || ''; if (pid) runDiffVerify([pid], `Verifying ${selected.symbol} (${pid})…`); }; });

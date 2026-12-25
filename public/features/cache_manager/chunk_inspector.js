@@ -266,7 +266,7 @@
         </div>`;
     }
 
-    function renderAnomaliesHtml({ sel, anomalies, expanded = false, closuresOpen = false }) {
+    function renderAnomaliesHtml({ sel, anomalies, expanded = true, closuresOpen = false, filter = '', embeddedTab = false }) {
         if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !anomalies) return '';
         const openN = Number(anomalies.open_count || 0);
         const issueN = Number(anomalies.issue_count || 0);
@@ -275,7 +275,8 @@
         const closures = Array.isArray(anomalies.closures) ? anomalies.closures : [];
         const cloN = Number(anomalies.closure_count ?? closures.length);
         const items = Array.isArray(anomalies.items) ? anomalies.items : [];
-        if (openN === 0 && issueN === 0 && softN === 0 && accN === 0 && cloN === 0 && !items.length) return '';
+        const hardN = openN + issueN;
+        if (!embeddedTab && openN === 0 && issueN === 0 && softN === 0 && accN === 0 && cloN === 0 && !items.length) return '';
         const kindMap = {
             ext_missing_day: { cls: 'warn', lbl: 'Unexplained 1D' },
             mt5_d1_glitch: { cls: 'err', lbl: '1D Missing (1m Exists)' },
@@ -284,7 +285,19 @@
             low_bars: { cls: 'info', lbl: 'Low 1m Bars' },
             hl_incomplete: { cls: 'mut', lbl: 'H/L Narrow' },
         };
-        const rows = expanded ? items.map((it) => {
+        const isSoft = (it) => it && (it.kind === 'low_bars' || it.kind === 'hl_incomplete');
+        const isActionable = (it) => it && !isSoft(it) && (it.status === 'open' || it.status === 'issue' || !it.status);
+        const effFilter = filter || (embeddedTab ? (hardN > 0 ? 'actionable' : (softN > 0 ? 'soft' : (cloN > 0 ? 'closures' : 'all'))) : (closuresOpen ? 'all' : 'actionable'));
+        const actionItems = items.filter(isActionable);
+        const softItems = items.filter((it) => isSoft(it) && it.status !== 'accepted');
+        const validItems = items.filter((it) => it.status === 'accepted');
+        const shownItems = effFilter === 'closures' ? [] : (
+            effFilter === 'actionable' ? actionItems
+                : (effFilter === 'soft' ? softItems
+                    : (effFilter === 'valid' ? validItems : items))
+        );
+        const showClosures = effFilter === 'closures' || (!embeddedTab && closuresOpen && effFilter === 'all');
+        const rows = expanded ? shownItems.map((it) => {
             const km = kindMap[it.kind] || { cls: 'warn', lbl: String(it.kind || 'Anomaly') };
             const st = String(it.status || 'open');
             const badgeCls = st === 'accepted' ? 'ok' : (st === 'issue' ? 'err' : km.cls);
@@ -294,45 +307,56 @@
                 : (st === 'issue'
                     ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Clear</button>`
                     : `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Confirmed holiday or expected broker closure">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Flag as real missing data issue (blocks 5s Rebuild)">Real Issue</button>`);
-            return `<div class="cm-vps-row" style="flex-wrap:wrap;">
-                <span class="mono" style="font-weight:700;">${esc(it.date)}${it.end_date && it.end_date !== it.date ? `..${esc(it.end_date.slice(5))}` : ''}</span>
+            // Individual rows always show exact single date so multi-day spans never show duplicate overlap labels
+            return `<div class="cm-vps-row" style="flex-wrap:wrap;padding:7px 11px;">
+                <span class="mono" style="font-weight:700;min-width:82px;">${esc(it.date)}</span>
                 <span class="cm-pill ${badgeCls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(badgeLbl)}</span>
                 ${Number(it.m1_bars || 0) > 0 ? `<span class="cm-hf-stat">${Number(it.m1_bars).toLocaleString()} bars</span>` : ''}
-                <span class="cm-hf-stat" style="flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.note || '')}">${esc(it.note || '')}</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.note || '')}">${esc(it.note || '')}</span>
                 <div style="display:flex;gap:4px;">${acts}</div>
             </div>`;
         }).join('') : '';
-        const closureRows = (expanded && closuresOpen && closures.length) ? closures.map((c) => {
+        const closureRows = (expanded && showClosures && closures.length) ? closures.map((c) => {
             const dLbl = c.end_date && c.end_date !== c.date ? `${c.date}..${c.end_date.slice(5)}` : c.date;
-            return `<div class="cm-vps-row" style="flex-wrap:wrap;opacity:.85;">
-                <span class="mono">${esc(dLbl)}</span>
+            return `<div class="cm-vps-row" style="flex-wrap:wrap;padding:7px 11px;opacity:.9;">
+                <span class="mono" style="font-weight:700;min-width:108px;">${esc(dLbl)}</span>
                 <span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;">Valid · Auto-Closed</span>
-                <span class="cm-hf-stat" style="flex:1;min-width:120px;" title="${esc(c.note || '')}">${esc(c.note || '')}</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:140px;" title="${esc(c.note || '')}">${esc(c.note || '')}</span>
                 <button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}" title="Override auto-classification if you believe this was a real outage">Flag Real Issue</button>
             </div>`;
         }).join('') : '';
         const provTxt = anomalies.ext_provider ? ` · ${anomalies.ext_provider}` : '';
         const chkTxt = anomalies.ext_checked_through ? ` · checked ${anomalies.ext_checked_through}` : '';
-        const hardN = openN + issueN;
         const summaryParts = [];
         if (issueN > 0) summaryParts.push(`${issueN} real issue`);
         summaryParts.push(`${openN} open`);
         if (softN > 0) summaryParts.push(`${softN} soft`);
         summaryParts.push(`${accN} valid`);
         if (cloN > 0) summaryParts.push(`${cloN} auto-closed`);
+        const fltBar = expanded ? `<div class="cm-anom-tabs">
+            <button type="button" class="${effFilter === 'actionable' ? 'active' : ''}" data-cm-anom-flt="actionable">Needs Review (${actionItems.length})</button>
+            <button type="button" class="${effFilter === 'soft' ? 'active' : ''}" data-cm-anom-flt="soft">Soft (${softItems.length})</button>
+            <button type="button" class="${effFilter === 'valid' ? 'active' : ''}" data-cm-anom-flt="valid">Valid (${validItems.length})</button>
+            <button type="button" class="${effFilter === 'closures' ? 'active' : ''}" data-cm-anom-flt="closures">Auto-Closed (${cloN})</button>
+            <button type="button" class="${effFilter === 'all' ? 'active' : ''}" data-cm-anom-flt="all">All (${items.length})</button>
+        </div>` : '';
+        const emptyMsg = effFilter === 'closures' ? 'No auto-classified holiday closures recorded.'
+            : (effFilter === 'actionable' ? 'All clear — zero unexplained missing-day gaps.' : 'No entries match this filter.');
+        const listCls = embeddedTab ? 'cm-anom-list' : 'cm-vps-list';
         return `<div class="cm-vps-inv" style="${hardN > 0 ? 'border-color:rgba(217,119,6,.45);' : ''}">
-            <div class="cm-ci-hd">
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="cm-anom-hd">
+                <div class="cm-anom-hd-l">
                     <span class="cm-hf-lbl">MT5 Integrity Anomalies</span>
                     <span class="cm-pill ${hardN > 0 ? (issueN > 0 ? 'err' : 'warn') : 'ok'}">${esc(summaryParts.join(' · '))}</span>
                     <span class="cm-hf-stat">${esc(`Ext 1D${provTxt}${chkTxt}`)}</span>
                 </div>
-                <div style="display:flex;gap:5px;">
+                ${embeddedTab ? '' : `<div class="cm-anom-hd-r">
                     ${(expanded && cloN > 0) ? `<button id="tv-cm-anom-closures-toggle" type="button" class="cm-btn cm-btn-sm">${closuresOpen ? 'Hide Closures' : `Closures (${cloN})`}</button>` : ''}
                     <button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length + cloN})`}</button>
-                </div>
+                </div>`}
             </div>
-            ${expanded ? `<div id="tv-cm-anom-body" class="cm-vps-list">${rows || (!cloN ? '<div class="cm-ci-empty" style="padding:8px;">All clear — zero unexplained gaps.</div>' : '<div class="cm-ci-empty" style="padding:8px;">Zero unexplained gaps. Auto-classified closures are valid &amp; non-blocking.</div>')}${closureRows}</div>` : ''}
+            ${fltBar}
+            ${expanded ? `<div id="tv-cm-anom-body" class="${listCls}">${(rows || closureRows) ? `${rows}${closureRows}` : `<div class="cm-ci-empty" style="padding:14px;text-align:center;">${esc(emptyMsg)}</div>`}</div>` : ''}
         </div>`;
     }
 

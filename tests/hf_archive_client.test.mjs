@@ -474,7 +474,10 @@ test('MT5-only External 1D check & anomaly ledger never run or render for Fyers'
         assert.match(mt5Card, /tv-cm-ext-1d/);
         assert.match(mt5Card, /1 gap/);
 
-        const anomHtml = CI.renderAnomaliesHtml({ sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD' }, anomalies: led, expanded: true });
+        const anomActionable = CI.renderAnomaliesHtml({ sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD' }, anomalies: led, expanded: true, embeddedTab: true });
+        assert.match(anomActionable, /2024-05-01/);
+        assert.doesNotMatch(anomActionable, /2024-03-07/);
+        const anomHtml = CI.renderAnomaliesHtml({ sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'XAUUSD' }, anomalies: led, expanded: true, filter: 'all' });
         assert.match(anomHtml, /2024-05-01/);
         assert.match(anomHtml, /Mark Valid/);
         assert.match(anomHtml, /Real Issue/);

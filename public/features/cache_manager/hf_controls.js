@@ -451,15 +451,24 @@
             if (_hfManCache.size > 60) _hfManCache.delete(_hfManCache.keys().next().value);
         }
         const rebuildHtml = (selected && frb?.renderPanelHtml) ? frb.renderPanelHtml(selected) : '';
-        const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, invOpen: Boolean(state.vpsInvOpen), fmtBytes, fmtBarsCompact }) : '';
-        const invHtml = (state.vpsInvOpen && vpsStats?.success && ci?.renderVpsInventoryHtml)
+        const tiersHtml = ci?.renderStorageStripHtml ? ci.renderStorageStripHtml({ sel: selected, hfMan, vpsStats, vpsLoading, invOpen: state.drawerRight === 'vps', fmtBytes, fmtBarsCompact }) : '';
+        const vpsInvHtml = (vpsStats?.success && ci?.renderVpsInventoryHtml)
             ? ci.renderVpsInventoryHtml({ vpsStats, filter: String(state.vpsInvFilter || 'all'), fmtBytes })
             : '';
         const anomalies = getCachedAnomalies(selected?.broker, selected?.symbol);
+        const hardCnt = Number(anomalies?.hard_count ?? (Number(anomalies?.open_count || 0) + Number(anomalies?.issue_count || 0)));
+        const anomMeta = anomalies ? {
+            hardCnt,
+            openCnt: Number(anomalies.open_count || 0),
+            issueCnt: Number(anomalies.issue_count || 0),
+            softCnt: Number(anomalies.soft_count || 0),
+            accCnt: Number(anomalies.accepted_count || 0),
+            cloCnt: Number(anomalies.closure_count || 0),
+        } : null;
         const anomHtml = (anomalies && ci?.renderAnomaliesHtml)
             ? ci.renderAnomaliesHtml({
-                sel: selected, anomalies,
-                expanded: state.anomOpen === undefined ? Number(anomalies.hard_count ?? anomalies.open_count ?? 0) > 0 : Boolean(state.anomOpen),
+                sel: selected, anomalies, expanded: true, embeddedTab: true,
+                filter: String(state.anomFilter || ''),
                 closuresOpen: Boolean(state.anomClosuresOpen),
             })
             : '';
@@ -472,12 +481,13 @@
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
             ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
             : '';
-        return { tiersHtml: `${rebuildHtml}${tiersHtml}${invHtml}${anomHtml}`, inspectorHtml, workflow5sHtml };
+        return { rebuildHtml, tiersHtml, vpsInvHtml, anomHtml, anomMeta, inspectorHtml, workflow5sHtml };
     }
 
     function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
-        modal.querySelector('#tv-cm-vps-inv-toggle')?.addEventListener('click', () => { state.vpsInvOpen = !state.vpsInvOpen; redraw(); });
+        modal.querySelector('#tv-cm-vps-inv-toggle')?.addEventListener('click', () => { state.drawerRight = state.drawerRight === 'vps' ? '' : 'vps'; redraw(); });
         modal.querySelectorAll('[data-cm-inv-flt]').forEach((b) => { b.onclick = () => { state.vpsInvFilter = b.getAttribute('data-cm-inv-flt') || 'all'; redraw(); }; });
+        modal.querySelectorAll('[data-cm-anom-flt]').forEach((b) => { b.onclick = () => { state.anomFilter = b.getAttribute('data-cm-anom-flt') || 'all'; redraw(); }; });
         modal.querySelector('#tv-cm-vps-inv-refresh')?.addEventListener('click', () => {
             if (!selected) return;
             clearVpsStatsCache();
@@ -511,7 +521,7 @@
                 const d = out.data || {};
                 if (d.supported === false) return { ok: true, warn: true, msg: `${selected.symbol}: no free external 1D feed mapped (${d.reason || 'unsupported'}).` };
                 const miss = (d.missing_in_mt5 || []).length;
-                if (miss > 0) state.anomOpen = true;
+                if (miss > 0) { state.anomFilter = 'actionable'; state.subtab = 'integrity'; }
                 return {
                     ok: miss === 0,
                     warn: miss > 0,

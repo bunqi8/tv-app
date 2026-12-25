@@ -72,7 +72,7 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${unusedNotice}${gapAlert}${h.hfCardHtml || ''}${h.tiersHtml || ''}
+        return `${reviewHtml}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.hfCardHtml || ''}${h.tiersHtml || ''}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -194,12 +194,11 @@
         const desc = isYearly
             ? `Click any year tile to inspect Browser Cache, Cloud Archive (HF), and VPS .hcc details. (${modeTxt} · broker ~15m/~1h/~1D badges show spacing inside M1.)`
             : (isDailyAll ? 'Click All History below to inspect local vs HF vs VPS .hcc details.' : 'Prev full month + active month stay in browser cache; older months archive to HF so VPS .tkc tick disk stays lean.');
-        return `${h.reviewHtml || ''}${h.hfCardHtml || ''}${h.tiersHtml || ''}<div class="cm-card">
+        return `${h.reviewHtml || ''}${h.rebuildHtml || ''}${h.hfCardHtml || ''}${h.tiersHtml || ''}<div class="cm-card">
             <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Cached · ${allGridIds.length} Total · ${esc(stMode)}</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m · Sealed Past Yrs' : (isDailyAll ? '1D · Single File' : '5s · Prev + Active Mo')}</span></div></div>
-            <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)}</div>
+            <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)} Click any tile to slide open its comparison drawer.</div>
             ${actionRow}
             <div class="cm-part-grid">${tiles}</div>
-            ${h.inspectorHtml || ''}
         </div>`;
     }
 
@@ -242,8 +241,13 @@
         const showOpt = isBaseTF(sel.res) && sel.engine !== 'v3' && Number(sel.barCount || 0) >= 1000 && Boolean(root.TVCacheHub?.migrateToV3);
         const partN = Number(sel.v3?.partCount || 0);
         const tfName = h.fmtTfName(sel.res);
-        const activeTab = (tab === 'partitions' || tab === 'activity') ? tab : 'overview';
-        const body = activeTab === 'partitions' ? renderPartitionsTab(sel, h) : (activeTab === 'activity' ? renderActivityTab(sel, h) : renderOverviewTab(sel, h));
+        const isSelMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const activeTab = (tab === 'partitions' || tab === 'activity' || (tab === 'integrity' && isSelMt5)) ? tab : 'overview';
+        const integrityEmpty = `<div class="cm-card"><div class="cm-card-title">MT5 Integrity &amp; External 1D Audit</div><div style="font-size:11.5px;color:var(--fr-mut);">Click <b>Ext 1D Check</b> above to verify trading-day presence against Binance/Yahoo (±28d schedule + holiday spans, never OHLC).</div></div>`;
+        const renderIntegrityTab = () => `${h.rebuildHtml || ''}${h.hfCardHtml || ''}${h.anomHtml || integrityEmpty}`;
+        const body = activeTab === 'partitions' ? renderPartitionsTab(sel, h)
+            : (activeTab === 'integrity' ? renderIntegrityTab()
+                : (activeTab === 'activity' ? renderActivityTab(sel, h) : renderOverviewTab(sel, h)));
 
         const siblings = Array.isArray(h.siblings) ? h.siblings : [sel];
         const gapCountOf = (s) => (s?.internalGaps?.length || 0) + (s?.failedSpans?.length || 0);
@@ -259,7 +263,6 @@
             const hasHf = Boolean(h.hfServers && h.hfServers.has(brk));
             return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${brkGaps ? ' warn' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}${hasHf ? `<span class="cm-sw-hf" title="Archived on Hugging Face">HF</span>` : ''}${brkGaps ? `<span class="cm-sw-badge">${brkGaps}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
-        const isSelMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
         const tfMatches = swTfs.map((tf) => ({ tf, hit: siblings.find((s) => s.broker === sel.broker && (String(s.res).toUpperCase() === tf || (tf === 'D' && String(s.res).toUpperCase() === '1D'))) })).filter((x) => x.hit || (isSelMt5 && x.tf === '5S'));
         const tfPills = tfMatches.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">TF</span>${tfMatches.map(({ tf, hit }) => {
             const lbl = tf === '5S' ? '5s' : (tf === 'D' ? '1D' : '1m');
@@ -278,11 +281,18 @@
             }).join('')}</div>
         </div>` : '';
 
+        const incAudit = h.inceptionAudit || null;
+        const incHdrPill = incAudit?.summaryPill
+            ? `<button type="button" class="cm-pill ${incAudit.hasMismatch ? 'warn' : (incAudit.refMs > 0 ? 'info' : 'mut')}" data-cm-subtab="overview" style="cursor:pointer;" title="${incAudit.hasMismatch ? esc(incAudit.diffs.map((d) => d.text).join(' · ')) : 'Compare Server, Local VPS, HF Cloud & Browser Cache inception dates'}">${incAudit.hasMismatch ? '⚠ ' : ''}${esc(incAudit.summaryPill)}</button>`
+            : '';
+        const am = h.anomMeta || null;
+        const intBadge = am ? (am.hardCnt > 0 ? `<span class="cm-tab-cnt ${am.issueCnt > 0 ? 'err' : 'warn'}">${am.hardCnt}</span>` : `<span class="cm-tab-cnt ok">✓</span>`) : '';
+
         return `<div class="cm-det-pane">
             <div class="cm-det-hd">
                 <div class="cm-det-title">
                     <div style="min-width:0;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="cm-det-sym">${esc(sel.symbol)}</span><span class="cm-pill ${hCls}">${esc(hLbl)}</span></div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="cm-det-sym">${esc(sel.symbol)}</span><span class="cm-pill ${hCls}">${esc(hLbl)}</span>${incHdrPill}</div>
                         <div class="cm-det-meta">${esc(sel.friendlyBroker || sel.broker)} · ${esc(tfName)}${partN ? ` · ${partN} ${sel.policy === 'yearly' ? 'years' : 'files'}` : ''}</div>
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -294,11 +304,12 @@
                 ${(serverPills || tfPills) ? `<div class="cm-switch-grid">${serverPills}${tfPills}</div>` : ''}
                 <div class="cm-subtabs">
                     <button type="button" class="${activeTab === 'overview' ? 'active' : ''}" data-cm-subtab="overview">Overview</button>
-                    <button type="button" class="${activeTab === 'partitions' ? 'active' : ''}" data-cm-subtab="partitions">Partitions${partN ? ` (${partN})` : ''}</button>
-                    <button type="button" class="${activeTab === 'activity' ? 'active' : ''}" data-cm-subtab="activity">Activity${sel.callHistory?.length ? ` (${sel.callHistory.length})` : ''}</button>
+                    <button type="button" class="${activeTab === 'partitions' ? 'active' : ''}" data-cm-subtab="partitions">Partitions${partN ? ` <span class="cm-tab-cnt">${partN}</span>` : ''}</button>
+                    ${isSelMt5 ? `<button type="button" class="${activeTab === 'integrity' ? 'active' : ''}" data-cm-subtab="integrity">Integrity${intBadge}</button>` : ''}
+                    <button type="button" class="${activeTab === 'activity' ? 'active' : ''}" data-cm-subtab="activity">Activity${sel.callHistory?.length ? ` <span class="cm-tab-cnt">${sel.callHistory.length}</span>` : ''}</button>
                 </div>
             </div>
-            <div class="cm-det-body">${otherGapBanner}${body}</div>
+            <div class="cm-det-body"><div class="cm-det-inner">${otherGapBanner}${body}</div></div>
         </div>`;
     }
 
