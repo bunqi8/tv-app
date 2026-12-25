@@ -98,7 +98,9 @@
         .cm-ptbl .c-chk input{margin:0;accent-color:var(--fr-acc);cursor:pointer;}
         .cm-ptbl .c-num{text-align:right;}
         .cm-ptbl .c-dens{width:110px;min-width:80px;}
-        .cm-ptbl .c-acts{text-align:right;display:flex;gap:4px;justify-content:flex-end;}
+        .cm-ptbl th.c-acts{text-align:right;}
+        .cm-ptbl td.c-acts{text-align:right;}
+        .cm-acts-in{display:inline-flex;gap:4px;justify-content:flex-end;align-items:center;}
         .cm-yr-link{border:none;background:transparent;padding:0;font-size:12.5px;font-weight:800;color:var(--fr-fg);cursor:pointer;font-variant-numeric:tabular-nums;}
         .cm-yr-link:hover{color:var(--fr-acc);text-decoration:underline;}
         .cm-dens-bar{height:6px;border-radius:999px;background:var(--fr-bd);overflow:hidden;width:100%;}
@@ -188,6 +190,31 @@
         .cm-anom-tabs button:hover{border-color:var(--fr-acc);color:var(--fr-fg);}
         .cm-anom-tabs button.active{background:var(--fr-acc);border-color:var(--fr-acc);color:#fff;}
         .cm-anom-list{display:flex;flex-direction:column;border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);overflow-y:auto;max-height:calc(100vh - 340px);min-height:160px;}
+
+        /* 5-Step Gap Probe Progress Drawer & SVG Plot */
+        .cm-pr-wrap{display:flex;flex-direction:column;gap:12px;}
+        .cm-pr-prog{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:9px;background:var(--fr-sub);border:1px solid var(--fr-bd);}
+        .cm-pr-steps{display:flex;flex-direction:column;gap:6px;}
+        .cm-pr-step{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border-radius:8px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
+        .cm-pr-ic{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;font-size:11px;font-weight:800;flex-shrink:0;}
+        .cm-pr-ic.ok{background:rgba(5,150,105,.14);color:var(--fr-ok);}
+        .cm-pr-ic.info{background:rgba(37,99,235,.12);color:var(--fr-acc);}
+        .cm-pr-ic.run{background:rgba(217,119,6,.16);color:var(--fr-warn);}
+        .cm-pr-ic.err{background:rgba(220,38,38,.12);color:var(--fr-err);}
+        .cm-pr-ic.idle{background:var(--fr-sub);color:var(--fr-mut);}
+        .cm-pr-title{font-size:11.5px;color:var(--fr-fg);}
+        .cm-pr-sub{font-size:10.5px;color:var(--fr-mut);line-height:1.35;margin-top:1px;word-break:break-word;}
+        .cm-pr-verdict{padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);font-size:12px;}
+        .cm-pr-verdict.ok{background:rgba(5,150,105,.08);border-color:rgba(5,150,105,.32);color:var(--fr-ok);}
+        .cm-pr-verdict.warn{background:rgba(217,119,6,.08);border-color:rgba(217,119,6,.36);color:var(--fr-warn);}
+        .cm-pr-verdict.err{background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.32);color:var(--fr-err);}
+        .cm-pr-verdict.info{background:rgba(37,99,235,.08);border-color:rgba(37,99,235,.30);color:var(--fr-acc);}
+        .cm-pr-plot{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:9px;border:1px solid var(--fr-bd);background:var(--fr-bg);}
+        .cm-plot-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+        .cm-plot-box{display:flex;flex-direction:column;gap:4px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px;background:var(--fr-sub);min-width:0;}
+        .cm-plot-hd{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;color:var(--fr-mut);}
+        .cm-plot-svg{width:100%;height:auto;display:block;background:var(--fr-bg);border-radius:4px;}
+        .cm-plot-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:110px;border:1px dashed var(--fr-bds);border-radius:7px;padding:10px;font-size:10.5px;color:var(--fr-mut);text-align:center;}
 
         /* Responsive Left Slide-In Drawer */
         @media (max-width:960px){

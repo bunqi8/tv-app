@@ -5,7 +5,7 @@
     'use strict';
 
     async function loadCacheDeps() {
-        if (root.TVCacheManagerUI?.renderEmbedded && root.TVCacheHub && root.TVCacheManagerStyles && root.TVCacheDetailView && root.TVCacheInceptionAudit && root.TVCacheLayoutShell && root.TVCachePartitionsView && root.TVCacheVpsDrawer) return;
+        if (root.TVCacheManagerUI?.renderEmbedded && root.TVCacheHub && root.TVCacheManagerStyles && root.TVCacheDetailView && root.TVCacheInceptionAudit && root.TVCacheLayoutShell && root.TVCachePartitionsView && root.TVCacheVpsDrawer && root.TVCacheGapPlot) return;
         if (typeof root.TVLazyLoadFeature !== 'function') return;
         await Promise.all([
             root.TVLazyLoadFeature('features/tv_bar_cache/partition_plan.js?v=20261225pp4', { immediate: true }).catch(() => {}),
@@ -17,15 +17,16 @@
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261225cms12', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls3', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261225cpv1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls4', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261225cpv2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261225cvd1', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci5', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261225cgp1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci6', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261225frb2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc12', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd16', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm30', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261225cmd17', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261225cm31', { immediate: true }).catch(() => {}),
         ]);
     }
 

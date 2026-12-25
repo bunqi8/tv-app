@@ -72,7 +72,7 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.hfCardHtml || ''}${h.tiersHtml || ''}
+        return `${reviewHtml}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.tiersHtml || ''}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -150,8 +150,11 @@
         const tfName = h.fmtTfName(sel.res);
         const isSelMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
         const activeTab = (tab === 'partitions' || tab === 'activity' || (tab === 'integrity' && isSelMt5)) ? tab : 'overview';
+        const unifiedStripHtml = root.TVCachePartitionsView?.renderCompactStripHtml
+            ? root.TVCachePartitionsView.renderCompactStripHtml({ sel, h: { ...h, activeTab }, incAudit: h.inceptionAudit, hfLinks: h.hfLinks })
+            : '';
         const integrityEmpty = `<div class="cm-card"><div class="cm-card-title">MT5 Integrity &amp; External 1D Audit</div><div style="font-size:11.5px;color:var(--fr-mut);">Click <b>Ext 1D Check</b> above to verify trading-day presence against Binance/Yahoo (±28d schedule + holiday spans, never OHLC).</div></div>`;
-        const renderIntegrityTab = () => `${h.rebuildHtml || ''}${h.hfCardHtml || ''}${h.anomHtml || integrityEmpty}`;
+        const renderIntegrityTab = () => `${h.rebuildHtml || ''}${h.anomHtml || integrityEmpty}`;
         const body = activeTab === 'partitions' ? renderPartitionsTab(sel, h)
             : (activeTab === 'integrity' ? renderIntegrityTab()
                 : (activeTab === 'activity' ? renderActivityTab(sel, h) : renderOverviewTab(sel, h)));
@@ -205,7 +208,7 @@
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         ${todos ? `<button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri cm-btn-sm">Repair (${todos})</button>` : ''}
                         ${showOpt ? `<button id="tv-cm-mig-v3" type="button" class="cm-btn cm-btn-pri cm-btn-sm" title="Split into fast partitioned files (keeps data safe)">Optimize</button>` : ''}
-                        <button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger cm-btn-sm">${confirmDel ? 'Confirm?' : 'Delete'}</button>
+                        ${confirmDel ? `<button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-pri cm-btn-sm" style="background:var(--fr-err);border-color:var(--fr-err);">Confirm Delete</button><button id="tv-cm-del-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>` : `<button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger cm-btn-sm">Delete</button>`}
                     </div>
                 </div>
                 ${(serverPills || tfPills) ? `<div class="cm-switch-grid">${serverPills}${tfPills}</div>` : ''}
@@ -216,7 +219,7 @@
                     <button type="button" class="${activeTab === 'activity' ? 'active' : ''}" data-cm-subtab="activity">Activity${sel.callHistory?.length ? ` <span class="cm-tab-cnt">${sel.callHistory.length}</span>` : ''}</button>
                 </div>
             </div>
-            <div class="cm-det-body"><div class="cm-det-inner">${otherGapBanner}${body}</div></div>
+            <div class="cm-det-body"><div class="cm-det-inner">${unifiedStripHtml}${otherGapBanner}${body}</div></div>
         </div>`;
     }
 

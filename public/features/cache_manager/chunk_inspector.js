@@ -313,7 +313,7 @@
                 <span class="cm-pill ${badgeCls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(badgeLbl)}</span>
                 ${Number(it.m1_bars || 0) > 0 ? `<span class="cm-hf-stat">${Number(it.m1_bars).toLocaleString()} bars</span>` : ''}
                 <span class="cm-hf-stat" style="flex:1;min-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.note || '')}">${esc(it.note || '')}</span>
-                <div style="display:flex;gap:4px;">${acts}</div>
+                <div style="display:flex;gap:4px;"><button type="button" class="cm-btn cm-btn-sm" data-cm-probe-date="${esc(it.date)}" data-cm-probe-kind="${esc(it.kind)}" data-cm-probe-bars="${Number(it.m1_bars || 0)}" title="Run 5-step live MT5 verification probe & open side-by-side Plot">Verify &amp; Plot</button>${acts}</div>
             </div>`;
         }).join('') : '';
         const closureRows = (expanded && showClosures && closures.length) ? closures.map((c) => {
@@ -322,7 +322,7 @@
                 <span class="mono" style="font-weight:700;min-width:108px;">${esc(dLbl)}</span>
                 <span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;">Valid · Auto-Closed</span>
                 <span class="cm-hf-stat" style="flex:1;min-width:140px;" title="${esc(c.note || '')}">${esc(c.note || '')}</span>
-                <button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}" title="Override auto-classification if you believe this was a real outage">Flag Real Issue</button>
+                <div style="display:flex;gap:4px;"><button type="button" class="cm-btn cm-btn-sm" data-cm-probe-date="${esc(c.date)}" data-cm-probe-kind="${esc(c.kind)}" data-cm-probe-bars="0" title="Verify closure with 5-step probe & Plot">Verify &amp; Plot</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}" title="Override auto-classification if you believe this was a real outage">Flag Real Issue</button></div>
             </div>`;
         }).join('') : '';
         const provTxt = anomalies.ext_provider ? ` · ${anomalies.ext_provider}` : '';

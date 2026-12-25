@@ -169,33 +169,39 @@
         const tfDir = String(sel.res || '').toUpperCase() === '5S' ? '5S' : (String(sel.res || '').toUpperCase() === 'D' ? '1D' : '1m');
         const hfTot = ci?.computeHfTotals ? ci.computeHfTotals(h.hfMan, tfDir) : { cur: { count: 0, bytes: 0 }, b1d: { count: 0 } };
         const vs = h.vpsStats;
-        const vpsTxt = isMt5 ? (vs?.success ? `VPS <b>${esc(fmtBytes((vs.hcc?.bytes || 0) + (vs.tkc?.bytes || 0) + (vs.hc_cache?.bytes || 0)))}</b> <span style="color:var(--fr-ok);">(${vs.free_disk_gb} GB free)</span>` : 'VPS <b>offline</b>') : '';
+        const vpsTotalB = vs?.success ? ((vs.hcc?.bytes || 0) + (vs.tkc?.bytes || 0) + (vs.hc_cache?.bytes || 0) + (vs.staged?.bytes || 0)) : 0;
+        const vpsTxt = isMt5 ? (vs?.success ? `VPS <b>${esc(fmtBytes(vpsTotalB))}</b> <span style="color:var(--fr-ok);">(${vs.free_disk_gb} GB free)</span>` : 'VPS <b>offline</b>') : '';
         const vpsFilesN = vs?.success ? (Number(vs.hcc?.files || 0) + Number(vs.tkc?.files || 0) + Number(vs.hc_cache?.files || 0)) : 0;
         const incMs = incAudit?.refMs || Number(sel.serverFirstMs || h.dailyFirstMs || 0);
         const incPill = incAudit?.hasMismatch
             ? `<button type="button" class="cm-pill warn" data-cm-subtab="overview" style="cursor:pointer;">⚠ Inception Diff (${incAudit.diffs.length})</button>`
             : (incMs > 0 ? `<span class="cm-pill info" title="Consistent UTC inception basis">Inception: ${esc(fmtUtcShort(incMs))}</span>` : '');
         const menuOpen = Boolean(h.cloudMenuOpen);
+        const actTab = String(h.activeTab || 'partitions');
+        const tabPrimaryBtns = actTab === 'integrity' && isMt5
+            ? `<button id="tv-cm-ext-1d" type="button" class="cm-btn cm-btn-sm">Ext 1D Check</button><button id="tv-cm-fresh-rebuild" type="button" class="cm-btn cm-btn-sm cm-btn-warn">Fresh Rebuild</button>`
+            : '';
         const cloudMenu = isMt5 && hfLinks ? `<div style="position:relative;">
             <button id="tv-cm-cloud-menu-btn" type="button" class="cm-btn cm-btn-sm">Cloud ▾</button>
             ${menuOpen ? `<div class="cm-menu" style="top:28px;">
                 <a href="${esc(hfLinks.repoUrl)}" target="_blank" rel="noopener noreferrer" class="cm-menu-a"><span>HF Dataset Repo</span><span>↗</span></a>
                 <a href="${esc(hfLinks.dataDirUrl)}" target="_blank" rel="noopener noreferrer" class="cm-menu-a"><span>Parquet Folder</span><span>↗</span></a>
                 <a href="${esc(hfLinks.manifestUrl)}" target="_blank" rel="noopener noreferrer" class="cm-menu-a"><span>Manifest JSON</span><span>↗</span></a>
-                <button id="tv-cm-ext-1d" type="button"><span>Ext 1D Check</span></button>
+                ${actTab !== 'integrity' ? '<button id="tv-cm-ext-1d" type="button"><span>Ext 1D Check</span></button>' : ''}
                 <button id="tv-cm-hf-push-one" type="button"><span>Upload New to HF</span></button>
                 <button id="tv-cm-hf-verify" type="button"><span>Re-check Cloud</span><span>↻</span></button>
-                <button id="tv-cm-fresh-rebuild" type="button" class="danger"><span>Fresh Rebuild…</span></button>
+                ${actTab !== 'integrity' ? '<button id="tv-cm-fresh-rebuild" type="button" class="danger"><span>Fresh Rebuild…</span></button>' : ''}
             </div>` : ''}
         </div>` : '';
         return `<div class="cm-pstrip">
             <div class="cm-pstrip-l">
                 <span>OPFS <b>${esc(fmtBytes(locB))}</b> (${locN})</span>
                 ${isMt5 ? `<span class="cm-dotsep">·</span><span>HF <b>${hfTot.cur.count ? esc(fmtBytes(hfTot.cur.bytes)) : '—'}</b> (${hfTot.cur.count}${hfTot.b1d.count ? '+1D' : ''})</span>` : ''}
-                ${vpsTxt ? `<span class="cm-dotsep">·</span><span>${vpsTxt}</span>` : ''}
+                ${vpsTxt ? `<span class="cm-dotsep">·</span><span title="Includes .hcc + .hc + .tkc + staged Parquet">${vpsTxt}</span>` : ''}
                 ${incPill}
             </div>
             <div class="cm-pstrip-r">
+                ${tabPrimaryBtns}
                 ${isMt5 && vs?.success ? `<button id="tv-cm-vps-inv-toggle" type="button" class="cm-btn cm-btn-sm">Files (${vpsFilesN})</button>` : ''}
                 ${cloudMenu}
             </div>
@@ -239,7 +245,7 @@
         const selSet = h.partSelected instanceof Set ? h.partSelected : new Set();
         const inspectedId = String(h.inspectedPartId || '');
         const allVisibleChecked = rows.length > 0 && rows.every((r) => selSet.has(r.pid));
-        const stripHtml = renderCompactStripHtml({ sel, h, incAudit: h.inceptionAudit, hfLinks: h.hfLinks });
+        const stripHtml = '';
 
         const fltPill = (id, lbl) => (id === 'all' || counts[id] > 0 || flt === id)
             ? `<button type="button" class="${flt === id ? 'active' : ''}" data-cm-part-flt="${id}">${lbl} (${counts[id]})</button>`
@@ -294,10 +300,10 @@
                     <td>${tierDotsHtml(r, isMt5)}</td>
                     <td>${shaBadge(r)}</td>
                     <td>${integrityCellHtml(r, isMt5)}</td>
-                    <td class="c-acts">
+                    <td class="c-acts"><div class="cm-acts-in">
                         <button type="button" class="cm-btn cm-btn-sm" data-cm-part-inspect="${esc(r.pid)}">Inspect</button>
                         ${r.p ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(r.pid)}" title="Compare against live broker">⇄</button>` : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(r.pid)}">DL</button>`}
-                    </td>
+                    </div></td>
                 </tr>`;
             }).join('');
             bodyHtml = `<div class="cm-ptbl-wrap"><table class="cm-ptbl">

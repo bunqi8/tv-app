@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, leftOpen: null, drawerRight: '', lastDrawer: '', lastPop: false, anomFilter: '', cloudMenuOpen: false, partView: '', partFilter: 'all', partSort: 'newest', partSelected: new Set(), vpsInvSort: 'largest', vpsInvQuery: '', manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), vpsStatsMap: new Map(), vpsProbed: new Map(), vpsLoadingKey: '', vpsInvFilter: 'all', inspectedPartId: '', autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', subtab: 'overview', search: '', filters: null, leftOpen: null, drawerRight: '', lastDrawer: '', lastPop: false, probe: null, probeAbort: null, anomFilter: '', cloudMenuOpen: false, partView: '', partFilter: 'all', partSort: 'newest', partSelected: new Set(), vpsInvSort: 'largest', vpsInvQuery: '', manFetchedKeys: new Set(), hfManMap: new Map(), hfProbed: new Set(), vpsStatsMap: new Map(), vpsProbed: new Map(), vpsLoadingKey: '', vpsInvFilter: 'all', inspectedPartId: '', autoPurgedNon3: false, skipHf: false, hfStatus: null, hfFetchedAt: 0, hfDryRun: null, busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, diffReview: null, confirmAll: 0, confirmDelKey: '', confirmDelTimer: null, confirmPartId: '', menuOpen: false, snapsOpen: false };
     const clearDiffReview = () => {
         if (STATE.diffReview?.results) for (const r of STATE.diffReview.results) { r.stagedNewBytes = null; r.stagedOldBytes = null; }
         STATE.diffReview = null;
@@ -97,10 +97,11 @@
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionStore?.evictPartition) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps11', { immediate: true }).catch(() => {}));
             if (!global.TVCacheInceptionAudit) loads.push(global.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls3', { immediate: true }).catch(() => {}));
-            if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261225cpv1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261225cls4', { immediate: true }).catch(() => {}));
+            if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261225cpv2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVpsDrawer) loads.push(global.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261225cvd1', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci5', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheGapPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261225cgp1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261225cci6', { immediate: true }).catch(() => {}));
             if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261225frb2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261225hfc12', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
@@ -440,15 +441,15 @@
             ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, reviewHtml, siblings, dailyFirstMs, dailyInceptionYear, skipHfHtml, hfCardHtml, hfCompare, hfMan: selHfMan, hfLinks, hfServers, vpsStats: selVpsStats, inspectedPartId: STATE.inspectedPartId, partView: STATE.partView, partFilter: STATE.partFilter, partSort: STATE.partSort, partSelected: STATE.partSelected, cloudMenuOpen: STATE.cloudMenuOpen, inceptionAudit, inceptionHtml, ...extraUi, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
         const ls = global.TVCacheLayoutShell;
-        const curDrawer = STATE.drawerRight === 'chunk' && extraUi.inspectorHtml ? 'chunk' : (STATE.drawerRight === 'vps' && extraUi.vpsInvHtml ? 'vps' : '');
-        const animDrawer = Boolean(curDrawer && curDrawer !== STATE.lastDrawer);
-        STATE.lastDrawer = curDrawer;
-        const curPop = Boolean(STATE.snapsOpen && snapHtml);
-        const animPop = Boolean(curPop && !STATE.lastPop);
-        STATE.lastPop = curPop;
+        const gp = global.TVCacheGapPlot;
+        const probeHtml = (STATE.drawerRight === 'probe' && STATE.probe && gp?.renderProbeDrawerHtml) ? gp.renderProbeDrawerHtml(STATE.probe) : '';
+        const curDrawer = STATE.drawerRight === 'probe' && probeHtml ? 'probe' : (STATE.drawerRight === 'chunk' && extraUi.inspectorHtml ? 'chunk' : (STATE.drawerRight === 'vps' && extraUi.vpsInvHtml ? 'vps' : ''));
+        const animDrawer = Boolean(curDrawer && curDrawer !== STATE.lastDrawer); STATE.lastDrawer = curDrawer;
+        const curPop = Boolean(STATE.snapsOpen && snapHtml); const animPop = Boolean(curPop && !STATE.lastPop); STATE.lastPop = curPop;
         const chunkStepHtml = curDrawer === 'chunk' ? `<button id="tv-cm-chunk-prev" type="button" class="cm-btn cm-btn-sm" title="Newer partition (↑)">←</button><button id="tv-cm-chunk-next" type="button" class="cm-btn cm-btn-sm" title="Older partition (↓)">→</button>` : '';
         const vpsSub = selVpsStats?.success ? `${friendlyBrk(selected || {})} · ${fmtBytes((selVpsStats.hcc?.bytes || 0) + (selVpsStats.hc_cache?.bytes || 0) + (selVpsStats.tkc?.bytes || 0) + (selVpsStats.staged?.bytes || 0))} total · ${selVpsStats.free_disk_gb} GB free` : `${friendlyBrk(selected || {})} · .hcc / .tkc / .hc inventory`;
-        const drawerHtml = ls?.renderDrawerRightHtml ? ls.renderDrawerRightHtml(curDrawer === 'chunk' ? { open: true, animate: animDrawer, title: `${selected?.symbol || ''} · Chunk Inspector`, sub: `${friendlyBrk(selected || {})} · ${fmtTfName(selected?.res || '1')}`, headerExtraHtml: chunkStepHtml, bodyHtml: extraUi.inspectorHtml } : (curDrawer === 'vps' ? { open: true, animate: animDrawer, title: `${selected?.symbol || ''} · MT5 VPS Disk`, sub: vpsSub, bodyHtml: extraUi.vpsInvHtml } : { open: false })) : '';
+        const drawerSpec = curDrawer === 'probe' ? { open: true, animate: animDrawer, title: `${selected?.symbol || ''} · Verify & Plot (${STATE.probe?.date || ''})`, sub: `${friendlyBrk(selected || {})} · 5-step read-only MT5 probe`, bodyHtml: probeHtml } : (curDrawer === 'chunk' ? { open: true, animate: animDrawer, title: `${selected?.symbol || ''} · Chunk Inspector`, sub: `${friendlyBrk(selected || {})} · ${fmtTfName(selected?.res || '1')}`, headerExtraHtml: chunkStepHtml, bodyHtml: extraUi.inspectorHtml } : (curDrawer === 'vps' ? { open: true, animate: animDrawer, title: `${selected?.symbol || ''} · MT5 VPS Disk`, sub: vpsSub, bodyHtml: extraUi.vpsInvHtml } : { open: false }));
+        const drawerHtml = ls?.renderDrawerRightHtml ? ls.renderDrawerRightHtml(drawerSpec) : '';
         const popHtml = (curPop && ls?.renderPopupHtml) ? ls.renderPopupHtml({ open: true, animate: animPop, title: 'Strategy Account Storage', sub: snapBytes ? `${snapBytes} protected from auto-expiry` : 'Saved strategy accounts', bodyHtml: snapHtml }) : '';
         const _sc = { l: modal.querySelector('.cm-list-scroll')?.scrollTop || 0, d: modal.querySelector('.cm-det-body')?.scrollTop || 0, r: modal.querySelector('.cm-drawer-body')?.scrollTop || 0 };
 
@@ -527,7 +528,7 @@
         document.getElementById('tv-cm-only-chart')?.addEventListener('click', () => { STATE.filters.onlyChart = !STATE.filters.onlyChart; STATE.filters.openMenu = ''; redraw(); });
         document.getElementById('tv-cm-filter-reset')?.addEventListener('click', () => { STATE.filters = null; STATE.search = ''; redraw(); });
         modal.querySelector('.cm-app')?.addEventListener('click', (e) => { if (STATE.filters?.openMenu && !e.target.closest?.('.cm-ms-wrap')) { STATE.filters.openMenu = ''; redraw(); } else if (STATE.cloudMenuOpen && !e.target.closest?.('#tv-cm-cloud-menu-btn') && !e.target.closest?.('.cm-menu')) { STATE.cloudMenuOpen = false; redraw(); } });
-        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) { clearDiffReview(); STATE.inspectedPartId = ''; STATE.drawerRight = ''; STATE.anomFilter = ''; STATE.cloudMenuOpen = false; STATE.partSelected.clear(); STATE.vpsInvQuery = ''; } STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; if (typeof window !== 'undefined' && window.innerWidth <= 960) STATE.leftOpen = false; redraw(); }; });
+        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { const nxt = b.getAttribute('data-cm-select') || ''; if (nxt !== STATE.selectedKey) { clearDiffReview(); STATE.probeAbort?.abort?.(); STATE.probe = null; STATE.inspectedPartId = ''; STATE.drawerRight = ''; STATE.anomFilter = ''; STATE.cloudMenuOpen = false; STATE.partSelected.clear(); STATE.vpsInvQuery = ''; } clearTimeout(STATE.confirmDelTimer); STATE.selectedKey = nxt; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; if (STATE.filters) STATE.filters.openMenu = ''; if (typeof window !== 'undefined' && window.innerWidth <= 960) STATE.leftOpen = false; redraw(); }; });
         ls?.bindShellControls?.(modal, {
             onCloseDrawer: () => { STATE.drawerRight = ''; STATE.inspectedPartId = ''; redraw(); },
             onClosePopup: () => { STATE.snapsOpen = false; redraw(); },
@@ -688,9 +689,10 @@
             modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Repairing ${selected.symbol}…`, ({ signal, onProgress }) => fillSeriesGaps(selected.broker, selected.symbol, selected.res, { signal, onProgress })); });
             document.getElementById('tv-cm-mig-v3')?.addEventListener('click', () => runBusy(`Optimizing ${selected.symbol} (${fmtRes(selected.res)})…`, () => hub.migrateToV3(selected.broker, selected.symbol, selected.res)));
             document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Re-checking last 30d gaps for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res, { fromSec: nowSec - 30 * 86400, toSec: nowSec })));
+            document.getElementById('tv-cm-del-cancel')?.addEventListener('click', () => { clearTimeout(STATE.confirmDelTimer); STATE.confirmDelKey = ''; redraw(); });
             document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => {
-                if (STATE.confirmDelKey !== selected.key) { STATE.confirmDelKey = selected.key; redraw(); return; }
-                STATE.confirmDelKey = ''; clearDiffReview();
+                if (STATE.confirmDelKey !== selected.key) { STATE.confirmDelKey = selected.key; clearTimeout(STATE.confirmDelTimer); STATE.confirmDelTimer = setTimeout(() => { if (STATE.confirmDelKey === selected.key) { STATE.confirmDelKey = ''; if (modal.isConnected) redraw(); } }, 5000); redraw(); return; }
+                clearTimeout(STATE.confirmDelTimer); STATE.confirmDelKey = ''; clearDiffReview();
                 runBusy(`Deleting ${selected.symbol}…`, () => hub?.deleteSeries ? hub.deleteSeries(selected.broker, selected.symbol, selected.res) : bc.deleteSeries(selected.broker, selected.symbol, selected.res));
             });
             const parseDate = (id, eod) => { const v = document.getElementById(id)?.value; const d = v ? Date.parse(`${v}T${eod ? '23:59:59' : '00:00:00'}+05:30`) : NaN; return Number.isFinite(d) ? Math.floor(d / 1000) : 0; };
@@ -732,6 +734,7 @@
             });
             hfCtrl?.bindExtraControls?.(modal, { selected, state: STATE, runBusy, fetchRangeForSeries, nowSec, onRefreshHf: () => { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); } });
             hfCtrl?.bindInventoryControls?.(modal, { selected, state: STATE, runBusy, redraw, onRefreshVps: (f) => { STATE.vpsProbed.delete(selHfKey); if (f) { hfCtrl.fetchVpsStorageStats(selected.broker, selected.symbol, true).then((vs) => { STATE.vpsStatsMap.set(selHfKey, vs || null); if (!STATE.busyMsg && modal.isConnected) redraw(); }).catch(() => {}); } } });
+            gp?.bindControls?.(modal, { selected, state: STATE, redraw });
             global.TVCachePartitionsView?.bindControls?.(modal, { selected, state: STATE, redraw, runBusy, runDiffVerify, hfMan: selHfMan, nowSec, fetchRangeForSeries, isMt5: String(selected.broker || '').toUpperCase().startsWith('MT5') });
             document.getElementById('tv-cm-sync-inc-full')?.addEventListener('click', runInceptionFirstFullSync);
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); if (days >= 3650 && canonRes(selected.res) === '1' && String(selected.broker || '').toUpperCase().startsWith('MT5')) { runInceptionFirstFullSync(); return; } runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });
