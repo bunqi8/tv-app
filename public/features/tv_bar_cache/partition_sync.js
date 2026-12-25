@@ -72,12 +72,14 @@
                 const bars = Number(resp.headers.get('X-Bar-Count') || p.bars || 0);
                 const priceScale = Number(resp.headers.get('X-Price-Scale') || p.price_scale || 0);
                 const codec = String(resp.headers.get('X-Parquet-Codec') || p.codec || 'parquet_zstd');
-                const state = String(resp.headers.get('X-Partition-State') || p.state || 'open');
+                const rawState = String(resp.headers.get('X-Partition-State') || p.state || 'open');
+                const autoSeal = Boolean(bars > 0 && root.TVPartitionPlan?.isPartitionSealed?.(res, p.part_id, Date.now(), 0, true));
+                const state = (rawState === 'sealed' || autoSeal) ? 'sealed' : 'open';
                 const minMs = Number(resp.headers.get('X-Earliest-Ms') || p.min_ms || 0);
                 const maxMs = Number(resp.headers.get('X-Latest-Ms') || p.max_ms || 0);
                 const wr = await root.TVPartitionStore.writeRawChunk(target.brokerNs, sym, res, p.part_id, u8, { sha256: hdrSha, bars, priceScale, codec, state, minMs, maxMs, forceRefresh });
                 if (!wr.ok) throw new Error(wr.error || 'Chunk write failed');
-                return { ok: true, bars: Number(wr.bars ?? bars), bytes: wr.bytes, partId: p.part_id, storage: wr.storage, skippedDowngrade: Boolean(wr.skippedDowngrade) };
+                return { ok: true, bars: Number(wr.bars ?? bars), bytes: wr.bytes, partId: p.part_id, storage: wr.storage, state, skippedDowngrade: Boolean(wr.skippedDowngrade), skippedSealed: Boolean(wr.skippedSealed) };
             } catch (err) {
                 if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true };
                 if (attempt >= MAX_CHUNK_RETRIES) return { ok: false, error: String(err?.message || err), partId: p.part_id };
@@ -113,9 +115,8 @@
         const todo = opts.forceRefresh ? scopedParts.slice() : scopedParts.filter((p) => {
             const loc = localMan?.partitions?.[p.part_id];
             if (!loc || !loc.bars) return true;
-            if (p.state === 'sealed' && loc.state === 'sealed') {
-                return Boolean(p.sha256 && loc.sha256 && p.sha256 !== loc.sha256);
-            }
+            // Once a closed non-active year is sealed locally, never re-download or modify it unless forced
+            if (loc.state === 'sealed' && Number(loc.bars || 0) > 0) return false;
             return true;
         });
         const skippedCount = Math.max(0, scopedParts.length - todo.length);

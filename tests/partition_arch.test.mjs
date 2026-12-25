@@ -104,3 +104,28 @@ test('partition_sync handles pre-aborted AbortSignal cleanly and uses WebSocket 
         globalThis.MT5API = prevMt5;
     }
 });
+
+test('classifyPartitionResolution, sealed immutability, open OPFS gap fix, and year-wise UI contracts', () => {
+    assert.equal(PP.classifyPartitionResolution('1', '2013', { bars: 48 }), '1D');
+    assert.equal(PP.classifyPartitionResolution('1', '2014', { bars: 365 }), '1D');
+    assert.equal(PP.classifyPartitionResolution('1', '2018', { bars: 7838 }), '1h');
+    assert.equal(PP.classifyPartitionResolution('1', '2019', { bars: 24843 }), '15m');
+    assert.equal(PP.classifyPartitionResolution('1', '2026', { bars: 507464 }), '1m');
+    assert.equal(PP.classifyPartitionResolution('D', 'all', { bars: 5680 }), '1D');
+    assert.equal(PP.classifyPartitionResolution('5S', 'rolling_30d', { bars: 2000 }), '5S');
+
+    const readRel = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+    const storeSrc = readRel('public/features/tv_bar_cache/partition_store.js');
+    assert.ok(storeSrc.includes('skippedSealed: true'), 'writeRawChunk must protect sealed partitions unless forceRefresh');
+    assert.ok(storeSrc.includes("if (existingMeta.state === 'sealed' && Number(existingMeta.bars || 0) > 0 && !opts.forceRefresh) continue;"), 'saveBars must skip sealed closed years');
+
+    const syncSrc = readRel('public/features/tv_bar_cache/partition_sync.js');
+    assert.ok(syncSrc.includes("if (loc.state === 'sealed' && Number(loc.bars || 0) > 0) return false;"), 'syncSeriesPartitions must skip locally sealed years');
+    assert.ok(syncSrc.includes('autoSeal'), 'syncSeriesPartitions must auto-seal completed years');
+
+    const hubSrc = readRel('public/features/tv_bar_cache/cache_hub.js');
+    assert.ok(hubSrc.includes('verifiedSpans') && hubSrc.includes('p.bars || 0) >= 400000'), 'cache_hub must include verified open OPFS partitions to kill false active-year gaps');
+
+    const detSrc = readRel('public/features/cache_manager/detail_view.js');
+    assert.ok(detSrc.includes('tv-cm-year-pick') && detSrc.includes('data-cm-part-dl') && detSrc.includes('cm-ptile-res') && detSrc.includes('Sync Full History (1 file)'), 'detail_view must expose year picker, missing year tiles, resolution badges, and 1D single-file sync');
+});

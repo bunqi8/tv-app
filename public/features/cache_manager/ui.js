@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', filter: 'all', subtab: 'overview', search: '', busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, confirmAll: 0, confirmDelKey: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', filter: 'all', subtab: 'overview', search: '', busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, confirmAll: 0, confirmDelKey: '', confirmPartId: '', menuOpen: false, snapsOpen: false };
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const canonRes = (res) => { const s = String(res || '1').trim().toUpperCase(); return s === '1D' ? 'D' : s; };
 
@@ -120,7 +120,7 @@
     async function ensureSyncDeps() {
         const loads = [];
         if (typeof global.TVLazyLoadFeature === 'function') {
-            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy4', { immediate: true }).catch(() => {}));
+            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy5', { immediate: true }).catch(() => {}));
             if (!global.TVPaperHistoryPrefetch) loads.push(global.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }).catch(() => {}));
         }
         if (loads.length) await Promise.all(loads);
@@ -354,7 +354,7 @@
         const snapBytes = global.TVStrategySnapshotStore?.getTotalSizeBytes ? fmtBytes(global.TVStrategySnapshotStore.getTotalSizeBytes()) : '';
         const snapHtml = global.TVStrategySnapshotUI?.renderSavedAccountsStorageHtml ? global.TVStrategySnapshotUI.renderSavedAccountsStorageHtml() : '';
         const detHtml = global.TVCacheDetailView?.renderDetailHtml
-            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key) })
+            ? global.TVCacheDetailView.renderDetailHtml(selected, STATE.subtab, { fmtIst, fmtDur, fmtBarsCompact, fmtBytes, fmtTfName, isBaseTF, confirmDel: Boolean(selected && STATE.confirmDelKey === selected.key), confirmPartId: STATE.confirmPartId })
             : '';
 
         modal.innerHTML = `${css}${hdHtml}<div class="cm-app">
@@ -428,7 +428,7 @@
         const searchEl = document.getElementById('tv-cm-search');
         if (searchEl) searchEl.oninput = () => { const pos = searchEl.selectionStart || 0; STATE.search = searchEl.value; redraw().then(() => { const n = document.getElementById('tv-cm-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
         modal.querySelectorAll('[data-cm-filter]').forEach((b) => { b.onclick = () => { STATE.filter = b.getAttribute('data-cm-filter') || 'all'; redraw(); }; });
-        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { STATE.selectedKey = b.getAttribute('data-cm-select') || ''; STATE.confirmDelKey = ''; STATE.menuOpen = false; redraw(); }; });
+        modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { STATE.selectedKey = b.getAttribute('data-cm-select') || ''; STATE.confirmDelKey = ''; STATE.confirmPartId = ''; STATE.menuOpen = false; redraw(); }; });
         modal.querySelectorAll('[data-cm-subtab]').forEach((b) => { b.onclick = () => { STATE.subtab = b.getAttribute('data-cm-subtab') || 'overview'; redraw(); }; });
         document.getElementById('tv-cm-ah-toggle')?.addEventListener('click', () => { global.TVGapAutoHeal?.setAutoHealEnabled?.(!(global.TVGapAutoHeal?.isAutoHealEnabled?.() ?? true)); redraw(); });
         document.getElementById('tv-cm-more-btn')?.addEventListener('click', (e) => { e.stopPropagation(); STATE.menuOpen = !STATE.menuOpen; STATE.confirmAll = 0; redraw(); });
@@ -476,18 +476,62 @@
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
             document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });
+            const dlOneYear = (pid, force) => {
+                const bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
+                if (!bounds) return;
+                const fSec = Math.floor(bounds.startMs / 1000), tSec = Math.min(nowSec, Math.floor((bounds.endMs - 1) / 1000));
+                if (!(tSec > fSec)) return;
+                STATE.confirmPartId = '';
+                runBusy(`${force ? 'Refreshing' : 'Downloading'} ${selected.symbol} (${pid})…`, async ({ signal, onProgress }) => {
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force, { signal, onProgress, onlyPartId: pid });
+                    global.FyersAPI?.showToast?.(out.aborted ? 'Stopped' : (out.ok ? `${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed')), out.ok ? 'success' : 'warning', 3200);
+                    return out;
+                });
+            };
+            modal.querySelectorAll('[data-cm-part-dl]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-dl') || ''; if (pid) dlOneYear(pid, false); }; });
             modal.querySelectorAll('[data-cm-part-redl]').forEach((b) => {
                 b.onclick = () => {
                     const pid = b.getAttribute('data-cm-part-redl') || '';
-                    const bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
-                    if (!bounds) return;
-                    const fSec = Math.floor(bounds.startMs / 1000), tSec = Math.min(nowSec, Math.floor((bounds.endMs - 1) / 1000));
-                    if (tSec > fSec) runBusy(`Refreshing ${selected.symbol} (${pid})…`, async ({ signal, onProgress }) => {
-                        const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, true, { signal, onProgress, onlyPartId: pid });
-                        global.FyersAPI?.showToast?.(out.ok ? `Refreshed ${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Refresh failed'), out.ok ? 'success' : 'warning', 3200);
-                        return out;
-                    });
+                    const isSealed = b.getAttribute('data-cm-sealed') === '1';
+                    if (isSealed && STATE.confirmPartId !== pid) { STATE.confirmPartId = pid; redraw(); return; }
+                    dlOneYear(pid, true);
                 };
+            });
+            document.getElementById('tv-cm-year-dl')?.addEventListener('click', () => {
+                const pid = String(document.getElementById('tv-cm-year-pick')?.value || '');
+                if (!pid) return;
+                const already = Boolean(selected.partitions?.[pid]);
+                dlOneYear(pid, already);
+            });
+            document.getElementById('tv-cm-missing-yrs')?.addEventListener('click', () => {
+                const curYr = new Date().getUTCFullYear();
+                const yrs = Object.keys(selected.partitions || {}).filter((k) => /^\d{4}$/.test(k)).map(Number);
+                const minYr = yrs.length ? Math.min(...yrs) : curYr;
+                const todo = [];
+                for (let y = curYr; y >= minYr; y--) if (!selected.partitions?.[String(y)]) todo.push(String(y));
+                if (!todo.length) return;
+                runBusy(`Downloading ${todo.length} missing year(s) for ${selected.symbol}…`, async ({ signal, onProgress }) => {
+                    let bars = 0; const errs = [];
+                    for (let i = 0; i < todo.length; i++) {
+                        if (signal?.aborted) return { ok: false, aborted: true, barsCount: bars };
+                        const pid = todo[i], bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
+                        if (!bounds) continue;
+                        onProgress({ done: i, total: todo.length, bars, label: `${selected.symbol} · ${pid} (${i + 1}/${todo.length})` });
+                        const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, Math.floor(bounds.startMs / 1000), Math.min(nowSec, Math.floor((bounds.endMs - 1) / 1000)), false, { signal, onlyPartId: pid });
+                        bars += Number(out?.barsCount || 0);
+                        if (!out?.ok && out?.error) errs.push(`${pid}: ${out.error}`);
+                    }
+                    return { ok: errs.length === 0, barsCount: bars, error: errs[0] || '' };
+                });
+            });
+            document.getElementById('tv-cm-sync-full')?.addEventListener('click', () => {
+                const is30 = /S$/i.test(String(selected.res || ''));
+                const fSec = is30 ? (nowSec - 30 * 86400) : Math.max(0, nowSec - 37 * 365 * 86400);
+                runBusy(`${is30 ? 'Refreshing 30d' : 'Syncing full history'} for ${selected.symbol}…`, async ({ signal, onProgress }) => {
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, nowSec, true, { signal, onProgress });
+                    global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Sync failed'), out.ok ? 'success' : 'warning', 3200);
+                    return out;
+                });
             });
         }
     }

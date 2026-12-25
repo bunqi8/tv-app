@@ -229,11 +229,18 @@
             const man = (await getManifest(key, { fresh: true })) || { schema_ver: plan.SCHEMA_VER, key, broker: String(broker || '').toUpperCase(), symbol: String(symbol || '').toUpperCase(), res: normRes, policy: pol.mode, tier: pol.tier, tz_basis: 'utc_epoch_ms', storage: 'opfs', partitions: {} };
             const prevPart = man.partitions?.[partId] || null;
             const incBars = Number(info.bars || 0);
+            // Immutable seal guard: completed sealed years never change unless user explicitly forces refresh
+            if (prevPart && prevPart.state === 'sealed' && Number(prevPart.bars || 0) > 0 && !info.forceRefresh) {
+                return { ok: true, skippedSealed: true, storage: prevPart.storage || man.storage || 'opfs', sha256: prevPart.sha256 || '', bytes: Number(prevPart.bytes || 0), bars: Number(prevPart.bars || 0), partId };
+            }
             if (prevPart && Number(prevPart.bars || 0) > incBars && !info.forceRefresh) {
                 return { ok: true, skippedDowngrade: true, storage: prevPart.storage || man.storage || 'opfs', sha256: prevPart.sha256 || '', bytes: Number(prevPart.bytes || 0), bars: Number(prevPart.bars || 0), partId };
             }
             const storage = await putChunkBytes(key, partId, bytes);
             if (!storage) return { ok: false, error: 'Storage write failed' };
+            const shouldSeal = pol.mode === 'yearly' || pol.mode === 'daily'
+                ? Boolean(info.state === 'sealed' || (incBars > 0 && plan.isPartitionSealed(normRes, partId, Date.now(), 0, true)))
+                : false;
             man.storage = storage;
             man.partitions[partId] = {
                 sha256: gotSha || String(info.sha256 || ''),
@@ -243,7 +250,7 @@
                 max_ms: Number(info.maxMs || 0),
                 codec: String(info.codec || 'parquet_zstd'),
                 price_scale: Number(info.priceScale || 0),
-                state: String(info.state || 'open'),
+                state: shouldSeal ? 'sealed' : 'open',
                 storage,
                 updated_at: Date.now(),
             };
@@ -343,6 +350,8 @@
             const existingMeta = man?.partitions?.[pid];
             let merged = incBars;
             if (existingMeta) {
+                // Sealed closed years are strictly immutable during background chart saves
+                if (existingMeta.state === 'sealed' && Number(existingMeta.bars || 0) > 0 && !opts.forceRefresh) continue;
                 const oldBytes = await getChunkBytes(key, pid, existingMeta.storage || man?.storage);
                 if (oldBytes) {
                     const oldBars = await decodeChunkWithDuck(db, oldBytes, existingMeta.price_scale, null, null).catch(() => []);

@@ -137,6 +137,20 @@
         return 0;
     }
 
+    function classifyPartitionResolution(res, partId, p) {
+        const r = normalizeBaseRes(res);
+        const bars = Number(p?.bars || 0);
+        if (!r || bars <= 0) return '';
+        if (r === 'D') return '1D';
+        if (r.endsWith('T')) return '1T';
+        if (r.endsWith('S')) return r;
+        // For yearly 1m partitions, infer real broker resolution from bar count
+        if (bars >= 100000) return '1m';
+        if (bars >= 10000) return '15m';
+        if (bars >= 1000) return '1h';
+        return '1D';
+    }
+
     function safeDirToken(raw) {
         return String(raw || '').replace(/[^A-Za-z0-9._\-@]+/g, '_').replace(/^_+|_+$/g, '') || 'default';
     }
@@ -145,7 +159,7 @@
         SCHEMA_VER, DAY_MS, ROLLING_30D_MS,
         normalizeBaseRes, policyForRes, partitionIdForMs, partitionBoundsMs,
         listPartitionsForRange, splitBarsByPartition, isPartitionSealed,
-        detectPriceScale, safeDirToken,
+        classifyPartitionResolution, detectPriceScale, safeDirToken,
     };
     if (root) root.TVPartitionPlan = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

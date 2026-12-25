@@ -64,17 +64,28 @@
             let effRanges = Array.isArray(it.ranges) ? it.ranges.slice() : [];
             let effGaps = Array.isArray(it.internalGaps) ? it.internalGaps : [];
             if (hasV3 && man?.partitions && typeof man.partitions === 'object') {
-                const sealedSpans = [];
+                const verifiedSpans = [];
                 for (const [pid, p] of Object.entries(man.partitions)) {
-                    if (p && p.state === 'sealed') {
-                        const pb = root.TVPartitionPlan?.partitionBoundsMs?.(it.res, pid);
+                    if (!p || !(Number(p.bars || 0) > 0)) continue;
+                    const pb = root.TVPartitionPlan?.partitionBoundsMs?.(it.res, pid);
+                    if (p.state === 'sealed') {
                         const s = pb ? Math.floor(pb.startMs / 1000) : Math.floor(Number(p.min_ms) / 1000);
                         const e = pb ? Math.ceil(pb.endMs / 1000) : Math.ceil(Number(p.max_ms) / 1000);
-                        if (Number.isFinite(s) && Number.isFinite(e) && e > s) sealedSpans.push({ start: s, end: e, isEnd: false });
+                        if (Number.isFinite(s) && Number.isFinite(e) && e > s) verifiedSpans.push({ start: s, end: e, isEnd: false });
+                    } else if (Number(p.min_ms || 0) > 0 && Number(p.max_ms || 0) > Number(p.min_ms || 0)) {
+                        // Verified open OPFS partition (e.g. active year 2026 with 507K bars): eliminate stale meta.ranges false gaps!
+                        let s = Math.floor(Number(p.min_ms) / 1000);
+                        const e = Math.ceil(Number(p.max_ms) / 1000);
+                        if (pb && s <= Math.floor(pb.startMs / 1000) + 5 * 86400) s = Math.floor(pb.startMs / 1000);
+                        if (Number.isFinite(s) && Number.isFinite(e) && e > s) verifiedSpans.push({ start: s, end: e, isEnd: false });
+                    } else if (pb && Number(p.bars || 0) >= 400000) {
+                        const s = Math.floor(pb.startMs / 1000);
+                        const e = Math.min(Math.floor(Date.now() / 1000), Math.ceil(pb.endMs / 1000));
+                        if (e > s) verifiedSpans.push({ start: s, end: e, isEnd: false });
                     }
                 }
-                if (sealedSpans.length) {
-                    const rawR = effRanges.concat(sealedSpans).filter((r) => r && Number(r.end) > Number(r.start)).sort((a, b) => a.start - b.start);
+                if (verifiedSpans.length) {
+                    const rawR = effRanges.concat(verifiedSpans).filter((r) => r && Number(r.end) > Number(r.start)).sort((a, b) => a.start - b.start);
                     const mergedR = [];
                     for (const r of rawR) {
                         const prev = mergedR[mergedR.length - 1];
