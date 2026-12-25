@@ -13,7 +13,25 @@
     const _lastOutcomeByKey = new Map();
     const _backoffByKey = new Map();
     const _selfHealedDailyKeys = new Set();
+    const _unavailableSymbols = new Set(); // `${brokerNs}::${cleanSym}` confirmed missing on server
     let _legacyPurgeStarted = false;
+
+    function isSymbolNotFoundMeta(metaOrErr) {
+        if (!metaOrErr) return false;
+        if (typeof metaOrErr === 'string') return /SYMBOL_NOT_FOUND|symbol\s+['"]?[^'"]+['"]?\s+not found on/i.test(metaOrErr);
+        return String(metaOrErr.errorCode || metaOrErr.error_code || '') === 'SYMBOL_NOT_FOUND'
+            || /symbol\s+['"]?[^'"]+['"]?\s+not found on/i.test(String(metaOrErr.error || ''));
+    }
+
+    function markUnavailable(brokerNs, cleanSym) {
+        const k = `${String(brokerNs || '').toUpperCase()}::${cleanSymToken(cleanSym)}`;
+        _unavailableSymbols.add(k);
+        if (_unavailableSymbols.size > 300) _unavailableSymbols.delete(_unavailableSymbols.values().next().value);
+    }
+
+    function isUnavailable(brokerNs, cleanSym) {
+        return _unavailableSymbols.has(`${String(brokerNs || '').toUpperCase()}::${cleanSymToken(cleanSym)}`);
+    }
 
     function hasCloseDailyDuplicates(bars) {
         if (!Array.isArray(bars) || bars.length < 2) return false;
@@ -102,6 +120,7 @@
             truncated: hasEnvelope ? Boolean(payload.truncated) : null,
             verifiedEmpty: hasEnvelope ? Boolean(payload.verified_empty) : false,
             error: String(payload.error || ''),
+            errorCode: String(payload.error_code || ''),
             mt5ErrorCode: Number(payload.mt5_error_code || 0),
             sourceMethod: String(payload.source_method || (hasEnvelope ? 'unknown' : 'legacy')),
             brokerOffsetVerified: typeof payload.broker_offset_verified === 'boolean' ? payload.broker_offset_verified : true,
@@ -228,6 +247,18 @@
 
         // Authoritative backend envelope present
         if (meta && meta.hasEnvelope) {
+            if (isSymbolNotFoundMeta(meta)) {
+                markUnavailable(brokerNs, cleanSym);
+                setOutcome(brokerNs, cleanSym, resolution, 'unavailable', meta.error || 'Symbol not available on server');
+                // Remove empty 0-bar ghost cache entries instead of logging misleading gaps/failedSpans
+                try {
+                    const mNow = typeof bc.getMeta === 'function' ? await bc.getMeta(brokerNs, cleanSym, resolution).catch(() => null) : null;
+                    if (mNow && !Number(mNow.barCount || 0) && !(Array.isArray(mNow.ranges) && mNow.ranges.length)) {
+                        await bc.deleteSeries?.(brokerNs, cleanSym, resolution).catch(() => {});
+                    }
+                } catch (_) {}
+                return { confirmedDb: false, unavailable: true, reason: meta.error || 'Symbol not found on server' };
+            }
             if (meta.status === 'error' || meta.status === 'syncing') {
                 setOutcome(brokerNs, cleanSym, resolution, meta.status, meta.error || meta.status);
                 if (typeof bc.recordCallAttempt === 'function') {
@@ -492,6 +523,7 @@
             }
 
             const boMain = getActiveBackoff(brokerNs, cleanSym, resolution);
+            if (isUnavailable(brokerNs, cleanSym) && !(opts && opts.forceProbe)) return [];
             if (boMain && !(opts && opts.bypassBackoff)) {
                 setOutcome(brokerNs, cleanSym, resolution, boMain.status, boMain.error || 'Backoff active', boMain.remainMs);
                 if (!(opts && opts.noCacheFallback) && cached && Array.isArray(cached.bars) && cached.bars.length > 0) return cached.bars;
@@ -553,6 +585,7 @@
         sanitizeServerToken, cleanSymToken, resolveMt5Account,
         getMt5BrokerNamespace, recordMeta, consumeMeta, getEarliest,
         getLastOutcome, getLastSaveError, getActiveBackoff, purgeLegacyUnscopedMt5Keys,
+        isSymbolNotFoundMeta, markUnavailable, isUnavailable,
         shouldSkipHttpTickPoll, hasCloseDailyDuplicates, persistFetchOutcome, readMt5Hot, wrapMt5Api
     };
     global.TVMt5BarCache = api;

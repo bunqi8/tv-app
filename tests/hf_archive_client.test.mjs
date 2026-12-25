@@ -120,3 +120,76 @@ test('TVCacheHfControls formats dry-run & skips localStorage; skipHf bypasses HF
         globalThis.fetch = prevFetch;
     }
 });
+
+test('HF links, year-by-year verification, and dynamic ghost-symbol pruning work cleanly', async () => {
+    const links = HFA.getTickerHfLinks('MT5@FIVEPERCENTONLINE-REAL', 'BTCUSD');
+    assert.equal(links.repoUrl, 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5');
+    assert.equal(links.manifestUrl, 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5/blob/main/manifests/fivepercentonline-real/BTCUSD.json');
+    assert.equal(links.dataDirUrl, 'https://huggingface.co/datasets/bnq-ii/tv-archive-mt5/tree/main/data/fivepercentonline-real/BTCUSD');
+
+    const cmp = HFA.compareSeriesWithHf(
+        {
+            res: '1',
+            partitions: {
+                '2023': { state: 'sealed', bars: 500000, sha256: 'aaa' },
+                '2024': { state: 'sealed', bars: 500000, sha256: 'bbb' },
+                '2025': { state: 'sealed', bars: 500000, sha256: 'ccc' },
+                '2026': { state: 'open', bars: 10000, sha256: 'ddd' },
+            },
+        },
+        {
+            timeframes: {
+                '1m': {
+                    '2022': { sealed: true, sha256: 'old' },
+                    '2023': { sealed: true, sha256: 'aaa' },
+                    '2024': { sealed: true, sha256: 'DIFFERENT' },
+                },
+                '1D': { all: { sealed: true } },
+            },
+        },
+    );
+    assert.equal(cmp.byPartId['2022'].status, 'hf_only');
+    assert.equal(cmp.byPartId['2023'].status, 'hf_match');
+    assert.equal(cmp.byPartId['2024'].status, 'sha_diff');
+    assert.equal(cmp.byPartId['2025'].status, 'local_only');
+    assert.equal(cmp.byPartId['2026'].status, 'live');
+    assert.match(cmp.summaryText, /3 yrs 1m \+ 1D/);
+
+    // Verify dynamic ghost pruning removes 0-bar SYMBOL_NOT_FOUND entries without touching real series
+    const HFC = require('../public/features/cache_manager/hf_controls.js');
+    const prevPhp = globalThis.TVPaperHistoryPrefetch;
+    const prevHub = globalThis.TVCacheHub;
+    const prevFetch = globalThis.fetch;
+    const deleted = [];
+    globalThis.TVPaperHistoryPrefetch = { resolveMt5BridgeTargetForBroker: () => ({ base: 'https://example.invalid', headers: {}, accountId: '1' }) };
+    globalThis.TVCacheHub = { deleteSeries: async (b, s, r) => { deleted.push(`${b}:${s}::${r}`); } };
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ success: false, exists: false, error_code: 'SYMBOL_NOT_FOUND' }) });
+    try {
+        const rem = await HFC.pruneUnavailableGhostSeries([
+            { key: 'MT5@METAQUOTES-DEMO:BTCUSD::1', broker: 'MT5@METAQUOTES-DEMO', friendlyBroker: 'Metaquotes Demo', symbol: 'BTCUSD', res: '1', totalBars: 0, hasV3: false, ranges: [] },
+            { key: 'MT5@FIVEPERCENTONLINE-REAL:BTCUSD::1', broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1', totalBars: 2500000, hasV3: true, ranges: [{ start: 1, end: 2 }] },
+        ]);
+        assert.deepEqual(rem, ['BTCUSD (Metaquotes Demo)']);
+        assert.deepEqual(deleted, ['MT5@METAQUOTES-DEMO:BTCUSD::1']);
+    } finally {
+        globalThis.TVPaperHistoryPrefetch = prevPhp;
+        globalThis.TVCacheHub = prevHub;
+        globalThis.fetch = prevFetch;
+    }
+
+    // Verify mt5_wrap never logs failedSpans on SYMBOL_NOT_FOUND
+    require('../public/features/tv_bar_cache/mt5_wrap.js');
+    const MW = globalThis.TVMt5BarCache;
+    assert.equal(MW.isSymbolNotFoundMeta({ errorCode: 'SYMBOL_NOT_FOUND', error: '' }), true);
+    assert.equal(MW.isSymbolNotFoundMeta("Symbol 'BTCUSD' not found on MetaQuotes-Demo"), true);
+    let recCalls = 0, delCalls = 0;
+    const out = await MW.persistFetchOutcome(
+        { saveBars: async () => ({ confirmedDb: true }), getMeta: async () => ({ barCount: 0, ranges: [] }), deleteSeries: async () => { delCalls++; }, recordCallAttempt: async () => { recCalls++; } },
+        'MT5@METAQUOTES-DEMO', 'BTCUSD', '1', 100, 200, 500, [],
+        { hasEnvelope: true, status: 'error', errorCode: 'SYMBOL_NOT_FOUND', error: "Symbol 'BTCUSD' not found on MetaQuotes-Demo" },
+    );
+    assert.equal(out.unavailable, true);
+    assert.equal(recCalls, 0);
+    assert.equal(delCalls, 1);
+    assert.equal(MW.isUnavailable('MT5@METAQUOTES-DEMO', 'BTCUSD'), true);
+});

@@ -193,6 +193,23 @@
         return st;
     }
 
+    function isUnavailableErr(msg) {
+        return /SYMBOL_NOT_FOUND|symbol\s+['"]?[^'"]+['"]?\s+not found on|Please provide a valid symbol/i.test(String(msg || ''));
+    }
+
+    async function dropGhostIfEmpty(broker, symbol, res) {
+        try {
+            const bc = root.TVBarCache;
+            const meta = bc?.getMeta ? await bc.getMeta(broker, symbol, res).catch(() => null) : null;
+            if (!meta || (!Number(meta.barCount || 0) && !(Array.isArray(meta.ranges) && meta.ranges.length))) {
+                if (root.TVCacheHub?.deleteSeries) await root.TVCacheHub.deleteSeries(broker, symbol, res).catch(() => {});
+                else if (bc?.deleteSeries) await bc.deleteSeries(broker, symbol, res).catch(() => {});
+                return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
     async function healGapRange(broker, symbol, res, fromSec, toSec, opts = {}) {
         const rawBrk = String(broker || '').toUpperCase().trim();
         const isMt5 = rawBrk.startsWith('MT5');
@@ -263,6 +280,12 @@
             else if (lastCall?.completeness === 'truncated') { finalState = 'truncated'; finalErr = `Server returned partial/truncated chunk (${lastCall.bars || totalBars} bars)`; }
             else if (totalBars === 0) { finalState = 'empty'; finalErr = 'Server returned 0 bars (unverified empty)'; }
             else { finalErr = `Fetched ${totalBars} bars (HTTP ${lastCall?.status || 200}), range still uncovered`; }
+        }
+        const mt5Out = isMt5 ? root.TVMt5BarCache?.getLastOutcome?.(null, cleanSym, res) : null;
+        if (isUnavailableErr(finalErr) || mt5Out?.status === 'unavailable' || isUnavailableErr(mt5Out?.error)) {
+            const removed = await dropGhostIfEmpty(rawBrk, cleanSym, res);
+            _attempts.delete(sig);
+            return { ok: true, unavailable: true, removedGhost: removed, filled: 0, total: chunks.length, totalBars: 0, remainingGaps: 0, closedTarget: true, error: '' };
         }
         const att = markAttempt(sig, remaining === 0 && !finalErr);
         const diag = setDiag(sig, {

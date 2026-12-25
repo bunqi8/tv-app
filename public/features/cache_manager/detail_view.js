@@ -72,7 +72,7 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${unusedNotice}${gapAlert}
+        return `${reviewHtml}${unusedNotice}${gapAlert}${h.hfCardHtml || ''}
         <div class="cm-kpis">
             <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
             <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
@@ -123,7 +123,9 @@
         const stMode = String(sel.storage || 'opfs').toUpperCase();
         const curYr = new Date().getUTCFullYear();
         const plan = root.TVPartitionPlan;
-        const yearKeys = isYearly ? keys.filter((k) => /^\d{4}$/.test(k)).map(Number) : [];
+        const hfCmp = h.hfCompare || null;
+        const hfPartYears = (isYearly && Array.isArray(hfCmp?.hfOnlyParts)) ? hfCmp.hfOnlyParts.filter((k) => /^\d{4}$/.test(k)).map(Number) : [];
+        const yearKeys = isYearly ? keys.filter((k) => /^\d{4}$/.test(k)).map(Number).concat(hfPartYears) : [];
         const srvIncYr = Number(sel.inceptionYear || (sel.serverFirstMs > 0 ? new Date(sel.serverFirstMs).getUTCFullYear() : 0));
         const dailyRefYr = Number(h.dailyInceptionYear || 0);
         const effIncYr = [srvIncYr, dailyRefYr, yearKeys.length ? Math.min(...yearKeys) : 0, sel.spanStartSec ? new Date(sel.spanStartSec * 1000).getUTCFullYear() : 0].filter((y) => y >= 1970);
@@ -133,15 +135,17 @@
         const modeTxt = sel.testerMode === 'isolated_tester' ? 'Strategy Tester HCC' : 'Live HCC Sync';
         const allGridIds = isYearly
             ? Array.from({ length: Math.max(1, curYr - minYr + 1) }, (_, i) => String(curYr - i))
-            : keys;
+            : Array.from(new Set(keys.concat(hfCmp?.hfOnlyParts || [])));
         const missingYears = isYearly ? allGridIds.filter((id) => !pMap[id]) : [];
         const tiles = allGridIds.map((pid) => {
             const p = pMap[pid] || null;
+            const hfSt = hfCmp?.byPartId?.[pid]?.status || '';
             if (!p) {
-                return `<button type="button" class="cm-ptile missing" data-cm-part-dl="${esc(pid)}" title="Download ${esc(pid)} from broker">
+                const isHfOnly = hfSt === 'hf_only';
+                return `<button type="button" class="cm-ptile ${isHfOnly ? 'hf-only' : 'missing'}" data-cm-part-dl="${esc(pid)}" title="${isHfOnly ? `Archived on Hugging Face — click to download ${esc(pid)} straight from HF CDN` : `Download ${esc(pid)} from broker`}">
                     <span class="cm-ptile-id">${esc(pid)}</span>
-                    <span class="cm-ptile-sub">Not cached</span>
-                    <span class="cm-ptile-st">+ Download</span>
+                    <span class="cm-ptile-sub">${isHfOnly ? 'On Hugging Face' : 'Not cached'}</span>
+                    <span class="cm-ptile-st">${isHfOnly ? '+ HF Download' : '+ Download'}</span>
                 </button>`;
             }
             const sealed = p.state === 'sealed';
@@ -153,12 +157,13 @@
             const hcc = p.hcc || null;
             const hccWarn = Boolean(hcc && hcc.verified === false);
             const hccNote = hcc ? (hcc.verified ? ` · HCC ✓${hcc.needs_next_year ? ` (${Number(pid) + 1}.hcc ok)` : ''}` : ` · HCC incomplete (${hcc.year_exists ? `${Number(pid) + 1}.hcc missing` : `${pid}.hcc missing`})`) : '';
+            const hfNote = hfSt === 'hf_match' ? ' · Verified on HF ✓' : (hfSt === 'local_only' ? ' · Local only (not pushed to HF)' : (hfSt === 'sha_diff' ? ' · SHA differs from HF!' : ''));
             const tip = sealed
-                ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}${hccNote}) — click to re-download & compare changes (safe, default keeps existing)`
-                : `Active window ${pid}${hccNote} — click to re-download & compare changes`;
-            const srcTag = p.source === 'hf_archive' ? 'HF' : '';
-            const stTxt = hccWarn ? 'HCC Check' : (sealed ? (srcTag ? `Locked · ${srcTag}` : 'Locked') : 'Live');
-            return `<button type="button" class="cm-ptile ${hccWarn ? 'hcc-miss' : (sealed ? 'sealed' : 'open')}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
+                ? `Locked (${isBrokerCoarse ? `broker ~${resLbl} inside 1m` : (resLbl || 'verified')}${hccNote}${hfNote}) — click to re-download & compare changes (safe, default keeps existing)`
+                : `Active window ${pid}${hccNote}${hfNote} — click to re-download & compare changes`;
+            const stTxt = hccWarn ? 'HCC Check' : (hfSt === 'sha_diff' ? 'SHA Diff' : (hfSt === 'hf_match' ? 'Locked · HF ✓' : (hfSt === 'local_only' ? 'Local Only' : (sealed ? 'Locked' : 'Live'))));
+            const tileCls = hccWarn ? 'hcc-miss' : (hfSt === 'sha_diff' ? 'sha-diff' : (hfSt === 'local_only' ? 'local-only' : (sealed ? 'sealed' : 'open')));
+            return `<button type="button" class="cm-ptile ${tileCls}" data-cm-part-verify="${esc(pid)}" title="${esc(tip)}">
                 <div style="display:flex;align-items:center;gap:4px;width:100%;"><span class="cm-ptile-id">${esc(pid === 'all' ? 'All History' : (pid === 'rolling_30d' ? 'Last 30d' : pid))}</span>${resBadge}</div>
                 <span class="cm-ptile-sub">${esc(fmtBytes(p.bytes || 0))} · ${esc(fmtBarsCompact(p.bars || 0))}</span>
                 <span class="cm-ptile-st">${esc(stTxt)}</span>
@@ -183,7 +188,7 @@
         const desc = isYearly
             ? `Strictly downloads 1m only (${modeTxt}). Older ~15m/~1h/~1D badges show broker-side spacing inside M1. Past years verify both Y.hcc & (Y+1).hcc and default to Keep Existing on conflicts.`
             : (isDailyAll ? 'Strictly downloads 1D only into one permanent file (all.parquet). Daily defines the true inception anchor for 1m full syncs.' : 'Strictly downloads 5s only into one rolling 30-day file.');
-        return `${h.reviewHtml || ''}<div class="cm-card">
+        return `${h.reviewHtml || ''}${h.hfCardHtml || ''}<div class="cm-card">
             <div class="cm-card-hd"><span class="cm-card-title">${keys.length} Partition${keys.length === 1 ? '' : 's'} · ${esc(stMode)} Storage</span><div style="display:flex;gap:5px;flex-wrap:wrap;">${incBadge}<span class="cm-pill ok">${isYearly ? '1m Only · Sealed Past Years' : (isDailyAll ? '1D Single File' : '5s Rolling 30d')}</span></div></div>
             <div style="font-size:11px;color:var(--fr-mut);">${esc(desc)}</div>
             ${actionRow}
@@ -244,7 +249,8 @@
             const match = (brkGaps && brk !== sel.broker ? brkSibs.find((s) => gapCountOf(s) > 0) : null) || brkSibs.find((s) => s.res === sel.res) || brkSibs[0];
             const lbl = match?.friendlyBroker || brk;
             const act = brk === sel.broker;
-            return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${brkGaps ? ' warn' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}${brkGaps ? `<span class="cm-sw-badge">${brkGaps}</span>` : ''}</button>`;
+            const hasHf = Boolean(h.hfServers && h.hfServers.has(brk));
+            return `<button type="button" class="cm-sw-pill${act ? ' active' : ''}${brkGaps ? ' warn' : ''}" data-cm-select="${esc(match.key)}">${esc(lbl)}${hasHf ? `<span class="cm-sw-hf" title="Archived on Hugging Face">HF</span>` : ''}${brkGaps ? `<span class="cm-sw-badge">${brkGaps}</span>` : ''}</button>`;
         }).join('')}</div>` : '';
         const tfMatches = swTfs.map((tf) => ({ tf, hit: siblings.find((s) => s.broker === sel.broker && (String(s.res).toUpperCase() === tf || (tf === 'D' && String(s.res).toUpperCase() === '1D'))) })).filter((x) => x.hit);
         const tfPills = tfMatches.length > 1 ? `<div class="cm-switch-row"><span class="cm-sw-lbl">TF</span>${tfMatches.map(({ tf, hit }) => {

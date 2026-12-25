@@ -65,16 +65,32 @@
         }
     }
 
-    async function fetchSymbolManifest(brokerNs, symbol, signal) {
+    function getTickerHfLinks(brokerNs, symbol) {
+        const repo = repoForBroker(brokerNs);
+        const srv = sanitizeServerSlug(brokerNs);
+        const sym = sanitizeSymbolSlug(symbol);
+        const base = `https://huggingface.co/datasets/${repo}`;
+        return {
+            repo,
+            serverSlug: srv,
+            symbolSlug: sym,
+            repoUrl: base,
+            manifestUrl: `${base}/blob/main/manifests/${srv}/${sym}.json`,
+            dataDirUrl: `${base}/tree/main/data/${srv}/${sym}`,
+        };
+    }
+
+    async function fetchSymbolManifest(brokerNs, symbol, signal, opts = {}) {
         const repo = repoForBroker(brokerNs);
         const srv = sanitizeServerSlug(brokerNs);
         const sym = sanitizeSymbolSlug(symbol);
         const ck = `${repo}::${srv}/${sym}`;
         const hit = _manCache.get(ck);
-        if (hit && (Date.now() - hit.atMs) < (hit.miss ? MISS_TTL_MS : MAN_TTL_MS)) {
+        if (!opts?.force && hit && (Date.now() - hit.atMs) < (hit.miss ? MISS_TTL_MS : MAN_TTL_MS)) {
             return hit.miss ? null : hit.data;
         }
-        const url = `https://huggingface.co/datasets/${repo}/resolve/main/manifests/${srv}/${sym}.json`;
+        const rawBase = `https://huggingface.co/datasets/${repo}/resolve/main/manifests/${srv}/${sym}.json`;
+        const url = opts?.force ? `${rawBase}?t=${Date.now()}` : rawBase;
         const resp = await fetchWithTimeout(url, signal);
         if (!resp || !resp.ok) {
             _manCache.set(ck, { atMs: Date.now(), miss: true, data: null });
@@ -151,13 +167,63 @@
         };
     }
 
+    function compareSeriesWithHf(sel, hfMan) {
+        const tf = tfDirForRes(sel?.res);
+        const bucket = (hfMan && tf && hfMan.timeframes && hfMan.timeframes[tf]) ? hfMan.timeframes[tf] : {};
+        const hfIds = Object.keys(bucket).filter((k) => bucket[k] && bucket[k].sealed === true).sort();
+        const localParts = (sel?.partitions && typeof sel.partitions === 'object') ? sel.partitions : {};
+        const byPartId = {};
+        let matched = 0, localOnly = 0, shaDiff = 0;
+        const hfOnlyParts = [];
+        for (const pid of hfIds) {
+            const loc = localParts[pid];
+            const he = bucket[pid];
+            if (!loc || !Number(loc.bars || 0)) {
+                byPartId[pid] = { status: 'hf_only', hfEntry: he };
+                hfOnlyParts.push(pid);
+            } else if (tf !== '1D' && loc.sha256 && he.sha256 && String(loc.sha256).toLowerCase() !== String(he.sha256).toLowerCase()) {
+                byPartId[pid] = { status: 'sha_diff', hfEntry: he };
+                shaDiff++;
+            } else {
+                byPartId[pid] = { status: 'hf_match', hfEntry: he };
+                matched++;
+            }
+        }
+        const nowMs = Date.now();
+        for (const [pid, loc] of Object.entries(localParts)) {
+            if (byPartId[pid]) continue;
+            if (isArchivedPartEligible(sel?.res, pid, nowMs) && loc && loc.state === 'sealed' && Number(loc.bars || 0) > 0) {
+                byPartId[pid] = { status: 'local_only' };
+                localOnly++;
+            } else {
+                byPartId[pid] = { status: 'live' };
+            }
+        }
+        const yrsCount = Object.keys(hfMan?.timeframes?.['1m'] || {}).length;
+        const hasDaily = Boolean(hfMan?.timeframes?.['1D']?.all?.sealed);
+        const has5s = Object.keys(hfMan?.timeframes?.['5S'] || {}).length;
+        const summaryParts = [];
+        if (yrsCount) summaryParts.push(`${yrsCount} yr${yrsCount === 1 ? '' : 's'} 1m`);
+        if (hasDaily) summaryParts.push('1D');
+        if (has5s) summaryParts.push(`${has5s} mo 5s`);
+        return {
+            hasManifest: Boolean(hfMan && hfMan.timeframes),
+            tfDir: tf,
+            onHfCount: hfIds.length,
+            matched, localOnly, shaDiff,
+            hfOnlyParts,
+            byPartId,
+            summaryText: summaryParts.length ? `On HF: ${summaryParts.join(' + ')}` : 'Not on HF yet',
+        };
+    }
+
     function clearCache() { _manCache.clear(); }
 
     const api = {
         DEFAULT_MT5_REPO, DEFAULT_FYERS_REPO,
         sanitizeServerSlug, sanitizeSymbolSlug, repoForBroker, tfDirForRes,
-        isArchivedPartEligible, fetchSymbolManifest, tryFetchSealedPartition,
-        buildFallbackManifest, clearCache,
+        isArchivedPartEligible, getTickerHfLinks, fetchSymbolManifest,
+        compareSeriesWithHf, tryFetchSealedPartition, buildFallbackManifest, clearCache,
     };
     if (root) root.TVHfArchiveClient = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -456,7 +456,7 @@
 
             if (isMt5) {
                 if (!root.TVHfArchiveClient && typeof root.TVLazyLoadFeature === 'function') {
-                    await root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa2', { immediate: true }).catch(() => {});
+                    await root.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa3', { immediate: true }).catch(() => {});
                 }
                 const pTarget = root.TVPartitionSync?.syncSeriesPartitions ? resolveMt5BridgeTargetForBroker(job.broker, o.account) : null;
                 if (pTarget && root.TVPartitionPlan?.normalizeBaseRes?.(job.res)) {
