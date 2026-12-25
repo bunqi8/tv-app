@@ -11,7 +11,7 @@
     'use strict';
 
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const PHP_URL = 'features/paper_history_prefetch.js?v=20261224phpM';
+    const PHP_URL = 'features/paper_history_prefetch.js?v=20261225phpN';
     const PREF_KEY = 'tv_rcb_prefs_v1';
     const DEFAULT_DEPTH = 7300; // MAX by default
     const DEFAULT_TF = '1';

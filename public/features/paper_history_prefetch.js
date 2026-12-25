@@ -139,6 +139,31 @@
         return hits.find((a) => a.connected !== false) || hits[0] || null;
     }
 
+    function resolveMt5BridgeTargetForBroker(rawBrokerNs, account = null) {
+        const api = root.MT5API;
+        if (!api) return null;
+        const raw = String(rawBrokerNs || '').trim();
+        if (raw && raw.toUpperCase().startsWith('MT5@')) {
+            const matched = findMt5AccountForBroker(api, raw);
+            if (!matched) return null;
+            const accId = String(matched.id);
+            const ep = (typeof api.getEndpointForAccount === 'function' ? api.getEndpointForAccount(accId) : null)
+                || (typeof api.getActiveEndpoint === 'function' ? api.getActiveEndpoint() : null);
+            const base = ep?.url ? String(ep.url).replace(/\/+$/, '') : '';
+            const key = ep?.apiKey ? String(ep.apiKey).trim() : '';
+            if (!base || !key) return null;
+            const srv = String(matched.server || raw.slice(4)).toUpperCase().trim().replace(/[^A-Z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
+            return {
+                base,
+                headers: { 'Authorization': `Bearer ${key}`, 'X-Bridge-Key': key, 'Content-Type': 'application/json' },
+                accountId: accId,
+                endpointId: ep?.id || '',
+                brokerNs: srv ? `MT5@${srv}` : raw.toUpperCase(),
+            };
+        }
+        return resolveMt5BridgeTarget(account);
+    }
+
     function resolveMt5BridgeTarget(account) {
         const api = root.MT5API;
         if (!api) return null;
@@ -430,19 +455,44 @@
             const emptyLimit = isMt5 ? 2 : 1; // FYERS 200 no_data is authoritative end; MT5 cold .hcc uses 2-chunk guard
 
             if (isMt5) {
-                const pTarget = root.TVPartitionSync?.syncSeriesPartitions ? resolveMt5BridgeTarget(o.account) : null;
+                const pTarget = root.TVPartitionSync?.syncSeriesPartitions ? resolveMt5BridgeTargetForBroker(job.broker, o.account) : null;
                 if (pTarget && root.TVPartitionPlan?.normalizeBaseRes?.(job.res)) {
+                    const baseDone = stats.doneChunks;
+                    const baseBars = stats.fetchedBars;
+                    const baseSkipped = stats.skippedCached;
                     const ps = await root.TVPartitionSync.syncSeriesPartitions(pTarget, job.fetchSym, job.res, job.fromSec, job.toSec, {
                         signal,
-                        onProgress: (st) => onProgress({ ...stats, current: `${st.label || job.ticker} · ${st.policy || ''}` }),
+                        forceRefresh: Boolean(o.forceRefresh),
+                        onProgress: (st) => {
+                            const pTot = Number(st.total || 0);
+                            const pDone = Number(st.done || 0);
+                            const pBars = Number(st.bars || 0);
+                            const pSkip = Number(st.skipped || 0);
+                            const pct = pTot > 0 ? Math.min(99, Math.round((pDone / pTot) * 100)) : 0;
+                            const mappedDone = pTot > 0 ? (baseDone + Math.round((pDone / pTot) * job.chunks.length)) : baseDone;
+                            onProgress({
+                                ...stats,
+                                partMode: true,
+                                partDone: pDone,
+                                partTotal: pTot,
+                                doneChunks: pTot > 0 ? pDone : mappedDone,
+                                totalChunks: pTot > 0 ? pTot : stats.totalChunks,
+                                skippedCached: baseSkipped + pSkip,
+                                fetchedBars: baseBars + pBars,
+                                subPct: pct,
+                                errors: Array.isArray(st.errors) && st.errors.length ? [...stats.errors, ...st.errors] : stats.errors,
+                                current: `${st.label || job.ticker}${st.policy ? ` · ${st.policy}` : ''}`,
+                            });
+                        },
                     }).catch(() => ({ handled: false }));
                     if (ps?.handled) {
                         if (ps.aborted) { stats.aborted = true; onProgress({ ...stats, current: 'Stopped' }); return stats; }
                         stats.fetchedBars += Number(ps.barsCount || 0);
+                        stats.skippedCached += Number(ps.skippedCount || 0);
                         stats.doneChunks += job.chunks.length;
                         stats.partitionsUsed = (stats.partitionsUsed || 0) + 1;
                         if (Array.isArray(ps.errors) && ps.errors.length) stats.errors.push(`${job.ticker} ${job.res}: ${ps.errors[0]}`);
-                        onProgress({ ...stats, current: `${job.ticker} · ${job.res} · Partitioned (${ps.policy || 'v3'}, ${ps.downloaded || 0}/${ps.totalPartitions || 0})` });
+                        onProgress({ ...stats, partMode: false, subPct: 0, current: `${job.ticker} · ${job.res} · Partitioned (${ps.policy || 'v3'}, ${ps.downloaded || 0}/${ps.totalToDownload || ps.totalPartitions || 0})` });
                         continue;
                     }
                 }
@@ -660,7 +710,7 @@
 
     const api = {
         TF_PRESETS, DEPTH_PRESETS, normalizeBareTicker, hasFyersIndusAuth, getChunkWindowSec, getEffectiveDays,
-        buildChunks, inferBrokerForTicker, resolveSymbolForFetch, resolveMt5BridgeTarget, calcTurboStagePct, isHardStopError,
+        buildChunks, inferBrokerForTicker, resolveSymbolForFetch, resolveMt5BridgeTarget, resolveMt5BridgeTargetForBroker, calcTurboStagePct, isHardStopError,
         formatCoverageRow, renderCoverageTableHtml, fillSeriesGaps, tryMt5TurboParquetJob, prefetchTickers, getTickerCoverageSummary
     };
     if (root) root.TVPaperHistoryPrefetch = api;

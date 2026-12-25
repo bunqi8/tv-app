@@ -95,9 +95,10 @@
         if (!plan || !store || !target?.base) return { handled: false, fallbackReason: 'Partition modules unavailable' };
         const normRes = plan.normalizeBaseRes(res);
         if (!normRes) return { handled: false, fallbackReason: `Derived TF '${res}' skipped` };
+        opts.onProgress?.({ phase: 'manifest', done: 0, total: 0, skipped: 0, failed: 0, bars: 0, bytes: 0, label: `${sym} · ${normRes} · checking server partitions…`, errors: [] });
         const mResp = await fetchManifestWsFirst(target, sym, normRes, fromSec, toSec, opts.signal);
         if (mResp.aborted) {
-            return { handled: true, aborted: true, downloaded: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
+            return { handled: true, aborted: true, downloaded: 0, skippedCount: 0, totalToDownload: 0, totalPartitions: 0, barsCount: 0, bytes: 0, errors: [] };
         }
         if (!mResp.ok) {
             return { handled: false, fallbackReason: mResp.status === 404 ? 'HTTP 404' : (mResp.error || 'Manifest error') };
@@ -106,7 +107,10 @@
         if (!remote?.success || !Array.isArray(remote.partitions)) return { handled: false, fallbackReason: remote?.error || 'Invalid manifest' };
         const key = `${String(target.brokerNs || '').toUpperCase()}:${String(sym || '').toUpperCase()}::${normRes}`;
         const localMan = await store.getManifest(key);
-        const todo = remote.partitions.filter((p) => {
+        const scopedParts = opts.onlyPartId
+            ? remote.partitions.filter((p) => String(p.part_id) === String(opts.onlyPartId))
+            : remote.partitions;
+        const todo = opts.forceRefresh ? scopedParts.slice() : scopedParts.filter((p) => {
             const loc = localMan?.partitions?.[p.part_id];
             if (!loc || !loc.bars) return true;
             if (p.state === 'sealed' && loc.state === 'sealed') {
@@ -114,28 +118,35 @@
             }
             return true;
         });
+        const skippedCount = Math.max(0, scopedParts.length - todo.length);
         const total = todo.length;
-        if (!total) return { handled: true, skipped: true, manifestTransport: mResp.transport, downloaded: 0, barsCount: 0, totalPartitions: remote.partitions.length, policy: remote.policy };
+        if (!total) {
+            opts.onProgress?.({ phase: 'done', done: 0, total: 0, skipped: skippedCount, failed: 0, bars: 0, bytes: 0, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · already up to date (${skippedCount} cached)`, errors: [] });
+            return { handled: true, skipped: true, skippedCount, manifestTransport: mResp.transport, downloaded: 0, totalToDownload: 0, barsCount: 0, totalPartitions: scopedParts.length, policy: remote.policy, errors: [] };
+        }
 
-        let done = 0, totalBars = 0, totalBytes = 0, aborted = false;
+        let done = 0, failed = 0, totalBars = 0, totalBytes = 0, aborted = false;
         const errors = [];
         let cursor = 0;
         const worker = async () => {
             while (cursor < todo.length && !aborted) {
                 const idx = cursor++;
                 const p = todo[idx];
-                opts.onProgress?.({ done, total, partId: p.part_id, policy: remote.policy, label: `${sym} · ${normRes} · ${p.part_id} (${done + 1}/${total})` });
+                opts.onProgress?.({ phase: 'downloading', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, partId: p.part_id, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${p.part_id} (${done + 1}/${total})`, errors: errors.slice(0, 3) });
                 const resOne = await downloadOneChunk(target, sym, normRes, p, opts.signal);
                 done++;
                 if (resOne.aborted) { aborted = true; return; }
                 if (resOne.ok) { totalBars += Number(resOne.bars || 0); totalBytes += Number(resOne.bytes || 0); }
-                else errors.push(`${p.part_id}: ${resOne.error || 'failed'}`);
+                else { failed++; errors.push(`${p.part_id}: ${resOne.error || 'failed'}`); }
+                opts.onProgress?.({ phase: 'downloading', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, partId: p.part_id, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${p.part_id} (${done}/${total})${resOne.ok ? (resOne.empty ? ' · empty' : '') : ' · failed'}`, errors: errors.slice(0, 3) });
             }
         };
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
+        opts.onProgress?.({ phase: 'done', done, total, skipped: skippedCount, failed, bars: totalBars, bytes: totalBytes, policy: remote.policy, transport: mResp.transport, label: `${sym} · ${normRes} · ${aborted ? 'stopped' : (failed ? `done with ${failed} error(s)` : 'complete')}`, errors: errors.slice(0, 5) });
         return {
-            handled: true, aborted, manifestTransport: mResp.transport, downloaded: done - errors.length,
-            totalToDownload: total, totalPartitions: remote.partitions.length,
+            handled: true, aborted, manifestTransport: mResp.transport, downloaded: done - failed,
+            skippedCount, failedCount: failed,
+            totalToDownload: total, totalPartitions: scopedParts.length,
             barsCount: totalBars, bytes: totalBytes, policy: remote.policy, errors,
         };
     }

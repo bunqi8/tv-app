@@ -612,12 +612,12 @@
         if (!_pcpLoading && typeof root.TVLazyLoadFeature === 'function') {
             _pcpLoading = Promise.all([
                 root.TVLazyLoadFeature('features/paper_cache_pin.js?v=20261219pcp1', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261224phpK', { immediate: true }),
+                root.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }),
                 root.TVLazyLoadFeature('features/broker_account_menu_details.js?v=20261224bamd2', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal/styles.js?v=20261224pamF', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal/strategy_modal.js?v=20261224pamF', { immediate: true }),
                 root.TVLazyLoadFeature('features/paper_account_modal/normal_extras.js?v=20261224pamF', { immediate: true }),
-                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261224pamG', { immediate: true })
+                root.TVLazyLoadFeature('features/paper_account_modal.js?v=20261225pamH', { immediate: true })
             ]).then(() => {
                 setTimeout(() => { root.TVPaperCachePin?.hydrateAllAccountPins?.().catch(() => {}); }, 1500);
             }).catch(() => { _pcpLoading = null; });

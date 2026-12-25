@@ -484,3 +484,85 @@ test('tryMt5TurboParquetJob surfaces server inception headers and warns if histo
         globalThis.TVBarCache = origCache;
     }
 });
+
+test('partition_sync emits live progress + forceRefresh/onlyPartId, and prefetch + Saved Data route through it', async () => {
+    const psSrc = fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache/partition_sync.js'), 'utf8');
+    const origMt5 = globalThis.MT5API;
+    const origFetch = globalThis.fetch;
+    const origPlan = globalThis.TVPartitionPlan;
+    const origStore = globalThis.TVPartitionStore;
+    const origPs = globalThis.TVPartitionSync;
+    try {
+        globalThis.TVPartitionPlan = { normalizeBaseRes: (r) => (r === '1' || r === 'D' ? r : '') };
+        globalThis.TVPartitionStore = {
+            getManifest: async () => ({ partitions: { '2024': { bars: 500000, state: 'sealed', sha256: 'same' } } }),
+            writeRawChunk: async (_b, _s, _r, pid, u8) => ({ ok: true, bytes: u8.byteLength, storage: 'opfs' }),
+        };
+        const fetchedUrls = [];
+        globalThis.fetch = async (url) => {
+            fetchedUrls.push(String(url));
+            if (String(url).includes('/manifest')) {
+                return { ok: true, status: 200, json: async () => ({ success: true, policy: 'yearly', partitions: [{ part_id: '2024', state: 'sealed', sha256: 'same', bars: 500000, from_ts: 1704067200, to_ts: 1735689600 }, { part_id: '2025', state: 'open', sha256: 'new', bars: 120000, from_ts: 1735689600, to_ts: 1767225600 }] }) };
+            }
+            const hdrs = { 'Content-Type': 'application/octet-stream', 'X-Bar-Count': '120000', 'X-Content-SHA256': 'new', 'X-Parquet-Codec': 'parquet_zstd', 'X-Partition-State': 'open' };
+            return { ok: true, status: 200, headers: { get: (k) => hdrs[k] || '' }, arrayBuffer: async () => new Uint8Array(32).buffer };
+        };
+        globalThis.MT5API = {
+            accounts: [
+                { id: 'a1', server: 'FivePercentOnline-Real', connected: true },
+                { id: 'a2', server: 'Deriv-Demo', connected: true },
+            ],
+            getActiveAccount: () => ({ id: 'a1', server: 'FivePercentOnline-Real' }),
+            getEndpointForAccount: (id) => ({ id: `ep_${id}`, url: `https://mock-${id}.example.com`, apiKey: 'k' }),
+            wsSockets: new Map(),
+        };
+        new Function('window', 'globalThis', psSrc)(globalThis, globalThis);
+
+        const events = [];
+        const resDef = await globalThis.TVPartitionSync.syncSeriesPartitions(
+            { base: 'https://mock-a2.example.com', headers: {}, accountId: 'a2', brokerNs: 'MT5@DERIV-DEMO' },
+            'BTCUSD', '1', 1704067200, 1767225600,
+            { onProgress: (st) => events.push(st) }
+        );
+        assert.equal(resDef.handled, true);
+        assert.equal(resDef.skippedCount, 1);
+        assert.equal(resDef.downloaded, 1);
+        assert.equal(resDef.barsCount, 120000);
+        assert.ok(events.some((e) => e.phase === 'manifest'));
+        assert.ok(events.some((e) => e.phase === 'downloading' && e.done === 1 && e.total === 1 && e.bars === 120000));
+        assert.ok(events.some((e) => e.phase === 'done'));
+
+        fetchedUrls.length = 0;
+        const resForce = await globalThis.TVPartitionSync.syncSeriesPartitions(
+            { base: 'https://mock-a2.example.com', headers: {}, accountId: 'a2', brokerNs: 'MT5@DERIV-DEMO' },
+            'BTCUSD', '1', 1704067200, 1767225600,
+            { forceRefresh: true, onlyPartId: '2024' }
+        );
+        assert.equal(resForce.downloaded, 1);
+        assert.ok(fetchedUrls.some((u) => u.includes('part_id=2024')));
+        assert.equal(fetchedUrls.some((u) => u.includes('part_id=2025')), false);
+
+        const tgt = php.resolveMt5BridgeTargetForBroker('MT5@DERIV-DEMO', null);
+        assert.equal(tgt?.accountId, 'a2');
+        assert.equal(tgt?.brokerNs, 'MT5@DERIV-DEMO');
+
+        const pfEvs = [];
+        const stats = await php.prefetchTickers({
+            ticker: 'BTCUSD', broker: 'MT5@DERIV-DEMO', resList: ['1'], depthDays: 730,
+            onProgress: (st) => pfEvs.push(st),
+        });
+        assert.equal(stats.partitionsUsed, 1);
+        assert.equal(stats.fetchedBars, 120000);
+        assert.equal(stats.skippedCached, 1);
+        assert.ok(pfEvs.some((e) => e.partMode === true && e.partDone === 1 && e.partTotal === 1 && e.fetchedBars === 120000));
+
+        const cmSrc = fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/ui.js'), 'utf8');
+        assert.ok(cmSrc.includes('TVPartitionSync.syncSeriesPartitions') && cmSrc.includes('tv-cm-busy-fill') && cmSrc.includes('tv-cm-stop-btn'));
+    } finally {
+        globalThis.MT5API = origMt5;
+        globalThis.fetch = origFetch;
+        globalThis.TVPartitionPlan = origPlan;
+        globalThis.TVPartitionStore = origStore;
+        globalThis.TVPartitionSync = origPs;
+    }
+});

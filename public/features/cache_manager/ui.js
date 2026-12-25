@@ -9,7 +9,7 @@
 (function (global) {
     'use strict';
 
-    const STATE = { selectedKey: '', filter: 'all', subtab: 'overview', search: '', busyMsg: '', confirmAll: 0, confirmDelKey: '', menuOpen: false, snapsOpen: false };
+    const STATE = { selectedKey: '', filter: 'all', subtab: 'overview', search: '', busyMsg: '', busyProg: null, busyAbort: null, lastResult: null, confirmAll: 0, confirmDelKey: '', menuOpen: false, snapsOpen: false };
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const canonRes = (res) => { const s = String(res || '1').trim().toUpperCase(); return s === '1D' ? 'D' : s; };
 
@@ -117,14 +117,84 @@
         return (hits.find((a) => a.connected !== false) || hits[0])?.id || null;
     }
 
-    async function fillSeriesGaps(broker, symbol, res) {
-        if (global.TVCacheHub?.fillGaps) {
-            const out = await global.TVCacheHub.fillGaps(broker, symbol, res, { manual: true });
-            return { gapsFound: out?.total || 0, gapsFilled: out?.filled || 0, error: out?.error || '' };
+    async function ensureSyncDeps() {
+        const loads = [];
+        if (typeof global.TVLazyLoadFeature === 'function') {
+            if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy3', { immediate: true }).catch(() => {}));
+            if (!global.TVPaperHistoryPrefetch) loads.push(global.TVLazyLoadFeature('features/paper_history_prefetch.js?v=20261225phpN', { immediate: true }).catch(() => {}));
         }
+        if (loads.length) await Promise.all(loads);
+    }
+
+    function updateProgressDom(p) {
+        if (typeof document === 'undefined') return;
+        const lbl = document.getElementById('tv-cm-busy-lbl');
+        const cnt = document.getElementById('tv-cm-busy-cnt');
+        const fill = document.getElementById('tv-cm-busy-fill');
+        const sub = document.getElementById('tv-cm-busy-sub');
+        const tot = Math.max(0, Number(p?.total || 0));
+        const done = Math.max(0, Number(p?.done || 0));
+        const pct = tot > 0 ? Math.min(100, Math.round((done / tot) * 100)) : Math.max(0, Math.min(99, Number(p?.pct || 0)));
+        if (lbl) lbl.textContent = String(p?.label || STATE.busyMsg || 'Working…');
+        if (cnt) cnt.textContent = tot > 0 ? `${done}/${tot} (${pct}%)` : (pct > 0 ? `${pct}%` : '…');
+        if (fill) fill.style.width = `${tot > 0 || pct > 0 ? pct : 12}%`;
+        if (sub) {
+            const parts = [];
+            if (Number(p?.bars || 0) > 0) parts.push(`+${Number(p.bars).toLocaleString()} bars`);
+            if (Number(p?.skipped || 0) > 0) parts.push(`${p.skipped} cached`);
+            if (Number(p?.failed || 0) > 0) parts.push(`${p.failed} failed`);
+            if (Array.isArray(p?.errors) && p.errors.length) parts.push(String(p.errors[0]).slice(0, 90));
+            sub.textContent = parts.join(' · ') || 'Streaming…';
+        }
+    }
+
+    async function fillSeriesGaps(broker, symbol, res, opts = {}) {
+        await ensureSyncDeps();
+        const rawBrk = String(broker || '').toUpperCase().trim();
+        const isMt5 = rawBrk.startsWith('MT5');
+        const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
         const bc = global.TVBarCache;
-        if (!bc) return { gapsFound: 0, gapsFilled: 0 };
-        const rep = bc.getSeriesReport ? bc.getSeriesReport(await bc.getMeta(broker, symbol, res)) : null;
+        const hubList = global.TVCacheHub?.listUnifiedSeries ? await global.TVCacheHub.listUnifiedSeries().catch(() => []) : [];
+        const key = bc?.makeSeriesKey ? bc.makeSeriesKey(rawBrk, symbol, res) : `${rawBrk}:${String(symbol || '').toUpperCase()}::${res}`;
+        const hit = hubList.find((x) => x && x.key === key) || null;
+        const rawGaps = [...(hit?.internalGaps || []), ...(hit?.failedSpans || [])].filter((g) => g && g.to > g.from).sort((a, b) => a.from - b.from);
+        const bigGaps = rawGaps.filter((g) => (g.to - g.from) >= 25 * 86400);
+        // Use v3 parallel partition sync for large MT5 gaps (fixes 202d/730d holes cleanly instead of 50k cap)
+        if (isMt5 && bigGaps.length && global.TVPartitionSync?.syncSeriesPartitions && global.TVPartitionPlan?.normalizeBaseRes?.(res)) {
+            const target = global.TVPaperHistoryPrefetch?.resolveMt5BridgeTargetForBroker?.(rawBrk, null);
+            if (target) {
+                let pBars = 0, pErrs = [];
+                for (let gi = 0; gi < bigGaps.length; gi++) {
+                    if (opts.signal?.aborted) return { ok: false, aborted: true, gapsFound: rawGaps.length, gapsFilled: gi, totalBars: pBars, error: 'Stopped' };
+                    const g = bigGaps[gi];
+                    const ps = await global.TVPartitionSync.syncSeriesPartitions(target, symbol, res, g.from, g.to, {
+                        signal: opts.signal,
+                        forceRefresh: true,
+                        onProgress: (st) => onProgress?.({ ...st, label: `Gap ${gi + 1}/${bigGaps.length} · ${st.label || symbol}` }),
+                    }).catch((e) => ({ handled: false, errors: [String(e?.message || e)] }));
+                    if (ps?.handled) {
+                        pBars += Number(ps.barsCount || 0);
+                        if (Array.isArray(ps.errors) && ps.errors.length) pErrs.push(...ps.errors);
+                    }
+                }
+                const after = global.TVCacheHub?.fillGaps ? await global.TVCacheHub.fillGaps(rawBrk, symbol, res, { manual: true, maxGapSec: 25 * 86400 }) : null;
+                return {
+                    ok: !pErrs.length && !(after?.error),
+                    gapsFound: rawGaps.length,
+                    gapsFilled: bigGaps.length + Number(after?.filled || 0),
+                    totalBars: pBars + Number(after?.totalBars || 0),
+                    remainingGaps: after?.remainingGaps ?? 0,
+                    error: pErrs[0] || after?.error || '',
+                };
+            }
+        }
+        if (global.TVCacheHub?.fillGaps) {
+            const out = await global.TVCacheHub.fillGaps(rawBrk, symbol, res, { manual: true, onProgress: (p) => onProgress?.({ done: p.idx, total: p.total, label: `Repairing ${symbol} · ${fmtRes(res)} (${p.idx}/${p.total})` }) });
+            return { ok: Boolean(out?.ok), gapsFound: out?.total || 0, gapsFilled: out?.filled || 0, totalBars: Number(out?.totalBars || 0), remainingGaps: out?.remainingGaps, error: out?.error || '' };
+        }
+        // Fallback when TVCacheHub / TVGapAutoHeal are not loaded
+        if (!bc?.getMeta || !bc?.getSeriesReport) return { ok: false, gapsFound: 0, gapsFilled: 0, totalBars: 0, error: 'Gap healer unavailable' };
+        const rep = bc.getSeriesReport(await bc.getMeta(rawBrk, symbol, res));
         const raw = [...(rep?.internalGaps || []), ...(rep?.failedSpans || [])].filter((g) => g && g.to > g.from).sort((a, b) => a.from - b.from);
         const todos = [];
         for (const g of raw) {
@@ -132,50 +202,86 @@
             if (prev && g.from <= prev.to) prev.to = Math.max(prev.to, g.to);
             else todos.push({ from: g.from, to: g.to });
         }
-        const isMt5 = String(broker || '').toUpperCase().startsWith('MT5');
-        const mt5AccId = isMt5 ? findMt5AccId(broker) : null;
-        if (isMt5 && String(broker || '').includes('@') && !mt5AccId) return { gapsFound: todos.length, gapsFilled: 0, error: `MT5 account for ${broker} is not connected` };
-        let filled = 0;
+        let filled = 0; const errs = [];
         for (const g of todos.reverse()) {
-            if (isMt5) {
-                if (!global.MT5API?.fetchBars) return { gapsFound: todos.length, gapsFilled: filled, error: 'MT5 API not connected' };
-                const bars = await global.MT5API.fetchBars(symbol, res, g.from, g.to, 50000, mt5AccId, { noCacheFallback: true });
-                if (Array.isArray(bars)) filled++;
-            } else if (global.FyersAPI?.getDeepHistory) {
-                const r = await global.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, 'gap_fill');
-                if (!r?.hadError) filled++;
-            }
+            const out = await fetchRangeForSeries(rawBrk, symbol, res, g.from, g.to, false, { signal: opts.signal, onProgress });
+            if (out.ok) filled++; else if (out.error) errs.push(out.error);
         }
-        return { gapsFound: todos.length, gapsFilled: filled };
+        return { ok: errs.length === 0, gapsFound: todos.length, gapsFilled: filled, error: errs[0] || '' };
     }
 
-    async function fetchRangeForSeries(broker, symbol, res, fromSec, toSec, forceRefresh = false) {
+    async function fetchRangeForSeries(broker, symbol, res, fromSec, toSec, forceRefresh = false, opts = {}) {
         const bc = global.TVBarCache;
-        if (!bc || !(toSec > fromSec)) return { ok: false, error: 'Invalid date range' };
+        if (!bc || !(toSec > fromSec)) return { ok: false, barsCount: 0, error: 'Invalid date range' };
+        await ensureSyncDeps();
         const rawBrk = String(broker || '').toUpperCase().trim();
         const isMt5 = rawBrk.startsWith('MT5');
-        const mt5AccId = isMt5 ? findMt5AccId(rawBrk) : null;
-        if (isMt5 && rawBrk.includes('@') && !mt5AccId) return { ok: false, error: `MT5 account for ${rawBrk} is not connected` };
-        if (isMt5) {
-            if (!global.MT5API?.fetchBars) return { ok: false, error: 'MT5 API not connected' };
-            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 50000, mt5AccId, {
-                noCacheFallback: Boolean(forceRefresh),
-                bypassCacheRead: Boolean(forceRefresh),
-                noGapSplit: Boolean(forceRefresh),
-            });
-            const ok = Array.isArray(bars);
-            if (ok && bars.length > 0 && global.TVPartitionStore?.getManifest && global.TVPartitionStore?.saveBars) {
-                const key = bc.makeSeriesKey ? bc.makeSeriesKey(rawBrk, symbol, res) : `${rawBrk}:${symbol}::${res}`;
-                const hasMan = await global.TVPartitionStore.getManifest(key).catch(() => null);
-                if (hasMan) global.TVPartitionStore.saveBars(rawBrk, symbol, res, bars, { complete: true }).catch(() => {});
+        const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+        const signal = opts.signal || null;
+
+        // 1. MT5 base TFs: use resumable parallel v3 Partition Sync (handles 20+ years cleanly!)
+        if (isMt5 && global.TVPartitionSync?.syncSeriesPartitions && global.TVPartitionPlan?.normalizeBaseRes?.(res)) {
+            const target = global.TVPaperHistoryPrefetch?.resolveMt5BridgeTargetForBroker?.(rawBrk, null);
+            if (target) {
+                const ps = await global.TVPartitionSync.syncSeriesPartitions(target, symbol, res, fromSec, toSec, {
+                    signal,
+                    forceRefresh: Boolean(forceRefresh),
+                    onlyPartId: opts.onlyPartId || '',
+                    onProgress,
+                }).catch((err) => ({ handled: false, fallbackReason: String(err?.message || err) }));
+                if (ps?.handled) {
+                    if (ps.aborted) return { ok: false, aborted: true, barsCount: Number(ps.barsCount || 0), error: 'Stopped' };
+                    const errs = Array.isArray(ps.errors) ? ps.errors : [];
+                    return {
+                        ok: errs.length === 0,
+                        barsCount: Number(ps.barsCount || 0),
+                        skippedCount: Number(ps.skippedCount || 0),
+                        downloaded: Number(ps.downloaded || 0),
+                        total: Number(ps.totalToDownload || 0),
+                        error: errs[0] || '',
+                        errors: errs,
+                    };
+                }
             }
-            return { ok, barsCount: ok ? bars.length : 0, error: ok ? '' : 'MT5 returned no response' };
         }
-        if (global.FyersAPI?.getDeepHistory) {
-            const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec, forceRefresh ? 'force_refresh' : 'manual');
-            return { ok: !r?.hadError, barsCount: r?.data?.length || 0, error: r?.hadError ? String(r.error || 'FYERS error') : '' };
+
+        // 2. Chunked fallback (never fire a single 50k request for multi-year history!)
+        const mt5AccId = isMt5 ? findMt5AccId(rawBrk) : null;
+        if (isMt5 && rawBrk.includes('@') && !mt5AccId) return { ok: false, barsCount: 0, error: `MT5 account for ${rawBrk} is not connected` };
+        if (isMt5 && !global.MT5API?.fetchBars) return { ok: false, barsCount: 0, error: 'MT5 API not connected' };
+        if (!isMt5 && !global.FyersAPI?.getDeepHistory) return { ok: false, barsCount: 0, error: 'FYERS API not ready' };
+
+        const php = global.TVPaperHistoryPrefetch;
+        const chunkSec = php?.getChunkWindowSec ? php.getChunkWindowSec(rawBrk, res) : (canonRes(res) === 'D' ? 365 * 86400 : 30 * 86400);
+        const chunks = php?.buildChunks ? php.buildChunks(fromSec, toSec, chunkSec) : [{ from: fromSec, to: toSec }];
+        let totalBars = 0, failed = 0, done = 0;
+        const errors = [];
+        for (const c of chunks) {
+            if (signal?.aborted) return { ok: false, aborted: true, barsCount: totalBars, error: 'Stopped' };
+            onProgress?.({ done, total: chunks.length, bars: totalBars, failed, errors, label: `${symbol} · ${fmtRes(res)} · ${fmtIst(c.from)} → ${fmtIst(c.to)} (${done + 1}/${chunks.length})` });
+            try {
+                if (isMt5) {
+                    const bars = await global.MT5API.fetchBars(symbol, res, c.from, c.to, 50000, mt5AccId, {
+                        noCacheFallback: Boolean(forceRefresh),
+                        bypassCacheRead: Boolean(forceRefresh),
+                        noGapSplit: Boolean(forceRefresh),
+                    });
+                    if (Array.isArray(bars)) totalBars += bars.length;
+                    else { failed++; errors.push(`Empty response (${fmtIst(c.from)})`); }
+                } else {
+                    const r = await global.FyersAPI.getDeepHistory(symbol, res, c.from, c.to, forceRefresh ? 'force_refresh' : 'manual');
+                    if (r?.hadError) { failed++; errors.push(String(r.error || 'FYERS error')); }
+                    else totalBars += Number(r?.data?.length || 0);
+                }
+            } catch (err) {
+                failed++;
+                errors.push(String(err?.message || err));
+                if (php?.isHardStopError?.(err?.message)) break;
+            }
+            done++;
+            onProgress?.({ done, total: chunks.length, bars: totalBars, failed, errors, label: `${symbol} · ${fmtRes(res)} (${done}/${chunks.length})` });
         }
-        return { ok: false, error: 'Data provider unavailable' };
+        return { ok: failed === 0, barsCount: totalBars, error: errors[0] || '', errors };
     }
 
     async function purgeLegacyNonBaseSeries(bc, items) {
@@ -272,7 +378,11 @@
                     </div>` : ''}
                 </div>
             </div>
-            ${STATE.busyMsg ? `<div class="cm-busy">⏳ ${esc(STATE.busyMsg)}</div>` : ''}
+            ${STATE.busyMsg ? `<div class="cm-busy">
+                <div class="cm-busy-top"><span id="tv-cm-busy-lbl">⏳ ${esc(STATE.busyProg?.label || STATE.busyMsg)}</span><span style="display:flex;align-items:center;gap:8px;"><span id="tv-cm-busy-cnt" style="font-variant-numeric:tabular-nums;">…</span>${STATE.busyAbort ? `<button id="tv-cm-stop-btn" type="button" class="cm-btn cm-btn-danger cm-btn-sm">Stop</button>` : ''}</span></div>
+                <div class="cm-busy-bar"><span id="tv-cm-busy-fill" style="width:${STATE.busyProg?.total ? Math.round((STATE.busyProg.done / STATE.busyProg.total) * 100) : 12}%"></span></div>
+                <div class="cm-busy-sub"><span id="tv-cm-busy-sub">Preparing…</span></div>
+            </div>` : (STATE.lastResult ? `<div class="cm-res ${STATE.lastResult.ok ? 'ok' : (STATE.lastResult.warn ? 'warn' : 'err')}"><span>${esc(STATE.lastResult.msg)}</span><button id="tv-cm-res-close" type="button" class="cm-btn cm-btn-sm">Dismiss</button></div>` : '')}
             <div class="cm-split">
                 <div class="cm-list-pane">
                     <div class="cm-list-hd">
@@ -288,7 +398,29 @@
         </div>`;
 
         const redraw = () => render(modal, fr, ctx);
-        const runBusy = async (label, fn) => { STATE.menuOpen = false; STATE.busyMsg = label; await redraw(); try { await fn(); } finally { STATE.busyMsg = ''; await redraw(); } };
+        const runBusy = async (label, fn) => {
+            if (STATE.busyAbort) return;
+            STATE.menuOpen = false; STATE.lastResult = null; STATE.busyMsg = label;
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            STATE.busyAbort = ctrl; STATE.busyProg = { done: 0, total: 0, bars: 0, skipped: 0, failed: 0, label, errors: [] };
+            const onProgress = (p) => { STATE.busyProg = { ...STATE.busyProg, ...p }; updateProgressDom(STATE.busyProg); };
+            await redraw();
+            try {
+                const out = await fn({ signal: ctrl?.signal || null, onProgress });
+                if (out && typeof out === 'object' && ('ok' in out || 'error' in out || 'aborted' in out)) {
+                    if (out.aborted) STATE.lastResult = { ok: false, warn: true, msg: 'Stopped by user.' };
+                    else if (out.ok === false || out.error) STATE.lastResult = { ok: false, msg: out.error || 'Download failed' };
+                    else STATE.lastResult = { ok: true, msg: `${label.replace(/…$/, '')} done${Number(out.barsCount ?? out.totalBars ?? 0) > 0 ? ` · +${Number(out.barsCount ?? out.totalBars).toLocaleString()} bars` : ''}${out.skippedCount ? ` · ${out.skippedCount} already cached` : ''}` };
+                }
+            } catch (err) {
+                STATE.lastResult = { ok: false, msg: String(err?.message || err) };
+            } finally {
+                STATE.busyMsg = ''; STATE.busyProg = null; STATE.busyAbort = null;
+                await redraw();
+            }
+        };
+        document.getElementById('tv-cm-stop-btn')?.addEventListener('click', () => { STATE.busyAbort?.abort(); });
+        document.getElementById('tv-cm-res-close')?.addEventListener('click', () => { STATE.lastResult = null; redraw(); });
         const nowSec = Math.floor(Date.now() / 1000);
         modal.querySelectorAll('[data-fr-view]').forEach((b) => { b.onclick = () => ctx.onTabSwitch && ctx.onTabSwitch(b.getAttribute('data-fr-view')); });
         document.getElementById('tv-fr-btn-close-inspector')?.addEventListener('click', () => fr.closeInspectorModal());
@@ -303,7 +435,18 @@
         document.getElementById('tv-cm-snaps-btn')?.addEventListener('click', () => { STATE.snapsOpen = !STATE.snapsOpen; redraw(); });
         document.getElementById('tv-cm-refresh')?.addEventListener('click', () => { STATE.menuOpen = false; STATE.confirmAll = 0; redraw(); });
         document.getElementById('tv-cm-clean-legacy')?.addEventListener('click', () => runBusy(`Removing ${legacySeries.length} unused timeframe(s)…`, () => hub?.cleanLegacyDerived ? hub.cleanLegacyDerived() : purgeLegacyNonBaseSeries(bc, items)));
-        document.getElementById('tv-cm-repair-all')?.addEventListener('click', () => runBusy(`Repairing ${gapSeries.length} ticker(s)…`, async () => { for (const g of gapSeries) await fillSeriesGaps(g.broker, g.symbol, g.res); }));
+        document.getElementById('tv-cm-repair-all')?.addEventListener('click', () => runBusy(`Repairing ${gapSeries.length} ticker(s)…`, async ({ signal, onProgress }) => {
+            let filled = 0, bars = 0; const errs = [];
+            for (let i = 0; i < gapSeries.length; i++) {
+                if (signal?.aborted) return { ok: false, aborted: true };
+                const g = gapSeries[i];
+                onProgress({ done: i, total: gapSeries.length, bars, label: `Repairing ${g.symbol} (${i + 1}/${gapSeries.length})…` });
+                const r = await fillSeriesGaps(g.broker, g.symbol, g.res, { signal, onProgress });
+                filled += Number(r?.gapsFilled || 0); bars += Number(r?.totalBars || 0);
+                if (r?.error) errs.push(`${g.symbol}: ${r.error}`);
+            }
+            return { ok: errs.length === 0, totalBars: bars, error: errs[0] || '' };
+        }));
         document.getElementById('tv-cm-prune')?.addEventListener('click', () => runBusy('Cleaning expired data…', () => hub?.pruneExpired ? hub.pruneExpired(Date.now()) : bc.pruneStaleCaches(Date.now())));
         document.getElementById('tv-cm-clear-all')?.addEventListener('click', () => {
             if (!STATE.confirmAll) { STATE.confirmAll = 1; redraw(); return; }
@@ -312,7 +455,7 @@
         });
         global.TVStrategySnapshotUI?.bindSavedAccountsStorage?.(modal, redraw);
         if (selected) {
-            modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Repairing ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res)); });
+            modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Repairing ${selected.symbol}…`, ({ signal, onProgress }) => fillSeriesGaps(selected.broker, selected.symbol, selected.res, { signal, onProgress })); });
             document.getElementById('tv-cm-mig-v3')?.addEventListener('click', () => runBusy(`Optimizing ${selected.symbol} (${fmtRes(selected.res)})…`, () => hub.migrateToV3(selected.broker, selected.symbol, selected.res)));
             document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Re-checking last 30d gaps for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res, { fromSec: nowSec - 30 * 86400, toSec: nowSec })));
             document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => {
@@ -324,23 +467,25 @@
             const doManual = (force) => {
                 const fSec = parseDate('tv-cm-from', false), tSec = Math.min(nowSec, parseDate('tv-cm-to', true) || nowSec);
                 if (!(tSec > fSec)) return;
-                runBusy(`${force ? 'Re-downloading' : 'Downloading'} ${selected.symbol}…`, async () => {
-                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force);
-                    global.FyersAPI?.showToast?.(out.ok ? `${force ? 'Re-downloaded' : 'Downloaded'} ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 2800);
+                runBusy(`${force ? 'Re-downloading' : 'Downloading'} ${selected.symbol}…`, async ({ signal, onProgress }) => {
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force, { signal, onProgress });
+                    global.FyersAPI?.showToast?.(out.aborted ? 'Stopped' : (out.ok ? `${force ? 'Re-downloaded' : 'Downloaded'} ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed')), out.ok ? 'success' : 'warning', 3200);
+                    return out;
                 });
             };
             document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
             document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
-            modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false)); }; });
+            modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });
             modal.querySelectorAll('[data-cm-part-redl]').forEach((b) => {
                 b.onclick = () => {
                     const pid = b.getAttribute('data-cm-part-redl') || '';
                     const bounds = global.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
                     if (!bounds) return;
                     const fSec = Math.floor(bounds.startMs / 1000), tSec = Math.min(nowSec, Math.floor((bounds.endMs - 1) / 1000));
-                    if (tSec > fSec) runBusy(`Refreshing ${selected.symbol} (${pid})…`, async () => {
-                        const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, true);
-                        global.FyersAPI?.showToast?.(out.ok ? `Refreshed ${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Refresh failed'), out.ok ? 'success' : 'warning', 2800);
+                    if (tSec > fSec) runBusy(`Refreshing ${selected.symbol} (${pid})…`, async ({ signal, onProgress }) => {
+                        const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, true, { signal, onProgress, onlyPartId: pid });
+                        global.FyersAPI?.showToast?.(out.ok ? `Refreshed ${pid}: ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Refresh failed'), out.ok ? 'success' : 'warning', 3200);
+                        return out;
                     });
                 };
             });
