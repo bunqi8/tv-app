@@ -75,8 +75,8 @@
                 }
                 .tv-dock-tab-group[data-de-collapsed="1"] .tv-dock-tab-badge {
                     position: absolute !important;
-                    top: -2px !important;
-                    right: -2px !important;
+                    top: -1px !important;
+                    right: -3px !important;
                     margin: 0 !important;
                     min-width: 14px !important;
                     height: 14px !important;
@@ -259,13 +259,13 @@
                 #tv-bottom-dock:not(.dock-open) #tv-de-swipe-handle {
                     display: block;
                     position: absolute;
-                    top: 2px;
+                    top: -5px;
                     left: 50%;
                     transform: translateX(-50%);
                     width: 28px;
-                    height: 2.5px;
+                    height: 3px;
                     border-radius: 999px;
-                    background: rgba(100, 116, 139, 0.28);
+                    background: rgba(100, 116, 139, 0.34);
                     pointer-events: none;
                     z-index: 30;
                 }
@@ -313,8 +313,17 @@
                     transition: flex-basis 180ms cubic-bezier(0.2, 0.8, 0.2, 1), flex-grow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
                 }
                 #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-dock-tab-group[data-de-collapsed="0"] {
-                    flex: 1 0 118px !important;
+                    flex: 1 0 108px !important;
                 }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-dock-tab-btn {
+                    padding: 3px 5px 2px 6px !important;
+                }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-de-mob-exp .tv-de-sim-tag {
+                    display: none !important;
+                }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-de-m1 { font-size: 11px; gap: 3.5px; }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-de-m2 { font-size: 10px; gap: 3px; }
+                #tv-bottom-dock[data-de-tab-mode="expanded"] .tv-de-mdelta { display: none !important; }
                 .tv-dock-tab-group[data-de-collapsed="1"] {
                     flex: 0 0 44px !important;
                     min-width: 44px !important;
