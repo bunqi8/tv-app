@@ -14,7 +14,7 @@
     let _submitting = false;
     let _lastDrawMs = 0;
     if (root?.TVLazyLoadFeature && !root.TVCacheRebuildStepsUI) {
-        try { root.TVLazyLoadFeature('features/cache_manager/rebuild_steps_ui.js?v=20261226rs1', { immediate: true }).catch(() => {}); } catch (_) {}
+        try { root.TVLazyLoadFeature('features/cache_manager/rebuild_steps_ui.js?v=20261227rs2', { immediate: true }).catch(() => {}); } catch (_) {}
     }
 
     function isMt5Broker(broker) {
@@ -462,7 +462,27 @@
             const needRev = res.verdict === 'needs_review';
             job.status = needRev ? 'review_gaps' : 'done';
             job.finishedAt = job.finishedAt || Date.now();
-            job.hfCommitSha = String(res.published?.commit_sha || '').slice(0, 8);
+            job.reviewReason = String(res.review_reason || '');
+            const hfRep = res.hf_sync_report || null;
+            job.hfSyncReport = hfRep;
+            const hasCommitInfo = hfRep ? Boolean(hfRep.hf_committed) : (
+                res.published && ('hf_committed' in res.published)
+                    ? Boolean(res.published.hf_committed)
+                    : (Number(res.published?.uploaded || 0) > 0 || Number(res.published?.deleted || 0) > 0 || (Boolean(res.published?.commit_sha) && !hfRep))
+            );
+            job.hfCommitted = Boolean(hasCommitInfo);
+            job.hfCommitSha = job.hfCommitted ? String(hfRep?.commit_sha || res.published?.commit_sha || '').slice(0, 8) : '';
+            job.prevHfCommitSha = !job.hfCommitted ? String(hfRep?.prev_commit_sha || res.published?.commit_sha || '').slice(0, 8) : '';
+            const hfc = hfRep?.counts || {};
+            const hfDetail = needRev
+                ? (job.reviewReason === 'hf_merge_confirm'
+                    ? `Paused — confirm ${hfc.extra_confirm || 0} extra-row file(s) / ${hfc.orphan_years || 0} orphan yr(s) vs old HF`
+                    : `Paused — ${res.open_hard_count || 0} gap(s) held for review (Parquet + .hcc kept)`)
+                : (hfRep
+                    ? (job.hfCommitted
+                        ? `HF ${job.hfCommitSha} · ${hfc.uploaded || 0} uploaded · ${hfc.unchanged_sha || 0} SHA same${hfc.deleted_orphans ? ` · ${hfc.deleted_orphans} deleted` : ''}`
+                        : `No HF upload needed · ${hfc.unchanged_sha || 0}/${hfc.total || 0} SHAs matched`)
+                    : `${job.hfCommitSha ? `HF ${job.hfCommitSha}` : 'Synced'}`);
             const yrList = Array.isArray(res.years) ? res.years : [];
             const oneCallN = Number(res.one_call_years || 0);
             if (yrList.length) {
@@ -474,17 +494,19 @@
                 job.steps = job.steps.map((st) => {
                     if (st.id === 'm1') return { ...st, status: 'ok', detail: `${yrList.length || job.yearStates?.length || 0} yrs · ${Number(res.total_1m_bars || 0).toLocaleString()} bars${oneCallN ? ` (${oneCallN} 1-call)` : ''}` };
                     if (st.id === 'ext' && st.status === 'run') return { ...st, status: 'ok', detail: res.ext_daily?.provider ? `${res.ext_daily.provider}: ${Number(res.ext_daily.ext_days || 0).toLocaleString()} dates matched` : 'Completed' };
-                    if (st.id === 'publish') return { ...st, status: needRev ? 'warn' : 'ok', detail: needRev ? `Paused — ${res.open_hard_count || 0} gap(s) held for review (Parquet + .hcc kept)` : `${job.hfCommitSha ? `HF ${job.hfCommitSha}` : 'Committed'}${cln ? ` · ${cln}` : ''}` };
+                    if (st.id === 'publish') return { ...st, status: needRev ? 'warn' : 'ok', detail: `${hfDetail}${cln ? ` · ${cln}` : ''}` };
                     return st.status === 'run' ? { ...st, status: 'ok' } : st;
                 });
             }
-            job.stages[1] = { ...job.stages[1], status: needRev ? 'warn' : 'ok', detail: needRev ? `${res.open_hard_count || 0} missing day(s) need review` : `${Number(res.total_1m_bars || 0).toLocaleString()} bars verified` };
-            job.stages[2] = { ...job.stages[2], status: needRev ? 'warn' : 'ok', detail: needRev ? `HF replace paused${cln ? ` · ${cln}` : ''}` : (cln || 'Cleaned') };
+            job.stages[1] = { ...job.stages[1], status: needRev ? 'warn' : 'ok', detail: needRev ? (job.reviewReason === 'hf_merge_confirm' ? 'Confirm extra old-HF rows / orphan years' : `${res.open_hard_count || 0} missing day(s) need review`) : `${Number(res.total_1m_bars || 0).toLocaleString()} bars verified` };
+            job.stages[2] = { ...job.stages[2], status: needRev ? 'warn' : 'ok', detail: needRev ? `HF replace paused${cln ? ` · ${cln}` : ''}` : `${hfDetail}${cln ? ` · ${cln}` : ''}` };
             job.summary = needRev
-                ? (res.parked_ready
-                    ? `Review ${res.open_hard_count || 0} unexplained missing day(s) — staged Parquets are parked so Accept All & Push commits instantly to HF.`
-                    : `Review ${res.open_hard_count || 0} unexplained missing day(s) in MT5 Repair Queue to accept & re-run.`)
-                : `Completed (${Number(res.total_1m_bars || 0).toLocaleString()} bars${job.hfCommitSha ? ` · HF ${job.hfCommitSha}` : ''})${cln ? ` · ${cln}` : ''}`;
+                ? (job.reviewReason === 'hf_merge_confirm'
+                    ? 'Fresh MT5 download completed — existing HF Parquet has extra rows or orphan year(s). Confirm Keep vs Remove in MT5 Repair Queue.'
+                    : (res.parked_ready
+                        ? `Review ${res.open_hard_count || 0} unexplained missing day(s) — staged Parquets are parked so Accept All & Push commits instantly to HF.`
+                        : `Review ${res.open_hard_count || 0} unexplained missing day(s) in MT5 Repair Queue to accept & re-run.`))
+                : `Completed (${Number(res.total_1m_bars || 0).toLocaleString()} bars · ${hfDetail})${cln ? ` · ${cln}` : ''}`;
         }
     }
 
@@ -551,7 +573,9 @@
         }
         const isRunningRepair = j.status === 'queued_repair' && (j.stages?.[1]?.status === 'run' || j.stages?.[2]?.status === 'run');
         const badgeCls = j.status === 'done' ? 'ok' : ((j.status === 'running' || j.status === 'queued_repair') ? 'info' : (j.status === 'review_gaps' ? 'warn' : 'err'));
-        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (isRunningRepair ? 'Running on C:\\MT5_Repair' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')))));
+        const badgeTxt = j.status === 'done'
+            ? (j.hfSyncReport && !j.hfCommitted ? 'Verified · All SHAs Matched (0 Uploaded)' : (j.hfCommitted && j.hfSyncReport ? `HF Synced · ${j.hfSyncReport.counts?.uploaded || 0} Uploaded · ${j.hfSyncReport.counts?.unchanged_sha || 0} SHA Same` : '100% Replaced & Verified'))
+            : (isRunningRepair ? 'Running on C:\\MT5_Repair' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? (j.reviewReason === 'hf_merge_confirm' ? 'Confirm HF Extra / Orphans' : 'Review Gaps to Continue') : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')))));
         const iconMap = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
         const clsMap = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
         const stepsUi = root.TVCacheRebuildStepsUI;
@@ -583,7 +607,7 @@
                     <span class="cm-hf-lbl">${j.mode === '5s' ? 'Fresh 5s Rebuild Report' : 'Fresh Rebuild Report'}</span>
                     <span class="cm-pill ${badgeCls}">${esc(badgeTxt)}</span>
                     ${hdrMeta}
-                    ${j.hfCommitSha ? `<a href="${esc(j.hfRepoUrl)}/commit/${esc(j.hfCommitSha)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a">Commit ${esc(j.hfCommitSha)} ↗</a>` : ''}
+                    ${j.hfCommitSha && j.hfCommitted !== false ? `<a href="${esc(j.hfRepoUrl)}/commit/${esc(j.hfCommitSha)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a">Commit ${esc(j.hfCommitSha)} ↗</a>` : (j.prevHfCommitSha ? `<span class="cm-pill mut mono" style="height:18px;font-size:9.5px;padding:0 6px;" title="No new commit created — all SHAs already matched existing HF commit">HF already @ ${esc(j.prevHfCommitSha)}</span>` : '')}
                 </div>
                 <div style="display:flex;gap:5px;">
                     ${j.status === 'running' ? `<button id="tv-cm-rb-stop" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Stop</button>` : `<button id="tv-cm-rb-close" type="button" class="cm-btn cm-btn-sm">Close Report</button>`}

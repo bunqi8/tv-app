@@ -396,12 +396,20 @@
             ? (isSup
                 ? 'replaced by newer run (old data cleared)'
                 : (isRev
-                    ? (liveHard === 0
-                        ? `${superseded ? 'prior run · ' : ''}${parked ? '0 gaps left · ready to push' : '0 gaps left (resolved)'}`
-                        : `${superseded ? 'prior run · ' : ''}${liveHard} missing day(s) need review${parked ? ' · staged' : ''}`)
+                    ? (res.review_reason === 'hf_merge_confirm'
+                        ? 'HF diff needs confirm (extra old-HF rows / orphan yrs) · staged'
+                        : (liveHard === 0
+                            ? `${superseded ? 'prior run · ' : ''}${parked ? '0 gaps left · ready to push' : '0 gaps left (resolved)'}`
+                            : `${superseded ? 'prior run · ' : ''}${liveHard} missing day(s) need review${parked ? ' · staged' : ''}`))
                     : (res.verdict === 'needs_review'
                         ? `superseded (${res.open_hard_count || 0} gap(s), old data cleared)`
-                        : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)))
+                        : (() => {
+                            const hfr = res.hf_sync_report;
+                            const hfc = hfr?.counts || {};
+                            const barTxt = res.total_1m_bars ? `${Number(res.total_1m_bars).toLocaleString()} bars` : '';
+                            if (hfr) return `${barTxt}${hfr.hf_committed ? ` · HF ${String(hfr.commit_sha || '').slice(0, 7)} (${hfc.uploaded || 0} up, ${hfc.unchanged_sha || 0} SHA=)` : ` · 0 uploaded (${hfc.unchanged_sha || 0} SHA=)`}`;
+                            return `${barTxt}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}${res.published.hf_committed === false ? ' (0 up)' : ''}` : ''}`;
+                        })())))
             : (res.recovered_count != null ? `rec=${res.recovered_count}, empty=${res.confirmed_empty_count ?? 0}` : (j.error || j.status));
         const durTxt = (j.started_at && j.finished_at && j.finished_at >= j.started_at) ? ` · ${fmtDur(j.finished_at - j.started_at)}` : '';
         const cln = j.cleanup
@@ -410,7 +418,7 @@
                 : ` · ${Number(res.parked_bytes || 0) > 0 && isRev ? `Parquet kept (${fmtDisk(res.parked_bytes)}) · ` : ''}MT5 temp wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)`)
             : '';
         const pushBtn = parked
-            ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)'}</button>`
+            ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${res.review_reason === 'hf_merge_confirm' ? 'Review HF Diff &amp; Push' : (liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)')}</button>`
             : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="No staged Parquet parked for this pre-upgrade run — queues a fresh MT5 rebuild with accepted gaps">Accept &amp; Re-run</button>`;
         const rowKey = `${serverOf(j.server).toLowerCase()}::${String(j.symbol || '').toUpperCase()}`;
         const askDisc = isRev && parked && _confirmDiscardKey === rowKey;
