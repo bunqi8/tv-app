@@ -66,11 +66,17 @@
                 vpsMs = Number(vi?.d1_min_ms || 0);
                 vpsSub = vpsMs > 0 ? (vi?.d1_verified ? 'D/all.parquet · verified' : 'D/all.parquet') : (vi?.hcc_min_year ? `.hcc from ${vi.hcc_min_year}` : 'Not staged on VPS');
             } else if (tfDir === '1m') {
-                vpsMs = Number(vi?.m1_min_ms || 0);
-                vpsSub = vpsMs > 0
-                    ? `1m staged${vi?.hcc_min_year ? ` · .hcc ${vi.hcc_min_year}+` : ''}`
-                    : (vi?.hcc_min_year ? `Only .hcc (${vi.hcc_min_year}+), no staged 1m` : 'No staged 1m on VPS');
-                if (!vpsMs && vi?.hcc_min_year > 0) vpsLabel = `${vi.hcc_min_year} (.hcc)`;
+                const hf1mMin = minPositiveMsFromParts(hfMan?.timeframes?.['1m']);
+                const m1Yr = Number(vi?.m1_min_ms || 0) > 0 ? new Date(Number(vi.m1_min_ms)).getUTCFullYear() : 0;
+                const hccYr = Number(vi?.hcc_min_year || 0);
+                const onlyActiveStaged = m1Yr >= new Date().getUTCFullYear() && hf1mMin > 0 && hccYr > 0 && hccYr <= new Date(hf1mMin).getUTCFullYear();
+                vpsMs = onlyActiveStaged ? 0 : Number(vi?.m1_min_ms || 0);
+                vpsSub = onlyActiveStaged
+                    ? `Active yr staged · past yrs on HF · .hcc ${hccYr}+`
+                    : (vpsMs > 0
+                        ? `1m staged${hccYr ? ` · .hcc ${hccYr}+` : ''}`
+                        : (hccYr ? `Only .hcc (${hccYr}+), no staged 1m` : 'No staged 1m on VPS'));
+                if (!vpsMs && hccYr > 0) vpsLabel = `${hccYr}+ (.hcc)`;
             } else {
                 vpsMs = Number(vi?.s5_min_ms || 0);
                 const tkcMs = Object.keys(vpsStats?.tkc?.by_month || {}).sort()[0] || '';

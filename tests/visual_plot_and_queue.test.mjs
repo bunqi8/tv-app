@@ -60,6 +60,11 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
                 status: 'done', result: { verdict: 'needs_review', open_hard_count: 3 },
                 cleanup: { reclaimed_bytes: 104857600, remaining_files: 0 },
             },
+            {
+                job_id: 'h1', job_type: 'repair_audit', server: 'FivePercentOnline-Real', symbol: 'OLDLOG', years: [2018],
+                status: 'done', result: { recovered_count: 0, confirmed_empty_count: 1 },
+                cleanup: { reclaimed_bytes: 1024, remaining_files: 0 },
+            },
         ],
     });
     assert.ok(html.includes('Fresh Rebuild'));
@@ -69,7 +74,11 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
     assert.ok(html.includes('#1'));
     assert.ok(html.includes('XAUUSD'));
     assert.ok(html.includes('#2'));
-    assert.ok(html.includes('Accept &amp; Push'));
+    assert.ok(html.includes('Review 3 Gaps'));
+    assert.ok(html.includes('Accept All &amp; Push'));
+    assert.ok(html.includes('History (1)'));
+    assert.ok(html.includes('data-cm-rq-clear-all'));
+    assert.ok(!html.includes('OLDLOG'), 'completed history must be collapsed by default');
     assert.ok(html.includes('5s Backfill'));
     assert.ok(html.includes('ETHUSD'));
     assert.ok(html.includes('0 left'));

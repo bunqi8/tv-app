@@ -96,12 +96,12 @@
             if (!global.TVHfArchiveClient) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/hf_archive_client.js?v=20261225hfa5', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionSync) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_sync.js?v=20261225psy12', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionStore?.evictPartition) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps11', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheInceptionAudit) loads.push(global.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheInceptionAudit) loads.push(global.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261226cia2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261226cls6', { immediate: true }).catch(() => {}));
             if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261226cpv4', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVpsDrawer) loads.push(global.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261226cvd2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVisualPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheRepairQueueUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq3', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheRepairQueueUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq4', { immediate: true }).catch(() => {}));
             if (!global.TVCacheGapPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp4', { immediate: true }).catch(() => {}));
             if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci11', { immediate: true }).catch(() => {}));
             if (!global.TVCacheSyncActions) loads.push(global.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa2', { immediate: true }).catch(() => {})); if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261226frb7', { immediate: true }).catch(() => {}));
@@ -737,7 +737,7 @@
             });
             hfCtrl?.bindExtraControls?.(modal, { selected, state: STATE, runBusy, fetchRangeForSeries, nowSec, onRefreshHf: () => { STATE.hfFetchedAt = 0; STATE.hfManMap.delete(selHfKey); STATE.hfProbed.delete(selHfKey); } });
             hfCtrl?.bindInventoryControls?.(modal, { selected, state: STATE, runBusy, redraw, onRefreshVps: (f) => { STATE.vpsProbed.delete(selHfKey); if (f) { hfCtrl.fetchVpsStorageStats(selected.broker, selected.symbol, true).then((vs) => { STATE.vpsStatsMap.set(selHfKey, vs || null); if (!STATE.busyMsg && modal.isConnected) redraw(); }).catch(() => {}); } } });
-            gp?.bindControls?.(modal, { selected, state: STATE, redraw }); rqUi?.bindQueueControls?.(modal, { target: rqTarget, onUpdate: redraw });
+            gp?.bindControls?.(modal, { selected, state: STATE, redraw }); rqUi?.bindQueueControls?.(modal, { target: rqTarget, onUpdate: redraw, state: STATE });
             global.TVCachePartitionsView?.bindControls?.(modal, { selected, state: STATE, redraw, runBusy, runDiffVerify, hfMan: selHfMan, nowSec, fetchRangeForSeries, isMt5: String(selected.broker || '').toUpperCase().startsWith('MT5') });
             document.getElementById('tv-cm-sync-inc-full')?.addEventListener('click', runInceptionFirstFullSync);
             modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); if (days >= 3650 && canonRes(selected.res) === '1' && String(selected.broker || '').toUpperCase().startsWith('MT5')) { runInceptionFirstFullSync(); return; } runBusy(`Downloading ${days >= 3650 ? 'MAX' : `${days}d`} for ${selected.symbol}…`, async ({ signal, onProgress }) => { const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false, { signal, onProgress }); global.FyersAPI?.showToast?.(out.ok ? `Synced ${Number(out.barsCount || 0).toLocaleString()} bars` : (out.error || 'Download failed'), out.ok ? 'success' : 'warning', 3200); return out; }); }; });

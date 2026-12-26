@@ -16,12 +16,12 @@
             root.TVLazyLoadFeature('features/tv_bar_cache/cache_hub.js?v=20261225ch10', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/styles.js?v=20261226cms15', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261226cia2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261226cls6', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261226cpv4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261226cvd2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq3', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci11', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa2', { immediate: true }).catch(() => {}),
@@ -29,7 +29,7 @@
             root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261226hfc14', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261226cmd20', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261226cm40', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261226cm41', { immediate: true }).catch(() => {}),
         ]);
     }
 
