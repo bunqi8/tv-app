@@ -42,7 +42,7 @@
         stopping_repair_mt5: 'Stopping C:\\MT5_Repair', clearing_target_hcc: 'Deleting Target .hcc & .hc',
         wiping_repair_disk: 'Wiping C:\\MT5_Repair to 0 B', writing_safe_ini: 'Locking Algo OFF & servers.dat',
         restarting_mt5: 'Starting C:\\MT5_Repair', checking_prereq: 'Checking Prereqs',
-        connecting: 'Logging in (DPAPI RAM)',
+        connecting: 'Starting C:\\MT5_Repair',
         warming_tester_m2: 'Strategy Tester M2 Warmup', warming_tester_m4: 'Tester M4 Tick Warmup', warming_ea: 'TVRepairPull EA (Session 2)',
         downloading_1d: 'Downloading 1D', verifying_ext_1d: 'Checking Ext 1D',
         downloading_1m: 'Downloading 1m', downloading_5s: 'Downloading 5s',
