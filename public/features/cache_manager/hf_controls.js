@@ -481,7 +481,7 @@
             ? ci.renderChunkInspectorHtml({ sel: selected, pid, localPart: selected?.partitions?.[pid] || null, hfEntry, hfCmpItem: hfCompare?.byPartId?.[pid] || null, links: hfLinks, vpsStats, fmtBytes, fmtBarsCompact })
             : '';
         const workflow5sHtml = (String(selected?.res || '').toUpperCase() === '5S' && ci?.render5sWorkflowHtml)
-            ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes })
+            ? ci.render5sWorkflowHtml({ defaultYm: state.bf5sYm, dryInfo: state.bf5sDry, vpsStats, skipHfHtml, hasKeys: Boolean(Object.keys(selected?.partitions || {}).length), fmtBytes, symbol: selected?.symbol || '' })
             : '';
         return { rebuildHtml, tiersHtml, vpsInvHtml, anomHtml, anomMeta, anomalies, inspectorHtml, workflow5sHtml };
     }

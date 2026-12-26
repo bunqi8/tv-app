@@ -167,7 +167,8 @@
                 ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Cloud (0 VPS load)</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: MT5 walks backward [${esc(pid)}..now] even for 1 chunk">Re-pull Single (MT5)</button>` : ''}`
                 : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}" title="${isMt5 ? 'MT5 downloads backward from now to this chunk' : ''}">Download ${isMt5 ? '(MT5)' : 'from Broker'}</button>`)
             : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ ${isMt5 ? 'MT5' : 'Broker'}</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: bypasses HF and pulls [${esc(pid)}..now] from MT5">Re-pull Single (MT5)</button>` : ''}`;
-        const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.9;">${tfDir === '5S' ? `Note: Pulling a single past month from MT5 downloads [${esc(pid)}..now] backward (heavy). Prefer Cloud Archive (HF CDN) — zero VPS load.` : `Note: Pulling a single past year from MT5 downloads [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward. Prefer Full Sync / Catch Up once on Partitions.`}</div>` : '';
+        const isCurYr = /^\d{4}$/.test(pid) && Number(pid) === new Date().getUTCFullYear();
+        const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.9;">${tfDir === '5S' ? `Note: Pulling a single past month from MT5 downloads [${esc(pid)}..now] backward (heavy). Prefer Cloud Archive (HF CDN) — zero VPS load.` : `Note: Pulling ${isCurYr ? 'this active year' : 'a single past year'} from MT5 downloads [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward. Prefer Full Sync / Catch Up once on Partitions.`}</div>` : '';
 
         return `<div class="cm-ci">
             <div class="cm-ci-hd">
@@ -189,13 +190,16 @@
         </div>`;
     }
 
-    function render5sWorkflowHtml({ defaultYm, dryInfo, vpsStats, skipHfHtml, hasKeys, fmtBytes }) {
+    function render5sWorkflowHtml({ defaultYm, dryInfo, vpsStats, skipHfHtml, hasKeys, fmtBytes, symbol = '' }) {
         const dYm = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(defaultYm || '')) ? defaultYm : `${new Date().getUTCFullYear()}-01`;
+        const sa = root.TVCacheSyncActions;
+        const estN = dryInfo?.todo_months?.length || (sa?.countMonthsInclusive ? sa.countMonthsInclusive(dYm) : 1);
+        const estTxt = (sa?.estimateColdDownload && symbol) ? ` · ${sa.formatEstimateText(sa.estimateColdDownload({ symbol, mode: '5s', count: estN }))}` : '';
         const tkcTotal = vpsStats?.success ? `${fmtBytes(vpsStats.tkc?.bytes || 0)} across ${Number(vpsStats.tkc?.files || 0)} .tkc file(s)` : 'Check VPS disk above';
         const cpKeys = Object.keys(vpsStats?.checkpoints_5s || {});
         const cpNote = cpKeys.length ? ` · Resuming ${cpKeys.map((k) => `${k} (${vpsStats.checkpoints_5s[k].days_done}d)`).join(', ')}` : '';
         const dryTxt = dryInfo
-            ? `Queue: ${dryInfo.todo_months?.length ? `${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length} mo)` : 'Up to date'} · Protected prev: ${dryInfo.prev_ym_protected}`
+            ? `Queue: ${dryInfo.todo_months?.length ? `${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length} mo)` : 'Up to date'} · Protected prev: ${dryInfo.prev_ym_protected}${estTxt}`
             : '';
         return `<div class="cm-5s-steps">
             <div class="cm-5s-step">
@@ -214,7 +218,7 @@
                     <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm">Check Queue</button>
                     <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Backfill 5s (Start → Prev-2)</button>
                 </div>
-                ${dryTxt ? `<span class="cm-5s-note" style="color:var(--fr-acc);font-weight:600;">${esc(dryTxt)}</span>` : `<span class="cm-5s-note">MT5 always downloads [start..now] backward even for 1 day — run once contiguously in <b>C:\\MT5_Repair</b> (Algo OFF, skips already-sealed HF months, optional Model=4 pre-warm for BTC/ETH/XAU, ≥25 GB guard, wipes .tkc to 0 B once after atomic HF push).</span>`}
+                ${dryTxt ? `<span class="cm-5s-note" style="color:var(--fr-acc);font-weight:600;">${esc(dryTxt)}</span>` : `<span class="cm-5s-note">MT5 always downloads [start..now] backward even for 1 day — run once contiguously in <b>C:\\MT5_Repair</b> (Algo OFF, skips already-sealed HF months, optional Model=4 pre-warm for BTC/ETH/XAU, ≥25 GB guard, wipes .tkc to 0 B once after atomic HF push).${estTxt ? ` <b>${esc(estTxt.slice(3))}</b>` : ''}</span>`}
             </div>
         </div>`;
     }

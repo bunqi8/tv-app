@@ -420,6 +420,9 @@
         const j = _job;
         if (j.status === 'confirm') {
             const is5s = j.mode === '5s';
+            const sa = root.TVCacheSyncActions;
+            const est = sa?.estimateColdDownload ? sa.estimateColdDownload({ symbol: j.symbol, mode: is5s ? '5s' : '1m', count: is5s ? Math.min(j.maxMonths || 6, sa.countMonthsInclusive?.(j.earliestYm) || 6) : Math.max(1, new Date().getUTCFullYear() - (Number(sel?.inceptionYear || 0) || new Date().getUTCFullYear() - 5)) }) : null;
+            const estLine = est && sa?.formatEstimateText ? `<div style="margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(37,99,235,.07);border:1px solid rgba(37,99,235,.22);font-size:10.5px;color:var(--fr-fg);">${esc(sa.formatEstimateText(est))} · ${esc(est.profile)}</div>` : '';
             return `<div class="cm-vps-inv" style="border-color:rgba(217,119,6,.55);background:rgba(217,119,6,.05);">
                 <div class="cm-ci-hd">
                     <span style="font-size:12px;font-weight:800;color:var(--fr-fg);">${is5s ? 'Confirm Fresh 5s Rebuild (Ticks → HF → Browser)' : 'Confirm Fresh Rebuild from Live MT5 (1D → 1m → HF → Browser)'}</span>
@@ -433,6 +436,7 @@
                             <li>Re-downloads <b>Daily (1D)</b> fresh, checks <b>1D date presence</b> externally, then pulls <b>all 1m years</b> oldest→newest.</li>
                             <li><b>Only if 0 unexplained gaps:</b> atomically replaces Hugging Face, then wipes <b>100% of .hcc/.hc/.tkc to 0 B</b> before next ticker.</li>
                            </ol>`}
+                    ${estLine}
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                     <button id="tv-cm-rb-confirm" type="button" class="cm-btn cm-btn-sm cm-btn-pri">${is5s ? 'Confirm Fresh 5s Rebuild' : 'Confirm Fresh Rebuild'}</button>
