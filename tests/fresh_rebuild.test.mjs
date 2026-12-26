@@ -108,3 +108,37 @@ test('fresh_rebuild runs 1D->ext->1m->stage->HF->swap atomically, pauses on open
         globalThis.TVCacheHfControls = prevHf;
     }
 });
+
+test('fresh_rebuild mirrors live C:\\MT5_Repair queue error and cleanup state', () => {
+    const prevRq = globalThis.TVCacheRepairQueueUI;
+    try {
+        globalThis.TVCacheRepairQueueUI = {
+            getStatus: () => ({
+                running_job: null,
+                queued_jobs: [],
+                recent_jobs: [{
+                    job_id: 'j_err_1', status: 'error', phase: 'cleaned',
+                    error: 'Boom test error',
+                    cleanup: { removed_files: 5, remaining_bytes: 0 },
+                }],
+            }),
+        };
+        const sel = { key: 'MT5@SRV:BTCUSD::1', broker: 'MT5@SRV', symbol: 'BTCUSD', res: '1' };
+        FRB.openConfirm(sel, '1d1m');
+        const job = FRB.getJob();
+        job.status = 'queued_repair';
+        job.repairJobId = 'j_err_1';
+        job.stages = [
+            { name: '1. Queue', status: 'ok', detail: 'Started' },
+            { name: '2. Fresh 1D → 1m', status: 'pending', detail: 'Waiting' },
+            { name: '3. Wipe', status: 'pending', detail: 'Pending' },
+        ];
+        const html = FRB.renderPanelHtml(sel);
+        assert.equal(job.status, 'error');
+        assert.match(html, /Boom test error/);
+        assert.match(html, /Wiped 5 file\(s\) → 0 B/);
+    } finally {
+        globalThis.TVCacheRepairQueueUI = prevRq;
+        FRB.clearJob();
+    }
+});

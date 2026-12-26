@@ -191,14 +191,10 @@
             job.repairJobId = enq.job?.job_id || '';
             job.summary = `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`;
             rqUi.startPolling(target, () => onUpdate?.(), (fin) => {
-                if (fin?.job_id === job.repairJobId && fin.status === 'done') {
-                    job.status = 'done'; job.finishedAt = Date.now();
-                    job.hfCommitSha = String(fin.result?.published?.commit_sha || '').slice(0, 8);
-                    _setStage(1, { status: fin.result?.verdict === 'needs_review' ? 'warn' : 'ok', detail: fin.result?.verdict === 'needs_review' ? `${fin.result.open_hard_count || 0} missing day(s) need review` : `${Number(fin.result?.total_1m_bars || 0).toLocaleString()} bars verified` });
-                    _setStage(2, { status: fin.result?.verdict === 'needs_review' ? 'skip' : 'ok', detail: fin.cleanup ? `Wiped ${fin.cleanup.removed_files || 0} file(s) → ${fin.cleanup.remaining_bytes || 0} B` : 'Cleaned' });
-                    if (fin.result?.verdict === 'published') hooks.onDoneCaches?.();
-                    onUpdate?.();
-                }
+                if (fin?.job_id !== job.repairJobId) return;
+                _applyRepairSnapshot(job, fin);
+                if (fin.status === 'done' && fin.result?.verdict === 'published') hooks.onDoneCaches?.();
+                onUpdate?.();
             });
             _maybeRedraw(onUpdate, true);
             return;
@@ -415,9 +411,48 @@
         }
     }
 
+    function _applyRepairSnapshot(job, rqJob) {
+        if (!job || !rqJob || !Array.isArray(job.stages) || job.stages.length < 3) return;
+        const ph = String(rqJob.phase || '');
+        const pr = rqJob.progress || {};
+        const res = rqJob.result || {};
+        const cln = rqJob.cleanup ? `Wiped ${rqJob.cleanup.removed_files ?? 0} file(s) → ${rqJob.cleanup.remaining_bytes ?? 0} B` : '';
+        if (rqJob.status === 'queued') {
+            job.status = 'queued_repair';
+            job.stages[0] = { ...job.stages[0], status: 'ok', detail: `Queued #${rqJob.queue_pos || '?'} in FIFO` };
+            job.stages[1] = { ...job.stages[1], status: 'pending', detail: 'Waiting in FIFO queue…' };
+        } else if (rqJob.status === 'running') {
+            job.status = 'queued_repair';
+            const det = pr.detail || `${ph || 'running'}${pr.total ? ` (${pr.done || 0}/${pr.total})` : ''}`;
+            const inPub = ph === 'publishing_hf' || ph === 'cleaning';
+            job.stages[1] = { ...job.stages[1], status: inPub ? 'ok' : 'run', detail: inPub ? 'Completed cold download & verify' : det };
+            if (inPub) job.stages[2] = { ...job.stages[2], status: 'run', detail: det };
+        } else if (rqJob.status === 'error' || rqJob.status === 'cancelled') {
+            job.status = rqJob.status === 'cancelled' ? 'aborted' : 'error';
+            job.finishedAt = job.finishedAt || Date.now();
+            const msg = String(rqJob.error || res.error || (rqJob.status === 'cancelled' ? 'Cancelled by user' : 'Repair job failed'));
+            job.stages[1] = { ...job.stages[1], status: rqJob.status === 'cancelled' ? 'skip' : 'err', detail: msg };
+            job.stages[2] = { ...job.stages[2], status: cln ? 'ok' : 'skip', detail: cln || 'Stopped' };
+            job.summary = `${rqJob.status === 'cancelled' ? 'Cancelled' : 'Failed'}: ${msg}${cln ? ` · ${cln}` : ''}`;
+        } else if (rqJob.status === 'done') {
+            const needRev = res.verdict === 'needs_review';
+            job.status = needRev ? 'review_gaps' : 'done';
+            job.finishedAt = job.finishedAt || Date.now();
+            job.hfCommitSha = String(res.published?.commit_sha || '').slice(0, 8);
+            job.stages[1] = { ...job.stages[1], status: needRev ? 'warn' : 'ok', detail: needRev ? `${res.open_hard_count || 0} missing day(s) need review` : `${Number(res.total_1m_bars || 0).toLocaleString()} bars verified` };
+            job.stages[2] = { ...job.stages[2], status: needRev ? 'skip' : 'ok', detail: cln || 'Cleaned' };
+            job.summary = needRev ? `Review ${res.open_hard_count || 0} unexplained missing day(s) in MT5 Repair Queue to accept & push.` : `Completed (${Number(res.total_1m_bars || 0).toLocaleString()} bars${job.hfCommitSha ? ` · HF ${job.hfCommitSha}` : ''})${cln ? ` · ${cln}` : ''}`;
+        }
+    }
+
     function renderPanelHtml(sel) {
         if (!_sameTicker(_job, sel)) return '';
         const j = _job;
+        if (j.repairJobId) {
+            const st = root.TVCacheRepairQueueUI?.getStatus?.();
+            const live = st ? [st.running_job, ...(st.queued_jobs || []), ...(st.recent_jobs || [])].find((x) => x && x.job_id === j.repairJobId) : null;
+            if (live) _applyRepairSnapshot(j, live);
+        }
         if (j.status === 'confirm') {
             const is5s = j.mode === '5s';
             const sa = root.TVCacheSyncActions;
