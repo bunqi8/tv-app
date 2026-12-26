@@ -420,7 +420,9 @@
         const ph = String(rqJob.phase || '');
         const pr = rqJob.progress || {};
         const res = rqJob.result || {};
-        const cln = rqJob.cleanup ? `Wiped ${rqJob.cleanup.removed_files ?? 0} file(s) → ${rqJob.cleanup.remaining_bytes ?? 0} B` : '';
+        const cln = rqJob.cleanup
+            ? (rqJob.cleanup.held_for_review ? `MT5 .hcc kept (${Math.round(Number(rqJob.cleanup.remaining_bytes || 0) / 1048576)} MB) + Parquet kept` : `Wiped ${rqJob.cleanup.removed_files ?? 0} file(s) → ${rqJob.cleanup.remaining_bytes ?? 0} B`)
+            : '';
         if (rqJob.status === 'queued') {
             job.status = 'queued_repair';
             const held = rqJob.phase === 'awaiting_review_decision';

@@ -273,6 +273,25 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         assert.match(heldHtml, /waiting review/);
         assert.match(heldHtml, /Discard Old &amp; Run/);
         assert.match(heldHtml, /data-cm-rq-discard="BTCUSD"/);
+
+        // Active filename + Parquet/MT5 kept wording render clearly
+        const afHtml = RQ.renderQueueHtml({
+            installed: true, media_bytes: 159500000, queued_count: 0, queued_jobs: [],
+            running_job: {
+                job_id: 'af1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+                status: 'running', phase: 'downloading_1d', started_at: now - 30,
+                progress: { phase: 'downloading_1d', detail: 'Downloading fresh 1D…', active_file: '2023.hcc', active_file_bytes: 30326820, hcc_files: 12, disk_bytes: 159500000, speed_bps: 4000000 },
+            },
+            recent_jobs: [{
+                job_id: 'pk2', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+                status: 'done', finished_at: now - 10,
+                result: { verdict: 'needs_review', open_hard_count: 11, parked_ready: true, parked_bytes: 32296140 },
+                cleanup: { held_for_review: true, remaining_bytes: 159500000 },
+            }],
+        });
+        assert.match(afHtml, /2023\.hcc \(28\.9 MB\)/);
+        assert.match(afHtml, /12 \.hcc/);
+        assert.match(afHtml, /Parquet kept \(30\.8 MB\) · MT5 temp kept \(152\.1 MB\)/);
         RQ.setDownloadMethod('copy_rates_from_pos');
     } finally {
         globalThis.TVCacheHfControls = prevHf;

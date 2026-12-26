@@ -45,6 +45,7 @@
         downloading_1m: 'Downloading 1m', downloading_5s: 'Downloading 5s',
         rebuilding_cold: 'Cold Rebuild', fetching_fresh_hcc: 'Fetching .hcc',
         publishing_hf: 'Publishing HF', needs_review: 'Needs Gap Review',
+        holding_for_review: 'Holding for Review', awaiting_review: 'Awaiting Review',
         cleaning: 'Wiping to 0 B', cleaned: 'Cleaned',
     }[String(p || '')] || String(p || ''));
 
@@ -248,7 +249,11 @@
                         : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)))
             : (res.recovered_count != null ? `rec=${res.recovered_count}, empty=${res.confirmed_empty_count ?? 0}` : (j.error || j.status));
         const durTxt = (j.started_at && j.finished_at && j.finished_at >= j.started_at) ? ` · ${fmtDur(j.finished_at - j.started_at)}` : '';
-        const cln = j.cleanup ? ` · wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)` : '';
+        const cln = j.cleanup
+            ? (j.cleanup.held_for_review
+                ? ` · ${Number(res.parked_bytes || 0) > 0 ? `Parquet kept (${fmtDisk(res.parked_bytes)}) · ` : ''}MT5 temp kept (${fmtDisk(j.cleanup.remaining_bytes)})`
+                : ` · ${Number(res.parked_bytes || 0) > 0 && isRev ? `Parquet kept (${fmtDisk(res.parked_bytes)}) · ` : ''}MT5 temp wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)`)
+            : '';
         const pushBtn = parked
             ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)'}</button>`
             : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="No staged Parquet parked for this pre-upgrade run — queues a fresh MT5 rebuild with accepted gaps">Accept &amp; Re-run</button>`;
@@ -318,22 +323,21 @@
                     <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(run.job_id)}" style="height:20px;font-size:10px;padding:0 6px;">Cancel</button>
                 </span>
             </div>
-            ${(prog?.detail || diskBytes > 0) ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc([prog?.detail || phaseLbl(run.phase), diskBytes > 0 ? `${fmtDisk(diskBytes)} on disk` : '', speedTxt, etaTxt ? `ETA ${etaTxt}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
+            ${(prog?.detail || diskBytes > 0) ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc([prog?.detail || phaseLbl(run.phase), prog?.active_file ? `${prog.active_file}${prog.active_file_bytes > 0 ? ` (${fmtDisk(prog.active_file_bytes)})` : ''}` : '', prog?.hcc_files > 0 ? `${prog.hcc_files} .hcc` : '', diskBytes > 0 ? `${fmtDisk(diskBytes)} on disk` : '', prog?.phase_note || speedTxt, etaTxt ? `ETA ${etaTxt}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
             <div class="cm-busy-bar" style="margin-top:4px;"><span style="width:${pct > 0 ? pct : 18}%;"></span></div>
         </div>` : '';
 
-        const parkedKeys = new Set(reviewJobs.filter((x) => x.result?.parked_ready).map(activeKey));
+        const anyHeldPk = reviewJobs.some((x) => x.result?.parked_ready);
         const qHtml = queued.length ? `<div class="cm-rq-list">${queued.map((j, i) => {
             const held = j.phase === 'awaiting_review_decision';
-            const hasPk = parkedKeys.has(activeKey(j));
             const relBtn = held
-                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-warn" data-cm-rq-release="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="${hasPk ? 'Discard previous parked review data and run this rebuild' : 'Start this queued rebuild now'}">${hasPk ? 'Discard Old &amp; Run' : 'Run Now'}</button>`
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-warn" data-cm-rq-release="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="${anyHeldPk ? 'Discard previous parked review data & .hcc and run this rebuild' : 'Start this queued rebuild now'}">${anyHeldPk ? 'Discard Old &amp; Run' : 'Run Now'}</button>`
                 : '';
             return `<div class="cm-rq-row" style="${held ? 'background:rgba(217,119,6,.07);border:1px solid rgba(217,119,6,.28);padding:4px 7px;' : ''}">
                 <span class="cm-pill ${held ? 'warn' : 'mut'}" style="height:16px;font-size:9.5px;padding:0 5px;flex-shrink:0;">${held ? 'waiting review' : `#${j.queue_pos || (i + 1)}`}</span>
                 <span class="cm-pill mut" style="height:16px;font-size:8.5px;padding:0 4px;flex-shrink:0;">${esc(methodShort(j.download_method))}</span>
                 <span style="font-weight:700;color:var(--fr-fg);flex-shrink:0;">${esc(j.symbol)}</span>
-                <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(held ? (hasPk ? 'Unfinalized review parked — Push or Discard it first' : 'Previous run finalized — click Run Now or Remove') : `${typeLbl(j)} · ${j.server}${j.years?.length ? ` · ${j.years.length > 3 ? `${j.years[0]}–${j.years[j.years.length - 1]}` : j.years.join(',')}` : ''}`)}</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(held ? (anyHeldPk ? 'Unfinalized review exists — Push or Discard it before starting' : 'Previous run finalized — click Run Now or Remove') : `${typeLbl(j)} · ${j.server}${j.years?.length ? ` · ${j.years.length > 3 ? `${j.years[0]}–${j.years[j.years.length - 1]}` : j.years.join(',')}` : ''}`)}</span>
                 ${relBtn}
                 <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(j.job_id)}" style="height:20px;font-size:10px;padding:0 6px;flex-shrink:0;">Remove</button>
             </div>`;
@@ -347,7 +351,7 @@
 
         return `<div class="cm-rq-card">
             <div class="cm-rq-hd">
-                <span><strong>MT5 Repair Queue</strong> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))})</span>
+                <span><strong>MT5 Repair Queue</strong> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))}${Number(st.media_bytes || 0) > 0 && !run && reviewJobs.length ? ' held' : ''})</span>
                 <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
                     <span class="cm-hf-stat" style="font-size:9.5px;">Next job:</span>${renderMethodSelectHtml('tv-cm-rq-method-hd')}
                     <span class="cm-hf-stat">${run ? '1 running' : 'Idle'}${queued.length ? ` · ${queued.length} queued` : ''}${reviewJobs.length ? ` · ${reviewJobs.length} review` : ''}</span>

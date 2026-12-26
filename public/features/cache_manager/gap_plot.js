@@ -131,7 +131,10 @@
         </div>` : '';
         let runHtml = '';
         if (myRep) {
-            const sum = `${myRep.status}${myRep.phase ? ` · ${myRep.phase}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${myRep.cleanup ? ` · wiped ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left` : ''}${myRep.error ? ` · ${myRep.error}` : ''}`;
+            const hyg = myRep.cleanup?.hygiene;
+            const hygTxt = hyg ? ` · ✓ deleted ${(hyg.target_hcc_deleted || []).join(', ') || 'target .hcc'} · ✓ .hc wiped (${hyg.hc_wiped ?? 'all'}) · ✓ restarted` : '';
+            const clnTxt = myRep.cleanup ? (myRep.cleanup.held_for_review ? ` · held ${fmtDisk(myRep.cleanup.remaining_bytes)}${hygTxt}` : ` · wiped ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left${hygTxt}`) : '';
+            const sum = `${myRep.status}${myRep.phase ? ` · ${myRep.phase}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${clnTxt}${myRep.error ? ` · ${myRep.error}` : ''}`;
             const curChip = tgtDateRec ? renderDateChip(tgtDateRec) : '';
             const othHtml = otherDateRecs.length ? `<details class="cm-pr-rep-other"><summary>${plural(otherDateRecs.length, 'other date')} from this repair run (${esc((myRep.years || []).join(', '))})</summary><div class="cm-pr-dates" style="margin-top:4px;">${otherDateRecs.slice(0, 16).map(renderDateChip).join('')}</div></details>` : '';
             runHtml = `<div class="cm-pr-repbox">
@@ -148,7 +151,7 @@
             runHtml = `<div class="cm-pr-mut">${esc(probe.repairMsg)}</div>`;
         }
         return `<section class="cm-pr-card cm-pr-repair">
-            <div class="cm-pr-card-hd"><div><div class="cm-pr-card-title">${esc(hb.hcc_file)} · Isolated Cold Repair</div><div class="cm-pr-mut">C:\\MT5_Repair · Algo OFF · DPAPI RAM · wipes to 0 B after run</div></div>${repStatusPill}</div>
+            <div class="cm-pr-card-hd"><div><div class="cm-pr-card-title">${esc(hb.hcc_file)} · Isolated Cold Repair</div><div class="cm-pr-mut">C:\\MT5_Repair · Algo OFF · Deletes target .hcc + cache\\*.hc + restarts before verify</div></div>${repStatusPill}</div>
             <div class="cm-pr-note">${esc(formatBatchNote(hb))}</div>${dateBtns}${yrScopeHint}${actBtns}${runHtml}
         </section>`;
     }
