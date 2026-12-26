@@ -263,6 +263,16 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         const cHtml = FRB.renderPanelHtml(sel);
         assert.match(cHtml, /C:\\MT5_Repair method:/);
         assert.match(cHtml, /cross pairs may also pull EURUSD/);
+
+        // Waiting review decision row renders Discard Old & Run + Discard on parked review
+        const heldHtml = RQ.renderQueueHtml({
+            installed: true, media_bytes: 0, queued_count: 1, running_job: null,
+            queued_jobs: [{ job_id: 'q_hold', queue_pos: 1, job_type: 'fresh_rebuild', download_method: 'strategy_tester', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', phase: 'awaiting_review_decision', status: 'queued' }],
+            recent_jobs: [{ job_id: 'pk1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', status: 'done', finished_at: now - 5, result: { verdict: 'needs_review', open_hard_count: 2, parked_ready: true } }],
+        });
+        assert.match(heldHtml, /waiting review/);
+        assert.match(heldHtml, /Discard Old &amp; Run/);
+        assert.match(heldHtml, /data-cm-rq-discard="BTCUSD"/);
         RQ.setDownloadMethod('copy_rates_from_pos');
     } finally {
         globalThis.TVCacheHfControls = prevHf;

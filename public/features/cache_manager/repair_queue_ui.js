@@ -203,6 +203,23 @@
         }
     }
 
+    async function discardReview(target, { symbol, server, releaseQueued = false } = {}) {
+        if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
+        const srv = serverOf(server || target.brokerNs || '');
+        try {
+            const resp = await fetch(`${target.base}/api/hf/v3/repair/discard_review`, {
+                method: 'POST', headers: target.headers,
+                body: JSON.stringify({ symbol, server: srv, release_queued: Boolean(releaseQueued) }),
+            });
+            const j = await resp.json().catch(() => ({}));
+            if (j.status) _status = j.status;
+            if (resp.ok && j.success) return { ok: true, data: j };
+            return { ok: false, error: j?.error || j?.detail || `HTTP ${resp.status}` };
+        } catch (err) {
+            return { ok: false, error: String(err?.message || err) };
+        }
+    }
+
     const _HARD_KINDS = new Set(['ext_missing_day', 'mt5_d1_glitch', 'missing_day', 'empty_year']);
     let _lastBanner = '';
     function _liveOpenHardCount(j) {
@@ -236,7 +253,7 @@
             ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)'}</button>`
             : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="No staged Parquet parked for this pre-upgrade run — queues a fresh MT5 rebuild with accepted gaps">Accept &amp; Re-run</button>`;
         const acts = isRev
-            ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${pushBtn}`
+            ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${pushBtn}${parked ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-discard="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 6px;flex-shrink:0;" title="Discard parked Parquets for this run">Discard</button>` : ''}`
             : '';
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
             <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isSup ? 'superseded' : (isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : (res.verdict === 'needs_review' ? 'superseded' : j.status)))}</span>
@@ -305,12 +322,22 @@
             <div class="cm-busy-bar" style="margin-top:4px;"><span style="width:${pct > 0 ? pct : 18}%;"></span></div>
         </div>` : '';
 
-        const qHtml = queued.length ? `<div class="cm-rq-list">${queued.map((j, i) => `<div class="cm-rq-row">
-            <span class="cm-pill mut" style="height:16px;font-size:9.5px;padding:0 5px;flex-shrink:0;">#${j.queue_pos || (i + 1)}</span>
-            <span style="font-weight:700;color:var(--fr-fg);flex-shrink:0;">${esc(j.symbol)}</span>
-            <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(typeLbl(j))} · ${esc(j.server)}${j.years?.length ? ` · ${esc(j.years.length > 3 ? `${j.years[0]}–${j.years[j.years.length - 1]}` : j.years.join(','))}` : ''}</span>
-            <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(j.job_id)}" style="height:20px;font-size:10px;padding:0 6px;flex-shrink:0;">Remove</button>
-        </div>`).join('')}</div>` : '';
+        const parkedKeys = new Set(reviewJobs.filter((x) => x.result?.parked_ready).map(activeKey));
+        const qHtml = queued.length ? `<div class="cm-rq-list">${queued.map((j, i) => {
+            const held = j.phase === 'awaiting_review_decision';
+            const hasPk = parkedKeys.has(activeKey(j));
+            const relBtn = held
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-warn" data-cm-rq-release="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="${hasPk ? 'Discard previous parked review data and run this rebuild' : 'Start this queued rebuild now'}">${hasPk ? 'Discard Old &amp; Run' : 'Run Now'}</button>`
+                : '';
+            return `<div class="cm-rq-row" style="${held ? 'background:rgba(217,119,6,.07);border:1px solid rgba(217,119,6,.28);padding:4px 7px;' : ''}">
+                <span class="cm-pill ${held ? 'warn' : 'mut'}" style="height:16px;font-size:9.5px;padding:0 5px;flex-shrink:0;">${held ? 'waiting review' : `#${j.queue_pos || (i + 1)}`}</span>
+                <span class="cm-pill mut" style="height:16px;font-size:8.5px;padding:0 4px;flex-shrink:0;">${esc(methodShort(j.download_method))}</span>
+                <span style="font-weight:700;color:var(--fr-fg);flex-shrink:0;">${esc(j.symbol)}</span>
+                <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(held ? (hasPk ? 'Unfinalized review parked — Push or Discard it first' : 'Previous run finalized — click Run Now or Remove') : `${typeLbl(j)} · ${j.server}${j.years?.length ? ` · ${j.years.length > 3 ? `${j.years[0]}–${j.years[j.years.length - 1]}` : j.years.join(',')}` : ''}`)}</span>
+                ${relBtn}
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(j.job_id)}" style="height:20px;font-size:10px;padding:0 6px;flex-shrink:0;">Remove</button>
+            </div>`;
+        }).join('')}</div>` : '';
 
         const revHtml = reviewJobs.length ? `<div class="cm-rq-list">${reviewJobs.map((j) => _renderJobRow(j, { actionNeed: true, superseded: activeSet.has(activeKey(j)) })).join('')}</div>` : '';
         const histHtml = (_histOpen && histJobs.length) ? `<div class="cm-rq-rec">${histJobs.slice(0, 10).map((j) => _renderJobRow(j, { inHistory: true })).join('')}</div>` : '';
@@ -393,6 +420,23 @@
                 onUpdate?.();
             };
         });
+        modal.querySelectorAll('[data-cm-rq-discard]').forEach((b) => {
+            b.onclick = async () => {
+                const sym = b.getAttribute('data-cm-rq-discard') || '', srv = b.getAttribute('data-cm-rq-srv') || '';
+                const out = await discardReview(target, { symbol: sym, server: srv, releaseQueued: false });
+                _lastBanner = out.ok ? `Discarded parked ${sym} review data (HF untouched).` : `Discard failed: ${out.error || 'error'}`;
+                onUpdate?.();
+            };
+        });
+        modal.querySelectorAll('[data-cm-rq-release]').forEach((b) => {
+            b.onclick = async () => {
+                const sym = b.getAttribute('data-cm-rq-release') || '', srv = b.getAttribute('data-cm-rq-srv') || '';
+                const out = await discardReview(target, { symbol: sym, server: srv, releaseQueued: true });
+                _lastBanner = out.ok ? `Released ${sym} rebuild — starting on C:\\MT5_Repair.` : `Failed: ${out.error || 'error'}`;
+                onUpdate?.();
+                startPolling(target, onUpdate, onJobDone);
+            };
+        });
         modal.querySelectorAll('[data-cm-rq-accept-push]').forEach((b) => {
             b.onclick = async () => {
                 const sym = b.getAttribute('data-cm-rq-accept-push') || '';
@@ -410,7 +454,7 @@
         getStatus: () => _status, getBrokerKey: () => _brokerKey,
         getDownloadMethod: () => _dlMethod, setDownloadMethod: (m) => { _dlMethod = normMethod(m); },
         normMethod, methodShort, methodHint, renderMethodSelectHtml,
-        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush,
+        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush, discardReview,
         renderQueueHtml, bindQueueControls,
     };
     if (root) root.TVCacheRepairQueueUI = api;

@@ -186,11 +186,14 @@
                 _maybeRedraw(onUpdate, true);
                 return;
             }
+            const held = enq.job?.phase === 'awaiting_review_decision';
             const qPos = Number(enq.job?.queue_pos || 0);
-            _setStage(0, { status: 'ok', detail: enq.coalesced ? 'Already queued — coalesced cleanly' : (qPos > 0 ? `Queued #${qPos} in FIFO` : 'Started on C:\\MT5_Repair') });
+            _setStage(0, { status: held ? 'warn' : 'ok', detail: held ? 'Held — finalize or discard previous parked review first' : (enq.coalesced ? 'Already queued — coalesced cleanly' : (qPos > 0 ? `Queued #${qPos} in FIFO` : 'Started on C:\\MT5_Repair')) });
             job.status = 'queued_repair';
             job.repairJobId = enq.job?.job_id || '';
-            job.summary = `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`;
+            job.summary = held
+                ? `Previous ${job.symbol} review data is preserved! Push or Discard it in MT5 Repair Queue (or click Discard Old & Run on the waiting job).`
+                : `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`;
             rqUi.startPolling(target, () => onUpdate?.(), (fin) => {
                 if (fin?.job_id !== job.repairJobId) return;
                 _applyRepairSnapshot(job, fin);
@@ -420,8 +423,9 @@
         const cln = rqJob.cleanup ? `Wiped ${rqJob.cleanup.removed_files ?? 0} file(s) → ${rqJob.cleanup.remaining_bytes ?? 0} B` : '';
         if (rqJob.status === 'queued') {
             job.status = 'queued_repair';
-            job.stages[0] = { ...job.stages[0], status: 'ok', detail: `Queued #${rqJob.queue_pos || '?'} in FIFO` };
-            job.stages[1] = { ...job.stages[1], status: 'pending', detail: 'Waiting in FIFO queue…' };
+            const held = rqJob.phase === 'awaiting_review_decision';
+            job.stages[0] = { ...job.stages[0], status: held ? 'warn' : 'ok', detail: held ? 'Waiting: push or discard previous parked review' : `Queued #${rqJob.queue_pos || '?'} in FIFO` };
+            job.stages[1] = { ...job.stages[1], status: 'pending', detail: held ? 'Previous parked data kept safe until you decide' : 'Waiting in FIFO queue…' };
         } else if (rqJob.status === 'running') {
             job.status = 'queued_repair';
             const spd = Number(pr.speed_bps || 0) >= 1048576 ? `${(Number(pr.speed_bps) / 1048576).toFixed(1)} MB/s` : (Number(pr.speed_bps || 0) >= 1024 ? `${Math.round(Number(pr.speed_bps) / 1024)} KB/s` : '');
