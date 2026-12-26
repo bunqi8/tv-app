@@ -455,6 +455,13 @@
             job.status = rqJob.status === 'cancelled' ? 'aborted' : 'error';
             job.finishedAt = job.finishedAt || Date.now();
             const msg = String(rqJob.error || res.error || (rqJob.status === 'cancelled' ? 'Cancelled by user' : 'Repair job failed'));
+            if (Array.isArray(job.steps) && job.steps.length) {
+                const failSt = rqJob.status === 'cancelled' ? 'skip' : 'err';
+                job.steps = job.steps.map((st) => (st.status === 'run' ? { ...st, status: failSt, detail: msg } : st));
+            }
+            if (Array.isArray(job.yearStates) && job.yearStates.length) {
+                job.yearStates = job.yearStates.map((ys) => (ys.s === 'run' ? { ...ys, s: 'pending' } : ys));
+            }
             job.stages[1] = { ...job.stages[1], status: rqJob.status === 'cancelled' ? 'skip' : 'err', detail: msg };
             job.stages[2] = { ...job.stages[2], status: cln ? 'ok' : 'skip', detail: cln || 'Stopped' };
             job.summary = `${rqJob.status === 'cancelled' ? 'Cancelled' : 'Failed'}: ${msg}${cln ? ` · ${cln}` : ''}`;

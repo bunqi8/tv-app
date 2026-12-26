@@ -26,7 +26,7 @@
             root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp9', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261227cci17', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa2', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261227frb18', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261227frb19', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261226hfc16', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261226cmd20', { immediate: true }).catch(() => {}),
