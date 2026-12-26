@@ -32,7 +32,8 @@ test('chunk_inspector fixes active-year wording and displays Step 2 5s estimate'
         fmtBytes: (b) => `${(b / 1e6).toFixed(1)} MB`,
         fmtBarsCompact: (n) => `${Math.round(n / 1000)}K`,
     });
-    assert.match(activeHtml, /Pulling this active year from MT5/);
+    assert.match(activeHtml, /Pulling this active year uses isolated C:\\MT5_Repair/);
+    assert.match(sa.formatTickCautionText('BTCUSD', '2026-06'), /Caution: MT5 downloads \[2026-06\.\.now\] ticks backward.*50\+ GB/);
 
     const wf5 = ci.render5sWorkflowHtml({
         defaultYm: '2026-06', dryInfo: { todo_months: ['2026-06', '2026-07'], prev_ym_protected: '2026-11' },

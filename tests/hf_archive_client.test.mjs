@@ -366,8 +366,8 @@ test('TVCacheChunkInspector renders 3-tier storage, local vs HF vs VPS chunk det
     assert.match(insp, /Verified · Exact Match/);
     assert.match(insp, /2024\.hcc/);
     assert.match(insp, /Open Parquet ↗/);
-    assert.match(insp, /Re-pull Single \(MT5\)/);
-    assert.match(insp, /downloads \[2023\.\.2024\.\.now\] backward/);
+    assert.match(insp, /Fix from MT5 \(Repair Queue\)/);
+    assert.match(insp, /isolated C:\\MT5_Repair \(MT5 walks \[2023\.\.2024\.\.now\] backward\)/);
 
     const wf5 = CI.render5sWorkflowHtml({ defaultYm: '2026-06', dryInfo: { todo_months: ['2026-06', '2026-07'], watermark_ym: '2026-05', prev_ym_protected: '2026-11' }, vpsStats, skipHfHtml: '', hasKeys: true, fmtBytes });
     assert.match(wf5, /Sync Prev \+ Active \(2 mo\)/);

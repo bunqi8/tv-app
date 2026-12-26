@@ -99,23 +99,24 @@
                 : (sealed1m.length && miss1m.length
                     ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-pri cm-btn-sm">Catch Up (${esc(miss1m[0])} → ${prevYr})</button>`
                     : (!sealed1m.length
-                        ? `<button type="button" data-cm-fresh-rebuild="1" class="cm-btn cm-btn-pri cm-btn-sm">Full Sync (Inception → Now)</button>`
+                        ? `<button type="button" data-cm-fresh-rebuild="1" class="cm-btn cm-btn-pri cm-btn-sm">Full Download &amp; Sync</button>`
                         : `<button type="button" class="cm-btn cm-btn-sm" data-cm-subtab="partitions">View Partitions →</button>`));
             const hint = is5s
                 ? 'MT5 always walks backward [start_month..now] even for 1 day — run one contiguous pass in isolated C:\\MT5_Repair after 1D + 1m are verified.'
-                : 'MT5 always walks backward [Y-1..now] even for 1 year. One verified oldest→newest pass eliminates repeated downloads; rollovers fetch only newly closed years.';
+                : 'Runs once oldest→newest in isolated C:\\MT5_Repair (Algo OFF, FIFO queue, live trading untouched). Rollovers fetch only newly closed years.';
             return `<div class="cm-card">
                 <div class="cm-card-hd"><span class="cm-card-title">Single-Pass Sync &amp; Archive</span>${stPill}</div>
                 <div style="font-size:11px;color:var(--fr-mut);line-height:1.4;">${hint}</div>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${primaryAct}${h.skipHfHtml || ''}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${primaryAct}</div>
                 <details style="margin-top:4px;font-size:10.5px;color:var(--fr-mut);">
-                    <summary style="cursor:pointer;font-weight:600;user-select:none;">Advanced / Rare: Custom date range</summary>
+                    <summary style="cursor:pointer;font-weight:600;user-select:none;">Advanced / Rare: Custom range or bypass Cloud</summary>
                     <div class="cm-range-row" style="margin-top:7px;">
                         <input id="tv-cm-from" type="date" class="cm-inp" value="${defFrom}" />
                         <span style="color:var(--fr-mut);">→</span>
                         <input id="tv-cm-to" type="date" class="cm-inp" value="${defTo}" />
                         <button id="tv-cm-fetch-range" type="button" class="cm-btn cm-btn-sm">Download Missing</button>
                         <button id="tv-cm-force-range" type="button" class="cm-btn cm-btn-sm" title="Downloads fresh data and compares before changing local files (default = Keep Existing)">Re-download &amp; Compare</button>
+                        ${h.skipHfHtml || ''}
                     </div>
                 </details>
             </div>`;

@@ -28,7 +28,7 @@ test('MT5 Overview renders Single-Pass Sync & Archive with collapsed Advanced/Ra
     assert.match(unv, /Not Verified on HF/);
     assert.match(unv, /data-cm-fresh-rebuild="1"/);
     assert.doesNotMatch(unv, /id="tv-cm-fresh-rebuild"/);
-    assert.match(unv, /<details[^>]*>[\s\S]*Advanced \/ Rare: Custom date range[\s\S]*tv-cm-from/);
+    assert.match(unv, /<details[^>]*>[\s\S]*Advanced \/ Rare: Custom range or bypass Cloud[\s\S]*tv-cm-from/);
 
     // 2) Partially sealed MT5 1m -> Catch Up (firstMiss -> prevYr)
     const part = dv.renderDetailHtml(
@@ -108,9 +108,9 @@ test('Chunk Inspector shows 0 VPS load + backward-walk warning for MT5 5S and 1m
         fmtBytes: baseH.fmtBytes,
         fmtBarsCompact: baseH.fmtBarsCompact,
     });
-    assert.match(s5Html, /Download from Cloud \(0 VPS load\)/);
-    assert.match(s5Html, /Re-pull Single \(MT5\)/);
-    assert.match(s5Html, /downloads \[2026-08\.\.now\] backward/);
+    assert.match(s5Html, /Load from Cloud/);
+    assert.match(s5Html, /Fix from MT5/);
+    assert.match(s5Html, /MT5 downloads \[2026-08\.\.now\] ticks backward/);
 
     const strip = ci.renderStorageStripHtml({
         sel: { broker: 'MT5@5ERS', res: '1', totalBytes: 5e6, barCount: 100000 },

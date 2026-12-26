@@ -98,13 +98,13 @@
             if (!global.TVPartitionStore?.evictPartition) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_store.js?v=20261225ps11', { immediate: true }).catch(() => {}));
             if (!global.TVCacheInceptionAudit) loads.push(global.TVLazyLoadFeature('features/cache_manager/inception_audit.js?v=20261225cia1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheLayoutShell) loads.push(global.TVLazyLoadFeature('features/cache_manager/layout_shell.js?v=20261226cls5', { immediate: true }).catch(() => {}));
-            if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261226cpv3', { immediate: true }).catch(() => {}));
+            if (!global.TVCachePartitionsView) loads.push(global.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261226cpv4', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVpsDrawer) loads.push(global.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261225cvd1', { immediate: true }).catch(() => {}));
             if (!global.TVCacheVisualPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheRepairQueueUI) loads.push(global.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheGapPlot) loads.push(global.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp4', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci9', { immediate: true }).catch(() => {}));
-            if (!global.TVCacheSyncActions) loads.push(global.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa1', { immediate: true }).catch(() => {})); if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261226frb6', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheChunkInspector) loads.push(global.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci10', { immediate: true }).catch(() => {}));
+            if (!global.TVCacheSyncActions) loads.push(global.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa2', { immediate: true }).catch(() => {})); if (!global.TVCacheFreshRebuild) loads.push(global.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261226frb6', { immediate: true }).catch(() => {}));
             if (!global.TVCacheHfControls) loads.push(global.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261226hfc14', { immediate: true }).catch(() => {}));
             if (!global.TVPartitionDiff) loads.push(global.TVLazyLoadFeature('features/tv_bar_cache/partition_diff.js?v=20261225pdiff2', { immediate: true }).catch(() => {}));
             if (!global.TVCacheCatalogFilters) loads.push(global.TVLazyLoadFeature('features/cache_manager/catalog_filters.js?v=20261225ccf1', { immediate: true }).catch(() => {}));
@@ -758,7 +758,7 @@
             document.getElementById('tv-cm-ci-close')?.addEventListener('click', () => { STATE.inspectedPartId = ''; STATE.drawerRight = ''; redraw(); });
             modal.querySelectorAll('[data-cm-part-dl]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-dl') || ''; if (pid) dlOneYear(pid, false); }; });
             modal.querySelectorAll('[data-cm-part-mt5]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-mt5') || ''; if (pid) (selected.partitions?.[pid] ? runDiffVerify([pid], `Comparing ${selected.symbol} (${pid}) w/ MT5…`) : dlOneYear(pid, false, true)); }; });
-            modal.querySelectorAll('[data-cm-part-verify]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-verify') || ''; if (pid) runDiffVerify([pid], `Verifying ${selected.symbol} (${pid})…`); }; });
+            modal.querySelectorAll('[data-cm-part-verify]').forEach((b) => { b.onclick = () => { const pid = b.getAttribute('data-cm-part-verify') || ''; if (pid) runDiffVerify([pid], `Verifying ${selected.symbol} (${pid})…`); }; }); global.TVCacheSyncActions?.bindRepairQueueButtons?.(modal, { selected, redraw, onDone: redraw, hfMan: selHfMan, dailyInceptionYear });
             document.getElementById('tv-cm-year-dl')?.addEventListener('click', () => {
                 const pid = String(document.getElementById('tv-cm-year-pick')?.value || '');
                 if (!pid) return;

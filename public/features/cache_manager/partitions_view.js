@@ -254,7 +254,7 @@
         const prevYr = curYr - 1;
         const sealedYrs = allRows.filter((r) => Boolean(r.he) && /^\d{4}$/.test(r.pid)).map((r) => Number(r.pid)).sort((a, b) => a - b);
         const missPastYrs = isYearly ? allRows.filter((r) => !r.he && /^\d{4}$/.test(r.pid) && Number(r.pid) < curYr).map((r) => Number(r.pid)).sort((a, b) => a - b) : [];
-        const syncLbl = !sealedYrs.length ? `Full Sync (→ ${prevYr})` : (missPastYrs.length ? `Catch Up (${missPastYrs[0]} → ${prevYr})` : `✓ Synced Thru ${prevYr}`);
+        const syncLbl = !sealedYrs.length ? `Full Download & Sync` : (missPastYrs.length ? `Catch Up (${missPastYrs[0]} → ${prevYr})` : `✓ Synced Thru ${prevYr}`);
         const syncDone = Boolean(sealedYrs.length && !missPastYrs.length);
         const toolbarHtml = `<div class="cm-ptbar">
             <div class="cm-anom-tabs">
@@ -283,7 +283,6 @@
                 <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare All</button>
                 ${!isMonthly2m && isMt5 && counts.cloud > 0 ? `<button id="tv-cm-batch-cloud-all" type="button" class="cm-btn cm-btn-sm" title="Load sealed HF chunks into Browser OPFS (0 MT5 load)">Load Cloud (${counts.cloud})</button>` : ''}
                 ${!isMt5 && counts.missing > 0 ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">DL Missing (${counts.missing})</button>` : ''}
-                ${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>
         </div>`;
 
@@ -309,7 +308,7 @@
                     <td>${integrityCellHtml(r, isMt5)}</td>
                     <td class="c-acts"><div class="cm-acts-in">
                         <button type="button" class="cm-btn cm-btn-sm" data-cm-part-inspect="${esc(r.pid)}">Inspect</button>
-                        ${r.p ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(r.pid)}" title="Compare against live broker">⇄</button>` : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(r.pid)}">DL</button>`}
+                        ${(!r.p && r.he) ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(r.pid)}" title="Load from Hugging Face CDN (0 VPS load)">Cloud</button>` : ''}
                     </div></td>
                 </tr>`;
             }).join('');
@@ -374,7 +373,6 @@
             <div class="cm-batch-acts">
                 <button id="tv-cm-batch-cmp" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Compare (${selRows.length})</button>
                 ${missingSelN ? `<button id="tv-cm-batch-dl" type="button" class="cm-btn cm-btn-sm">Download (${missingSelN})</button>` : ''}
-                ${isMt5 ? `<button id="tv-cm-batch-mt5" type="button" class="cm-btn cm-btn-sm" title="Advanced: MT5 walks backward from now to the oldest selected chunk">Re-pull MT5 (${selRows.length})</button>` : ''}
                 ${evictableN ? `<button id="tv-cm-batch-evict" type="button" class="cm-btn cm-btn-sm cm-btn-warn" title="Deletes local browser copy only — Cloud Archive on HF stays untouched">Evict Local (${evictableN})</button>` : ''}
                 <button id="tv-cm-batch-clear" type="button" class="cm-btn cm-btn-sm">Clear</button>
             </div>

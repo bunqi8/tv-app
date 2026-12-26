@@ -162,13 +162,19 @@
             }
         }
 
+        const sa = root.TVCacheSyncActions;
         const btns = !localPart
             ? (hfEntry
-                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Cloud (0 VPS load)</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: MT5 walks backward [${esc(pid)}..now] even for 1 chunk">Re-pull Single (MT5)</button>` : ''}`
-                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}" title="${isMt5 ? 'MT5 downloads backward from now to this chunk' : ''}">Download ${isMt5 ? '(MT5)' : 'from Broker'}</button>`)
-            : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ ${isMt5 ? 'MT5' : 'Broker'}</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: bypasses HF and pulls [${esc(pid)}..now] from MT5">Re-pull Single (MT5)</button>` : ''}`;
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Load from Cloud</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-repair-q="${esc(pid)}" title="Rare override: queues fresh MT5 download inside isolated C:\\MT5_Repair">Fix from MT5</button>` : ''}`
+                : (isMt5
+                    ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-repair-q="${esc(pid)}" title="Queues in isolated C:\\MT5_Repair (live trading untouched)">Queue in Repair MT5</button>`
+                    : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Broker</button>`))
+            : (isMt5
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-repair-q="${esc(pid)}" title="Queues fresh check inside isolated C:\\MT5_Repair (live trading untouched)">Fix from MT5 (Repair Queue)</button>`
+                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ Broker</button>`);
         const isCurYr = /^\d{4}$/.test(pid) && Number(pid) === new Date().getUTCFullYear();
-        const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.9;">${tfDir === '5S' ? `Note: Pulling a single past month from MT5 downloads [${esc(pid)}..now] backward (heavy). Prefer Cloud Archive (HF CDN) — zero VPS load.` : `Note: Pulling ${isCurYr ? 'this active year' : 'a single past year'} from MT5 downloads [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward. Prefer Full Sync / Catch Up once on Partitions.`}</div>` : '';
+        const tickWarn = (isMt5 && tfDir === '5S' && sa?.formatTickCautionText) ? sa.formatTickCautionText(sel.symbol || '', pid) : '';
+        const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.92;${tfDir === '5S' ? 'color:var(--fr-warn);font-weight:600;' : ''}">${tfDir === '5S' ? esc(tickWarn || `Caution: MT5 downloads [${pid}..now] ticks backward (can be 50+ GB). Prefer Cloud Archive.`) : `Note: Pulling ${isCurYr ? 'this active year' : 'a single past year'} uses isolated C:\\MT5_Repair (MT5 walks [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward) and wipes to 0 B after verify.`}</div>` : '';
 
         return `<div class="cm-ci">
             <div class="cm-ci-hd">
@@ -207,7 +213,6 @@
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <button id="tv-cm-5s-sync-2m" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Sync Prev + Active (2 mo)</button>
                     ${hasKeys ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare Cached</button>` : ''}
-                    ${skipHfHtml || ''}
                 </div>
                 <span class="cm-5s-note">Loads only last full month + current month into browser cache (0 hot .tkc deletes on live workers). Click any month tile below to load from Cloud (HF CDN).</span>
             </div>
