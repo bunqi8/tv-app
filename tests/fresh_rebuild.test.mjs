@@ -305,6 +305,32 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         });
         assert.match(rstHtml, /Starting C:\\MT5_Repair/);
         assert.match(rstHtml, /Launching fresh C:\\MT5_Repair \(ea\)/);
+
+        // Pre-rebuild confirm modal gates when an unfinalized review exists, and offers clear-history checkbox when clear
+        const prevRq2 = globalThis.TVCacheRepairQueueUI;
+        try {
+            globalThis.TVCacheRepairQueueUI = {
+                ...RQ,
+                getStatus: () => ({ recent_jobs: [{ job_id: 'rev_p', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', status: 'done', result: { verdict: 'needs_review', open_hard_count: 11, parked_ready: true } }] }),
+            };
+            const selG = { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'ETHUSD', res: '1', inceptionYear: 2015 };
+            FRB.openConfirm(selG, '1d1m');
+            const gHtml = FRB.renderPanelHtml(selG);
+            assert.match(gHtml, /Unfinalized review exists:/);
+            assert.match(gHtml, /Push Old to HF &amp; Start Fresh/);
+            assert.match(gHtml, /Discard Old &amp; Start Fresh/);
+            assert.match(gHtml, /Queue Behind \(Keep Old Safe\)/);
+
+            globalThis.TVCacheRepairQueueUI = {
+                ...RQ,
+                getStatus: () => ({ recent_jobs: [{ job_id: 'old_done', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', status: 'done', result: { verdict: 'published' } }] }),
+            };
+            const cHtml2 = FRB.renderPanelHtml(selG);
+            assert.match(cHtml2, /Also clear 1 old finished History log\(s\) before starting/);
+        } finally {
+            globalThis.TVCacheRepairQueueUI = prevRq2;
+            FRB.clearJob();
+        }
         RQ.setDownloadMethod('copy_rates_from_pos');
     } finally {
         globalThis.TVCacheHfControls = prevHf;

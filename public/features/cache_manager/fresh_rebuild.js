@@ -72,6 +72,7 @@
             symbol: String(sel.symbol || ''),
             bareSym: _bareSym(sel.symbol),
             mode: mode === '5s' ? '5s' : '1d1m',
+            inceptionYear: Number(opts.inceptionYear || sel?.inceptionYear || 0),
             status: 'confirm',
             earliestYm: defYm,
             maxMonths: 6,
@@ -178,7 +179,7 @@
             ];
             _maybeRedraw(onUpdate, true);
             const dlMethod = rqUi.getDownloadMethod?.() || 'copy_rates_from_pos';
-            const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild', downloadMethod: dlMethod });
+            const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild', downloadMethod: dlMethod, inceptionYear: Number(job.inceptionYear || 0) });
             if (!enq.ok) {
                 _setStage(0, { status: 'err', detail: enq.error || 'Enqueue failed' });
                 job.status = 'error'; job.finishedAt = Date.now();
@@ -471,6 +472,19 @@
             const sa = root.TVCacheSyncActions;
             const est = sa?.estimateColdDownload ? sa.estimateColdDownload({ symbol: j.symbol, mode: is5s ? '5s' : '1m', count: is5s ? Math.min(j.maxMonths || 6, sa.countMonthsInclusive?.(j.earliestYm) || 6) : Math.max(1, new Date().getUTCFullYear() - (Number(sel?.inceptionYear || 0) || new Date().getUTCFullYear() - 5)) }) : null;
             const estLine = est && sa?.formatEstimateText ? `<div style="margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(37,99,235,.07);border:1px solid rgba(37,99,235,.22);font-size:10.5px;color:var(--fr-fg);">${esc(sa.formatEstimateText(est))} · ${esc(est.profile)}</div>` : '';
+            const rqSt = root.TVCacheRepairQueueUI?.getStatus?.();
+            const pendingRev = (!is5s && Array.isArray(rqSt?.recent_jobs)) ? rqSt.recent_jobs.find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready) : null;
+            const histCnt = (!is5s && Array.isArray(rqSt?.recent_jobs)) ? rqSt.recent_jobs.filter((x) => !(x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready)).length : 0;
+            const revGateHtml = pendingRev ? `<div style="margin-top:8px;padding:7px 9px;border-radius:7px;background:rgba(217,119,6,.11);border:1px solid rgba(217,119,6,.42);font-size:10.5px;line-height:1.4;">
+                <b>Unfinalized review exists:</b> ${esc(pendingRev.symbol)} (${esc(pendingRev.result?.open_hard_count || 0)} gap(s) · Parquet + MT5 .hcc kept). Choose how to settle it first:
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                    <button id="tv-cm-rb-push-old-start" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Push Old to HF &amp; Start Fresh</button>
+                    <button id="tv-cm-rb-disc-old-start" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Discard Old &amp; Start Fresh</button>
+                    <button id="tv-cm-rb-queue-behind" type="button" class="cm-btn cm-btn-sm">Queue Behind (Keep Old Safe)</button>
+                    <button id="tv-cm-rb-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>
+                </div>
+            </div>` : '';
+            const clrHistHtml = (!is5s && !pendingRev && histCnt > 0) ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:10.5px;color:var(--fr-mut);cursor:pointer;"><input id="tv-cm-rb-clear-hist" type="checkbox" style="margin:0;accent-color:var(--fr-acc);" />Also clear ${histCnt} old finished History log(s) before starting</label>` : '';
             return `<div class="cm-vps-inv" style="border-color:rgba(217,119,6,.55);background:rgba(217,119,6,.05);">
                 <div class="cm-ci-hd">
                     <span style="font-size:12px;font-weight:800;color:var(--fr-fg);">${is5s ? 'Confirm Fresh 5s Rebuild (Ticks → HF → Browser)' : 'Confirm Fresh Rebuild from Live MT5 (1D → 1m → HF → Browser)'}</span>
@@ -480,9 +494,9 @@
                         ? `<div>Rebuilds up to <b>6 months</b> oldest→newest directly from Live MT5 ticks (bypasses HF &amp; cache; ≥25 GB VPS free-disk guard active):</div>
                            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;"><label style="font-size:10.5px;color:var(--fr-mut);">Start month:</label><input id="tv-cm-rb-ym" type="month" class="cm-inp" style="height:24px;width:130px;" value="${esc(j.earliestYm)}" /><span style="font-size:10.5px;color:var(--fr-mut);">Only replaces HF if every month in the batch succeeds.</span></div>`
                         : `<ol style="margin:2px 0 0 18px;padding:0;">
-                            <li>Runs on isolated <b>C:\\MT5_Repair</b> (Algo OFF, live trading untouched; queues FIFO if another rebuild is running).</li>
+                            <li>Closes <b>C:\\MT5_Repair</b>, wipes old <b>.hcc/.hc/.tkc</b> to <b>0 B</b> (only when no review is parked), and restarts cleanly (Algo OFF, live trading untouched).</li>
                             <li>Re-downloads <b>Daily (1D)</b> fresh, checks <b>1D date presence</b> externally, then pulls <b>all 1m years</b> oldest→newest.</li>
-                            <li><b>Only if 0 unexplained gaps:</b> atomically replaces Hugging Face, then wipes <b>100% of .hcc/.hc/.tkc to 0 B</b> before next ticker.</li>
+                            <li>If <b>0 unexplained gaps</b>: commits to HF and wipes to <b>0 B</b>. If gaps remain: keeps both <b>Parquet + MT5 .hcc</b> safely until you Push or Discard.</li>
                            </ol>`}
                     ${estLine}
                     ${!is5s && root.TVCacheRepairQueueUI?.renderMethodSelectHtml ? `<div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;font-size:10.5px;">
@@ -490,11 +504,13 @@
                         ${root.TVCacheRepairQueueUI.renderMethodSelectHtml('tv-cm-rb-method')}
                         <span style="color:var(--fr-mut);">${esc(root.TVCacheRepairQueueUI.methodHint?.(root.TVCacheRepairQueueUI.getDownloadMethod?.()) || '')}</span>
                     </div>` : ''}
+                    ${clrHistHtml}
+                    ${revGateHtml}
                 </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                ${pendingRev ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                     <button id="tv-cm-rb-confirm" type="button" class="cm-btn cm-btn-sm cm-btn-pri">${is5s ? 'Confirm Fresh 5s Rebuild' : 'Confirm Fresh Rebuild'}</button>
                     <button id="tv-cm-rb-cancel" type="button" class="cm-btn cm-btn-sm">Cancel</button>
-                </div>
+                </div>`}
             </div>`;
         }
         const isRunningRepair = j.status === 'queued_repair' && (j.stages?.[1]?.status === 'run' || j.stages?.[2]?.status === 'run');
@@ -582,13 +598,38 @@
             root.TVCacheRepairQueueUI?.setDownloadMethod?.(e.target.value);
             redraw();
         });
-        modal.querySelector('#tv-cm-rb-confirm')?.addEventListener('click', () => {
+        modal.querySelector('#tv-cm-rb-push-old-start')?.addEventListener('click', async () => {
+            const rqUi = root.TVCacheRepairQueueUI;
+            const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job?.broker);
+            const rev = (rqUi?.getStatus?.()?.recent_jobs || []).find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready);
+            if (!rev || !target || !rqUi?.acceptAndPush) return;
+            const out = await rqUi.acceptAndPush(target, { symbol: rev.symbol, server: rev.server, acceptAll: true });
+            if (!out.ok) { _job.summary = `Could not push old review: ${out.error || 'error'}`; redraw(); return; }
+            run1d1m(redraw, { onDoneCaches });
+        });
+        modal.querySelector('#tv-cm-rb-disc-old-start')?.addEventListener('click', async () => {
+            const rqUi = root.TVCacheRepairQueueUI;
+            const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job?.broker);
+            const rev = (rqUi?.getStatus?.()?.recent_jobs || []).find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready);
+            if (!rev || !target || !rqUi?.discardReview) return;
+            await rqUi.discardReview(target, { symbol: rev.symbol, server: rev.server, releaseQueued: false });
+            run1d1m(redraw, { onDoneCaches });
+        });
+        modal.querySelector('#tv-cm-rb-queue-behind')?.addEventListener('click', () => {
+            if (_job) run1d1m(redraw, { onDoneCaches });
+        });
+        modal.querySelector('#tv-cm-rb-confirm')?.addEventListener('click', async () => {
             if (!_job) return;
             if (_job.mode === '5s') {
                 const ym = String(modal.querySelector('#tv-cm-rb-ym')?.value || '').trim();
                 if (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) _job.earliestYm = ym;
                 run5s(redraw, { onDoneCaches, fetchRangeForSeries });
             } else {
+                const wantClear = Boolean(modal.querySelector('#tv-cm-rb-clear-hist')?.checked);
+                if (wantClear) {
+                    const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job.broker);
+                    if (target) await root.TVCacheRepairQueueUI?.clearHistory?.(target, '');
+                }
                 run1d1m(redraw, { onDoneCaches });
             }
         });

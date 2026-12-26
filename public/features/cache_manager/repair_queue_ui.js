@@ -184,7 +184,7 @@
         return fn();
     }
 
-    async function enqueue(target, { symbol, server, years = [], dates = [], jobType = 'repair_audit', acceptOpenGaps = false, downloadMethod = '' } = {}) {
+    async function enqueue(target, { symbol, server, years = [], dates = [], jobType = 'repair_audit', acceptOpenGaps = false, downloadMethod = '', inceptionYear = 0 } = {}) {
         if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
         const srv = serverOf(server || target.brokerNs || '');
         const effMethod = normMethod(downloadMethod || _dlMethod);
@@ -199,7 +199,7 @@
                         years: Array.isArray(years) ? years : [],
                         dates: Array.isArray(dates) ? dates : [],
                         job_type: jobType, accept_open_gaps: Boolean(acceptOpenGaps),
-                        download_method: effMethod,
+                        download_method: effMethod, inception_year: Math.max(0, Number(inceptionYear) || 0),
                     }),
                 });
                 const j = await resp.json().catch(() => ({}));
