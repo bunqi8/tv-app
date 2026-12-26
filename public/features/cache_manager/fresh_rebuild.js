@@ -442,8 +442,12 @@
             job.finishedAt = job.finishedAt || Date.now();
             job.hfCommitSha = String(res.published?.commit_sha || '').slice(0, 8);
             job.stages[1] = { ...job.stages[1], status: needRev ? 'warn' : 'ok', detail: needRev ? `${res.open_hard_count || 0} missing day(s) need review` : `${Number(res.total_1m_bars || 0).toLocaleString()} bars verified` };
-            job.stages[2] = { ...job.stages[2], status: needRev ? 'skip' : 'ok', detail: cln || 'Cleaned' };
-            job.summary = needRev ? `Review ${res.open_hard_count || 0} unexplained missing day(s) in MT5 Repair Queue to accept & push.` : `Completed (${Number(res.total_1m_bars || 0).toLocaleString()} bars${job.hfCommitSha ? ` · HF ${job.hfCommitSha}` : ''})${cln ? ` · ${cln}` : ''}`;
+            job.stages[2] = { ...job.stages[2], status: needRev ? 'warn' : 'ok', detail: needRev ? `HF replace paused${cln ? ` · ${cln}` : ''}` : (cln || 'Cleaned') };
+            job.summary = needRev
+                ? (res.parked_ready
+                    ? `Review ${res.open_hard_count || 0} unexplained missing day(s) — staged Parquets are parked so Accept All & Push commits instantly to HF.`
+                    : `Review ${res.open_hard_count || 0} unexplained missing day(s) in MT5 Repair Queue to accept & re-run.`)
+                : `Completed (${Number(res.total_1m_bars || 0).toLocaleString()} bars${job.hfCommitSha ? ` · HF ${job.hfCommitSha}` : ''})${cln ? ` · ${cln}` : ''}`;
         }
     }
 

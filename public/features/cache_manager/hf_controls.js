@@ -84,6 +84,19 @@
         return setAnomalyStatus(brokerNs, symbol, date, kind, accept ? 'accepted' : 'open', note);
     }
 
+    async function bulkSetAnomalyStatus(brokerNs, symbol, scope = 'all_open', status = 'accepted', note = '') {
+        const ck = _anomKey(brokerNs, symbol);
+        if (!ck) return { ok: false, error: 'MT5-only' };
+        const t = resolveBridgeTarget(brokerNs);
+        if (!t) return { ok: false, error: 'MT5 worker not connected' };
+        const server = String(brokerNs || '').replace(/^MT5@/i, '');
+        const body = JSON.stringify({ symbol: String(symbol || ''), server, account_id: String(t.accountId || ''), scope, status, note });
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies/bulk_status`, { method: 'POST', headers: t.headers, body }, 15000);
+        if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Bulk update failed' };
+        _setCachedAnom(ck, r.data);
+        return { ok: true, data: r.data };
+    }
+
     async function fetchVpsStorageStats(brokerNs, symbol, force = false) {
         if (!String(brokerNs || '').toUpperCase().startsWith('MT5') || !symbol) return null;
         const ck = `${String(brokerNs).toUpperCase()}::${String(symbol).toUpperCase()}`;
@@ -539,6 +552,18 @@
         });
         modal.querySelector('#tv-cm-anom-toggle')?.addEventListener('click', () => { state.anomOpen = !modal.querySelector('#tv-cm-anom-body'); redraw(); });
         modal.querySelector('#tv-cm-anom-closures-toggle')?.addEventListener('click', () => { state.anomClosuresOpen = !state.anomClosuresOpen; redraw(); });
+        modal.querySelectorAll('[data-cm-anom-bulk]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const scope = b.getAttribute('data-cm-anom-bulk') || 'all_open';
+                const lbl = scope === 'weekends_only' ? 'Marking Sat/Sun gaps valid' : 'Marking all open gaps valid';
+                const note = scope === 'weekends_only' ? 'Weekend broker closure accepted by user' : 'Accepted in bulk by user';
+                runBusy(`${lbl} for ${selected.symbol}…`, async () => {
+                    const out = await bulkSetAnomalyStatus(selected.broker, selected.symbol, scope, 'accepted', note);
+                    return out.ok ? { ok: true, msg: `Updated ${out.data.updated_count || 0} gap(s) → Valid (${out.data.open_count} open, ${out.data.accepted_count} valid).` } : { ok: false, error: out.error };
+                });
+            };
+        });
         modal.querySelectorAll('[data-cm-anom-status]').forEach((b) => {
             b.onclick = () => {
                 if (!selected) return;
@@ -584,7 +609,7 @@
 
     const api = {
         resolveBridgeTarget, fetchHfStatus, fetchVpsStorageStats, clearVpsStatsCache, cleanupDerivedHcCache, queueSafeHccCleanup,
-        getCachedAnomalies, clearAnomaliesCache, fetchAnomalies, probeAnomaliesIfStale, verifyDailyExternal, setAnomalyStatus, setAnomalyAccepted,
+        getCachedAnomalies, clearAnomaliesCache, fetchAnomalies, probeAnomaliesIfStale, verifyDailyExternal, setAnomalyStatus, setAnomalyAccepted, bulkSetAnomalyStatus,
         publishToHf, backfill5sToHf,
         makeVirtual5sSeries, pruneUnavailableGhostSeries, renderToolbarHtml,
         renderHfLinksCardHtml, render5sBackfillRowHtml, renderSkipHfToggleHtml,

@@ -361,12 +361,17 @@
         if (softN > 0) summaryParts.push(`${softN} soft`);
         summaryParts.push(`${accN} valid`);
         if (cloN > 0) summaryParts.push(`${cloN} auto-closed`);
-        const fltBar = expanded ? `<div class="cm-anom-tabs">
+        const wkndOpenN = actionItems.filter((it) => { const d = new Date(`${it.date}T00:00:00Z`); const w = d.getUTCDay(); return w === 0 || w === 6; }).length;
+        const bulkActs = expanded && actionItems.length > 0
+            ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">${wkndOpenN > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk="weekends_only" title="Mark all open Sat/Sun missing days as Valid broker closures">Mark Weekends Valid (${wkndOpenN})</button>` : ''}<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk="all_open" title="Mark all open hard gaps as Valid closures">Mark All Valid (${actionItems.length})</button></div>`
+            : '';
+        const fltBar = expanded ? `<div class="cm-anom-tabs" style="align-items:center;flex-wrap:wrap;">
             <button type="button" class="${effFilter === 'actionable' ? 'active' : ''}" data-cm-anom-flt="actionable">Needs Review (${actionItems.length})</button>
             <button type="button" class="${effFilter === 'soft' ? 'active' : ''}" data-cm-anom-flt="soft">Soft (${softItems.length})</button>
             <button type="button" class="${effFilter === 'valid' ? 'active' : ''}" data-cm-anom-flt="valid">Valid (${validItems.length})</button>
             <button type="button" class="${effFilter === 'closures' ? 'active' : ''}" data-cm-anom-flt="closures">Auto-Closed (${cloN})</button>
             <button type="button" class="${effFilter === 'all' ? 'active' : ''}" data-cm-anom-flt="all">All (${items.length})</button>
+            ${bulkActs}
         </div>` : '';
         const emptyMsg = effFilter === 'closures' ? 'No auto-classified holiday closures recorded.'
             : (effFilter === 'actionable' ? 'All clear — zero unexplained missing-day gaps.' : 'No entries match this filter.');

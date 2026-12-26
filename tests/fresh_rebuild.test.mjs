@@ -195,3 +195,62 @@ test('repair_queue_ui renders MB/s speed, ETA countdown, prior-run review badge,
         FRB.clearJob();
     }
 });
+
+test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and labels parked vs pre-upgrade honestly', () => {
+    const RQ = require('../public/features/cache_manager/repair_queue_ui.js');
+    const CI = require('../public/features/cache_manager/chunk_inspector.js');
+    const prevHf = globalThis.TVCacheHfControls;
+    const now = Math.floor(Date.now() / 1000);
+    try {
+        // Live cache still has 2 Sat/Sun open hard anomalies
+        globalThis.TVCacheHfControls = {
+            getCachedAnomalies: (brk) => (brk === 'MT5@FivePercentOnline-Real' ? {
+                items: [
+                    { date: '2018-06-09', kind: 'ext_missing_day', status: 'open' },
+                    { date: '2018-06-10', kind: 'ext_missing_day', status: 'open' },
+                ],
+            } : null),
+        };
+        const stDup = {
+            installed: true, media_bytes: 0, queued_count: 0, queued_jobs: [], running_job: null,
+            recent_jobs: [
+                { job_id: 'new_rev', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', status: 'done', finished_at: now - 10, result: { verdict: 'needs_review', open_hard_count: 11, parked_ready: true } },
+                { job_id: 'old_rev', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD', status: 'done', finished_at: now - 50, result: { verdict: 'needs_review', open_hard_count: 11, parked_ready: false } },
+            ],
+        };
+        const h1 = RQ.renderQueueHtml(stDup);
+        assert.equal((h1.match(/data-cm-rq-review=/g) || []).length, 1, 'duplicate review rows must dedup to latest');
+        assert.match(h1, /Accept All &amp; Push \(Instant\)/);
+        assert.match(h1, /2 missing day\(s\) need review · staged/);
+        assert.match(h1, /History \(1\)/); // older duplicate tucked into History!
+
+        // Pre-upgrade row (parked_ready=false) labels honestly as Accept & Re-run
+        stDup.recent_jobs[0].result.parked_ready = false;
+        const hPre = RQ.renderQueueHtml(stDup);
+        assert.match(hPre, /Accept &amp; Re-run/);
+
+        // Once user marks all gaps valid, non-parked review row drops off banner cleanly
+        globalThis.TVCacheHfControls = { getCachedAnomalies: () => ({ items: [{ date: '2018-06-09', kind: 'ext_missing_day', status: 'accepted' }] }) };
+        const hClr = RQ.renderQueueHtml(stDup);
+        assert.equal((hClr.match(/data-cm-rq-review=/g) || []).length, 0);
+
+        // Bulk triage buttons in chunk_inspector.js detect Sat/Sun correctly
+        const aHtml = CI.renderAnomaliesHtml({
+            sel: { broker: 'MT5@FivePercentOnline-Real', symbol: 'BTCUSD' },
+            anomalies: {
+                open_count: 3, issue_count: 0, soft_count: 0, accepted_count: 0, closure_count: 0,
+                items: [
+                    { date: '2018-06-09', kind: 'ext_missing_day', status: 'open', note: 'Sat' },
+                    { date: '2018-06-10', kind: 'ext_missing_day', status: 'open', note: 'Sun' },
+                    { date: '2018-06-11', kind: 'ext_missing_day', status: 'open', note: 'Mon' },
+                ],
+                ext_provider: 'binance', ext_checked_through: '2026-12-25',
+            },
+            expanded: true, embeddedTab: true,
+        });
+        assert.match(aHtml, /Mark Weekends Valid \(2\)/);
+        assert.match(aHtml, /Mark All Valid \(3\)/);
+    } finally {
+        globalThis.TVCacheHfControls = prevHf;
+    }
+});

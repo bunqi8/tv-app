@@ -163,22 +163,55 @@
         return { ok: false };
     }
 
+    async function acceptAndPush(target, { symbol, server, acceptAll = true } = {}) {
+        if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
+        const srv = serverOf(server || target.brokerNs || '');
+        try {
+            const resp = await fetch(`${target.base}/api/hf/v3/repair/accept_and_push`, {
+                method: 'POST', headers: target.headers,
+                body: JSON.stringify({ symbol, server: srv, accept_all: Boolean(acceptAll) }),
+            });
+            const j = await resp.json().catch(() => ({}));
+            if (j.status) _status = j.status;
+            if (resp.ok && j.success) return { ok: true, data: j };
+            return { ok: false, error: j?.error || j?.detail || `HTTP ${resp.status}`, needsRerun: Boolean(j?.needs_rerun) };
+        } catch (err) {
+            return { ok: false, error: String(err?.message || err) };
+        }
+    }
+
+    const _HARD_KINDS = new Set(['ext_missing_day', 'mt5_d1_glitch', 'missing_day', 'empty_year']);
+    let _lastBanner = '';
+    function _liveOpenHardCount(j) {
+        const srv = serverOf(j?.server || '');
+        const cached = srv ? root.TVCacheHfControls?.getCachedAnomalies?.(`MT5@${srv}`, j?.symbol) : null;
+        if (!cached || !Array.isArray(cached.items)) return Number(j?.result?.open_hard_count ?? 0);
+        return cached.items.filter((it) => it && (it.status === 'open' || it.status === 'issue') && _HARD_KINDS.has(it.kind)).length;
+    }
+
     function _renderJobRow(j, { actionNeed = false, superseded = false } = {}) {
         const res = j.result || {};
         const isRev = j.status === 'done' && res.verdict === 'needs_review';
-        const okCls = isRev ? 'warn' : (j.status === 'done' ? 'ok' : (j.status === 'cancelled' ? 'mut' : 'err'));
+        const liveHard = isRev ? _liveOpenHardCount(j) : 0;
+        const parked = Boolean(res.parked_ready);
+        const okCls = isRev ? (liveHard === 0 && parked ? 'ok' : 'warn') : (j.status === 'done' ? 'ok' : (j.status === 'cancelled' ? 'mut' : 'err'));
         const extra = j.job_type === 'fresh_rebuild' && j.result
             ? (isRev
-                ? `${superseded ? 'prior run · ' : ''}${res.open_hard_count || 0} missing day(s) need review`
+                ? (liveHard === 0
+                    ? `${superseded ? 'prior run · ' : ''}${parked ? '0 gaps left · ready to push' : '0 gaps left (resolved)'}`
+                    : `${superseded ? 'prior run · ' : ''}${liveHard} missing day(s) need review${parked ? ' · staged' : ''}`)
                 : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)
             : (res.recovered_count != null ? `rec=${res.recovered_count}, empty=${res.confirmed_empty_count ?? 0}` : (j.error || j.status));
         const durTxt = (j.started_at && j.finished_at && j.finished_at >= j.started_at) ? ` · ${fmtDur(j.finished_at - j.started_at)}` : '';
         const cln = j.cleanup ? ` · wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)` : '';
+        const pushBtn = parked
+            ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)'}</button>`
+            : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="No staged Parquet parked for this pre-upgrade run — queues a fresh MT5 rebuild with accepted gaps">Accept &amp; Re-run</button>`;
         const acts = isRev
-            ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${res.open_hard_count || 0} Gaps</button><button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Accept All &amp; Push</button>`
+            ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${pushBtn}`
             : '';
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
-            <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isRev ? 'review' : j.status)}</span>
+            <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : j.status)}</span>
             <span style="font-weight:700;flex-shrink:0;">${esc(j.symbol)}</span>
             <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${typeLbl(j)} · ${extra}${durTxt}${cln}`)}">${esc(typeLbl(j))} · ${esc(extra)}${esc(durTxt)}${esc(cln)}</span>
             ${acts}
@@ -192,8 +225,23 @@
         const run = st.running_job || null;
         const queued = Array.isArray(st.queued_jobs) ? st.queued_jobs : [];
         const allRecent = (Array.isArray(st.recent_jobs) ? st.recent_jobs : []).filter((j) => j && !_dismissed.has(j.job_id));
-        const reviewJobs = allRecent.filter((j) => j.status === 'done' && j.result?.verdict === 'needs_review');
-        const histJobs = allRecent.filter((j) => !(j.status === 'done' && j.result?.verdict === 'needs_review'));
+        const seenRev = new Set();
+        const reviewJobs = [];
+        const histJobs = [];
+        for (const j of allRecent) {
+            const isRev = j.status === 'done' && j.result?.verdict === 'needs_review';
+            if (isRev) {
+                const liveHard = _liveOpenHardCount(j);
+                const rk = `${serverOf(j.server).toLowerCase()}::${String(j.symbol || '').toUpperCase()}::${String(j.job_type || '')}`;
+                // Keep ONLY newest review per (server, symbol, job_type); resolved non-parked rows go to History
+                if (!seenRev.has(rk) && (liveHard > 0 || Boolean(j.result?.parked_ready))) {
+                    seenRev.add(rk);
+                    reviewJobs.push(j);
+                    continue;
+                }
+            }
+            histJobs.push(j);
+        }
         if (!showEmpty && !run && !queued.length && !reviewJobs.length && !histJobs.length) return '';
 
         const badge = st.installed ? 'Ready' : (st.can_auto_provision ? 'Auto-setup' : 'Unavailable');
@@ -248,7 +296,7 @@
                     ${histControls}
                 </span>
             </div>
-            ${runHtml}${qHtml}${revHtml}${histHtml}
+            ${runHtml}${qHtml}${revHtml}${_lastBanner ? `<div style="font-size:10px;color:var(--fr-mut);padding:2px 4px;">${esc(_lastBanner)}</div>` : ''}${histHtml}
         </div>`;
     }
 
@@ -290,12 +338,34 @@
                 startPolling(target, onUpdate, onJobDone);
             };
         });
+        modal.querySelectorAll('[data-cm-rq-push-parked]').forEach((b) => {
+            b.onclick = async () => {
+                const sym = b.getAttribute('data-cm-rq-push-parked') || '';
+                const srv = b.getAttribute('data-cm-rq-srv') || '';
+                b.disabled = true; b.textContent = 'Pushing…';
+                _lastBanner = `Publishing parked ${sym} Parquets directly to Hugging Face…`;
+                onUpdate?.();
+                const out = await acceptAndPush(target, { symbol: sym, server: srv, acceptAll: true });
+                if (out.ok) {
+                    const sha = String(out.data?.published?.commit_sha || '').slice(0, 7);
+                    _lastBanner = `Pushed ${sym} directly to HF${sha ? ` (${sha})` : ''} — zero re-download!`;
+                    root.TVCacheHfControls?.clearAnomaliesCache?.();
+                    root.TVCacheHfControls?.clearVpsStatsCache?.();
+                    root.TVHfArchiveClient?.clearCache?.();
+                    onJobDone?.(out.data);
+                } else {
+                    _lastBanner = `Instant push failed: ${out.error || 'error'}`;
+                }
+                onUpdate?.();
+            };
+        });
         modal.querySelectorAll('[data-cm-rq-accept-push]').forEach((b) => {
             b.onclick = async () => {
                 const sym = b.getAttribute('data-cm-rq-accept-push') || '';
                 const srv = b.getAttribute('data-cm-rq-srv') || '';
                 const yrs = (b.getAttribute('data-cm-rq-yrs') || '').split(',').map(Number).filter((n) => n >= 1970);
                 await enqueue(target, { symbol: sym, server: srv, years: yrs, jobType: 'fresh_rebuild', acceptOpenGaps: true });
+                _lastBanner = `Queued ${sym} Fresh Rebuild with accepted gaps (pre-upgrade run had no parked Parquet).`;
                 onUpdate?.();
                 startPolling(target, onUpdate, onJobDone);
             };
@@ -304,7 +374,7 @@
 
     const api = {
         getStatus: () => _status, getBrokerKey: () => _brokerKey,
-        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory,
+        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush,
         renderQueueHtml, bindQueueControls,
     };
     if (root) root.TVCacheRepairQueueUI = api;

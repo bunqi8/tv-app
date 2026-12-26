@@ -57,7 +57,7 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
         recent_jobs: [
             {
                 job_id: 'r1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'EURUSD', years: [2020, 2021],
-                status: 'done', result: { verdict: 'needs_review', open_hard_count: 3 },
+                status: 'done', result: { verdict: 'needs_review', open_hard_count: 3, parked_ready: true },
                 cleanup: { reclaimed_bytes: 104857600, remaining_files: 0 },
             },
             {
