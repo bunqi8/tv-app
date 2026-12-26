@@ -489,4 +489,22 @@ test('gap_plot renders Before->After repair outcome with SAME .hcc warning and p
     assert.match(html, /✓ \.hc wiped \(0 — none cached\)/);
     assert.match(html, /✓ Restarted C:\\MT5_Repair/);
     assert.match(html, /22\.8 MB · SAME/);
+    assert.match(html, /Mark 1 Same-\.hcc Valid/);
+    assert.match(html, /Flag 1 Issue/);
+
+    // SS3 Repair All Open (N yrs) 1-click button
+    const CI = require('../public/features/cache_manager/chunk_inspector.js');
+    const aHtml = CI.renderAnomaliesHtml({
+        sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD' },
+        anomalies: {
+            open_count: 2, issue_count: 0, soft_count: 0, accepted_count: 0,
+            items: [
+                { date: '2018-06-09', kind: 'ext_missing_day', status: 'open' },
+                { date: '2021-08-01', kind: 'ext_missing_day', status: 'open' },
+            ],
+        },
+        embeddedTab: true,
+    });
+    assert.match(aHtml, /Repair All Open \(2 yrs\)/);
+    assert.match(aHtml, /data-cm-repair-all-yrs="2018,2021"/);
 });

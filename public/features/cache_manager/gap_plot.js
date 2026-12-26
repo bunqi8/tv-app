@@ -72,7 +72,8 @@
     }
 
     function findMatchingRepairJob(probe, hb) {
-        const rep = probe.repairStatus || null;
+        // Prefer live WS-pushed repair status from TVCacheRepairQueueUI when fresher!
+        const rep = root.TVCacheRepairQueueUI?.getStatus?.() || probe.repairStatus || null;
         if (!rep) return { rep: null, myRep: null, tgtDateRec: null, otherDateRecs: [] };
         const probeSrv = serverOf(probe.broker).toLowerCase();
         const myYear = Number(hb?.year || String(probe.date || '').slice(0, 4));
@@ -107,6 +108,7 @@
     function _repairShortLbl(d) {
         const res = String(d?.resolution || '');
         if (res === 'same_hcc_offset_diff') return 'same .hcc (DST shift)';
+        if (res === 'same_hcc_m1_partial') return 'same .hcc (sparse open bars)';
         if (res === 'unchanged_same_hcc') return 'same .hcc (unchanged)';
         if (res === 'recovered') return 'resolved (+new data)';
         if (res === 'confirmed_empty') return 'confirmed empty';
@@ -126,11 +128,12 @@
         const aftM1 = Number(d?.m1_bars ?? 0);
         const befD1 = d?.before_d1_bars != null ? Number(d.before_d1_bars) : 1;
         const aftD1 = Number(d?.d1_bars ?? 0);
-        const resKey = d?.resolution || (aftM1 === 0 && aftD1 === 0 ? 'confirmed_empty' : (same && befM1 > 0 && aftD1 <= befD1 ? (Math.abs(aftM1 - befM1) > 10 ? 'same_hcc_offset_diff' : 'unchanged_same_hcc') : (d?.verdict === 'recovered_m1_and_d1' ? 'recovered' : 'changed_check')));
+        const resKey = d?.resolution || (aftM1 === 0 && aftD1 === 0 ? 'confirmed_empty' : (same && aftD1 <= befD1 && befM1 === 0 && aftM1 > 0 && aftM1 <= 60 ? 'same_hcc_m1_partial' : (same && befM1 > 0 && aftD1 <= befD1 ? (Math.abs(aftM1 - befM1) > 10 ? 'same_hcc_offset_diff' : 'unchanged_same_hcc') : (d?.verdict === 'recovered_m1_and_d1' ? 'recovered' : 'changed_check'))));
         const map = {
             confirmed_empty: { lbl: 'Confirmed Empty', cls: 'ok', note: d?.note || 'Still empty on fresh server pull.' },
             unchanged_same_hcc: { lbl: 'Same .hcc — Unchanged', cls: 'warn', note: d?.note || 'Broker served identical .hcc bytes.' },
             same_hcc_offset_diff: { lbl: 'Same .hcc — DST/Offset Diff', cls: 'warn', note: d?.note || `Identical .hcc bytes — ${befM1}→${aftM1} diff is UTC/DST slice offset, not new data.` },
+            same_hcc_m1_partial: { lbl: 'Same .hcc — Sparse Open Bars', cls: 'warn', note: d?.note || `Identical .hcc bytes — only ${aftM1} sparse/open bar(s), D1 still missing.` },
             recovered: { lbl: 'Resolved (+New Data)', cls: 'ok', note: d?.note || `Recovered ${befM1}→${aftM1} M1 bars.` },
             changed_check: { lbl: '.hcc Changed — Review', cls: 'info', note: d?.note || 'Re-downloaded .hcc size changed; verify plot.' },
         };
@@ -151,7 +154,11 @@
         const otherYrs = Array.isArray(hb.years_summary) ? hb.years_summary.filter((y) => !y.is_current_target) : [];
         const repBadge = rep ? (rep.installed ? 'Ready' : (rep.can_auto_provision ? 'Auto-setup on first run' : 'No MT5 source')) : 'Ready';
         const repStatusPill = rep ? `<span class="cm-pill ${rep.installed ? 'ok' : 'info'}" style="height:19px;font-size:9.5px;padding:0 7px;" title="Isolated Repair Terminal · C:\\MT5_Repair · Algo OFF · DPAPI RAM">${esc(repBadge)} · ${esc(fmtDisk(rep.media_bytes))}${rep.queued_count ? ` · ${rep.queued_count} queued` : ''}</span>` : '';
-        const emptyFresh = (Array.isArray(myRep?.result?.dates) ? myRep.result.dates : []).filter((d) => d.verdict === 'confirmed_empty_fresh').map((d) => d.date);
+        const repDatesAll = Array.isArray(myRep?.result?.dates) ? myRep.result.dates : [];
+        const emptyFresh = repDatesAll.filter((d) => d.verdict === 'confirmed_empty_fresh' || d.resolution === 'confirmed_empty').map((d) => d.date);
+        const sameHccDates = repDatesAll.filter((d) => ['unchanged_same_hcc', 'same_hcc_offset_diff', 'same_hcc_m1_partial'].includes(String(d.resolution || ''))).map((d) => d.date);
+        const allRepDates = repDatesAll.map((d) => d.date).filter(Boolean);
+        const isLiveRep = myRep && (myRep.status === 'queued' || myRep.status === 'running');
         const scopedDates = Array.isArray(hb.covered_dates) ? hb.covered_dates : [];
         const dateBtns = scopedDates.length > 1 || (scopedDates.length === 1 && scopedDates[0] !== probe.date)
             ? `<div class="cm-pr-dates">${scopedDates.slice(0, 12).map((dt) => `<button type="button" class="cm-btn cm-btn-sm ${dt === probe.date ? 'cm-btn-pri' : ''}" style="height:21px;padding:0 7px;font-size:10px;" data-cm-probe-date="${esc(dt)}" data-cm-probe-kind="${esc((hb.covered_items || []).find((x) => x.date === dt)?.kind || 'ext_missing_day')}" data-cm-probe-bars="0">${esc(dt)}</button>`).join('')}${scopedDates.length > 12 ? `<span class="cm-pr-mut">+${scopedDates.length - 12} more</span>` : ''}</div>`
@@ -188,14 +195,29 @@
                 <div class="cm-pr-mut">${esc(outUi.note)}</div>
             </div>` : '';
             const othHtml = otherDateRecs.length ? `<details class="cm-pr-rep-other"><summary>${plural(otherDateRecs.length, 'other date')} from this repair run (${esc((myRep.years || []).join(', '))})</summary><div class="cm-pr-dates" style="margin-top:4px;">${otherDateRecs.slice(0, 16).map(renderDateChip).join('')}</div></details>` : '';
+            const pr = myRep.progress || {};
+            const livePct = Number(pr.total || 0) > 0 ? Math.min(100, Math.round((Number(pr.done || 0) / Number(pr.total)) * 100)) : (isLiveRep ? 22 : 0);
+            const liveElap = myRep.started_at && isLiveRep ? Math.max(0, Math.floor(Date.now() / 1000) - Number(myRep.started_at)) : 0;
+            const liveSpd = Number(pr.speed_bps || 0) >= 1048576 ? `${(Number(pr.speed_bps) / 1048576).toFixed(1)} MB/s` : (Number(pr.speed_bps || 0) >= 1024 ? `${Math.round(Number(pr.speed_bps) / 1024)} KB/s` : '');
+            const liveBarHtml = isLiveRep ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:4px;">
+                <div style="font-size:10.5px;color:var(--fr-fg);">${esc([pr.detail || myRep.phase || 'Starting on C:\\MT5_Repair…', pr.active_file ? `${pr.active_file}` : '', liveSpd, liveElap ? `${liveElap}s` : ''].filter(Boolean).join(' · '))}</div>
+                <div class="cm-busy-bar" style="height:4px;"><span style="width:${livePct || 20}%;"></span></div>
+            </div>` : '';
+            const fixBtns = !isLiveRep && myRep.status === 'done' ? [
+                emptyFresh.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk-dates="${esc(emptyFresh.join(','))}" data-cm-anom-bulk-st="accepted" style="height:21px;padding:0 7px;font-size:10px;" title="Mark all empty-after-fresh-download dates as Valid closures">Mark ${emptyFresh.length} Empty Valid</button>` : '',
+                sameHccDates.length ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk-dates="${esc(sameHccDates.join(','))}" data-cm-anom-bulk-st="accepted" style="height:21px;padding:0 7px;font-size:10px;" title="Mark all dates whose fresh .hcc was byte-identical as Valid broker closures">Mark ${sameHccDates.length} Same-.hcc Valid</button>` : '',
+                allRepDates.length > 1 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk-dates="${esc(allRepDates.join(','))}" data-cm-anom-bulk-st="accepted" style="height:21px;padding:0 7px;font-size:10px;" title="Accept all ${allRepDates.length} fresh-verified date(s) from this run in 1 click">Accept All ${allRepDates.length} Valid</button>` : '',
+                sameHccDates.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-anom-bulk-dates="${esc(sameHccDates.join(','))}" data-cm-anom-bulk-st="issue" style="height:21px;padding:0 7px;font-size:10px;" title="Flag same-.hcc gaps as confirmed broker outages">Flag ${sameHccDates.length} Issue</button>` : '',
+            ].filter(Boolean).join('') : '';
             runHtml = `<div class="cm-pr-repbox">
                 <div class="cm-pr-rep-hd">
                     <span><b>Last Run (${esc((myRep.years || [hb.year]).join(', '))})</b> · C:\\MT5_Repair (${esc(mLbl)}${myRep.result?.tester_warmed ? ' · Tester M2' : ''}) · ${esc(myRep.status)}${clnNote ? ` · ${esc(clnNote)}` : ''}${myRep.error ? ` · ${esc(myRep.error)}` : ''}</span>
                     <span style="display:flex;gap:4px;align-items:center;">
-                        ${emptyFresh.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-accept-empty="${esc(emptyFresh.join(','))}" style="height:21px;padding:0 7px;font-size:10px;">Mark ${emptyFresh.length} Empty Valid</button>` : ''}
-                        ${(myRep.status === 'queued' || myRep.status === 'running') ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="height:21px;padding:0 7px;font-size:10px;">Cancel</button>` : ''}
+                        ${isLiveRep ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="height:21px;padding:0 7px;font-size:10px;">Cancel</button>` : ''}
                     </span>
                 </div>
+                ${liveBarHtml}
+                ${fixBtns ? `<div class="cm-pr-dates" style="margin-top:5px;">${fixBtns}</div>` : ''}
                 ${proofChips.length ? `<div class="cm-pr-dates" style="margin-top:4px;">${proofChips.map((t) => `<span class="cm-pill mut" style="height:17px;font-size:9.5px;padding:0 6px;">${esc(t)}</span>`).join('')}</div>` : ''}
                 ${cmpHtml}${othHtml}
             </div>`;
@@ -404,7 +426,12 @@
                         state.probe.repairStatus = j.status;
                         state.probe.repairMsg = '';
                         redraw();
-                        pollRepair(target);
+                        // Drive instant WS-pushed realtime updates into SS2 via shared repair queue poller!
+                        if (root.TVCacheRepairQueueUI?.startPolling) {
+                            root.TVCacheRepairQueueUI.startPolling(target, () => redraw(), () => redraw());
+                        } else {
+                            pollRepair(target);
+                        }
                     } else {
                         state.probe.repairMsg = j?.detail || `HTTP ${resp.status}`;
                         redraw();

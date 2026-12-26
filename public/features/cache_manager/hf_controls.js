@@ -84,14 +84,15 @@
         return setAnomalyStatus(brokerNs, symbol, date, kind, accept ? 'accepted' : 'open', note);
     }
 
-    async function bulkSetAnomalyStatus(brokerNs, symbol, scope = 'all_open', status = 'accepted', note = '') {
+    async function bulkSetAnomalyStatus(brokerNs, symbol, scope = 'all_open', status = 'accepted', note = '', dates = []) {
         const ck = _anomKey(brokerNs, symbol);
         if (!ck) return { ok: false, error: 'MT5-only' };
         const t = resolveBridgeTarget(brokerNs);
         if (!t) return { ok: false, error: 'MT5 worker not connected' };
         const server = String(brokerNs || '').replace(/^MT5@/i, '');
-        const body = JSON.stringify({ symbol: String(symbol || ''), server, account_id: String(t.accountId || ''), scope, status, note });
-        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies/bulk_status`, { method: 'POST', headers: t.headers, body }, 15000);
+        const payload = { symbol: String(symbol || ''), server, account_id: String(t.accountId || ''), scope, status, note };
+        if (Array.isArray(dates) && dates.length) payload.dates = dates;
+        const r = await fetchJsonTimeout(`${t.base}/api/hf/v3/anomalies/bulk_status`, { method: 'POST', headers: t.headers, body: JSON.stringify(payload) }, 15000);
         if (!r.ok || !r.data?.success) return { ok: false, error: r.data?.error || r.error || 'Bulk update failed' };
         _setCachedAnom(ck, r.data);
         return { ok: true, data: r.data };
@@ -561,6 +562,36 @@
                 runBusy(`${lbl} for ${selected.symbol}…`, async () => {
                     const out = await bulkSetAnomalyStatus(selected.broker, selected.symbol, scope, 'accepted', note);
                     return out.ok ? { ok: true, msg: `Updated ${out.data.updated_count || 0} gap(s) → Valid (${out.data.open_count} open, ${out.data.accepted_count} valid).` } : { ok: false, error: out.error };
+                });
+            };
+        });
+        modal.querySelectorAll('[data-cm-anom-bulk-dates]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const dates = (b.getAttribute('data-cm-anom-bulk-dates') || '').split(',').filter(Boolean);
+                const status = b.getAttribute('data-cm-anom-bulk-st') || 'accepted';
+                if (!dates.length) return;
+                const note = status === 'accepted' ? 'Verified via isolated C:\\MT5_Repair cold download' : 'Confirmed broker gap after fresh C:\\MT5_Repair download';
+                runBusy(`${status === 'accepted' ? 'Marking Valid' : 'Flagging Real Issue'} (${dates.length} date(s))…`, async () => {
+                    const out = await bulkSetAnomalyStatus(selected.broker, selected.symbol, 'all_open', status, note, dates);
+                    return out.ok ? { ok: true, msg: `Updated ${out.data.updated_count || 0} date(s) → ${status === 'accepted' ? 'Valid' : 'Real Issue'} (${out.data.open_count} open left).` } : { ok: false, error: out.error };
+                });
+            };
+        });
+        modal.querySelectorAll('[data-cm-repair-all-yrs]').forEach((b) => {
+            b.onclick = () => {
+                if (!selected) return;
+                const years = (b.getAttribute('data-cm-repair-all-yrs') || '').split(',').map((x) => Number(x)).filter((n) => n >= 1970);
+                const dates = (b.getAttribute('data-cm-repair-all-dts') || '').split(',').filter(Boolean);
+                const target = resolveBridgeTarget(selected.broker);
+                const rqUi = root.TVCacheRepairQueueUI;
+                if (!target || !rqUi?.enqueue || !years.length) return;
+                const dlMethod = rqUi.getDownloadMethod?.() || 'copy_rates_from_pos';
+                runBusy(`Queueing cold repair for ${years.length} year(s) (${dates.length} date(s))…`, async () => {
+                    const enq = await rqUi.enqueue(target, { symbol: selected.symbol, server: selected.broker, jobType: 'repair_audit', years, dates, downloadMethod: dlMethod });
+                    if (!enq.ok) return { ok: false, error: enq.error || 'Enqueue failed' };
+                    rqUi.startPolling?.(target, () => redraw(), () => redraw());
+                    return { ok: true, msg: `Queued ${years.length} year(s) (${years.join(', ')}) on C:\\MT5_Repair — tracking live above.` };
                 });
             };
         });

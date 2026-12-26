@@ -362,8 +362,11 @@
         summaryParts.push(`${accN} valid`);
         if (cloN > 0) summaryParts.push(`${cloN} auto-closed`);
         const wkndOpenN = actionItems.filter((it) => { const d = new Date(`${it.date}T00:00:00Z`); const w = d.getUTCDay(); return w === 0 || w === 6; }).length;
-        const bulkActs = expanded && actionItems.length > 0
-            ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">${wkndOpenN > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk="weekends_only" title="Mark all open Sat/Sun missing days as Valid broker closures">Mark Weekends Valid (${wkndOpenN})</button>` : ''}<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk="all_open" title="Mark all open hard gaps as Valid closures">Mark All Valid (${actionItems.length})</button></div>`
+        const repAllItems = items.filter((it) => it && (it.status === 'open' || it.status === 'issue' || !it.status) && /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')));
+        const repAllYrs = [...new Set(repAllItems.map((it) => Number(String(it.date).slice(0, 4))).filter((y) => y >= 1970))].sort((a, b) => a - b);
+        const repAllDts = [...new Set(repAllItems.map((it) => String(it.date)))].sort();
+        const bulkActs = expanded && (actionItems.length > 0 || repAllYrs.length > 0)
+            ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">${repAllYrs.length > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-repair-all-yrs="${esc(repAllYrs.join(','))}" data-cm-repair-all-dts="${esc(repAllDts.join(','))}" title="1-click cold .hcc re-download on isolated C:\\MT5_Repair for all ${repAllYrs.length} open year(s) (${repAllDts.length} dates)">Repair All Open (${repAllYrs.length} yrs)</button>` : ''}${wkndOpenN > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk="weekends_only" title="Mark all open Sat/Sun missing days as Valid broker closures">Mark Weekends Valid (${wkndOpenN})</button>` : ''}${actionItems.length > 0 ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk="all_open" title="Mark all open hard gaps as Valid closures">Mark All Valid (${actionItems.length})</button>` : ''}</div>`
             : '';
         const fltBar = expanded ? `<div class="cm-anom-tabs" style="align-items:center;flex-wrap:wrap;">
             <button type="button" class="${effFilter === 'actionable' ? 'active' : ''}" data-cm-anom-flt="actionable">Needs Review (${actionItems.length})</button>
