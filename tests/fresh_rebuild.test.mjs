@@ -142,3 +142,56 @@ test('fresh_rebuild mirrors live C:\\MT5_Repair queue error and cleanup state', 
         FRB.clearJob();
     }
 });
+
+test('repair_queue_ui renders MB/s speed, ETA countdown, prior-run review badge, and jumps ticker', () => {
+    const src = fs.readFileSync(new URL('../public/features/cache_manager/repair_queue_ui.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(src), false, 'repair_queue_ui must never write localStorage');
+    const RQ = require('../public/features/cache_manager/repair_queue_ui.js');
+    const now = Math.floor(Date.now() / 1000);
+    const st = {
+        installed: true, media_bytes: 107898470, queued_count: 0, queued_jobs: [],
+        running_job: {
+            job_id: 'r1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+            status: 'running', phase: 'downloading_1d', started_at: now - 58,
+            progress: { phase: 'downloading_1d', detail: 'Downloading fresh 1D for BTCUSD…', done: 0, total: 1, disk_bytes: 107898470, speed_bps: 2516582, eta_sec: 125, est_total_sec: 183 },
+        },
+        recent_jobs: [{
+            job_id: 'old1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+            status: 'done', started_at: now - 600, finished_at: now - 329,
+            result: { verdict: 'needs_review', open_hard_count: 11 },
+            cleanup: { reclaimed_bytes: 156132966, remaining_files: 0 },
+        }],
+    };
+    const html = RQ.renderQueueHtml(st);
+    assert.match(html, /↓ 2\.4 MB\/s/);
+    assert.match(html, /~2m 05s left/);
+    assert.match(html, /ETA ~2m 05s left/);
+    assert.match(html, /prior run · 11 missing day\(s\) need review/);
+    assert.match(html, /data-cm-rq-review-sym="BTCUSD"/);
+    assert.match(html, /data-cm-rq-review-srv="FivePercentOnline-Real"/);
+    assert.match(html, /width:32%/); // 58 / 183 rounded
+    assert.match(html, /display:inline-flex;align-items:center;justify-content:center/);
+
+    // Verify fresh_rebuild badge flips from Queued -> Running when stage 1 is active
+    const prevRq = globalThis.TVCacheRepairQueueUI;
+    try {
+        globalThis.TVCacheRepairQueueUI = { getStatus: () => st };
+        const sel = { key: 'MT5@FIVEPERCENTONLINE-REAL:BTCUSD::1', broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1' };
+        FRB.openConfirm(sel, '1d1m');
+        const job = FRB.getJob();
+        job.status = 'queued_repair';
+        job.repairJobId = 'r1';
+        job.stages = [
+            { name: '1. Queue', status: 'ok', detail: 'Started' },
+            { name: '2. Fresh 1D → 1m', status: 'pending', detail: 'Waiting' },
+            { name: '3. Wipe', status: 'pending', detail: 'Pending' },
+        ];
+        const fHtml = FRB.renderPanelHtml(sel);
+        assert.match(fHtml, /Running on C:\\MT5_Repair/);
+        assert.match(fHtml, /2\.4 MB\/s/);
+        assert.match(fHtml, /~2m 05s left/);
+    } finally {
+        globalThis.TVCacheRepairQueueUI = prevRq;
+        FRB.clearJob();
+    }
+});

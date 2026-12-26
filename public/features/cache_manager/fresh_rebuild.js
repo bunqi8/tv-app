@@ -423,7 +423,9 @@
             job.stages[1] = { ...job.stages[1], status: 'pending', detail: 'Waiting in FIFO queue…' };
         } else if (rqJob.status === 'running') {
             job.status = 'queued_repair';
-            const det = pr.detail || `${ph || 'running'}${pr.total ? ` (${pr.done || 0}/${pr.total})` : ''}`;
+            const spd = Number(pr.speed_bps || 0) >= 1048576 ? `${(Number(pr.speed_bps) / 1048576).toFixed(1)} MB/s` : (Number(pr.speed_bps || 0) >= 1024 ? `${Math.round(Number(pr.speed_bps) / 1024)} KB/s` : '');
+            const eta = Number(pr.eta_sec || 0) > 0 ? `~${Math.floor(Number(pr.eta_sec) / 60) ? `${Math.floor(Number(pr.eta_sec) / 60)}m ${String(Number(pr.eta_sec) % 60).padStart(2, '0')}s` : `${Number(pr.eta_sec)}s`} left` : '';
+            const det = [pr.detail || `${ph || 'running'}${pr.total ? ` (${pr.done || 0}/${pr.total})` : ''}`, spd, eta].filter(Boolean).join(' · ');
             const inPub = ph === 'publishing_hf' || ph === 'cleaning';
             job.stages[1] = { ...job.stages[1], status: inPub ? 'ok' : 'run', detail: inPub ? 'Completed cold download & verify' : det };
             if (inPub) job.stages[2] = { ...job.stages[2], status: 'run', detail: det };
@@ -479,8 +481,9 @@
                 </div>
             </div>`;
         }
+        const isRunningRepair = j.status === 'queued_repair' && (j.stages?.[1]?.status === 'run' || j.stages?.[2]?.status === 'run');
         const badgeCls = j.status === 'done' ? 'ok' : ((j.status === 'running' || j.status === 'queued_repair') ? 'info' : (j.status === 'review_gaps' ? 'warn' : 'err'));
-        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)'))));
+        const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (isRunningRepair ? 'Running on C:\\MT5_Repair' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')))));
         const iconMap = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
         const clsMap = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
         const rows = (j.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;">

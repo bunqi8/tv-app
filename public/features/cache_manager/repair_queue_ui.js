@@ -19,6 +19,11 @@
         if (m < 60) return `${m}m ${String(r).padStart(2, '0')}s`;
         return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
     };
+    const fmtSpeed = (bps) => {
+        const n = Number(bps || 0);
+        if (n <= 0) return '';
+        return n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB/s` : (n >= 1024 ? `${Math.round(n / 1024)} KB/s` : '');
+    };
     const typeLbl = (j) => (j?.job_type === 'fresh_rebuild' ? 'Fresh Rebuild' : (j?.job_type === 'backfill_5s' ? '5s Backfill' : 'Gap Repair'));
     const phaseLbl = (p) => ({
         queued: 'Queued', preparing: 'Preparing', auto_provisioning: 'Auto-setup',
@@ -39,6 +44,23 @@
     let _onJobDoneCb = null;
     let _histOpen = false;
     let _dismissed = new Set();
+    let _bwTrack = new Map();
+
+    function _calcSpeedBps(run, stBytes) {
+        const srv = Number(run?.progress?.speed_bps || 0);
+        if (srv > 0) return srv;
+        if (!run?.job_id) return 0;
+        const now = Date.now(), b = Math.max(0, Number(run?.progress?.disk_bytes ?? stBytes ?? 0));
+        const arr = _bwTrack.get(run.job_id) || [];
+        if (arr.length && b < arr[arr.length - 1][1]) arr.length = 0;
+        arr.push([now, b]);
+        while (arr.length > 6 || (arr.length > 1 && now - arr[0][0] > 10000)) arr.shift();
+        _bwTrack.set(run.job_id, arr);
+        if (_bwTrack.size > 4) _bwTrack.clear();
+        if (arr.length < 2) return 0;
+        const dt = (now - arr[0][0]) / 1000;
+        return dt >= 0.8 && b > arr[0][1] ? Math.round((b - arr[0][1]) / dt) : 0;
+    }
 
     function stopPolling() {
         if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
@@ -78,7 +100,7 @@
             const j = await fetchStatus(target);
             onUpdate?.(j);
             const active = Boolean(j?.running_job || (j?.queued_count || 0) > 0);
-            if (active && _pollTarget === target) _pollTimer = setTimeout(tick, 2500);
+            if (active && _pollTarget === target) _pollTimer = setTimeout(tick, 1500);
             else _pollTimer = null;
         };
         _pollTimer = setTimeout(tick, 800);
@@ -141,26 +163,26 @@
         return { ok: false };
     }
 
-    function _renderJobRow(j, { actionNeed = false } = {}) {
+    function _renderJobRow(j, { actionNeed = false, superseded = false } = {}) {
         const res = j.result || {};
         const isRev = j.status === 'done' && res.verdict === 'needs_review';
         const okCls = isRev ? 'warn' : (j.status === 'done' ? 'ok' : (j.status === 'cancelled' ? 'mut' : 'err'));
         const extra = j.job_type === 'fresh_rebuild' && j.result
             ? (isRev
-                ? `${res.open_hard_count || 0} missing day(s) need review`
+                ? `${superseded ? 'prior run · ' : ''}${res.open_hard_count || 0} missing day(s) need review`
                 : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)
             : (res.recovered_count != null ? `rec=${res.recovered_count}, empty=${res.confirmed_empty_count ?? 0}` : (j.error || j.status));
         const durTxt = (j.started_at && j.finished_at && j.finished_at >= j.started_at) ? ` · ${fmtDur(j.finished_at - j.started_at)}` : '';
         const cln = j.cleanup ? ` · wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)` : '';
         const acts = isRev
-            ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${res.open_hard_count || 0} Gaps</button><button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Accept All &amp; Push</button>`
+            ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${res.open_hard_count || 0} Gaps</button><button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Accept All &amp; Push</button>`
             : '';
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
             <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isRev ? 'review' : j.status)}</span>
             <span style="font-weight:700;flex-shrink:0;">${esc(j.symbol)}</span>
             <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${typeLbl(j)} · ${extra}${durTxt}${cln}`)}">${esc(typeLbl(j))} · ${esc(extra)}${esc(durTxt)}${esc(cln)}</span>
             ${acts}
-            <button type="button" class="cm-btn cm-btn-sm" data-cm-rq-dismiss="${esc(j.job_id)}" title="Dismiss log entry" style="height:20px;width:20px;padding:0;font-size:11px;flex-shrink:0;">×</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-rq-dismiss="${esc(j.job_id)}" title="Dismiss log entry" style="height:20px;width:20px;padding:0;font-size:12px;display:inline-flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0;">×</button>
         </div>`;
     }
 
@@ -176,21 +198,32 @@
 
         const badge = st.installed ? 'Ready' : (st.can_auto_provision ? 'Auto-setup' : 'Unavailable');
         const prog = run?.progress || null;
-        const pct = prog && Number(prog.total || 0) > 0 ? Math.min(100, Math.round((Number(prog.done || 0) / Number(prog.total)) * 100)) : 0;
-        const runSec = run?.started_at ? (Math.floor(Date.now() / 1000) - Number(run.started_at)) : 0;
+        const runSec = run?.started_at ? Math.max(0, Math.floor(Date.now() / 1000) - Number(run.started_at)) : 0;
+        const diskBytes = Number(prog?.disk_bytes ?? st.media_bytes ?? 0);
+        const speedTxt = run ? fmtSpeed(_calcSpeedBps(run, diskBytes)) : '';
+        const etaSec = Number(prog?.eta_sec || 0);
+        const estTotSec = Number(prog?.est_total_sec || 0);
+        const etaTxt = etaSec > 0 ? `~${fmtDur(etaSec)} left` : '';
+        const pct = prog && Number(prog.total || 0) > 1
+            ? Math.min(100, Math.round((Number(prog.done || 0) / Number(prog.total)) * 100))
+            : (estTotSec > 0 && runSec > 0 ? Math.min(95, Math.round((runSec / estTotSec) * 100)) : 0);
+        const activeKey = (x) => `${serverOf(x?.server).toLowerCase()}::${String(x?.symbol || '').toUpperCase()}`;
+        const activeSet = new Set([run, ...queued].filter(Boolean).map(activeKey));
         const runHtml = run ? `<div class="cm-rq-run">
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;">
                 <span style="font-size:11px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;">
                     <span class="cm-pill info" style="height:17px;font-size:9.5px;padding:0 5px;">${esc(typeLbl(run))}</span>
                     ${esc(run.symbol)} · <span style="color:var(--fr-mut);font-weight:600;">${esc(run.server)}</span>
                 </span>
-                <span style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+                <span style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;">
                     <span class="cm-pill mut" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Elapsed runtime on C:\\MT5_Repair">⏱ ${esc(fmtDur(runSec))}</span>
+                    ${speedTxt ? `<span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Live disk growth download rate">↓ ${esc(speedTxt)}</span>` : ''}
+                    ${etaTxt ? `<span class="cm-pill ok" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Estimated countdown">${esc(etaTxt)}</span>` : ''}
                     <span style="font-size:10.5px;color:var(--fr-acc);font-weight:700;white-space:nowrap;">${esc(phaseLbl(run.phase))}${prog?.total ? ` (${prog.done}/${prog.total})` : ''}</span>
                     <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(run.job_id)}" style="height:20px;font-size:10px;padding:0 6px;">Cancel</button>
                 </span>
             </div>
-            ${prog?.detail ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(prog.detail)}${Number(st.media_bytes || 0) > 0 ? ` · ${esc(fmtDisk(st.media_bytes))} on disk` : ''}</div>` : ''}
+            ${(prog?.detail || diskBytes > 0) ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc([prog?.detail || phaseLbl(run.phase), diskBytes > 0 ? `${fmtDisk(diskBytes)} on disk` : '', speedTxt, etaTxt ? `ETA ${etaTxt}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
             <div class="cm-busy-bar" style="margin-top:4px;"><span style="width:${pct > 0 ? pct : 18}%;"></span></div>
         </div>` : '';
 
@@ -201,7 +234,7 @@
             <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(j.job_id)}" style="height:20px;font-size:10px;padding:0 6px;flex-shrink:0;">Remove</button>
         </div>`).join('')}</div>` : '';
 
-        const revHtml = reviewJobs.length ? `<div class="cm-rq-list">${reviewJobs.map((j) => _renderJobRow(j, { actionNeed: true })).join('')}</div>` : '';
+        const revHtml = reviewJobs.length ? `<div class="cm-rq-list">${reviewJobs.map((j) => _renderJobRow(j, { actionNeed: true, superseded: activeSet.has(activeKey(j)) })).join('')}</div>` : '';
         const histHtml = (_histOpen && histJobs.length) ? `<div class="cm-rq-rec">${histJobs.slice(0, 10).map((j) => _renderJobRow(j)).join('')}</div>` : '';
         const histControls = histJobs.length
             ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-hist-toggle="1" style="height:20px;font-size:9.5px;padding:0 7px;">${_histOpen ? 'Hide History' : `History (${histJobs.length})`}</button><button type="button" class="cm-btn cm-btn-sm" data-cm-rq-clear-all="1" style="height:20px;font-size:9.5px;padding:0 7px;" title="Clear completed, errored & cancelled logs">Clear</button>`
@@ -219,13 +252,20 @@
         </div>`;
     }
 
-    function bindQueueControls(modal, { target, onUpdate, onJobDone, state }) {
+    function bindQueueControls(modal, { target, onUpdate, onJobDone, state, items }) {
         if (!modal || !target) return;
         modal.querySelectorAll('[data-cm-rq-hist-toggle]').forEach((b) => {
             b.onclick = () => { _histOpen = !_histOpen; onUpdate?.(); };
         });
         modal.querySelectorAll('[data-cm-rq-review]').forEach((b) => {
             b.onclick = () => {
+                const rSym = String(b.getAttribute('data-cm-rq-review-sym') || '').toUpperCase();
+                const rSrv = serverOf(b.getAttribute('data-cm-rq-review-srv') || '').toLowerCase();
+                if (state && Array.isArray(items) && rSym) {
+                    const match = (x) => String(x?.symbol || '').split(':').pop().toUpperCase() === rSym && (!rSrv || serverOf(x?.broker || '').toLowerCase() === rSrv);
+                    const hit = items.find((x) => match(x) && String(x?.res || '') === '1') || items.find(match);
+                    if (hit?.key) state.selectedKey = hit.key;
+                }
                 if (state) { state.subtab = 'integrity'; state.anomFilter = 'actionable'; }
                 onUpdate?.();
             };
