@@ -10,7 +10,7 @@
 
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-    function renderVpsDrawerHtml({ vpsStats, filter = 'all', sortBy = 'largest', query = '', fmtBytes }) {
+    function renderVpsDrawerHtml({ vpsStats, filter = 'all', sortBy = 'grouped', query = '', fmtBytes }) {
         if (!vpsStats?.success) return '<div class="cm-ci-empty" style="padding:16px;">VPS disk telemetry unavailable (offline or loading).</div>';
         const hccB = Number(vpsStats.hcc?.bytes || 0);
         const hcB = Number(vpsStats.hc_cache?.bytes || 0);
@@ -23,15 +23,15 @@
         const tg = vpsStats.tkc_cleanup_guard || null;
 
         const tagFor = (it) => {
-            if (it.kind === 'hc') return { state: 'safe', cls: 'mut', txt: 'Derived .hc' };
+            if (it.kind === 'hc') return { state: 'safe', cls: 'mut', txt: 'Derived' };
             if (it.kind === 'hcc') {
-                if (hg && it.year >= hg.protected_year) return { state: 'protected', cls: 'info', txt: 'Active (Protected)' };
-                if (hg?.eligible && it.year <= hg.watermark_year) return { state: 'safe', cls: 'ok', txt: 'HF ✓ · Safe pre-boot' };
-                return { state: 'locked', cls: 'warn', txt: 'Locked (guard)' };
+                if (hg && it.year >= hg.protected_year) return { state: 'protected', cls: 'info', txt: 'Active · Kept' };
+                if (hg?.eligible && it.year <= hg.watermark_year) return { state: 'safe', cls: 'ok', txt: 'HF ✓ · Safe' };
+                return { state: 'locked', cls: 'warn', txt: 'Locked' };
             }
-            if (tg && it.ym >= tg.prev_ym_protected) return { state: 'protected', cls: 'info', txt: 'Prev/Active (Kept)' };
+            if (tg && it.ym >= tg.prev_ym_protected) return { state: 'protected', cls: 'info', txt: 'Prev/Active' };
             if (tg?.eligible && it.ym <= tg.watermark_ym) return { state: 'safe', cls: 'ok', txt: 'HF ✓ · Safe' };
-            return { state: 'locked', cls: 'warn', txt: 'Locked (guard)' };
+            return { state: 'locked', cls: 'warn', txt: 'Locked' };
         };
 
         const hccItems = (vpsStats.hcc?.items || []).map((x) => ({ kind: 'hcc', name: x.name, bytes: Number(x.bytes || 0), year: Number(x.year || 0), ym: '' }));
@@ -48,15 +48,18 @@
 
         const q = String(query || '').trim().toLowerCase();
         const flt = ['all', 'hcc', 'tkc', 'hc', 'safe', 'protected', 'locked'].includes(filter) ? filter : 'all';
+        const effSort = ['grouped', 'largest', 'smallest', 'newest', 'name'].includes(sortBy) ? sortBy : 'grouped';
+        const sortCmp = (a, b) => {
+            if (effSort === 'name') return a.name.localeCompare(b.name);
+            if (effSort === 'smallest') return a.bytes - b.bytes;
+            if (effSort === 'newest') return (b.year || 0) - (a.year || 0) || b.ym.localeCompare(a.ym) || b.bytes - a.bytes;
+            return b.bytes - a.bytes;
+        };
         const shown = all.filter((it) => {
             if (q && !it.name.toLowerCase().includes(q)) return false;
             if (flt === 'hcc' || flt === 'tkc' || flt === 'hc') return it.kind === flt;
             if (flt === 'safe' || flt === 'protected' || flt === 'locked') return it.tag.state === flt;
             return true;
-        }).sort((a, b) => {
-            if (sortBy === 'name') return a.name.localeCompare(b.name);
-            if (sortBy === 'newest') return (b.year || 0) - (a.year || 0) || b.ym.localeCompare(a.ym) || b.name.localeCompare(a.name);
-            return b.bytes - a.bytes;
         });
 
         const pct = (b) => Math.max(b > 0 ? 1.5 : 0, (b / totalB) * 100).toFixed(1);
@@ -64,24 +67,48 @@
         const hccGuardTxt = hg ? (hg.eligible ? `HCC: Safe ≤ ${hg.watermark_year} (${hg.protected_year}.hcc kept${hg.queued_count ? ` · ${hg.queued_count} queued` : ''})` : `HCC: Locked — ${fmtReason(hg.blocked_reason)}`) : 'HCC: Guard active';
         const tkcGuardTxt = tg ? (tg.eligible ? `TKC: Safe ≤ ${tg.watermark_ym} (prev ${tg.prev_ym_protected} kept)` : `TKC: Locked${tg.blocked_by_missing_ym ? ` — missing ${tg.blocked_by_missing_ym}` : ' (no older HF months)'}`) : 'TKC: Guard active';
 
-        const rows = shown.length ? shown.map((it) => {
-            const share = Math.max(2, Math.round((it.bytes / maxItemB) * 100));
+        const renderRow = (it, denomB) => {
+            const share = Math.max(2, Math.round((it.bytes / Math.max(1, denomB)) * 100));
             const inspBtn = (it.kind === 'hcc' && it.year > 0)
                 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-inspect="${it.year}" style="height:20px;font-size:9.5px;padding:0 6px;">Inspect</button>`
                 : '';
-            return `<div class="cm-vps-row-v2">
+            return `<div class="cm-vps-row-v2 cm-vps-row-tight">
                 <div class="cm-vps-rtop">
                     <span class="cm-vps-kind ${it.kind}">${esc(it.kind.toUpperCase())}</span>
                     <span class="mono" style="font-weight:600;flex:1;min-width:0;">${esc(it.name)}</span>
-                    <span style="font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;">${esc(fmtBytes(it.bytes))}</span>
-                </div>
-                <div class="cm-vps-rbot">
-                    <div class="cm-vps-share"><span class="${it.kind}" style="width:${share}%;"></span></div>
                     <span class="cm-pill ${it.tag.cls}" style="height:17px;font-size:9px;padding:0 6px;">${esc(it.tag.txt)}</span>
+                    <span style="font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;min-width:58px;text-align:right;">${esc(fmtBytes(it.bytes))}</span>
                     ${inspBtn}
                 </div>
+                <div class="cm-vps-share"><span class="${it.kind}" style="width:${share}%;"></span></div>
             </div>`;
-        }).join('') : `<div class="cm-ci-empty" style="padding:14px;text-align:center;">No VPS files match this filter.</div>`;
+        };
+
+        let listHtml = '';
+        if (!shown.length) {
+            listHtml = `<div class="cm-ci-empty" style="padding:14px;text-align:center;">No VPS files match this filter.</div>`;
+        } else if (effSort === 'grouped') {
+            const groups = [
+                { id: 'hcc', title: 'Raw History (.hcc)', note: 'sorted newest → oldest', items: shown.filter((x) => x.kind === 'hcc').sort((a, b) => b.year - a.year || b.name.localeCompare(a.name)) },
+                { id: 'tkc', title: 'Tick Files (.tkc)', note: 'sorted newest → oldest', items: shown.filter((x) => x.kind === 'tkc').sort((a, b) => b.ym.localeCompare(a.ym) || b.name.localeCompare(a.name)) },
+                { id: 'hc', title: 'Derived Cache (.hc)', note: 'safe to clear · largest first', items: shown.filter((x) => x.kind === 'hc').sort((a, b) => b.bytes - a.bytes) },
+            ].filter((g) => g.items.length > 0);
+            listHtml = groups.map((g) => {
+                const gBytes = g.items.reduce((s, x) => s + x.bytes, 0);
+                const gMax = Math.max(1, ...g.items.map((x) => x.bytes));
+                return `<div class="cm-vps-grp">
+                    <div class="cm-vps-ghd">
+                        <span class="cm-vps-kind ${g.id}">${esc(g.id.toUpperCase())}</span>
+                        <b>${esc(g.title)}</b>
+                        <span class="cm-hf-stat">${g.items.length} file${g.items.length === 1 ? '' : 's'} · ${esc(g.note)}</span>
+                        <span class="cm-vps-gtot">${esc(fmtBytes(gBytes))}</span>
+                    </div>
+                    ${g.items.map((it) => renderRow(it, gMax)).join('')}
+                </div>`;
+            }).join('');
+        } else {
+            listHtml = shown.slice().sort(sortCmp).map((it) => renderRow(it, maxItemB)).join('');
+        }
 
         return `<div class="cm-vps-inv">
             <div class="cm-vps-sum">
@@ -111,9 +138,11 @@
             <div class="cm-vps-tools">
                 <input id="tv-cm-vps-search" type="text" class="cm-inp" style="height:26px;flex:1;min-width:120px;" value="${esc(query)}" placeholder="Filter filename (e.g. 2024, M1.hc)…" />
                 <select id="tv-cm-vps-sort" class="cm-inp" style="height:26px;font-size:10.5px;">
-                    <option value="largest"${sortBy === 'largest' ? ' selected' : ''}>Largest</option>
-                    <option value="newest"${sortBy === 'newest' ? ' selected' : ''}>Newest</option>
-                    <option value="name"${sortBy === 'name' ? ' selected' : ''}>Name</option>
+                    <option value="grouped"${effSort === 'grouped' ? ' selected' : ''}>Grouped</option>
+                    <option value="newest"${effSort === 'newest' ? ' selected' : ''}>Newest</option>
+                    <option value="largest"${effSort === 'largest' ? ' selected' : ''}>Largest</option>
+                    <option value="smallest"${effSort === 'smallest' ? ' selected' : ''}>Smallest</option>
+                    <option value="name"${effSort === 'name' ? ' selected' : ''}>Name</option>
                 </select>
             </div>
             <div class="cm-inv-tabs">
@@ -125,7 +154,7 @@
                 <button type="button" class="${flt === 'protected' ? 'active' : ''}" data-cm-inv-flt="protected">Kept (${protCnt})</button>
                 ${lockCnt ? `<button type="button" class="${flt === 'locked' ? 'active' : ''}" data-cm-inv-flt="locked">Locked (${lockCnt})</button>` : ''}
             </div>
-            <div class="cm-vps-list">${rows}</div>
+            <div class="cm-vps-list">${listHtml}</div>
         </div>`;
     }
 

@@ -176,6 +176,20 @@
         const tickWarn = (isMt5 && tfDir === '5S' && sa?.formatTickCautionText) ? sa.formatTickCautionText(sel.symbol || '', pid) : '';
         const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.92;${tfDir === '5S' ? 'color:var(--fr-warn);font-weight:600;' : ''}">${tfDir === '5S' ? esc(tickWarn || `Caution: MT5 downloads [${pid}..now] ticks backward (can be 50+ GB). Prefer Cloud Archive.`) : `Note: Pulling ${isCurYr ? 'this active year' : 'a single past year'} uses isolated C:\\MT5_Repair (MT5 walks [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward) and wipes to 0 B after verify.`}</div>` : '';
 
+        const kpiOpfs = localPart ? fmtBytes(localPart.bytes || 0) : '—';
+        const kpiBars = localPart ? fmtBarsCompact(localPart.bars || 0) : (hfEntry ? fmtBarsCompact(hfEntry.bars || 0) : '—');
+        const kpiHf = hfEntry ? fmtBytes(hfEntry.bytes || 0) : (st === 'live' ? 'Excluded' : 'None');
+        const kpiVps = (isMt5 && vpsStats?.success)
+            ? (tfDir === '5S' ? fmtBytes(vpsStats.tkc?.by_month?.[pid] || 0) : (pid === 'all' ? fmtBytes(vpsStats.hcc?.bytes || 0) : (Number(vpsStats.hcc?.by_year?.[pid] || 0) > 0 ? fmtBytes(vpsStats.hcc.by_year[pid]) : '0 B')))
+            : '—';
+        const vpsJumpBtn = isMt5 && vpsStats?.success ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-vps-inv-toggle="1">VPS Files ▸</button>` : '';
+        const kpiStrip = `<div class="cm-ci-kpis">
+            <div class="cm-ci-kpi"><span>OPFS Cache</span><b>${esc(kpiOpfs)}</b></div>
+            <div class="cm-ci-kpi"><span>Bars</span><b>${esc(kpiBars)}</b></div>
+            <div class="cm-ci-kpi"><span>HF Cloud</span><b>${esc(kpiHf)}</b></div>
+            <div class="cm-ci-kpi"><span>VPS Disk</span><b>${esc(kpiVps)}</b></div>
+        </div>`;
+
         return `<div class="cm-ci">
             <div class="cm-ci-hd">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -187,12 +201,16 @@
                     <button id="tv-cm-ci-close" type="button" class="cm-btn cm-btn-sm">Close</button>
                 </div>
             </div>
+            ${kpiStrip}
             <div class="cm-ci-grid">
                 <div class="cm-ci-col"><div class="cm-ci-ct">Browser Cache (OPFS)</div>${locHtml}</div>
                 <div class="cm-ci-col"><div class="cm-ci-ct">Cloud Archive (HF)</div>${hfHtml}</div>
-                <div class="cm-ci-col"><div class="cm-ci-ct">MT5 VPS Disk</div>${vpsHtml}</div>
+                <div class="cm-ci-col cm-ci-wide"><div class="cm-ci-ct">MT5 VPS Disk</div><div class="cm-ci-kvgrid">${vpsHtml}</div></div>
             </div>
-            <div class="cm-ci-acts">${btns}</div>${mt5WalkNote}
+            <div class="cm-ci-actbox">
+                <div class="cm-ci-acts">${btns}${vpsJumpBtn}</div>
+                ${mt5WalkNote}
+            </div>
         </div>`;
     }
 

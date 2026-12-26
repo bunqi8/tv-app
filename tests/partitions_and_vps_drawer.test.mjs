@@ -96,6 +96,25 @@ test('layout_shell only applies is-entering animation on closed -> open transiti
     assert.match(enter, /is-entering/);
 });
 
+test('vps_drawer groups files cleanly by category (.hcc/.tkc/.hc) by default with sticky headers', () => {
+    const html = vd.renderVpsDrawerHtml({
+        vpsStats: {
+            success: true, free_disk_gb: 98,
+            hcc: { files: 2, bytes: 60e6, items: [{ name: '2025.hcc', year: 2025, bytes: 30e6 }, { name: '2026.hcc', year: 2026, bytes: 30e6 }] },
+            tkc: { files: 1, bytes: 200e6, items: [{ name: '202612.tkc', ym: '2026-12', bytes: 200e6 }] },
+            hc_cache: { files: 1, bytes: 150e6, items: [{ name: 'cache/M1.hc', bytes: 150e6 }] },
+            hcc_cleanup_guard: { eligible: true, watermark_year: 2025, protected_year: 2026 },
+            tkc_cleanup_guard: { eligible: false, prev_ym_protected: '2026-11' },
+        },
+        fmtBytes: (b) => `${(b / 1e6).toFixed(0)} MB`,
+    });
+    assert.match(html, /Raw History \(\.hcc\)/);
+    assert.match(html, /Tick Files \(\.tkc\)/);
+    assert.match(html, /Derived Cache \(\.hc\)/);
+    assert.ok(html.indexOf('2026.hcc') < html.indexOf('2025.hcc'), '.hcc should sort newest first inside its group');
+    assert.match(html, /value="grouped" selected/);
+});
+
 test('new modules use zero localStorage calls', () => {
     for (const rel of ['../public/features/cache_manager/partitions_view.js', '../public/features/cache_manager/vps_drawer.js', '../public/features/cache_manager/layout_shell.js']) {
         const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');

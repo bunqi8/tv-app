@@ -46,7 +46,21 @@
         .cm-drawer-body{flex:1 1 auto;overflow-y:auto;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;min-height:0;}
         .cm-drawer-panel .cm-ci{border:none;background:transparent;padding:0;}
         .cm-drawer-panel #tv-cm-ci-close{display:none;}
-        .cm-drawer-panel .cm-ci-grid{grid-template-columns:1fr;}
+        .cm-drawer-panel .cm-ci-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+        .cm-drawer-panel .cm-ci-wide{grid-column:span 2;}
+        .cm-ci-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;}
+        .cm-ci-kpi{background:var(--fr-sub);border:1px solid var(--fr-bd);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;gap:2px;min-width:0;}
+        .cm-ci-kpi span{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--fr-mut);}
+        .cm-ci-kpi b{font-size:13px;font-weight:800;color:var(--fr-fg);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .cm-ci-kvgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;}
+        .cm-ci-actbox{border:1px solid var(--fr-bd);border-radius:8px;background:var(--fr-sub);padding:9px 11px;display:flex;flex-direction:column;gap:6px;}
+        .cm-vps-grp{display:flex;flex-direction:column;border-bottom:1px solid var(--fr-bds);}
+        .cm-vps-grp:last-child{border-bottom:none;}
+        .cm-vps-ghd{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);font-size:10.5px;}
+        .cm-vps-ghd b{color:var(--fr-fg);}
+        .cm-vps-gtot{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums;color:var(--fr-fg);}
+        .cm-vps-row-tight{padding:5px 10px 6px !important;gap:4px !important;}
+        @media (max-width:520px){.cm-drawer-panel .cm-ci-grid,.cm-ci-kvgrid{grid-template-columns:1fr;}.cm-drawer-panel .cm-ci-wide{grid-column:span 1;}.cm-ci-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}}
         .cm-drawer-panel .cm-vps-inv{border:none;padding:0;background:transparent;display:flex;flex-direction:column;gap:10px;min-height:0;flex:1 1 auto;}
         .cm-drawer-panel .cm-vps-list{max-height:none;flex:1 1 auto;overflow-y:auto;min-height:140px;}
 
