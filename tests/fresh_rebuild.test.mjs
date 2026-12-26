@@ -455,3 +455,38 @@ test('fresh_rebuild reconciles stale in-flight steps/year chips when job finishe
         FRB.clearJob();
     }
 });
+
+test('gap_plot renders Before->After repair outcome with SAME .hcc warning and proof chips', () => {
+    const GP = require('../public/features/cache_manager/gap_plot.js');
+    const html = GP.renderProbeDrawerHtml({
+        broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', date: '2022-04-10', kind: 'low_bars', localBars: 392,
+        running: false, steps: {
+            '1': { target_m1_bars: 392, target_d1_bars: 1 },
+            '4': {
+                year: 2022, hcc_bytes: 23931420, staged_1m_exists: true, staged_1m_day_bars: 392,
+                hcc_batch: { year: 2022, hcc_file: '2022.hcc', covered_count: 1, covered_dates: ['2022-04-10'], by_kind: { low_bars: 1 } },
+            },
+            '5': { supported: true, provider: 'binance', provider_symbol: 'BTCUSDT', candles: [] },
+        },
+        repairStatus: {
+            installed: true, media_bytes: 361 * 1048576,
+            running_job: null, queued_jobs: [],
+            recent_jobs: [{
+                job_id: 'r22', server: 'FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', years: [2022],
+                status: 'done', phase: 'awaiting_review', download_method: 'copy_rates_from_pos',
+                cleanup: { held_for_review: true, remaining_bytes: 361 * 1048576, hygiene: { target_hcc_deleted: ['2022.hcc'], hcc_before_bytes: { '2022': 23931420 }, hc_wiped: 0, reclaimed_bytes: 23931420, restarted: true } },
+                result: {
+                    download_method: 'copy_rates_from_pos', tester_warmed: false,
+                    years: [{ year: 2022, hcc_bytes: 23931420 }],
+                    dates: [{ date: '2022-04-10', m1_bars: 488, d1_bars: 1, before_m1_bars: 392, before_d1_bars: 1, hcc_before_bytes: 23931420, hcc_after_bytes: 23931420, resolution: 'same_hcc_offset_diff' }],
+                },
+            }],
+        },
+    });
+    assert.match(html, /Same \.hcc — DST\/Offset Diff/);
+    assert.match(html, /Before: M1=392 · D1=1/);
+    assert.match(html, /After: M1=488 · D1=1/);
+    assert.match(html, /✓ \.hc wiped \(0 — none cached\)/);
+    assert.match(html, /✓ Restarted C:\\MT5_Repair/);
+    assert.match(html, /22\.8 MB · SAME/);
+});

@@ -22,7 +22,7 @@
             root.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261226cvd2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq13', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp4', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp6', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci11', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261226frb16', { immediate: true }).catch(() => {}),

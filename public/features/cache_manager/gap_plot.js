@@ -100,17 +100,50 @@
             ${tile('Local Cache', String(locVal), 'OPFS / input', '')}
             ${tile('Live MT5 Now', liveVal !== null ? String(liveVal) : '…', liveD1 !== null ? `1D: ${liveD1 ? 'present' : 'missing'}` : 'checking', liveDiff ? 'warn' : '')}
             ${tile('Staged VPS', stgVal !== null ? String(stgVal) : '—', s4.staged_1m_exists ? 'Parquet on disk' : (s4.year ? 'not staged' : 'pending'), '')}
-            ${tile('Prior Repair', repVal !== null ? String(repVal) : '—', tgtDateRec ? String(tgtDateRec.verdict || '').replace(/_/g, ' ') : 'no run for day', tgtDateRec && repVal > 0 ? 'info' : '')}
+            ${tile('Prior Repair', repVal !== null ? String(repVal) : '—', tgtDateRec ? _repairShortLbl(tgtDateRec) : 'no run for day', tgtDateRec?.resolved ? 'ok' : (tgtDateRec && repVal > 0 ? 'warn' : ''))}
         </div>`;
     }
 
-    function renderDateChip(d) {
-        const isRec = String(d.verdict || '').startsWith('recovered') || d.verdict === 'm1_present_d1_missing';
-        const col = isRec ? '#d97706' : (d.verdict === 'confirmed_empty_fresh' ? '#059669' : '#2563eb');
-        return `<span class="cm-pr-chip" style="border-color:${col}44;color:${col};background:${col}12;">${esc(d.date)} · ${esc(String(d.verdict || '').replace(/_/g, ' '))} (M1=${d.m1_bars ?? 0})</span>`;
+    function _repairShortLbl(d) {
+        const res = String(d?.resolution || '');
+        if (res === 'same_hcc_offset_diff') return 'same .hcc (DST shift)';
+        if (res === 'unchanged_same_hcc') return 'same .hcc (unchanged)';
+        if (res === 'recovered') return 'resolved (+new data)';
+        if (res === 'confirmed_empty') return 'confirmed empty';
+        return String(d?.verdict || '').replace(/_/g, ' ');
     }
 
-    function renderRepairSection(probe, hb, repCtx, hasCompareInVerdict) {
+    function _methodShort(m) {
+        const v = String(m || '').toLowerCase();
+        return v === 'strategy_tester' ? 'Tester M2' : (v === 'ea' ? 'EA' : 'pos');
+    }
+
+    function _resolveOutcomeForUi(d, yrRec, hyg, probe, s4) {
+        const hccB = Number(d?.hcc_before_bytes || hyg?.hcc_before_bytes?.[String(yrRec?.year || '')] || hyg?.reclaimed_bytes || 0);
+        const hccA = Number(d?.hcc_after_bytes || yrRec?.hcc_bytes || 0);
+        const same = hccB > 0 && hccA > 0 && hccB === hccA;
+        const befM1 = d?.before_m1_bars != null ? Number(d.before_m1_bars) : Number(s4?.staged_1m_day_bars ?? probe?.localBars ?? 0);
+        const aftM1 = Number(d?.m1_bars ?? 0);
+        const befD1 = d?.before_d1_bars != null ? Number(d.before_d1_bars) : 1;
+        const aftD1 = Number(d?.d1_bars ?? 0);
+        const resKey = d?.resolution || (aftM1 === 0 && aftD1 === 0 ? 'confirmed_empty' : (same && befM1 > 0 && aftD1 <= befD1 ? (Math.abs(aftM1 - befM1) > 10 ? 'same_hcc_offset_diff' : 'unchanged_same_hcc') : (d?.verdict === 'recovered_m1_and_d1' ? 'recovered' : 'changed_check')));
+        const map = {
+            confirmed_empty: { lbl: 'Confirmed Empty', cls: 'ok', note: d?.note || 'Still empty on fresh server pull.' },
+            unchanged_same_hcc: { lbl: 'Same .hcc — Unchanged', cls: 'warn', note: d?.note || 'Broker served identical .hcc bytes.' },
+            same_hcc_offset_diff: { lbl: 'Same .hcc — DST/Offset Diff', cls: 'warn', note: d?.note || `Identical .hcc bytes — ${befM1}→${aftM1} diff is UTC/DST slice offset, not new data.` },
+            recovered: { lbl: 'Resolved (+New Data)', cls: 'ok', note: d?.note || `Recovered ${befM1}→${aftM1} M1 bars.` },
+            changed_check: { lbl: '.hcc Changed — Review', cls: 'info', note: d?.note || 'Re-downloaded .hcc size changed; verify plot.' },
+        };
+        return { ...(map[resKey] || map.changed_check), hccB, hccA, same, befM1, aftM1, befD1, aftD1 };
+    }
+
+    function renderDateChip(d) {
+        const res = String(d?.resolution || '');
+        const col = res === 'recovered' || res === 'confirmed_empty' ? '#059669' : (res.startsWith('same_hcc') || res === 'unchanged_same_hcc' ? '#d97706' : '#2563eb');
+        return `<span class="cm-pr-chip" style="border-color:${col}44;color:${col};background:${col}12;">${esc(d.date)} · ${esc(_repairShortLbl(d))} (M1=${d.m1_bars ?? 0})</span>`;
+    }
+
+    function renderRepairSection(probe, hb, repCtx, hasCompareInVerdict, s4) {
         if (!hb) return '';
         const { rep, myRep, tgtDateRec, otherDateRecs } = repCtx;
         const allYrs = Array.isArray(hb.years_summary) ? hb.years_summary.map((y) => y.year).filter(Boolean) : [];
@@ -124,7 +157,8 @@
             ? `<div class="cm-pr-dates">${scopedDates.slice(0, 12).map((dt) => `<button type="button" class="cm-btn cm-btn-sm ${dt === probe.date ? 'cm-btn-pri' : ''}" style="height:21px;padding:0 7px;font-size:10px;" data-cm-probe-date="${esc(dt)}" data-cm-probe-kind="${esc((hb.covered_items || []).find((x) => x.date === dt)?.kind || 'ext_missing_day')}" data-cm-probe-bars="0">${esc(dt)}</button>`).join('')}${scopedDates.length > 12 ? `<span class="cm-pr-mut">+${scopedDates.length - 12} more</span>` : ''}</div>`
             : '';
         const yrScopeHint = otherYrs.length ? `<div class="cm-pr-mut">Other open years: ${otherYrs.map((y) => `${esc(y.year)} (${y.count})`).join(' · ')} · ${esc(hb.all_years_note || '')}</div>` : '';
-        const actBtns = hb.covered_count > 0 ? `<div class="cm-pr-acts">
+        const rqSel = root.TVCacheRepairQueueUI?.renderMethodSelectHtml ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:var(--fr-mut);"><span>Method:</span>${root.TVCacheRepairQueueUI.renderMethodSelectHtml('tv-cm-gap-method')}</div>` : '';
+        const actBtns = hb.covered_count > 0 ? `${rqSel}<div class="cm-pr-acts">
             <button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-repair-years="${esc(String(hb.year))}" data-cm-repair-dates="${esc(scopedDates.join(','))}">Queue Repair (${esc(hb.hcc_file)})</button>
             ${!hasCompareInVerdict ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-verify="${esc(hb.year)}">${hb.covered_count > 1 ? `Compare ${esc(hb.year)} (1× for ${hb.covered_count})` : `Compare ${esc(hb.year)}`}</button>` : ''}
             ${allYrs.length > 1 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-repair-years="${esc(allYrs.join(','))}" data-cm-repair-dates="${esc(allDts.join(','))}">Queue All ${allYrs.length} Years</button>` : ''}
@@ -132,20 +166,38 @@
         let runHtml = '';
         if (myRep) {
             const hyg = myRep.cleanup?.hygiene;
-            const hygTxt = hyg ? ` · ✓ deleted ${(hyg.target_hcc_deleted || []).join(', ') || 'target .hcc'} · ✓ .hc wiped (${hyg.hc_wiped ?? 'all'}) · ✓ restarted` : '';
-            const clnTxt = myRep.cleanup ? (myRep.cleanup.held_for_review ? ` · held ${fmtDisk(myRep.cleanup.remaining_bytes)}${hygTxt}` : ` · wiped ${myRep.cleanup.removed_files ?? 0} file(s), ${myRep.cleanup.remaining_files ?? 0} left${hygTxt}`) : '';
-            const sum = `${myRep.status}${myRep.phase ? ` · ${myRep.phase}` : ''}${myRep.result ? ` · rec=${myRep.result.recovered_count ?? 0}, empty=${myRep.result.confirmed_empty_count ?? 0}` : ''}${clnTxt}${myRep.error ? ` · ${myRep.error}` : ''}`;
-            const curChip = tgtDateRec ? renderDateChip(tgtDateRec) : '';
+            const yrRec = (myRep.result?.years || []).find((y) => Number(y.year) === Number(hb.year)) || myRep.result?.years?.[0] || null;
+            const outUi = tgtDateRec ? _resolveOutcomeForUi(tgtDateRec, yrRec, hyg, probe, s4) : null;
+            const delSz = Number(hyg?.hcc_before_bytes?.[String(hb.year)] || hyg?.reclaimed_bytes || 0);
+            const aftSz = Number(yrRec?.hcc_bytes || 0);
+            const mLbl = _methodShort(myRep.result?.download_method || myRep.download_method);
+            const proofChips = hyg ? [
+                `✓ Deleted ${(hyg.target_hcc_deleted || []).join(', ') || hb.hcc_file}${delSz > 0 ? ` (${fmtDisk(delSz)})` : ''}`,
+                `✓ .hc wiped (${hyg.hc_wiped ?? 0}${Number(hyg.hc_wiped || 0) === 0 ? ' — none cached' : ''})`,
+                '✓ Restarted C:\\MT5_Repair',
+                aftSz > 0 ? `✓ Fresh ${hb.hcc_file} (${fmtDisk(aftSz)}${delSz > 0 ? (delSz === aftSz ? ' · SAME' : ' · CHANGED') : ''})` : '',
+            ].filter(Boolean) : [];
+            const clnNote = myRep.cleanup ? (myRep.cleanup.held_for_review ? `Held ${fmtDisk(myRep.cleanup.remaining_bytes)} (review active)` : `Wiped to ${fmtDisk(myRep.cleanup.remaining_bytes)}`) : '';
+            const cmpHtml = outUi ? `<div style="margin-top:5px;padding:6px 8px;border-radius:6px;border:1px solid var(--fr-bd);background:var(--fr-bg);font-size:10.5px;display:flex;flex-direction:column;gap:3px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="mono" style="font-weight:700;">${esc(probe.date)}</span>
+                    <span class="cm-pill ${outUi.cls}" style="height:17px;font-size:9.5px;padding:0 6px;">${esc(outUi.lbl)}</span>
+                    <span class="cm-pr-mut">Before: M1=${outUi.befM1} · D1=${outUi.befD1} → <b style="color:var(--fr-fg);">After: M1=${outUi.aftM1} · D1=${outUi.aftD1}</b></span>
+                    ${outUi.hccB > 0 && outUi.hccA > 0 ? `<span class="cm-pr-mut mono">· .hcc ${esc(fmtDisk(outUi.hccB))} → ${esc(fmtDisk(outUi.hccA))}${outUi.same ? ' (identical)' : ''}</span>` : ''}
+                </div>
+                <div class="cm-pr-mut">${esc(outUi.note)}</div>
+            </div>` : '';
             const othHtml = otherDateRecs.length ? `<details class="cm-pr-rep-other"><summary>${plural(otherDateRecs.length, 'other date')} from this repair run (${esc((myRep.years || []).join(', '))})</summary><div class="cm-pr-dates" style="margin-top:4px;">${otherDateRecs.slice(0, 16).map(renderDateChip).join('')}</div></details>` : '';
             runHtml = `<div class="cm-pr-repbox">
                 <div class="cm-pr-rep-hd">
-                    <span><b>Last Run (${esc((myRep.years || [hb.year]).join(', '))})</b> · ${esc(sum)}</span>
+                    <span><b>Last Run (${esc((myRep.years || [hb.year]).join(', '))})</b> · C:\\MT5_Repair (${esc(mLbl)}${myRep.result?.tester_warmed ? ' · Tester M2' : ''}) · ${esc(myRep.status)}${clnNote ? ` · ${esc(clnNote)}` : ''}${myRep.error ? ` · ${esc(myRep.error)}` : ''}</span>
                     <span style="display:flex;gap:4px;align-items:center;">
                         ${emptyFresh.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-accept-empty="${esc(emptyFresh.join(','))}" style="height:21px;padding:0 7px;font-size:10px;">Mark ${emptyFresh.length} Empty Valid</button>` : ''}
                         ${(myRep.status === 'queued' || myRep.status === 'running') ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-repair-cancel="${esc(myRep.job_id)}" style="height:21px;padding:0 7px;font-size:10px;">Cancel</button>` : ''}
                     </span>
                 </div>
-                ${curChip ? `<div class="cm-pr-dates">${curChip}</div>` : ''}${othHtml}
+                ${proofChips.length ? `<div class="cm-pr-dates" style="margin-top:4px;">${proofChips.map((t) => `<span class="cm-pill mut" style="height:17px;font-size:9.5px;padding:0 6px;">${esc(t)}</span>`).join('')}</div>` : ''}
+                ${cmpHtml}${othHtml}
             </div>`;
         } else if (probe.repairMsg) {
             runHtml = `<div class="cm-pr-mut">${esc(probe.repairMsg)}</div>`;
@@ -225,7 +277,7 @@
         const checksHtml = `<section class="cm-pr-card"><div class="cm-pr-card-hd"><span class="cm-pr-card-title">Live Audit Checks (${doneN}/${STEP_DEFS.length})</span>${eaBadge}</div><div class="cm-pr-steps">${rows}</div></section>`;
 
         // 5. Dedicated Stage 2: .hcc Batch & Isolated Repair Card
-        const repairHtml = renderRepairSection(probe, hb, repCtx, hasCompareInVerdict);
+        const repairHtml = renderRepairSection(probe, hb, repCtx, hasCompareInVerdict, s4);
 
         return `<div class="cm-pr-wrap">${progHtml}${vHtml}${plotHtml}${checksHtml}${repairHtml}</div>`;
     }
@@ -328,6 +380,10 @@
             };
             state._repairPollTimer = setTimeout(tick, 1200);
         };
+        modal.querySelector('#tv-cm-gap-method')?.addEventListener('change', (e) => {
+            root.TVCacheRepairQueueUI?.setDownloadMethod?.(e.target.value);
+            redraw();
+        });
         modal.querySelectorAll('[data-cm-repair-years]').forEach((b) => {
             b.onclick = async () => {
                 const target = root.TVCacheHfControls?.resolveBridgeTarget?.(selected.broker);
@@ -335,12 +391,13 @@
                 const years = (b.getAttribute('data-cm-repair-years') || '').split(',').map((x) => Number(x)).filter((n) => n >= 1970);
                 const dates = (b.getAttribute('data-cm-repair-dates') || '').split(',').filter(Boolean);
                 const srv = serverOf(selected.broker);
-                state.probe.repairMsg = `Queueing ${years.length > 1 ? `${years.length} years` : `${years[0]}.hcc`} on isolated Repair Terminal…`;
+                const dlMethod = root.TVCacheRepairQueueUI?.getDownloadMethod?.() || 'copy_rates_from_pos';
+                state.probe.repairMsg = `Queueing ${years.length > 1 ? `${years.length} years` : `${years[0]}.hcc`} on isolated Repair Terminal (${_methodShort(dlMethod)})…`;
                 redraw();
                 try {
                     const resp = await fetch(`${target.base}/api/hf/v3/repair/enqueue`, {
                         method: 'POST', headers: target.headers,
-                        body: JSON.stringify({ symbol: selected.symbol, server: srv, account_id: target.accountId || '', years, dates }),
+                        body: JSON.stringify({ symbol: selected.symbol, server: srv, account_id: target.accountId || '', years, dates, download_method: dlMethod }),
                     });
                     const j = await resp.json().catch(() => ({}));
                     if (resp.ok && j.status) {
