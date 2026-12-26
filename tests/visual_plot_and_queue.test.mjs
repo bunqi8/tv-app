@@ -63,6 +63,7 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
         ],
     });
     assert.ok(html.includes('Fresh Rebuild'));
+    assert.ok(html.includes('⏱ '));
     assert.ok(html.includes('BTCUSD'));
     assert.ok(html.includes('Downloading 1m (8/14)'));
     assert.ok(html.includes('#1'));

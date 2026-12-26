@@ -251,11 +251,11 @@
         .cm-xh-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
         .cm-xh-ohlc{color:var(--fr-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
         .cm-xh-ohlc .up{color:var(--fr-ok);}.cm-xh-ohlc .dn{color:var(--fr-err);}.cm-xh-gap{color:var(--fr-warn);}
-        .cm-rq-card{border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);padding:8px 11px;display:flex;flex-direction:column;gap:6px;}
-        .cm-rq-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--fr-fg);}
-        .cm-rq-run{padding:6px 8px;border-radius:7px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);}
-        .cm-rq-list,.cm-rq-rec{display:flex;flex-direction:column;gap:4px;}
-        .cm-rq-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 6px;border-radius:6px;background:var(--fr-sub);font-size:10.5px;}
+        .cm-rq-card{border:1px solid var(--fr-bd);border-radius:9px;background:var(--fr-bg);padding:8px 11px;display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;}
+        .cm-rq-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--fr-fg);min-width:0;}
+        .cm-rq-run{padding:6px 8px;border-radius:7px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);min-width:0;overflow:hidden;}
+        .cm-rq-list,.cm-rq-rec{display:flex;flex-direction:column;gap:4px;min-width:0;}
+        .cm-rq-row{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;padding:3px 6px;border-radius:6px;background:var(--fr-sub);font-size:10.5px;min-width:0;overflow:hidden;}
         .tv-cm-t{width:100%;border-collapse:collapse;font-size:11px;}
         .tv-cm-t th{position:sticky;top:0;background:var(--fr-sub);padding:6px 10px;text-align:left;font-size:10px;font-weight:700;color:var(--fr-mut);border-bottom:1px solid var(--fr-bd);white-space:nowrap;}
         .tv-cm-t td{padding:6px 10px;border-bottom:1px solid var(--fr-bd);vertical-align:middle;}
