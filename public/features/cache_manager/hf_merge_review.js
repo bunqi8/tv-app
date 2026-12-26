@@ -87,11 +87,15 @@
             </div>
         </div>` : '';
 
-        return `<div class="cm-av-card is-warn" style="margin-top:6px;">
+        const needsConfirm = Boolean(extraChunks.length || orphans.length);
+        const subTxt = needsConfirm
+            ? 'Existing HF data has extra rows or orphan year(s) — confirm before committing'
+            : 'No extra HF rows or orphan years — ready to commit surgically';
+        return `<div class="cm-av-card${needsConfirm ? ' is-warn' : ''}" style="margin-top:6px;">
             <div class="cm-av-hd" style="padding:8px 12px;">
                 <div class="cm-av-hd-l">
                     <span class="cm-av-title">Surgical HF Merge Review · ${esc(plan.symbol)}</span>
-                    <span class="cm-av-meta">Existing HF data has extra rows or orphan year(s) — confirm before committing</span>
+                    <span class="cm-av-meta">${esc(subTxt)}</span>
                 </div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;">
                     <button type="button" class="cm-btn cm-btn-sm" data-cm-hm-cancel="1"${busy ? ' disabled' : ''}>Cancel (Keep Staged)</button>

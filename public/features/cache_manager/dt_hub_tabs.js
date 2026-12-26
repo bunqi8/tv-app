@@ -21,7 +21,7 @@
             root.TVLazyLoadFeature('features/cache_manager/partitions_view.js?v=20261226cpv4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/vps_drawer.js?v=20261226cvd2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/hf_merge_review.js?v=20261227hmr1', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/hf_merge_review.js?v=20261227hmr2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261227rq15', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp9', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261227cci17', { immediate: true }).catch(() => {}),
