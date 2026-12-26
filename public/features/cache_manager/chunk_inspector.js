@@ -379,11 +379,11 @@
 
     const _COLS_HDR = `<div class="cm-av-cols"><span>Date</span><span>Day</span><span>Type</span><span>Cold Verification</span><span>Before → After</span><span style="text-align:right;">Actions</span></div>`;
 
-    function _renderGroup(title, dotCls, list, verMap, btnsHtml = '', open = true) {
+    function _renderGroup(title, dotCls, list, verMap, btnsHtml = '', hint = '', open = true) {
         if (!list.length) return '';
         return `<details class="cm-av-grp"${open ? ' open' : ''}>
             <summary class="cm-av-grp-hd" onclick="if(event.target.closest('button'))event.preventDefault();">
-                <span class="cm-av-grp-l"><span class="cm-av-chev">▸</span><i class="cm-av-dot ${dotCls}"></i><span>${esc(title)}</span><span class="cm-av-cnt">${list.length}</span></span>
+                <span class="cm-av-grp-l"><span class="cm-av-chev">▸</span><i class="cm-av-dot ${dotCls}"></i><span>${esc(title)}</span><span class="cm-av-cnt">${list.length}</span>${hint ? `<span class="cm-av-grp-sub">${esc(hint)}</span>` : ''}</span>
                 ${btnsHtml ? `<div class="cm-av-grp-r">${btnsHtml}</div>` : ''}
             </summary>
             ${_COLS_HDR}
@@ -467,15 +467,18 @@
         const bodyParts = [];
         if (expanded) {
             if (effFilter === 'actionable' && verAllDates.length > 0) {
-                bodyParts.push(_renderGroup('Flagged Real Issue', 'err', bIssue, verMap));
-                bodyParts.push(_renderGroup('Needs Cold Verification', 'mut', bUnver, verMap));
+                bodyParts.push(_renderGroup('Flagged Real Issue', 'err', bIssue, verMap, '', 'Marked as real missing broker data'));
+                bodyParts.push(_renderGroup('Needs Cold Verification', 'mut', bUnver, verMap, '', 'Run Repair All Open to verify on C:\\MT5_Repair'));
                 bodyParts.push(_renderGroup('Same .hcc · Open / DST Shift', 'warn', bSame, verMap,
-                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bSame.length} Valid</button><button type="button" class="cm-av-abtn err" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="issue">Flag ${bSame.length} Issue</button>`));
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bSame.length} Valid</button><button type="button" class="cm-av-abtn err" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="issue">Flag ${bSame.length} Issue</button>`,
+                    'Fresh pull returned identical .hcc bytes — late Sunday open bars / DST shift, not a download error'));
                 bodyParts.push(_renderGroup('Confirmed Empty on Fresh Pull', 'ok', bEmpty, verMap,
-                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verEmptyDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bEmpty.length} Valid</button>`));
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verEmptyDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bEmpty.length} Valid</button>`,
+                    'Fresh pull returned 0 bars — broker closure / no data on server'));
                 const bRecDates = bRec.map((x) => String(x.date));
                 bodyParts.push(_renderGroup('Recovered / Checked', 'ok', bRec, verMap,
-                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(bRecDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bRec.length} Valid</button>`));
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(bRecDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bRec.length} Valid</button>`,
+                    'Fresh server pull returned additional bars'));
             } else if (shownItems.length) {
                 bodyParts.push(`${_COLS_HDR}${shownItems.map((it) => _renderAnomRow(it, verMap)).join('')}`);
             }
