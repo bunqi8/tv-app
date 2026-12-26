@@ -11,6 +11,7 @@
     const HARD_KINDS = new Set(['ext_missing_day', 'mt5_d1_glitch', 'missing_day', 'empty_year']);
     let _job = null; // Single active/last-report rebuild job in memory
     let _abort = null;
+    let _submitting = false;
     let _lastDrawMs = 0;
     if (root?.TVLazyLoadFeature && !root.TVCacheRebuildStepsUI) {
         try { root.TVLazyLoadFeature('features/cache_manager/rebuild_steps_ui.js?v=20261226rs1', { immediate: true }).catch(() => {}); } catch (_) {}
@@ -192,13 +193,16 @@
                 return;
             }
             const held = enq.job?.phase === 'awaiting_review_decision';
+            const alreadyRun = Boolean(enq.coalesced && enq.job?.status === 'running');
             const qPos = Number(enq.job?.queue_pos || 0);
-            _setStage(0, { status: held ? 'warn' : 'ok', detail: held ? 'Held — finalize or discard previous parked review first' : (enq.coalesced ? 'Already queued — coalesced cleanly' : (qPos > 0 ? `Queued #${qPos} in FIFO` : 'Started on C:\\MT5_Repair')) });
+            _setStage(0, { status: held ? 'warn' : 'ok', detail: held ? 'Held — finalize or discard previous parked review first' : (alreadyRun ? 'Already running on C:\\MT5_Repair — attached live' : (enq.coalesced ? 'Already queued — coalesced cleanly' : (qPos > 0 ? `Queued #${qPos} in FIFO` : 'Started on C:\\MT5_Repair'))) });
             job.status = 'queued_repair';
             job.repairJobId = enq.job?.job_id || '';
             job.summary = held
                 ? `Previous ${job.symbol} review data is preserved! Push or Discard it in MT5 Repair Queue (or click Discard Old & Run on the waiting job).`
-                : `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`;
+                : (alreadyRun
+                    ? `Attached to already-running ${job.symbol} Fresh Rebuild on C:\\MT5_Repair (duplicate skipped).`
+                    : `Routed ${job.symbol} to isolated C:\\MT5_Repair queue. Track live phase, cancel, or queue more tickers in the MT5 Repair Queue card above.`);
             rqUi.startPolling(target, () => onUpdate?.(), (fin) => {
                 if (fin?.job_id !== job.repairJobId) return;
                 _applyRepairSnapshot(job, fin);
@@ -474,7 +478,14 @@
         const j = _job;
         if (j.repairJobId) {
             const st = root.TVCacheRepairQueueUI?.getStatus?.();
-            const live = st ? [st.running_job, ...(st.queued_jobs || []), ...(st.recent_jobs || [])].find((x) => x && x.job_id === j.repairJobId) : null;
+            let live = st ? [st.running_job, ...(st.queued_jobs || []), ...(st.recent_jobs || [])].find((x) => x && x.job_id === j.repairJobId) : null;
+            // If tracked job was a cancelled duplicate while the same ticker's fresh_rebuild is actively running, re-attach!
+            if (live?.status === 'cancelled' && st?.running_job && st.running_job.job_type === 'fresh_rebuild'
+                && String(st.running_job.symbol || '').toUpperCase() === j.bareSym
+                && `MT5@${String(st.running_job.server || '').toUpperCase()}` === j.broker) {
+                j.repairJobId = st.running_job.job_id;
+                live = st.running_job;
+            }
             if (live) _applyRepairSnapshot(j, live);
         }
         if (j.status === 'confirm') {
@@ -613,40 +624,59 @@
             root.TVCacheRepairQueueUI?.setDownloadMethod?.(e.target.value);
             redraw();
         });
+        const _lockConfirmBtns = (disable) => {
+            ['#tv-cm-rb-push-old-start', '#tv-cm-rb-disc-old-start', '#tv-cm-rb-queue-behind', '#tv-cm-rb-confirm'].forEach((s) => {
+                const el = modal.querySelector(s);
+                if (el) el.disabled = Boolean(disable);
+            });
+        };
         modal.querySelector('#tv-cm-rb-push-old-start')?.addEventListener('click', async () => {
+            if (_submitting) return;
             const rqUi = root.TVCacheRepairQueueUI;
             const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job?.broker);
             const rev = (rqUi?.getStatus?.()?.recent_jobs || []).find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready);
             if (!rev || !target || !rqUi?.acceptAndPush) return;
-            const out = await rqUi.acceptAndPush(target, { symbol: rev.symbol, server: rev.server, acceptAll: true });
-            if (!out.ok) { _job.summary = `Could not push old review: ${out.error || 'error'}`; redraw(); return; }
-            run1d1m(redraw, { onDoneCaches });
+            _submitting = true; _lockConfirmBtns(true);
+            try {
+                const out = await rqUi.acceptAndPush(target, { symbol: rev.symbol, server: rev.server, acceptAll: true });
+                if (!out.ok) { _job.summary = `Could not push old review: ${out.error || 'error'}`; redraw(); return; }
+                await run1d1m(redraw, { onDoneCaches });
+            } finally { _submitting = false; _lockConfirmBtns(false); }
         });
         modal.querySelector('#tv-cm-rb-disc-old-start')?.addEventListener('click', async () => {
+            if (_submitting) return;
             const rqUi = root.TVCacheRepairQueueUI;
             const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job?.broker);
             const rev = (rqUi?.getStatus?.()?.recent_jobs || []).find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready);
             if (!rev || !target || !rqUi?.discardReview) return;
-            await rqUi.discardReview(target, { symbol: rev.symbol, server: rev.server, releaseQueued: false });
-            run1d1m(redraw, { onDoneCaches });
+            _submitting = true; _lockConfirmBtns(true);
+            try {
+                await rqUi.discardReview(target, { symbol: rev.symbol, server: rev.server, releaseQueued: false });
+                await run1d1m(redraw, { onDoneCaches });
+            } finally { _submitting = false; _lockConfirmBtns(false); }
         });
-        modal.querySelector('#tv-cm-rb-queue-behind')?.addEventListener('click', () => {
-            if (_job) run1d1m(redraw, { onDoneCaches });
+        modal.querySelector('#tv-cm-rb-queue-behind')?.addEventListener('click', async () => {
+            if (!_job || _submitting) return;
+            _submitting = true; _lockConfirmBtns(true);
+            try { await run1d1m(redraw, { onDoneCaches }); } finally { _submitting = false; _lockConfirmBtns(false); }
         });
         modal.querySelector('#tv-cm-rb-confirm')?.addEventListener('click', async () => {
-            if (!_job) return;
-            if (_job.mode === '5s') {
-                const ym = String(modal.querySelector('#tv-cm-rb-ym')?.value || '').trim();
-                if (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) _job.earliestYm = ym;
-                run5s(redraw, { onDoneCaches, fetchRangeForSeries });
-            } else {
-                const wantClear = Boolean(modal.querySelector('#tv-cm-rb-clear-hist')?.checked);
-                if (wantClear) {
-                    const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job.broker);
-                    if (target) await root.TVCacheRepairQueueUI?.clearHistory?.(target, '');
+            if (!_job || _submitting) return;
+            _submitting = true; _lockConfirmBtns(true);
+            try {
+                if (_job.mode === '5s') {
+                    const ym = String(modal.querySelector('#tv-cm-rb-ym')?.value || '').trim();
+                    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) _job.earliestYm = ym;
+                    await run5s(redraw, { onDoneCaches, fetchRangeForSeries });
+                } else {
+                    const wantClear = Boolean(modal.querySelector('#tv-cm-rb-clear-hist')?.checked);
+                    if (wantClear) {
+                        const target = root.TVCacheHfControls?.resolveBridgeTarget?.(_job.broker);
+                        if (target) await root.TVCacheRepairQueueUI?.clearHistory?.(target, '');
+                    }
+                    await run1d1m(redraw, { onDoneCaches });
                 }
-                run1d1m(redraw, { onDoneCaches });
-            }
+            } finally { _submitting = false; _lockConfirmBtns(false); }
         });
     }
 

@@ -381,3 +381,35 @@ test('repair_queue_ui hides dismiss × button on active review rows and requires
     assert.match(html, /data-cm-rq-push-parked="BTCUSD"/);
     assert.match(html, /data-cm-rq-discard="BTCUSD"/);
 });
+
+test('fresh_rebuild re-attaches live running job when tracked duplicate was cancelled', () => {
+    const prevRq = globalThis.TVCacheRepairQueueUI;
+    try {
+        globalThis.TVCacheRepairQueueUI = {
+            getStatus: () => ({
+                running_job: {
+                    job_id: 'live_bf', job_type: 'fresh_rebuild', server: 'FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD',
+                    status: 'running', phase: 'warming_ea', started_at: Math.floor(Date.now() / 1000) - 30,
+                    download_method: 'ea', progress: { phase: 'warming_ea', detail: 'EA running…' },
+                },
+                queued_jobs: [],
+                recent_jobs: [{
+                    job_id: 'dup_cancel', job_type: 'fresh_rebuild', server: 'FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD',
+                    status: 'cancelled', phase: 'cancelled',
+                }],
+            }),
+        };
+        const sel = { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1' };
+        FRB.openConfirm(sel, '1d1m');
+        const j = FRB.getJob();
+        j.status = 'aborted';
+        j.repairJobId = 'dup_cancel';
+        j.stages = [{ name: '1', status: 'ok', detail: '' }, { name: '2', status: 'skip', detail: '' }, { name: '3', status: 'skip', detail: '' }];
+        const html = FRB.renderPanelHtml(sel);
+        assert.equal(FRB.getJob().repairJobId, 'live_bf');
+        assert.match(html, /Running on C:\\MT5_Repair/);
+    } finally {
+        globalThis.TVCacheRepairQueueUI = prevRq;
+        FRB.clearJob();
+    }
+});
