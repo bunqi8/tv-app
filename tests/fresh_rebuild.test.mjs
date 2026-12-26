@@ -508,6 +508,52 @@ test('gap_plot renders Before->After repair outcome with SAME .hcc warning and p
     assert.match(aHtml, /Repair All Open \(2 yrs\)/);
     assert.match(aHtml, /data-cm-repair-all-yrs="2018,2021"/);
 
+    // SS1 per-row cold-verified pills + bulk verified action banner (incl. retroactive DST M1=2 D1=1 reclassification)
+    const prevRq = globalThis.TVCacheRepairQueueUI;
+    try {
+        globalThis.TVCacheRepairQueueUI = {
+            getStatus: () => ({
+                recent_jobs: [{
+                    job_id: 'ra_btc', job_type: 'repair_audit', server: 'FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD',
+                    status: 'done', years: [2018, 2021], download_method: 'copy_rates_from_pos',
+                    result: {
+                        download_method: 'copy_rates_from_pos',
+                        dates: [
+                            { date: '2018-06-09', before_m1_bars: 0, before_d1_bars: 0, m1_bars: 0, d1_bars: 0, hcc_before_bytes: 542940, hcc_after_bytes: 542940, resolution: 'confirmed_empty', note: 'Still empty on fresh server download' },
+                            { date: '2018-06-10', before_m1_bars: 0, before_d1_bars: 0, m1_bars: 2, d1_bars: 1, hcc_before_bytes: 542940, hcc_after_bytes: 542940, resolution: 'recovered', note: 'Recovered new data (0→2 M1, D1 0→1)' },
+                            { date: '2021-08-08', before_m1_bars: 0, before_d1_bars: 0, m1_bars: 24, d1_bars: 0, hcc_before_bytes: 3839577, hcc_after_bytes: 3839577, resolution: 'same_hcc_m1_partial', note: 'Identical .hcc bytes — only 24 sparse/open bar(s)' },
+                        ],
+                    },
+                }],
+            }),
+        };
+        const vHtml = CI.renderAnomaliesHtml({
+            sel: { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD' },
+            anomalies: {
+                open_count: 3, issue_count: 0, soft_count: 0, accepted_count: 0,
+                items: [
+                    { date: '2018-06-09', kind: 'ext_missing_day', status: 'open' },
+                    { date: '2018-06-10', kind: 'ext_missing_day', status: 'open' },
+                    { date: '2021-08-08', kind: 'ext_missing_day', status: 'open' },
+                ],
+            },
+            embeddedTab: true,
+        });
+        assert.match(vHtml, /✓ Cold Empty \(M1=0 · same \.hcc\)/);
+        assert.match(vHtml, /Same \.hcc · M1=2 \(open\/DST\)/);
+        assert.match(vHtml, /Same \.hcc · M1=24 \(open\/DST\)/);
+        assert.doesNotMatch(vHtml, /✓ Resolved \(0→2\)/);
+        assert.match(vHtml, /Cold Repair Verified \(2018, 2021 · pos\)/);
+        assert.match(vHtml, /Mark 1 Empty Valid/);
+        assert.match(vHtml, /Mark 2 Same-\.hcc Valid/);
+        assert.match(vHtml, /Accept All 3 Verified/);
+        assert.match(vHtml, /Flag 2 Issue/);
+        assert.match(vHtml, /data-cm-anom-bulk-dates="2018-06-09"/);
+        assert.match(vHtml, /data-cm-anom-bulk-dates="2018-06-10,2021-08-08"/);
+    } finally {
+        globalThis.TVCacheRepairQueueUI = prevRq;
+    }
+
     // Zero-flicker structural signature stays stable across live progress/speed/ETA ticks
     const RQ = require('../public/features/cache_manager/repair_queue_ui.js');
     const s1 = RQ._structSig({ installed: true, running_job: { job_id: 'j1', status: 'running', phase: 'fetching_fresh_hcc', progress: { speed_bps: 1000, done: 0 } }, queued_jobs: [], recent_jobs: [] });

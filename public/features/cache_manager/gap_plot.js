@@ -105,10 +105,19 @@
         </div>`;
     }
 
+    function _effectiveRes(d) {
+        const raw = String(d?.resolution || '');
+        const hccB = Number(d?.hcc_before_bytes || 0), hccA = Number(d?.hcc_after_bytes || 0);
+        const same = hccB > 0 && hccA > 0 && hccB === hccA;
+        const m1 = Number(d?.m1_bars ?? 0), bm1 = Number(d?.before_m1_bars ?? 0);
+        if (same && bm1 === 0 && m1 > 0 && m1 <= 60) return 'same_hcc_m1_partial';
+        return raw || (m1 === 0 && Number(d?.d1_bars ?? 0) === 0 ? 'confirmed_empty' : 'changed_check');
+    }
+
     function _repairShortLbl(d) {
-        const res = String(d?.resolution || '');
+        const res = _effectiveRes(d);
         if (res === 'same_hcc_offset_diff') return 'same .hcc (DST shift)';
-        if (res === 'same_hcc_m1_partial') return 'same .hcc (sparse open bars)';
+        if (res === 'same_hcc_m1_partial') return 'same .hcc (open bar/DST)';
         if (res === 'unchanged_same_hcc') return 'same .hcc (unchanged)';
         if (res === 'recovered') return 'resolved (+new data)';
         if (res === 'confirmed_empty') return 'confirmed empty';
@@ -128,7 +137,7 @@
         const aftM1 = Number(d?.m1_bars ?? 0);
         const befD1 = d?.before_d1_bars != null ? Number(d.before_d1_bars) : 1;
         const aftD1 = Number(d?.d1_bars ?? 0);
-        const resKey = d?.resolution || (aftM1 === 0 && aftD1 === 0 ? 'confirmed_empty' : (same && aftD1 <= befD1 && befM1 === 0 && aftM1 > 0 && aftM1 <= 60 ? 'same_hcc_m1_partial' : (same && befM1 > 0 && aftD1 <= befD1 ? (Math.abs(aftM1 - befM1) > 10 ? 'same_hcc_offset_diff' : 'unchanged_same_hcc') : (d?.verdict === 'recovered_m1_and_d1' ? 'recovered' : 'changed_check'))));
+        const resKey = _effectiveRes(d) || (aftM1 === 0 && aftD1 === 0 ? 'confirmed_empty' : (same && aftD1 <= befD1 && befM1 === 0 && aftM1 > 0 && aftM1 <= 60 ? 'same_hcc_m1_partial' : (same && befM1 > 0 && aftD1 <= befD1 ? (Math.abs(aftM1 - befM1) > 10 ? 'same_hcc_offset_diff' : 'unchanged_same_hcc') : (d?.verdict === 'recovered_m1_and_d1' ? 'recovered' : 'changed_check'))));
         const map = {
             confirmed_empty: { lbl: 'Confirmed Empty', cls: 'ok', note: d?.note || 'Still empty on fresh server pull.' },
             unchanged_same_hcc: { lbl: 'Same .hcc — Unchanged', cls: 'warn', note: d?.note || 'Broker served identical .hcc bytes.' },
@@ -141,7 +150,7 @@
     }
 
     function renderDateChip(d) {
-        const res = String(d?.resolution || '');
+        const res = _effectiveRes(d);
         const col = res === 'recovered' || res === 'confirmed_empty' ? '#059669' : (res.startsWith('same_hcc') || res === 'unchanged_same_hcc' ? '#d97706' : '#2563eb');
         return `<span class="cm-pr-chip" style="border-color:${col}44;color:${col};background:${col}12;">${esc(d.date)} · ${esc(_repairShortLbl(d))} (M1=${d.m1_bars ?? 0})</span>`;
     }
@@ -155,8 +164,8 @@
         const repBadge = rep ? (rep.installed ? 'Ready' : (rep.can_auto_provision ? 'Auto-setup on first run' : 'No MT5 source')) : 'Ready';
         const repStatusPill = rep ? `<span class="cm-pill ${rep.installed ? 'ok' : 'info'}" style="height:19px;font-size:9.5px;padding:0 7px;" title="Isolated Repair Terminal · C:\\MT5_Repair · Algo OFF · DPAPI RAM">${esc(repBadge)} · ${esc(fmtDisk(rep.media_bytes))}${rep.queued_count ? ` · ${rep.queued_count} queued` : ''}</span>` : '';
         const repDatesAll = Array.isArray(myRep?.result?.dates) ? myRep.result.dates : [];
-        const emptyFresh = repDatesAll.filter((d) => d.verdict === 'confirmed_empty_fresh' || d.resolution === 'confirmed_empty').map((d) => d.date);
-        const sameHccDates = repDatesAll.filter((d) => ['unchanged_same_hcc', 'same_hcc_offset_diff', 'same_hcc_m1_partial'].includes(String(d.resolution || ''))).map((d) => d.date);
+        const emptyFresh = repDatesAll.filter((d) => _effectiveRes(d) === 'confirmed_empty').map((d) => d.date);
+        const sameHccDates = repDatesAll.filter((d) => ['unchanged_same_hcc', 'same_hcc_offset_diff', 'same_hcc_m1_partial'].includes(_effectiveRes(d))).map((d) => d.date);
         const allRepDates = repDatesAll.map((d) => d.date).filter(Boolean);
         const isLiveRep = myRep && (myRep.status === 'queued' || myRep.status === 'running');
         const scopedDates = Array.isArray(hb.covered_dates) ? hb.covered_dates : [];
