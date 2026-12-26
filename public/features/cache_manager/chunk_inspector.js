@@ -87,7 +87,7 @@
                 vpsCard = `<div class="cm-tier${(warnTkc || warnDisk) ? ' warn' : ''}">
                     <span class="cm-tlbl" style="justify-content:space-between;width:100%;">
                         <span style="display:inline-flex;align-items:center;gap:4px;">MT5 VPS Disk ${trBadge}</span>
-                        <button id="tv-cm-vps-inv-toggle" type="button" class="cm-inv-btn">${invOpen ? 'Hide' : `Files (${totalFiles})`} ${invOpen ? '▴' : '▾'}</button>
+                        <button type="button" data-cm-vps-inv-toggle="1" class="cm-inv-btn">${invOpen ? 'Hide' : `Files (${totalFiles})`} ${invOpen ? '▴' : '▾'}</button>
                     </span>
                     <span class="cm-tval">${esc(fmtBytes(focusB))} <span class="cm-tfree">${freeGb ? `${freeGb} GB free` : ''}</span></span>
                     <span class="cm-tsub">${esc(focusLbl)} · .hc ${esc(fmtBytes(hcB))} (${hcN}) · Staged ${esc(fmtBytes(stgB))} (${stgN})${esc(cpTxt)}</span>

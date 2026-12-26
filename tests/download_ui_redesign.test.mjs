@@ -112,6 +112,15 @@ test('Chunk Inspector shows 0 VPS load + backward-walk warning for MT5 5S and 1m
     assert.match(s5Html, /Re-pull Single \(MT5\)/);
     assert.match(s5Html, /downloads \[2026-08\.\.now\] backward/);
 
+    const strip = ci.renderStorageStripHtml({
+        sel: { broker: 'MT5@5ERS', res: '1', totalBytes: 5e6, barCount: 100000 },
+        hfMan: null,
+        vpsStats: { success: true, free_disk_gb: 98, hcc: { files: 14, bytes: 150e6 }, tkc: { files: 1, bytes: 200e6 }, hc_cache: { files: 4, bytes: 200e6 } },
+        vpsLoading: false, invOpen: false, fmtBytes: baseH.fmtBytes, fmtBarsCompact: baseH.fmtBarsCompact,
+    });
+    assert.match(strip, /data-cm-vps-inv-toggle="1"/);
+    assert.doesNotMatch(strip, /id="tv-cm-vps-inv-toggle"/);
+
     for (const rel of ['detail_view.js', 'partitions_view.js', 'chunk_inspector.js', 'fresh_rebuild.js']) {
         const src = fs.readFileSync(new URL(`../public/features/cache_manager/${rel}`, import.meta.url), 'utf8');
         assert.doesNotMatch(src, /localStorage\.setItem/, `${rel} must never write localStorage`);

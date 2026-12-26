@@ -487,7 +487,7 @@
     }
 
     function bindInventoryControls(modal, { selected, state, runBusy, redraw, onRefreshVps }) {
-        modal.querySelector('#tv-cm-vps-inv-toggle')?.addEventListener('click', () => { state.drawerRight = state.drawerRight === 'vps' ? '' : 'vps'; redraw(); });
+        modal.querySelectorAll('#tv-cm-vps-inv-toggle, [data-cm-vps-inv-toggle]').forEach((b) => { b.addEventListener('click', () => { state.drawerRight = state.drawerRight === 'vps' ? '' : 'vps'; redraw(); }); });
         modal.querySelector('#tv-cm-cloud-menu-btn')?.addEventListener('click', (e) => { e.stopPropagation(); state.cloudMenuOpen = !state.cloudMenuOpen; redraw(); });
         modal.querySelectorAll('[data-cm-inv-flt]').forEach((b) => { b.onclick = () => { state.vpsInvFilter = b.getAttribute('data-cm-inv-flt') || 'all'; redraw(); }; });
         modal.querySelector('#tv-cm-vps-sort')?.addEventListener('change', (e) => { state.vpsInvSort = e.target.value || 'largest'; redraw(); });

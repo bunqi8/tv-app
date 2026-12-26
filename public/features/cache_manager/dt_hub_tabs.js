@@ -23,13 +23,13 @@
             root.TVLazyLoadFeature('features/cache_manager/visual_plot.js?v=20261226vp2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/repair_queue_ui.js?v=20261226rq2', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/gap_plot.js?v=20261226cgp4', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci8', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/chunk_inspector.js?v=20261226cci9', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/sync_actions.js?v=20261226sa1', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/fresh_rebuild.js?v=20261226frb6', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261226hfc13', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/hf_controls.js?v=20261226hfc14', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/diff_review_ui.js?v=20261225cdru4', { immediate: true }).catch(() => {}),
             root.TVLazyLoadFeature('features/cache_manager/detail_view.js?v=20261226cmd19', { immediate: true }).catch(() => {}),
-            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261226cm35', { immediate: true }).catch(() => {}),
+            root.TVLazyLoadFeature('features/cache_manager/ui.js?v=20261226cm36', { immediate: true }).catch(() => {}),
         ]);
     }
 
