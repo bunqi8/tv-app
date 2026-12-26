@@ -539,13 +539,21 @@ test('gap_plot renders Before->After repair outcome with SAME .hcc warning and p
             },
             embeddedTab: true,
         });
-        assert.match(vHtml, /✓ Cold Empty \(M1=0 · same \.hcc\)/);
-        assert.match(vHtml, /Same \.hcc · M1=2 \(open\/DST\)/);
-        assert.match(vHtml, /Same \.hcc · M1=24 \(open\/DST\)/);
-        assert.doesNotMatch(vHtml, /✓ Resolved \(0→2\)/);
-        assert.match(vHtml, /Cold Repair Verified \(2018, 2021 · pos\)/);
-        assert.match(vHtml, /Mark 1 Empty Valid/);
-        assert.match(vHtml, /Mark 2 Same-\.hcc Valid/);
+        assert.match(vHtml, /Same \.hcc · Open \/ DST Shift/);
+        assert.match(vHtml, /Confirmed Empty on Fresh Pull/);
+        assert.match(vHtml, /Same \.hcc · open\/DST/);
+        assert.match(vHtml, /Cold Empty · same \.hcc/);
+        assert.match(vHtml, /0→2 M1 · D1 0→1/);
+        assert.match(vHtml, /0→24 M1 · D1 0→0/);
+        assert.doesNotMatch(vHtml, /Recovered new data/);
+        assert.doesNotMatch(vHtml, /Mark Weekends/);
+        assert.doesNotMatch(vHtml, /Mark All Valid/);
+        assert.match(vHtml, /Cold Repair Verified/);
+        assert.match(vHtml, /2018, 2021 · pos/);
+        assert.match(vHtml, /1 empty/);
+        assert.match(vHtml, /2 same \.hcc/);
+        assert.match(vHtml, /Mark 1 Valid/);
+        assert.match(vHtml, /Mark 2 Valid/);
         assert.match(vHtml, /Accept All 3 Verified/);
         assert.match(vHtml, /Flag 2 Issue/);
         assert.match(vHtml, /data-cm-anom-bulk-dates="2018-06-09"/);

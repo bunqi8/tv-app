@@ -316,86 +316,184 @@
         return { map, latestMeta };
     }
 
-    function _verBadgeHtml(v) {
-        if (!v) return '';
+    const _WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const _dayShort = (ds) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ds || ''))) return '—';
+        const d = new Date(`${ds}T00:00:00Z`);
+        return Number.isNaN(d.getTime()) ? '—' : _WEEKDAYS[d.getUTCDay()];
+    };
+    const _fmtHccMb = (b) => (Number(b || 0) >= 1048576 ? `${(Number(b) / 1048576).toFixed(1)} MB` : (Number(b || 0) > 0 ? `${(Number(b) / 1024).toFixed(0)} KB` : '0 B'));
+
+    function _verInfo(v) {
+        if (!v) return null;
         const r = v._res;
         const m1 = Number(v.m1_bars ?? 0), bm1 = Number(v.before_m1_bars ?? 0);
-        const hccTxt = Number(v.hcc_before_bytes || 0) > 0 && Number(v.hcc_after_bytes || 0) > 0
-            ? ` · .hcc ${(Number(v.hcc_before_bytes) / 1048576).toFixed(1)}→${(Number(v.hcc_after_bytes) / 1048576).toFixed(1)} MB${v._same ? ' (same)' : ''}`
-            : '';
-        const tip = `Cold verified: Before M1=${bm1}/D1=${v.before_d1_bars ?? 0} → After M1=${m1}/D1=${v.d1_bars ?? 0}${hccTxt}${v.note ? ` · ${v.note}` : ''}`;
-        if (r === 'confirmed_empty') return `<span class="cm-pill ok" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">✓ Cold Empty (M1=0${v._same ? ' · same .hcc' : ''})</span>`;
-        if (r === 'same_hcc_m1_partial') return `<span class="cm-pill warn" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">Same .hcc · M1=${m1} (open/DST)</span>`;
-        if (r === 'same_hcc_offset_diff') return `<span class="cm-pill warn" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">Same .hcc · M1=${m1} (DST)</span>`;
-        if (r === 'unchanged_same_hcc') return `<span class="cm-pill warn" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">Same .hcc · Unchanged</span>`;
-        if (r === 'recovered') return `<span class="cm-pill ok" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">✓ Resolved (${bm1}→${m1})</span>`;
-        return `<span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;" title="${esc(tip)}">Verified M1=${m1}</span>`;
+        const d1 = Number(v.d1_bars ?? 0), bd1 = Number(v.before_d1_bars ?? 0);
+        const hccB = Number(v.hcc_before_bytes || 0), hccA = Number(v.hcc_after_bytes || 0);
+        const hccTxt = hccB > 0 && hccA > 0 ? `.hcc ${_fmtHccMb(hccB)} → ${_fmtHccMb(hccA)}${v._same ? ' (identical)' : ''}` : '';
+        const delta = `${bm1}→${m1} M1 · D1 ${bd1}→${d1}`;
+        const map = {
+            confirmed_empty: { dot: 'ok', lbl: v._same ? 'Cold Empty · same .hcc' : 'Cold Empty', desc: 'Still empty on fresh server pull' },
+            same_hcc_m1_partial: { dot: 'warn', lbl: `Same .hcc · open/DST`, desc: 'Identical .hcc bytes — sparse open/DST bar shift, not recovered data' },
+            same_hcc_offset_diff: { dot: 'warn', lbl: 'Same .hcc · DST offset', desc: 'Identical .hcc bytes — UTC/DST slice offset, not new data' },
+            unchanged_same_hcc: { dot: 'warn', lbl: 'Same .hcc · unchanged', desc: 'Broker returned identical .hcc bytes — unchanged' },
+            recovered: { dot: 'ok', lbl: 'New data recovered', desc: 'Fresh server download returned additional bars' },
+        };
+        const m = map[r] || { dot: 'mut', lbl: `Verified · M1=${m1}`, desc: 'Cold-checked on repair terminal' };
+        const tip = `${m.desc} · Before M1=${bm1}/D1=${bd1} → After M1=${m1}/D1=${d1}${hccTxt ? ` · ${hccTxt}` : ''}`;
+        return { ...m, delta, tip, r };
+    }
+
+    function _renderAnomRow(it, verMap) {
+        const kindShort = {
+            ext_missing_day: 'Missing 1D', mt5_d1_glitch: '1D Glitch',
+            missing_day: 'Missing 1m', empty_year: 'Empty Yr',
+            low_bars: 'Low 1m', hl_incomplete: 'H/L Narrow',
+        };
+        const st = String(it.status || 'open');
+        const vr = verMap.get(String(it.date || ''));
+        const vi = _verInfo(vr);
+        const typeCls = st === 'accepted' ? 'ok' : (st === 'issue' ? 'err' : (vi ? '' : (it.kind === 'low_bars' || it.kind === 'hl_incomplete' ? '' : 'warn')));
+        const baseLbl = kindShort[it.kind] || String(it.kind || 'Gap');
+        const typeLbl = st === 'accepted' ? `${baseLbl} · Valid` : (st === 'issue' ? `${baseLbl} · Issue` : baseLbl);
+        const proofDot = vi ? vi.dot : 'mut';
+        const rawNote = String(it.note || '').replace(/\s*\(span[^)]*\)/i, '').replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*(?:·\s*)?/i, '').trim();
+        const cleanNote = (!rawNote || /^Missing in MT5 1D$/i.test(rawNote)) ? 'Not cold-verified' : rawNote;
+        const proofTxt = vi ? vi.lbl : cleanNote;
+        const deltaTxt = vi ? vi.delta : (Number(it.m1_bars || 0) > 0 ? `${Number(it.m1_bars).toLocaleString()} M1` : '—');
+        const rowTip = [vi ? vi.tip : '', it.note || ''].filter(Boolean).join(' | ');
+        const acts = st === 'accepted'
+            ? `<button type="button" class="cm-av-abtn err" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Flag as real missing data issue">Issue</button><button type="button" class="cm-av-abtn" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Reopen for review">Reopen</button>`
+            : (st === 'issue'
+                ? `<button type="button" class="cm-av-abtn ok" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Mark valid broker closure">Valid</button><button type="button" class="cm-av-abtn" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Clear real-issue flag">Clear</button>`
+                : `<button type="button" class="cm-av-abtn ok" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Mark valid broker closure">Valid</button><button type="button" class="cm-av-abtn err" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Flag as real missing data issue (blocks 5s Rebuild)">Issue</button>`);
+        return `<div class="cm-av-grid cm-av-row" title="${esc(rowTip)}">
+            <span class="cm-av-dt">${esc(it.date)}</span>
+            <span class="cm-av-day">${esc(_dayShort(it.date))}</span>
+            <span class="cm-av-type ${typeCls}">${esc(typeLbl)}</span>
+            <span class="cm-av-proof${vi ? '' : ' mut'}"><i class="cm-av-dot ${proofDot}"></i><span>${esc(proofTxt)}</span></span>
+            <span class="cm-av-delta">${esc(deltaTxt)}</span>
+            <div class="cm-av-acts"><button type="button" class="cm-av-abtn" data-cm-probe-date="${esc(it.date)}" data-cm-probe-kind="${esc(it.kind)}" data-cm-probe-bars="${Number(it.m1_bars || 0)}" title="Verify &amp; Plot side-by-side">Plot</button>${acts}</div>
+        </div>`;
+    }
+
+    const _COLS_HDR = `<div class="cm-av-cols"><span>Date</span><span>Day</span><span>Type</span><span>Cold Verification</span><span>Before → After</span><span style="text-align:right;">Actions</span></div>`;
+
+    function _renderGroup(title, dotCls, list, verMap, btnsHtml = '', open = true) {
+        if (!list.length) return '';
+        return `<details class="cm-av-grp"${open ? ' open' : ''}>
+            <summary class="cm-av-grp-hd" onclick="if(event.target.closest('button'))event.preventDefault();">
+                <span class="cm-av-grp-l"><span class="cm-av-chev">▸</span><i class="cm-av-dot ${dotCls}"></i><span>${esc(title)}</span><span class="cm-av-cnt">${list.length}</span></span>
+                ${btnsHtml ? `<div class="cm-av-grp-r">${btnsHtml}</div>` : ''}
+            </summary>
+            ${_COLS_HDR}
+            ${list.map((it) => _renderAnomRow(it, verMap)).join('')}
+        </details>`;
     }
 
     function renderAnomaliesHtml({ sel, anomalies, expanded = true, closuresOpen = false, filter = '', embeddedTab = false }) {
         if (!sel || !String(sel.broker || '').toUpperCase().startsWith('MT5') || !anomalies) return '';
-        const openN = Number(anomalies.open_count || 0);
-        const issueN = Number(anomalies.issue_count || 0);
-        const softN = Number(anomalies.soft_count || 0);
-        const accN = Number(anomalies.accepted_count || 0);
+        const openN = Number(anomalies.open_count || 0), issueN = Number(anomalies.issue_count || 0);
+        const softN = Number(anomalies.soft_count || 0), accN = Number(anomalies.accepted_count || 0);
         const closures = Array.isArray(anomalies.closures) ? anomalies.closures : [];
         const cloN = Number(anomalies.closure_count ?? closures.length);
         const items = Array.isArray(anomalies.items) ? anomalies.items : [];
         const { map: verMap, latestMeta: verMeta } = _buildVerifiedMap(sel);
         const hardN = openN + issueN;
-        if (!embeddedTab && openN === 0 && issueN === 0 && softN === 0 && accN === 0 && cloN === 0 && !items.length) return '';
-        const kindMap = {
-            ext_missing_day: { cls: 'warn', lbl: 'Unexplained 1D' },
-            mt5_d1_glitch: { cls: 'err', lbl: '1D Missing (1m Exists)' },
-            missing_day: { cls: 'err', lbl: 'Missing 1m' },
-            empty_year: { cls: 'err', lbl: 'Empty Year' },
-            low_bars: { cls: 'info', lbl: 'Low 1m Bars' },
-            hl_incomplete: { cls: 'mut', lbl: 'H/L Narrow' },
-        };
+        if (!embeddedTab && !openN && !issueN && !softN && !accN && !cloN && !items.length) return '';
         const isSoft = (it) => it && (it.kind === 'low_bars' || it.kind === 'hl_incomplete');
         const isActionable = (it) => it && !isSoft(it) && (it.status === 'open' || it.status === 'issue' || !it.status);
         const effFilter = filter || (embeddedTab ? (hardN > 0 ? 'actionable' : (softN > 0 ? 'soft' : (cloN > 0 ? 'closures' : 'all'))) : (closuresOpen ? 'all' : 'actionable'));
         const actionItems = items.filter(isActionable);
         const softItems = items.filter((it) => isSoft(it) && it.status !== 'accepted');
         const validItems = items.filter((it) => it.status === 'accepted');
-        const shownItems = effFilter === 'closures' ? [] : (
-            effFilter === 'actionable' ? actionItems
-                : (effFilter === 'soft' ? softItems
-                    : (effFilter === 'valid' ? validItems : items))
-        );
+        const shownItems = effFilter === 'closures' ? [] : (effFilter === 'actionable' ? actionItems : (effFilter === 'soft' ? softItems : (effFilter === 'valid' ? validItems : items)));
         const showClosures = effFilter === 'closures' || (!embeddedTab && closuresOpen && effFilter === 'all');
-        const rows = expanded ? shownItems.map((it) => {
-            const km = kindMap[it.kind] || { cls: 'warn', lbl: String(it.kind || 'Anomaly') };
-            const st = String(it.status || 'open');
-            const badgeCls = st === 'accepted' ? 'ok' : (st === 'issue' ? 'err' : km.cls);
-            const badgeLbl = st === 'accepted' ? `${km.lbl} · Valid` : (st === 'issue' ? `${km.lbl} · Real Issue` : km.lbl);
+
+        // Partition open/issue actionable items by cold-verification bucket (zero duplicate counts)
+        const bIssue = [], bUnver = [], bSame = [], bEmpty = [], bRec = [];
+        for (const it of actionItems) {
             const vr = verMap.get(String(it.date || ''));
-            const verPill = _verBadgeHtml(vr);
-            const priValid = vr?._res === 'confirmed_empty' ? ' cm-btn-pri' : '';
-            const acts = st === 'accepted'
-                ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Real Issue</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Reopen</button>`
-                : (st === 'issue'
-                    ? `<button type="button" class="cm-btn cm-btn-sm${priValid}" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="open" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}">Clear</button>`
-                    : `<button type="button" class="cm-btn cm-btn-sm${priValid}" data-cm-anom-status="accepted" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Confirmed holiday or expected broker closure">Mark Valid</button><button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-anom-status="issue" data-cm-anom-date="${esc(it.date)}" data-cm-anom-kind="${esc(it.kind)}" title="Flag as real missing data issue (blocks 5s Rebuild)">Real Issue</button>`);
-            const rowNote = vr?.note ? `${vr.note}${it.note ? ` · ${it.note}` : ''}` : (it.note || '');
-            return `<div class="cm-vps-row" style="flex-wrap:wrap;padding:7px 11px;gap:6px;">
-                <span class="mono" style="font-weight:700;min-width:82px;">${esc(it.date)}</span>
-                <span class="cm-pill ${badgeCls}" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(badgeLbl)}</span>
-                ${verPill}
-                ${Number(it.m1_bars || 0) > 0 ? `<span class="cm-hf-stat">${Number(it.m1_bars).toLocaleString()} bars</span>` : ''}
-                <span class="cm-hf-stat" style="flex:1;min-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(rowNote)}">${esc(rowNote)}</span>
-                <div style="display:flex;gap:4px;"><button type="button" class="cm-btn cm-btn-sm" data-cm-probe-date="${esc(it.date)}" data-cm-probe-kind="${esc(it.kind)}" data-cm-probe-bars="${Number(it.m1_bars || 0)}" title="Run 5-step live MT5 verification probe & open side-by-side Plot">Verify &amp; Plot</button>${acts}</div>
-            </div>`;
-        }).join('') : '';
-        const closureRows = (expanded && showClosures && closures.length) ? closures.map((c) => {
-            const dLbl = c.end_date && c.end_date !== c.date ? `${c.date}..${c.end_date.slice(5)}` : c.date;
-            return `<div class="cm-vps-row" style="flex-wrap:wrap;padding:7px 11px;opacity:.9;">
-                <span class="mono" style="font-weight:700;min-width:108px;">${esc(dLbl)}</span>
-                <span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;">Valid · Auto-Closed</span>
-                <span class="cm-hf-stat" style="flex:1;min-width:140px;" title="${esc(c.note || '')}">${esc(c.note || '')}</span>
-                <div style="display:flex;gap:4px;"><button type="button" class="cm-btn cm-btn-sm" data-cm-probe-date="${esc(c.date)}" data-cm-probe-kind="${esc(c.kind)}" data-cm-probe-bars="0" title="Verify closure with 5-step probe & Plot">Verify &amp; Plot</button><button type="button" class="cm-btn cm-btn-sm" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}" title="Override auto-classification if you believe this was a real outage">Flag Real Issue</button></div>
-            </div>`;
-        }).join('') : '';
+            if (it.status === 'issue') bIssue.push(it);
+            else if (!vr) bUnver.push(it);
+            else if (vr._res === 'confirmed_empty') bEmpty.push(it);
+            else if (['unchanged_same_hcc', 'same_hcc_offset_diff', 'same_hcc_m1_partial'].includes(vr._res)) bSame.push(it);
+            else bRec.push(it);
+        }
+        const verAllItems = [...bSame, ...bEmpty, ...bRec];
+        const verAllDates = [...new Set(verAllItems.map((x) => String(x.date)))];
+        const verEmptyDates = bEmpty.map((x) => String(x.date));
+        const verSameDates = bSame.map((x) => String(x.date));
+        const verYrs = [...new Set(verAllDates.map((d) => d.slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort();
+        const verMethodLbl = verMeta?.method === 'copy_rates_from_pos' ? 'pos' : (verMeta?.method === 'strategy_tester' ? 'Tester M2' : (verMeta?.method === 'ea' ? 'EA' : String(verMeta?.method || 'pos')));
+        const allVerified = actionItems.length > 0 && bUnver.length === 0 && bIssue.length === 0;
+
+        // Top tab bar: ONLY show unverified Mark Valid / Weekends when not already cold-verified (zero triple-buttons!)
+        const unvWkndN = bUnver.filter((it) => { const d = new Date(`${it.date}T00:00:00Z`); return d.getUTCDay() === 0 || d.getUTCDay() === 6; }).length;
+        const repAllItems = items.filter((it) => it && (it.status === 'open' || it.status === 'issue' || !it.status) && /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')));
+        const repAllYrs = [...new Set(repAllItems.map((it) => Number(String(it.date).slice(0, 4))).filter((y) => y >= 1970))].sort((a, b) => a - b);
+        const repAllDts = [...new Set(repAllItems.map((it) => String(it.date)))].sort();
+        const barActs = expanded ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">
+            ${repAllYrs.length > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-repair-all-yrs="${esc(repAllYrs.join(','))}" data-cm-repair-all-dts="${esc(repAllDts.join(','))}" title="Re-download ${repAllYrs.length} open year(s) (${repAllDts.length} dates) on isolated C:\\MT5_Repair">Repair All Open (${repAllYrs.length} ${repAllYrs.length === 1 ? 'yr' : 'yrs'})</button>` : ''}
+            ${(!allVerified && unvWkndN > 0) ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk="weekends_only" title="Mark all open Sat/Sun gaps as Valid closures">Mark Weekends Valid (${unvWkndN})</button>` : ''}
+            ${(!allVerified && actionItems.length > 0 && verAllDates.length === 0) ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk="all_open" title="Mark all open gaps as Valid closures">Mark All Valid (${actionItems.length})</button>` : ''}
+        </div>` : '';
+
+        const tabBtn = (id, lbl, cnt) => `<button type="button" class="${effFilter === id ? 'active' : ''}" data-cm-anom-flt="${id}">${esc(lbl)}<span class="cm-av-cnt">${cnt}</span></button>`;
+        const fltBar = expanded ? `<div class="cm-av-bar">
+            <div class="cm-av-tabs">
+                ${tabBtn('actionable', 'Needs Review', actionItems.length)}
+                ${tabBtn('soft', 'Soft', softItems.length)}
+                ${tabBtn('valid', 'Valid', validItems.length)}
+                ${tabBtn('closures', 'Auto-Closed', cloN)}
+                ${tabBtn('all', 'All', items.length)}
+            </div>
+            ${barActs}
+        </div>` : '';
+
+        const sumDots = [];
+        if (bEmpty.length) sumDots.push(`<span class="cm-av-dotstat"><i class="cm-av-dot ok"></i>${bEmpty.length} empty</span>`);
+        if (bSame.length) sumDots.push(`<span class="cm-av-dotstat"><i class="cm-av-dot warn"></i>${bSame.length} same .hcc</span>`);
+        if (bRec.length) sumDots.push(`<span class="cm-av-dotstat"><i class="cm-av-dot ok"></i>${bRec.length} recovered</span>`);
+        const verBanner = (expanded && verAllDates.length > 0 && (effFilter === 'actionable' || effFilter === 'all')) ? `<div class="cm-av-summary">
+            <div class="cm-av-sum-l">
+                <span class="cm-av-sum-t">Cold Repair Verified</span>
+                <span class="cm-av-meta">${esc(`${verYrs.join(', ')} · ${verMethodLbl}`)}</span>
+                ${sumDots.join('')}
+            </div>
+            <button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk-dates="${esc(verAllDates.join(','))}" data-cm-anom-bulk-st="accepted" title="Mark all ${verAllDates.length} cold-verified open dates as Valid">Accept All ${verAllDates.length} Verified</button>
+        </div>` : '';
+
+        const bodyParts = [];
+        if (expanded) {
+            if (effFilter === 'actionable' && verAllDates.length > 0) {
+                bodyParts.push(_renderGroup('Flagged Real Issue', 'err', bIssue, verMap));
+                bodyParts.push(_renderGroup('Needs Cold Verification', 'mut', bUnver, verMap));
+                bodyParts.push(_renderGroup('Same .hcc · Open / DST Shift', 'warn', bSame, verMap,
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bSame.length} Valid</button><button type="button" class="cm-av-abtn err" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="issue">Flag ${bSame.length} Issue</button>`));
+                bodyParts.push(_renderGroup('Confirmed Empty on Fresh Pull', 'ok', bEmpty, verMap,
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(verEmptyDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bEmpty.length} Valid</button>`));
+                const bRecDates = bRec.map((x) => String(x.date));
+                bodyParts.push(_renderGroup('Recovered / Checked', 'ok', bRec, verMap,
+                    `<button type="button" class="cm-av-abtn ok" data-cm-anom-bulk-dates="${esc(bRecDates.join(','))}" data-cm-anom-bulk-st="accepted">Mark ${bRec.length} Valid</button>`));
+            } else if (shownItems.length) {
+                bodyParts.push(`${_COLS_HDR}${shownItems.map((it) => _renderAnomRow(it, verMap)).join('')}`);
+            }
+            if (showClosures && closures.length) {
+                if (!shownItems.length) bodyParts.push(_COLS_HDR);
+                bodyParts.push(closures.map((c) => {
+                    const dLbl = c.end_date && c.end_date !== c.date ? `${c.date}..${c.end_date.slice(5)}` : c.date;
+                    return `<div class="cm-av-grid cm-av-row is-clo" title="${esc(c.note || '')}">
+                        <span class="cm-av-dt">${esc(dLbl)}</span>
+                        <span class="cm-av-day">${esc(_dayShort(c.date))}</span>
+                        <span class="cm-av-type ok">Auto-Closed</span>
+                        <span class="cm-av-proof mut"><i class="cm-av-dot ok"></i><span>${esc(c.note || 'Expected broker closure')}</span></span>
+                        <span class="cm-av-delta">—</span>
+                        <div class="cm-av-acts"><button type="button" class="cm-av-abtn" data-cm-probe-date="${esc(c.date)}" data-cm-probe-kind="${esc(c.kind)}" data-cm-probe-bars="0">Plot</button><button type="button" class="cm-av-abtn err" data-cm-anom-status="issue" data-cm-anom-date="${esc(c.date)}" data-cm-anom-kind="${esc(c.kind)}">Issue</button></div>
+                    </div>`;
+                }).join(''));
+            }
+        }
         const provTxt = anomalies.ext_provider ? ` · ${anomalies.ext_provider}` : '';
         const chkTxt = anomalies.ext_checked_through ? ` · checked ${anomalies.ext_checked_through}` : '';
         const summaryParts = [];
@@ -404,67 +502,25 @@
         if (softN > 0) summaryParts.push(`${softN} soft`);
         summaryParts.push(`${accN} valid`);
         if (cloN > 0) summaryParts.push(`${cloN} auto-closed`);
-        const wkndOpenN = actionItems.filter((it) => { const d = new Date(`${it.date}T00:00:00Z`); const w = d.getUTCDay(); return w === 0 || w === 6; }).length;
-        const repAllItems = items.filter((it) => it && (it.status === 'open' || it.status === 'issue' || !it.status) && /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')));
-        const repAllYrs = [...new Set(repAllItems.map((it) => Number(String(it.date).slice(0, 4))).filter((y) => y >= 1970))].sort((a, b) => a - b);
-        const repAllDts = [...new Set(repAllItems.map((it) => String(it.date)))].sort();
-        const bulkActs = expanded && (actionItems.length > 0 || repAllYrs.length > 0)
-            ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">${repAllYrs.length > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-repair-all-yrs="${esc(repAllYrs.join(','))}" data-cm-repair-all-dts="${esc(repAllDts.join(','))}" title="1-click cold .hcc re-download on isolated C:\\MT5_Repair for all ${repAllYrs.length} open year(s) (${repAllDts.length} dates)">Repair All Open (${repAllYrs.length} yrs)</button>` : ''}${wkndOpenN > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk="weekends_only" title="Mark all open Sat/Sun missing days as Valid broker closures">Mark Weekends Valid (${wkndOpenN})</button>` : ''}${actionItems.length > 0 ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk="all_open" title="Mark all open hard gaps as Valid closures">Mark All Valid (${actionItems.length})</button>` : ''}</div>`
-            : '';
-        const fltBar = expanded ? `<div class="cm-anom-tabs" style="align-items:center;flex-wrap:wrap;">
-            <button type="button" class="${effFilter === 'actionable' ? 'active' : ''}" data-cm-anom-flt="actionable">Needs Review (${actionItems.length})</button>
-            <button type="button" class="${effFilter === 'soft' ? 'active' : ''}" data-cm-anom-flt="soft">Soft (${softItems.length})</button>
-            <button type="button" class="${effFilter === 'valid' ? 'active' : ''}" data-cm-anom-flt="valid">Valid (${validItems.length})</button>
-            <button type="button" class="${effFilter === 'closures' ? 'active' : ''}" data-cm-anom-flt="closures">Auto-Closed (${cloN})</button>
-            <button type="button" class="${effFilter === 'all' ? 'active' : ''}" data-cm-anom-flt="all">All (${items.length})</button>
-            ${bulkActs}
-        </div>` : '';
-        const verEmptyDates = [], verSameDates = [], verRecDates = [], verOtherDates = [];
-        for (const it of actionItems) {
-            const dStr = String(it.date || '');
-            const vr = verMap.get(dStr);
-            if (!vr) continue;
-            if (vr._res === 'confirmed_empty') verEmptyDates.push(dStr);
-            else if (['unchanged_same_hcc', 'same_hcc_offset_diff', 'same_hcc_m1_partial'].includes(vr._res)) verSameDates.push(dStr);
-            else if (vr._res === 'recovered') verRecDates.push(dStr);
-            else verOtherDates.push(dStr);
-        }
-        const verAllDates = [...new Set([...verEmptyDates, ...verSameDates, ...verRecDates, ...verOtherDates])];
-        const verYrs = [...new Set(verAllDates.map((d) => d.slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort();
-        const verMethodLbl = verMeta?.method === 'copy_rates_from_pos' ? 'pos' : (verMeta?.method === 'strategy_tester' ? 'Tester M2' : (verMeta?.method === 'ea' ? 'EA' : String(verMeta?.method || 'pos')));
-        const verParts = [];
-        if (verEmptyDates.length) verParts.push(`${verEmptyDates.length} empty`);
-        if (verSameDates.length) verParts.push(`${verSameDates.length} same .hcc`);
-        if (verRecDates.length) verParts.push(`${verRecDates.length} resolved`);
-        if (verOtherDates.length) verParts.push(`${verOtherDates.length} checked`);
-        const verBtns = [];
-        if (verEmptyDates.length) verBtns.push(`<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk-dates="${esc(verEmptyDates.join(','))}" data-cm-anom-bulk-st="accepted" title="Mark all cold-confirmed empty dates Valid">Mark ${verEmptyDates.length} Empty Valid</button>`);
-        if (verSameDates.length) verBtns.push(`<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="accepted" title="Mark all identical-.hcc sparse/DST dates Valid">Mark ${verSameDates.length} Same-.hcc Valid</button>`);
-        if (verRecDates.length) verBtns.push(`<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk-dates="${esc(verRecDates.join(','))}" data-cm-anom-bulk-st="accepted" title="Mark all recovered dates Valid">Mark ${verRecDates.length} Resolved Valid</button>`);
-        if (verAllDates.length > 1) verBtns.push(`<button type="button" class="cm-btn cm-btn-sm" data-cm-anom-bulk-dates="${esc(verAllDates.join(','))}" data-cm-anom-bulk-st="accepted" title="Accept all cold-verified open dates as Valid">Accept All ${verAllDates.length} Verified</button>`);
-        if (verSameDates.length) verBtns.push(`<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-anom-bulk-dates="${esc(verSameDates.join(','))}" data-cm-anom-bulk-st="issue" title="Flag identical-.hcc sparse/DST dates as Real Issue">Flag ${verSameDates.length} Issue</button>`);
-        const verBanner = (expanded && verAllDates.length > 0) ? `<div class="cm-guard-bar" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--cm-border,#e2e8f0);background:rgba(16,185,129,.06);">
-            <span class="cm-pill ok" style="height:20px;font-size:10px;padding:0 8px;">${esc(`Cold Repair Verified (${verYrs.join(', ')} · ${verMethodLbl}) · ${verParts.join(' · ')}`)}</span>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">${verBtns.join('')}</div>
-        </div>` : '';
+        const cardCls = issueN > 0 ? ' is-err' : ((hardN > 0 && !allVerified) ? ' is-warn' : '');
+        const pillCls = issueN > 0 ? 'err' : ((hardN > 0 && !allVerified) ? 'warn' : 'ok');
         const emptyMsg = effFilter === 'closures' ? 'No auto-classified holiday closures recorded.'
             : (effFilter === 'actionable' ? 'All clear — zero unexplained missing-day gaps.' : 'No entries match this filter.');
-        const listCls = embeddedTab ? 'cm-anom-list' : 'cm-vps-list';
-        return `<div class="cm-vps-inv" style="${hardN > 0 ? 'border-color:rgba(217,119,6,.45);' : ''}">
-            <div class="cm-anom-hd">
-                <div class="cm-anom-hd-l">
-                    <span class="cm-hf-lbl">MT5 Integrity Anomalies</span>
-                    <span class="cm-pill ${hardN > 0 ? (issueN > 0 ? 'err' : 'warn') : 'ok'}">${esc(summaryParts.join(' · '))}</span>
-                    <span class="cm-hf-stat">${esc(`Ext 1D${provTxt}${chkTxt}`)}</span>
+        const bodyHtml = bodyParts.filter(Boolean).join('');
+        return `<div class="cm-av-card${cardCls}">
+            <div class="cm-av-hd">
+                <div class="cm-av-hd-l">
+                    <span class="cm-av-title">Integrity Anomalies</span>
+                    <span class="cm-pill ${pillCls}" style="height:20px;font-size:10px;padding:0 8px;">${esc(summaryParts.join(' · '))}</span>
                 </div>
-                ${embeddedTab ? '' : `<div class="cm-anom-hd-r">
-                    ${(expanded && cloN > 0) ? `<button id="tv-cm-anom-closures-toggle" type="button" class="cm-btn cm-btn-sm">${closuresOpen ? 'Hide Closures' : `Closures (${cloN})`}</button>` : ''}
-                    <button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length + cloN})`}</button>
-                </div>`}
+                <div class="cm-anom-hd-r">
+                    <span class="cm-av-meta">${esc(`Ext 1D${provTxt}${chkTxt}`)}</span>
+                    ${embeddedTab ? '' : `${(expanded && cloN > 0) ? `<button id="tv-cm-anom-closures-toggle" type="button" class="cm-btn cm-btn-sm">${closuresOpen ? 'Hide Closures' : `Closures (${cloN})`}</button>` : ''}<button id="tv-cm-anom-toggle" type="button" class="cm-btn cm-btn-sm">${expanded ? 'Hide' : `Show (${items.length + cloN})`}</button>`}
+                </div>
             </div>
             ${fltBar}
             ${verBanner}
-            ${expanded ? `<div id="tv-cm-anom-body" class="${listCls}">${(rows || closureRows) ? `${rows}${closureRows}` : `<div class="cm-ci-empty" style="padding:14px;text-align:center;">${esc(emptyMsg)}</div>`}</div>` : ''}
+            ${expanded ? `<div id="tv-cm-anom-body" class="cm-av-body">${bodyHtml || `<div class="cm-ci-empty" style="padding:18px;text-align:center;">${esc(emptyMsg)}</div>`}</div>` : ''}
         </div>`;
     }
 
