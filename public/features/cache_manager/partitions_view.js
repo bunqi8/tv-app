@@ -250,6 +250,12 @@
         const fltPill = (id, lbl) => (id === 'all' || counts[id] > 0 || flt === id)
             ? `<button type="button" class="${flt === id ? 'active' : ''}" data-cm-part-flt="${id}">${lbl} (${counts[id]})</button>`
             : '';
+        const curYr = new Date().getUTCFullYear();
+        const prevYr = curYr - 1;
+        const sealedYrs = allRows.filter((r) => Boolean(r.he) && /^\d{4}$/.test(r.pid)).map((r) => Number(r.pid)).sort((a, b) => a - b);
+        const missPastYrs = isYearly ? allRows.filter((r) => !r.he && /^\d{4}$/.test(r.pid) && Number(r.pid) < curYr).map((r) => Number(r.pid)).sort((a, b) => a - b) : [];
+        const syncLbl = !sealedYrs.length ? `Full Sync (→ ${prevYr})` : (missPastYrs.length ? `Catch Up (${missPastYrs[0]} → ${prevYr})` : `✓ Synced Thru ${prevYr}`);
+        const syncDone = Boolean(sealedYrs.length && !missPastYrs.length);
         const toolbarHtml = `<div class="cm-ptbar">
             <div class="cm-anom-tabs">
                 ${fltPill('all', 'All')}
@@ -273,9 +279,10 @@
                     <option value="fewest"${sortBy === 'fewest' ? ' selected' : ''}>Fewest Bars</option>
                     <option value="issues"${sortBy === 'issues' ? ' selected' : ''}>Most Issues</option>
                 </select>
-                ${isYearly && isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm cm-btn-pri" title="1D → 1m (skips sealed HF years) → uploads newly completed contiguous years">Smart Sync</button>` : ''}
+                ${isYearly && isMt5 ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-sm ${syncDone ? '' : 'cm-btn-pri'}" title="Single-pass sync: skips already-sealed HF years and uploads newly closed contiguous years">${esc(syncLbl)}</button>` : ''}
                 <button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare All</button>
-                ${isMt5 && counts.missing > 0 ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">DL Missing (${counts.missing})</button>` : ''}
+                ${!isMonthly2m && isMt5 && counts.cloud > 0 ? `<button id="tv-cm-batch-cloud-all" type="button" class="cm-btn cm-btn-sm" title="Load sealed HF chunks into Browser OPFS (0 MT5 load)">Load Cloud (${counts.cloud})</button>` : ''}
+                ${!isMt5 && counts.missing > 0 ? `<button id="tv-cm-missing-yrs" type="button" class="cm-btn cm-btn-sm">DL Missing (${counts.missing})</button>` : ''}
                 ${isMt5 && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>
         </div>`;
@@ -367,7 +374,7 @@
             <div class="cm-batch-acts">
                 <button id="tv-cm-batch-cmp" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Compare (${selRows.length})</button>
                 ${missingSelN ? `<button id="tv-cm-batch-dl" type="button" class="cm-btn cm-btn-sm">Download (${missingSelN})</button>` : ''}
-                ${isMt5 ? `<button id="tv-cm-batch-mt5" type="button" class="cm-btn cm-btn-sm">Pull MT5 (${selRows.length})</button>` : ''}
+                ${isMt5 ? `<button id="tv-cm-batch-mt5" type="button" class="cm-btn cm-btn-sm" title="Advanced: MT5 walks backward from now to the oldest selected chunk">Re-pull MT5 (${selRows.length})</button>` : ''}
                 ${evictableN ? `<button id="tv-cm-batch-evict" type="button" class="cm-btn cm-btn-sm cm-btn-warn" title="Deletes local browser copy only — Cloud Archive on HF stays untouched">Evict Local (${evictableN})</button>` : ''}
                 <button id="tv-cm-batch-clear" type="button" class="cm-btn cm-btn-sm">Clear</button>
             </div>
@@ -395,6 +402,23 @@
         });
         modal.querySelectorAll('[data-cm-jump-int]').forEach((b) => {
             b.onclick = (e) => { e.stopPropagation(); state.anomFilter = b.getAttribute('data-cm-jump-flt') || 'actionable'; state.subtab = 'integrity'; redraw(); };
+        });
+        modal.querySelector('#tv-cm-batch-cloud-all')?.addEventListener('click', () => {
+            const pids = Object.keys(hfBucket).filter((p) => hfBucket[p]?.sealed === true && !pMap[p]).sort().reverse();
+            if (!pids.length) return;
+            runBusy(`Loading ${pids.length} chunk(s) from HF Cloud (0 MT5 load)…`, async ({ signal, onProgress }) => {
+                let bars = 0; const errs = [];
+                for (let i = 0; i < pids.length; i++) {
+                    if (signal?.aborted) return { ok: false, aborted: true, barsCount: bars };
+                    const pid = pids[i], b = root.TVPartitionPlan?.partitionBoundsMs?.(selected.res, pid);
+                    if (!b) continue;
+                    onProgress({ done: i, total: pids.length, bars, label: `${selected.symbol} · ${pid} (${i + 1}/${pids.length})` });
+                    const out = await fetchRangeForSeries(selected.broker, selected.symbol, selected.res, Math.floor(b.startMs / 1000), Math.min(nowSec, Math.floor((b.endMs - 1) / 1000)), false, { signal, onlyPartId: pid });
+                    bars += Number(out?.barsCount || 0);
+                    if (!out?.ok && out?.error) errs.push(`${pid}: ${out.error}`);
+                }
+                return { ok: errs.length === 0, barsCount: bars, error: errs[0] || '' };
+            });
         });
         modal.querySelector('#tv-cm-batch-clear')?.addEventListener('click', () => { selSet.clear(); redraw(); });
         modal.querySelector('#tv-cm-batch-cmp')?.addEventListener('click', () => {

@@ -164,9 +164,10 @@
 
         const btns = !localPart
             ? (hfEntry
-                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Cloud</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Bypass Hugging Face and pull directly from Live MT5">Pull from MT5</button>` : ''}`
-                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from ${isMt5 ? 'MT5' : 'Broker'}</button>`)
-            : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ ${isMt5 ? 'MT5' : 'Broker'}</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Bypass Hugging Face and compare fresh bytes directly from MT5">Force Pull MT5</button>` : ''}`;
+                ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}">Download from Cloud (0 VPS load)</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: MT5 walks backward [${esc(pid)}..now] even for 1 chunk">Re-pull Single (MT5)</button>` : ''}`
+                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-dl="${esc(pid)}" title="${isMt5 ? 'MT5 downloads backward from now to this chunk' : ''}">Download ${isMt5 ? '(MT5)' : 'from Broker'}</button>`)
+            : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-part-verify="${esc(pid)}">Compare w/ ${isMt5 ? 'MT5' : 'Broker'}</button>${isMt5 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-part-mt5="${esc(pid)}" title="Rare override: bypasses HF and pulls [${esc(pid)}..now] from MT5">Re-pull Single (MT5)</button>` : ''}`;
+        const mt5WalkNote = isMt5 ? `<div class="cm-5s-note" style="font-size:10px;opacity:.9;">${tfDir === '5S' ? `Note: Pulling a single past month from MT5 downloads [${esc(pid)}..now] backward (heavy). Prefer Cloud Archive (HF CDN) — zero VPS load.` : `Note: Pulling a single past year from MT5 downloads [${/^\d{4}$/.test(pid) ? `${Number(pid) - 1}..` : ''}${esc(pid)}..now] backward. Prefer Full Sync / Catch Up once on Partitions.`}</div>` : '';
 
         return `<div class="cm-ci">
             <div class="cm-ci-hd">
@@ -184,7 +185,7 @@
                 <div class="cm-ci-col"><div class="cm-ci-ct">Cloud Archive (HF)</div>${hfHtml}</div>
                 <div class="cm-ci-col"><div class="cm-ci-ct">MT5 VPS Disk</div>${vpsHtml}</div>
             </div>
-            <div class="cm-ci-acts">${btns}</div>
+            <div class="cm-ci-acts">${btns}</div>${mt5WalkNote}
         </div>`;
     }
 
@@ -194,7 +195,7 @@
         const cpKeys = Object.keys(vpsStats?.checkpoints_5s || {});
         const cpNote = cpKeys.length ? ` · Resuming ${cpKeys.map((k) => `${k} (${vpsStats.checkpoints_5s[k].days_done}d)`).join(', ')}` : '';
         const dryTxt = dryInfo
-            ? `Queue: ${dryInfo.todo_months?.length ? `${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length} mo)` : 'Up to date'} · Safe .tkc delete ≤ ${dryInfo.watermark_ym || 'none'} · Protected prev: ${dryInfo.prev_ym_protected}`
+            ? `Queue: ${dryInfo.todo_months?.length ? `${dryInfo.todo_months[0]}..${dryInfo.todo_months[dryInfo.todo_months.length - 1]} (${dryInfo.todo_months.length} mo)` : 'Up to date'} · Protected prev: ${dryInfo.prev_ym_protected}`
             : '';
         return `<div class="cm-5s-steps">
             <div class="cm-5s-step">
@@ -204,16 +205,16 @@
                     ${hasKeys ? `<button id="tv-cm-diff-full" type="button" class="cm-btn cm-btn-sm">Compare Cached</button>` : ''}
                     ${skipHfHtml || ''}
                 </div>
-                <span class="cm-5s-note">Loads only last full month + current month into browser cache (3rd oldest auto-removed). Click any month tile below to inspect size, ticks, or resume status.</span>
+                <span class="cm-5s-note">Loads only last full month + current month into browser cache (0 hot .tkc deletes on live workers). Click any month tile below to load from Cloud (HF CDN).</span>
             </div>
             <div class="cm-5s-step">
-                <div class="cm-5s-sh"><span class="cm-step-num">2</span><b>Archive Older Months to Cloud</b><span class="cm-hf-stat">VPS Ticks: ${esc(tkcTotal)}${esc(cpNote)}</span></div>
+                <div class="cm-5s-sh"><span class="cm-step-num">2</span><b>Single-Pass Archive (Isolated C:\\MT5_Repair)</b><span class="cm-hf-stat">VPS Ticks: ${esc(tkcTotal)}${esc(cpNote)}</span></div>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <input id="tv-cm-5s-from" type="month" class="cm-inp" style="height:24px;width:128px;" value="${esc(dYm)}" title="Earliest month for contiguous oldest-first 5s archival" />
+                    <input id="tv-cm-5s-from" type="month" class="cm-inp" style="height:24px;width:128px;" value="${esc(dYm)}" title="Earliest month for single-pass contiguous 5s backfill" />
                     <button id="tv-cm-5s-dry" type="button" class="cm-btn cm-btn-sm">Check Queue</button>
-                    <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Run Batch (≤6 mo)</button>
+                    <button id="tv-cm-5s-run" type="button" class="cm-btn cm-btn-sm cm-btn-pri">Backfill 5s (Start → Prev-2)</button>
                 </div>
-                ${dryTxt ? `<span class="cm-5s-note" style="color:var(--fr-acc);font-weight:600;">${esc(dryTxt)}</span>` : `<span class="cm-5s-note">Builds 5s bars day-by-day (saved to .days/ checkpoints), commits atomically oldest → newest, deletes staged files immediately, and pauses safely if VPS disk drops below 25 GB. Older .tkc files delete only ≤ contiguous HF watermark.</span>`}
+                ${dryTxt ? `<span class="cm-5s-note" style="color:var(--fr-acc);font-weight:600;">${esc(dryTxt)}</span>` : `<span class="cm-5s-note">MT5 always downloads [start..now] backward even for 1 day — run once contiguously in <b>C:\\MT5_Repair</b> (Algo OFF, skips already-sealed HF months, optional Model=4 pre-warm for BTC/ETH/XAU, ≥25 GB guard, wipes .tkc to 0 B once after atomic HF push).</span>`}
             </div>
         </div>`;
     }

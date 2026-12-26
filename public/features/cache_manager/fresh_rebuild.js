@@ -482,14 +482,16 @@
 
     function bindControls(modal, { selected, redraw, onDoneCaches, fetchRangeForSeries, hfMan, anomalies, defaultYm, repoUrl }) {
         if (!selected || !isMt5Broker(selected.broker)) return;
-        modal.querySelector('#tv-cm-fresh-rebuild')?.addEventListener('click', () => {
-            const is5s = String(selected.res || '').toUpperCase() === '5S';
-            if (is5s) {
-                const pr = check5sPrerequisite({ hfMan, sel: selected, anomalies });
-                if (!pr.ready) return;
-            }
-            openConfirm(selected, is5s ? '5s' : '1d1m', { defaultYm, repoUrl });
-            redraw();
+        modal.querySelectorAll('#tv-cm-fresh-rebuild, [data-cm-fresh-rebuild]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const is5s = String(selected.res || '').toUpperCase() === '5S';
+                if (is5s) {
+                    const pr = check5sPrerequisite({ hfMan, sel: selected, anomalies });
+                    if (!pr.ready) return;
+                }
+                openConfirm(selected, is5s ? '5s' : '1d1m', { defaultYm, repoUrl });
+                redraw();
+            });
         });
         modal.querySelectorAll('#tv-cm-rb-cancel, #tv-cm-rb-close').forEach((b) => {
             b.onclick = () => { if (!_abort) { _job = null; redraw(); } };

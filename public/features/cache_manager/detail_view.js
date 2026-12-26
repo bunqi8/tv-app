@@ -72,18 +72,54 @@
         const unusedNotice = !isBaseTF(sel.res) ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">Unused legacy timeframe</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Charts automatically build this from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5s' : '1m')} data. Safe to delete.</div></div><button id="tv-cm-del-sel" type="button" class="cm-btn cm-btn-danger">${confirmDel ? 'Confirm Delete?' : 'Delete'}</button></div>` : '';
         const gapAlert = todos.length ? `<div class="cm-alert"><div><strong style="color:var(--fr-warn);">${todos.length} missing interval${todos.length === 1 ? '' : 's'} detected</strong><div style="font-size:11px;color:var(--fr-mut);margin-top:2px;">Newest: ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</div></div><button type="button" id="tv-cm-fill-gaps" data-cm-action="fill-gaps" class="cm-btn cm-btn-pri">Repair Gaps</button></div>` : '';
 
-        return `${reviewHtml}${h.repairQueueHtml || ''}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.tiersHtml || ''}
-        <div class="cm-kpis">
-            <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
-            <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
-            <div class="cm-kpi"><span class="cm-kl">Retention</span><span class="cm-kv">${esc(ret.main)}</span><span class="cm-ks">${esc(ret.sub)}</span></div>
-        </div>
-        <div class="cm-card">
-            <div class="cm-card-hd"><span class="cm-card-title">Coverage Timeline</span><span style="font-size:11px;color:${todos.length ? 'var(--fr-warn)' : 'var(--fr-ok)'};font-weight:700;">${todos.length ? `${todos.length} gap${todos.length === 1 ? '' : 's'}` : 'Continuous · No gaps'}</span></div>
-            <div class="cm-tl-big"><span class="cm-tl-fill"></span>${gapTicks}</div>
-            <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--fr-mut);font-variant-numeric:tabular-nums;"><span>${sel.spanStartSec ? esc(fmtIst(sel.spanStartSec)) : '—'}</span><span>${sel.spanEndSec ? esc(fmtIst(sel.spanEndSec)) : '—'}</span></div>
-        </div>
-        <div class="cm-card">
+        const isMt5 = String(sel.broker || '').toUpperCase().startsWith('MT5');
+        const resU = String(sel.res || '').toUpperCase();
+        const is5s = resU === '5S' || resU.endsWith('S');
+        const is1d = resU === 'D' || resU === '1D';
+        const curYr = new Date().getUTCFullYear();
+        const prevYr = curYr - 1;
+        const hfTfs = h.hfMan?.timeframes || {};
+        const sealed1m = Object.entries(hfTfs['1m'] || {}).filter(([k, v]) => /^\d{4}$/.test(k) && v?.sealed === true).map(([k]) => Number(k)).sort((a, b) => a - b);
+        const sealed5s = Object.entries(hfTfs['5S'] || {}).filter(([k, v]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k) && v?.sealed === true).map(([k]) => k).sort();
+        const has1dHf = Boolean(hfTfs['1D']?.all?.sealed === true);
+        const incYr = Number(h.hfMan?.inception_year || h.dailyInceptionYear || sel.inceptionYear || (sealed1m.length ? sealed1m[0] : 0));
+        const miss1m = (incYr >= 1970 && incYr <= prevYr) ? Array.from({ length: prevYr - incYr + 1 }, (_, i) => incYr + i).filter((y) => !sealed1m.includes(y)) : [];
+        const syncCardHtml = isMt5 ? (() => {
+            const stPill = is5s
+                ? (sealed5s.length ? `<span class="cm-pill ok">✓ 5s Archived thru ${esc(sealed5s[sealed5s.length - 1])}</span>` : `<span class="cm-pill mut">5s Not Archived Yet</span>`)
+                : (is1d
+                    ? (has1dHf && !miss1m.length && sealed1m.length ? `<span class="cm-pill ok">✓ 1D + 1m Verified</span>` : (has1dHf ? `<span class="cm-pill info">✓ 1D Archived on HF</span>` : `<span class="cm-pill mut">1D Not Verified on HF</span>`))
+                    : (sealed1m.length && !miss1m.length
+                        ? `<span class="cm-pill ok">✓ Verified ${esc(sealed1m[0])}–${esc(sealed1m[sealed1m.length - 1])}</span>`
+                        : (sealed1m.length
+                            ? `<span class="cm-pill warn">Missing: ${esc(miss1m.slice(0, 4).join(', '))}${miss1m.length > 4 ? ` +${miss1m.length - 4}` : ''}</span>`
+                            : `<span class="cm-pill mut">Not Verified on HF</span>`)));
+            const primaryAct = is5s
+                ? `<button type="button" class="cm-btn cm-btn-pri cm-btn-sm" data-cm-subtab="partitions">Open 5s Backfill →</button>`
+                : (sealed1m.length && miss1m.length
+                    ? `<button id="tv-cm-sync-inc-full" type="button" class="cm-btn cm-btn-pri cm-btn-sm">Catch Up (${esc(miss1m[0])} → ${prevYr})</button>`
+                    : (!sealed1m.length
+                        ? `<button type="button" data-cm-fresh-rebuild="1" class="cm-btn cm-btn-pri cm-btn-sm">Full Sync (Inception → Now)</button>`
+                        : `<button type="button" class="cm-btn cm-btn-sm" data-cm-subtab="partitions">View Partitions →</button>`));
+            const hint = is5s
+                ? 'MT5 always walks backward [start_month..now] even for 1 day — run one contiguous pass in isolated C:\\MT5_Repair after 1D + 1m are verified.'
+                : 'MT5 always walks backward [Y-1..now] even for 1 year. One verified oldest→newest pass eliminates repeated downloads; rollovers fetch only newly closed years.';
+            return `<div class="cm-card">
+                <div class="cm-card-hd"><span class="cm-card-title">Single-Pass Sync &amp; Archive</span>${stPill}</div>
+                <div style="font-size:11px;color:var(--fr-mut);line-height:1.4;">${hint}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${primaryAct}${h.skipHfHtml || ''}</div>
+                <details style="margin-top:4px;font-size:10.5px;color:var(--fr-mut);">
+                    <summary style="cursor:pointer;font-weight:600;user-select:none;">Advanced / Rare: Custom date range</summary>
+                    <div class="cm-range-row" style="margin-top:7px;">
+                        <input id="tv-cm-from" type="date" class="cm-inp" value="${defFrom}" />
+                        <span style="color:var(--fr-mut);">→</span>
+                        <input id="tv-cm-to" type="date" class="cm-inp" value="${defTo}" />
+                        <button id="tv-cm-fetch-range" type="button" class="cm-btn cm-btn-sm">Download Missing</button>
+                        <button id="tv-cm-force-range" type="button" class="cm-btn cm-btn-sm" title="Downloads fresh data and compares before changing local files (default = Keep Existing)">Re-download &amp; Compare</button>
+                    </div>
+                </details>
+            </div>`;
+        })() : `<div class="cm-card">
             <div class="cm-card-hd">
                 <span class="cm-card-title">Download or Update Range</span>
                 <div style="display:flex;gap:4px;">
@@ -99,9 +135,21 @@
                 <input id="tv-cm-to" type="date" class="cm-inp" value="${defTo}" />
                 <button id="tv-cm-fetch-range" type="button" class="cm-btn cm-btn-pri cm-btn-sm">Download Missing</button>
                 <button id="tv-cm-force-range" type="button" class="cm-btn cm-btn-sm" title="Downloads fresh data and compares before changing local files (default = Keep Existing)">Re-download &amp; Compare</button>
-                ${String(sel.broker || '').toUpperCase().startsWith('MT5') && h.skipHfHtml ? h.skipHfHtml : ''}
             </div>
         </div>`;
+
+        return `${reviewHtml}${h.repairQueueHtml || ''}${h.rebuildHtml || ''}${unusedNotice}${gapAlert}${h.inceptionHtml || ''}${h.tiersHtml || ''}
+        <div class="cm-kpis">
+            <div class="cm-kpi"><span class="cm-kl">Coverage</span><span class="cm-kv" title="${esc(sel.spanStartSec ? `${fmtIst(sel.spanStartSec)} → ${fmtIst(sel.spanEndSec)}` : '')}">${esc(spanDays)}</span><span class="cm-ks">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'Empty'}<br>${sel.isEndReached ? 'Earliest history reached' : 'More loads on scroll'}</span></div>
+            <div class="cm-kpi"><span class="cm-kl">Data Size</span><span class="cm-kv">${esc(fmtBytes(totBytes))}</span><span class="cm-ks">${esc(fmtBarsCompact(totBars))} bars (${totBars.toLocaleString()})<br>${esc(storageSub)}</span></div>
+            <div class="cm-kpi"><span class="cm-kl">Retention</span><span class="cm-kv">${esc(ret.main)}</span><span class="cm-ks">${esc(ret.sub)}</span></div>
+        </div>
+        <div class="cm-card">
+            <div class="cm-card-hd"><span class="cm-card-title">Coverage Timeline</span><span style="font-size:11px;color:${todos.length ? 'var(--fr-warn)' : 'var(--fr-ok)'};font-weight:700;">${todos.length ? `${todos.length} gap${todos.length === 1 ? '' : 's'}` : 'Continuous · No gaps'}</span></div>
+            <div class="cm-tl-big"><span class="cm-tl-fill"></span>${gapTicks}</div>
+            <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--fr-mut);font-variant-numeric:tabular-nums;"><span>${sel.spanStartSec ? esc(fmtIst(sel.spanStartSec)) : '—'}</span><span>${sel.spanEndSec ? esc(fmtIst(sel.spanEndSec)) : '—'}</span></div>
+        </div>
+        ${syncCardHtml}`;
     }
 
     function renderPartitionsTab(sel, h) {
