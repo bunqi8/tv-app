@@ -250,6 +250,20 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         });
         assert.match(aHtml, /Mark Weekends Valid \(2\)/);
         assert.match(aHtml, /Mark All Valid \(3\)/);
+
+        // Method selector exposes pos / Strategy Tester (Model=2) / EA and badges render cleanly
+        RQ.setDownloadMethod('strategy_tester');
+        assert.equal(RQ.getDownloadMethod(), 'strategy_tester');
+        const mHtml = RQ.renderQueueHtml({ ...stDup, recent_jobs: [{ ...stDup.recent_jobs[0], download_method: 'ea', result: { ...stDup.recent_jobs[0].result, parked_ready: true } }] });
+        assert.match(mHtml, /Strategy Tester \(Model=2\)/);
+        assert.match(mHtml, /Expert Advisor \(EA\)/);
+        assert.match(mHtml, />EA<\/span>/);
+        const sel = { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1' };
+        FRB.openConfirm(sel, '1d1m');
+        const cHtml = FRB.renderPanelHtml(sel);
+        assert.match(cHtml, /C:\\MT5_Repair method:/);
+        assert.match(cHtml, /cross pairs may also pull EURUSD/);
+        RQ.setDownloadMethod('copy_rates_from_pos');
     } finally {
         globalThis.TVCacheHfControls = prevHf;
     }

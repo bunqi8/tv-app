@@ -177,7 +177,8 @@
                 { name: '3. Atomic HF Replace + 0 B Wipe', status: 'pending', detail: 'Wipes .hcc/.hc/.tkc after commit' },
             ];
             _maybeRedraw(onUpdate, true);
-            const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild' });
+            const dlMethod = rqUi.getDownloadMethod?.() || 'copy_rates_from_pos';
+            const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild', downloadMethod: dlMethod });
             if (!enq.ok) {
                 _setStage(0, { status: 'err', detail: enq.error || 'Enqueue failed' });
                 job.status = 'error'; job.finishedAt = Date.now();
@@ -478,6 +479,11 @@
                             <li><b>Only if 0 unexplained gaps:</b> atomically replaces Hugging Face, then wipes <b>100% of .hcc/.hc/.tkc to 0 B</b> before next ticker.</li>
                            </ol>`}
                     ${estLine}
+                    ${!is5s && root.TVCacheRepairQueueUI?.renderMethodSelectHtml ? `<div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;font-size:10.5px;">
+                        <label style="color:var(--fr-mut);font-weight:600;">C:\\MT5_Repair method:</label>
+                        ${root.TVCacheRepairQueueUI.renderMethodSelectHtml('tv-cm-rb-method')}
+                        <span style="color:var(--fr-mut);">${esc(root.TVCacheRepairQueueUI.methodHint?.(root.TVCacheRepairQueueUI.getDownloadMethod?.()) || '')}</span>
+                    </div>` : ''}
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                     <button id="tv-cm-rb-confirm" type="button" class="cm-btn cm-btn-sm cm-btn-pri">${is5s ? 'Confirm Fresh 5s Rebuild' : 'Confirm Fresh Rebuild'}</button>
@@ -565,6 +571,10 @@
         });
         modal.querySelector('#tv-cm-rb-accept-finish')?.addEventListener('click', () => {
             acceptGapsAndFinish(redraw, { onDoneCaches });
+        });
+        modal.querySelector('#tv-cm-rb-method')?.addEventListener('change', (e) => {
+            root.TVCacheRepairQueueUI?.setDownloadMethod?.(e.target.value);
+            redraw();
         });
         modal.querySelector('#tv-cm-rb-confirm')?.addEventListener('click', () => {
             if (!_job) return;

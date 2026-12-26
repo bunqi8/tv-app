@@ -25,10 +25,22 @@
         return n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB/s` : (n >= 1024 ? `${Math.round(n / 1024)} KB/s` : '');
     };
     const typeLbl = (j) => (j?.job_type === 'fresh_rebuild' ? 'Fresh Rebuild' : (j?.job_type === 'backfill_5s' ? '5s Backfill' : 'Gap Repair'));
+    const normMethod = (m) => {
+        const s = String(m || '').trim().toLowerCase();
+        if (s === 'strategy_tester' || s === 'tester' || s === 'm2') return 'strategy_tester';
+        if (s === 'ea' || s === 'expert') return 'ea';
+        return 'copy_rates_from_pos';
+    };
+    const methodShort = (m) => ({ copy_rates_from_pos: 'pos', strategy_tester: 'Tester M2', ea: 'EA' }[normMethod(m)] || 'pos');
+    const methodHint = (m) => ({
+        copy_rates_from_pos: 'Fastest · Python D1+M1 read · 0 .hc bloat · no cross-pull',
+        strategy_tester: 'Model=2 + ExpertMACD (good for stubborn years · cross pairs may also pull EURUSD)',
+        ea: 'Read-only TVRepairPull.ex5 in Session 2 (Algo OFF · slower on 30+ yr FX)',
+    }[normMethod(m)] || '');
     const phaseLbl = (p) => ({
         queued: 'Queued', preparing: 'Preparing', auto_provisioning: 'Auto-setup',
         checking_prereq: 'Checking Prereqs', connecting: 'Connecting',
-        warming_tester_m2: 'Tester M2 Warmup', warming_tester_m4: 'Tester M4 Tick Warmup',
+        warming_tester_m2: 'Tester M2 Warmup', warming_tester_m4: 'Tester M4 Tick Warmup', warming_ea: 'EA Session 2 Pull',
         downloading_1d: 'Downloading 1D', verifying_ext_1d: 'Checking Ext 1D',
         downloading_1m: 'Downloading 1m', downloading_5s: 'Downloading 5s',
         rebuilding_cold: 'Cold Rebuild', fetching_fresh_hcc: 'Fetching .hcc',
@@ -45,6 +57,15 @@
     let _histOpen = false;
     let _dismissed = new Set();
     let _bwTrack = new Map();
+    let _dlMethod = 'copy_rates_from_pos';
+
+    function renderMethodSelectHtml(idAttr = 'tv-cm-rq-method') {
+        return `<select id="${esc(idAttr)}" data-cm-rq-method="1" class="cm-inp" style="height:22px;font-size:10px;padding:0 5px;max-width:190px;" title="Download method strictly for isolated C:\\MT5_Repair (live trading untouched)">
+            <option value="copy_rates_from_pos"${_dlMethod === 'copy_rates_from_pos' ? ' selected' : ''}>pos · Fastest (Default)</option>
+            <option value="strategy_tester"${_dlMethod === 'strategy_tester' ? ' selected' : ''}>Strategy Tester (Model=2)</option>
+            <option value="ea"${_dlMethod === 'ea' ? ' selected' : ''}>Expert Advisor (EA)</option>
+        </select>`;
+    }
 
     function _calcSpeedBps(run, stBytes) {
         const srv = Number(run?.progress?.speed_bps || 0);
@@ -111,9 +132,10 @@
         return fn();
     }
 
-    async function enqueue(target, { symbol, server, years = [], dates = [], jobType = 'repair_audit', acceptOpenGaps = false } = {}) {
+    async function enqueue(target, { symbol, server, years = [], dates = [], jobType = 'repair_audit', acceptOpenGaps = false, downloadMethod = '' } = {}) {
         if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
         const srv = serverOf(server || target.brokerNs || '');
+        const effMethod = normMethod(downloadMethod || _dlMethod);
         const lockKey = `repair_enq::${srv.toLowerCase()}::${String(symbol).toUpperCase()}::${jobType}`;
         return withTabLock(lockKey, async () => {
             try {
@@ -125,6 +147,7 @@
                         years: Array.isArray(years) ? years : [],
                         dates: Array.isArray(dates) ? dates : [],
                         job_type: jobType, accept_open_gaps: Boolean(acceptOpenGaps),
+                        download_method: effMethod,
                     }),
                 });
                 const j = await resp.json().catch(() => ({}));
@@ -212,6 +235,7 @@
             : '';
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
             <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : j.status)}</span>
+            <span class="cm-pill mut" style="height:16px;font-size:8.5px;padding:0 4px;flex-shrink:0;" title="Repair MT5 method">${esc(methodShort(j.download_method || j.result?.download_method))}</span>
             <span style="font-weight:700;flex-shrink:0;">${esc(j.symbol)}</span>
             <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${typeLbl(j)} · ${extra}${durTxt}${cln}`)}">${esc(typeLbl(j))} · ${esc(extra)}${esc(durTxt)}${esc(cln)}</span>
             ${acts}
@@ -261,6 +285,7 @@
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;">
                 <span style="font-size:11px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;">
                     <span class="cm-pill info" style="height:17px;font-size:9.5px;padding:0 5px;">${esc(typeLbl(run))}</span>
+                    <span class="cm-pill mut" style="height:17px;font-size:9px;padding:0 5px;" title="Repair MT5 method">${esc(methodShort(run.download_method))}</span>
                     ${esc(run.symbol)} · <span style="color:var(--fr-mut);font-weight:600;">${esc(run.server)}</span>
                 </span>
                 <span style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;">
@@ -291,7 +316,8 @@
         return `<div class="cm-rq-card">
             <div class="cm-rq-hd">
                 <span><strong>MT5 Repair Queue</strong> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))})</span>
-                <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+                    ${renderMethodSelectHtml('tv-cm-rq-method-hd')}
                     <span class="cm-hf-stat">${run ? '1 running' : 'Idle'}${queued.length ? ` · ${queued.length} queued` : ''}${reviewJobs.length ? ` · ${reviewJobs.length} review` : ''}</span>
                     ${histControls}
                 </span>
@@ -302,6 +328,9 @@
 
     function bindQueueControls(modal, { target, onUpdate, onJobDone, state, items }) {
         if (!modal || !target) return;
+        modal.querySelectorAll('[data-cm-rq-method]').forEach((sel) => {
+            sel.onchange = () => { _dlMethod = normMethod(sel.value); onUpdate?.(); };
+        });
         modal.querySelectorAll('[data-cm-rq-hist-toggle]').forEach((b) => {
             b.onclick = () => { _histOpen = !_histOpen; onUpdate?.(); };
         });
@@ -374,6 +403,8 @@
 
     const api = {
         getStatus: () => _status, getBrokerKey: () => _brokerKey,
+        getDownloadMethod: () => _dlMethod, setDownloadMethod: (m) => { _dlMethod = normMethod(m); },
+        normMethod, methodShort, methodHint, renderMethodSelectHtml,
         fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush,
         renderQueueHtml, bindQueueControls,
     };
