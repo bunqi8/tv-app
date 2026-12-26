@@ -52,6 +52,7 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
         queued_jobs: [
             { job_id: 'q1', queue_pos: 1, job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'XAUUSD', years: [] },
             { job_id: 'q2', queue_pos: 2, job_type: 'repair_audit', server: 'Deriv-Demo', symbol: 'BTCUSD', years: [2018] },
+            { job_id: 'q3', queue_pos: 3, job_type: 'backfill_5s', server: 'FivePercentOnline-Real', symbol: 'ETHUSD', years: [], earliest_ym: '2026-06', end_ym: '2026-10' },
         ],
         recent_jobs: [
             {
@@ -68,5 +69,7 @@ test('repair_queue_ui.js renders FIFO queue positions, progress, review action, 
     assert.ok(html.includes('XAUUSD'));
     assert.ok(html.includes('#2'));
     assert.ok(html.includes('Accept &amp; Push'));
+    assert.ok(html.includes('5s Backfill'));
+    assert.ok(html.includes('ETHUSD'));
     assert.ok(html.includes('0 left'));
 });

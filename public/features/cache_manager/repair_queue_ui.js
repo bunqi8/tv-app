@@ -11,16 +11,19 @@
         const n = Number(b || 0);
         return n <= 0 ? '0 B' : (n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
     };
-    const typeLbl = (j) => (j?.job_type === 'fresh_rebuild' ? 'Fresh Rebuild' : 'Gap Repair');
+    const typeLbl = (j) => (j?.job_type === 'fresh_rebuild' ? 'Fresh Rebuild' : (j?.job_type === 'backfill_5s' ? '5s Backfill' : 'Gap Repair'));
     const phaseLbl = (p) => ({
         queued: 'Queued',
         preparing: 'Preparing',
         auto_provisioning: 'Auto-setup',
+        checking_prereq: 'Checking Prereqs',
         connecting: 'Connecting',
         warming_tester_m2: 'Tester M2 Warmup',
+        warming_tester_m4: 'Tester M4 Tick Warmup',
         downloading_1d: 'Downloading 1D',
         verifying_ext_1d: 'Checking Ext 1D',
         downloading_1m: 'Downloading 1m',
+        downloading_5s: 'Downloading 5s',
         rebuilding_cold: 'Cold Rebuild',
         fetching_fresh_hcc: 'Fetching .hcc',
         publishing_hf: 'Publishing HF',
@@ -150,7 +153,7 @@
                 <span style="font-size:11px;font-weight:700;">
                     <span class="cm-pill info" style="height:17px;font-size:9.5px;padding:0 5px;">${esc(typeLbl(run))}</span>
                     ${esc(run.symbol)} · <span style="color:var(--fr-mut);font-weight:600;">${esc(run.server)}</span>
-                    ${run.years?.length ? `<span style="color:var(--fr-mut);font-weight:600;">· ${esc(run.years.length > 3 ? `${run.years[0]}–${run.years[run.years.length - 1]}` : run.years.join(','))}</span>` : ''}
+                    ${run.years?.length ? `<span style="color:var(--fr-mut);font-weight:600;">· ${esc(run.years.length > 3 ? `${run.years[0]}–${run.years[run.years.length - 1]}` : run.years.join(','))}</span>` : (run.earliest_ym ? `<span style="color:var(--fr-mut);font-weight:600;">· ${esc(run.earliest_ym)}${run.end_ym ? `–${esc(run.end_ym)}` : ''}</span>` : '')}
                 </span>
                 <span style="display:flex;gap:6px;align-items:center;">
                     <span style="font-size:10.5px;color:var(--fr-acc);font-weight:700;">${esc(phaseLbl(run.phase))}${prog?.total ? ` (${prog.done}/${prog.total})` : ''}</span>

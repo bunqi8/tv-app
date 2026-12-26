@@ -377,6 +377,17 @@
                 return;
             }
             const d = out.data || {};
+            if (d.queued_repair) {
+                const tm = d.todo_months || [];
+                _setStage(0, { status: 'ok', detail: '1D + 1m verified on HF' });
+                _setStage(1, { status: 'ok', detail: `Queued on C:\\MT5_Repair (${tm[0] || d.earliest_ym || ''}..${tm[tm.length - 1] || d.end_ym || ''} · live trading untouched)` });
+                _setStage(2, { status: 'skip', detail: 'Will wipe .tkc to 0 B after atomic HF publish' });
+                job.status = 'queued_repair'; job.finishedAt = Date.now();
+                job.summary = `5s backfill queued on isolated C:\\MT5_Repair (Job #${d.job?.job_id || 'queued'}). Track live progress in MT5 Repair Queue below.`;
+                root.TVCacheRepairQueueUI?.startPolling?.(target, () => _maybeRedraw(onUpdate, true), () => hooks.onDoneCaches?.());
+                _maybeRedraw(onUpdate, true);
+                return;
+            }
             const sm = d.staged_months || [];
             const pub = d.published || {};
             job.hfCommitSha = String(pub.commit_sha || '').slice(0, 8);
