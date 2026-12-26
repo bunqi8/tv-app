@@ -62,6 +62,88 @@
     let _dismissed = new Set();
     let _bwTrack = new Map();
     let _dlMethod = 'copy_rates_from_pos';
+    let _lastStructSig = '';
+
+    const _structSig = (st) => {
+        if (!st) return '';
+        const r = st.running_job;
+        const q = (st.queued_jobs || []).map((x) => `${x.job_id}:${x.phase}`).join(',');
+        const rv = (st.recent_jobs || []).filter((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review')
+            .map((x) => `${x.job_id}:${x.result?.open_hard_count || 0}:${x.result?.parked_ready ? 1 : 0}`).join(',');
+        return `${st.installed ? 1 : 0}|${r?.job_id || ''}:${r?.status || ''}|${q}|${rv}|${(st.recent_jobs || []).length}`;
+    };
+
+    function _computeRunView(st) {
+        const run = st?.running_job || null;
+        const prog = run?.progress || null;
+        const runSec = run?.started_at ? Math.max(0, Math.floor(Date.now() / 1000) - Number(run.started_at)) : 0;
+        const diskBytes = Number(prog?.disk_bytes ?? st?.media_bytes ?? 0);
+        const speedTxt = run ? fmtSpeed(_calcSpeedBps(run, diskBytes)) : '';
+        const etaSec = Number(prog?.eta_sec || 0);
+        const estTotSec = Number(prog?.est_total_sec || 0);
+        const etaTxt = etaSec > 0 ? `~${fmtDur(etaSec)} left` : '';
+        const pct = prog && Number(prog.total || 0) > 1
+            ? Math.min(100, Math.round((Number(prog.done || 0) / Number(prog.total)) * 100))
+            : (estTotSec > 0 && runSec > 0 ? Math.min(95, Math.round((runSec / estTotSec) * 100)) : 0);
+        const detailTxt = run ? [
+            prog?.detail || phaseLbl(run.phase),
+            prog?.active_file ? `${prog.active_file}${prog.active_file_bytes > 0 ? ` (${fmtDisk(prog.active_file_bytes)})` : ''}` : '',
+            prog?.hcc_files > 0 ? `${prog.hcc_files} .hcc` : '',
+            diskBytes > 0 ? `${fmtDisk(diskBytes)} on disk` : '',
+            prog?.phase_note || speedTxt,
+            etaTxt ? `ETA ${etaTxt}` : '',
+        ].filter(Boolean).join(' · ') : '';
+        const phaseTxt = run ? `${phaseLbl(run.phase)}${prog?.total ? ` (${prog.done}/${prog.total})` : ''}` : '';
+        return { run, prog, runSec, diskBytes, speedTxt, etaTxt, pct, detailTxt, phaseTxt };
+    }
+
+    function _patchLiveDomInPlace(st) {
+        if (typeof document === 'undefined' || !st) return false;
+        const card = document.getElementById('tv-cm-rq-root');
+        if (!card) return false;
+        const v = _computeRunView(st);
+        const setTxt = (sel, txt) => { const el = card.querySelector(sel); if (el && el.textContent !== txt) el.textContent = txt; };
+        const badge = st.installed ? 'Ready' : (st.can_auto_provision ? 'Auto-setup' : 'Unavailable');
+        const hasRev = (st.recent_jobs || []).some((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review');
+        setTxt('[data-cm-rq-slot="hd-disk"]', ` · C:\\MT5_Repair (Algo OFF · ${badge} · ${fmtDisk(st.media_bytes)}${Number(st.media_bytes || 0) > 0 && !v.run && hasRev ? ' held' : ''})`);
+        if (v.run) {
+            setTxt('[data-cm-rq-slot="run-elapsed"]', `⏱ ${fmtDur(v.runSec)}`);
+            const spEl = card.querySelector('[data-cm-rq-slot="run-speed"]');
+            if (spEl) { spEl.textContent = v.speedTxt ? `↓ ${v.speedTxt}` : ''; spEl.style.display = v.speedTxt ? '' : 'none'; }
+            const etEl = card.querySelector('[data-cm-rq-slot="run-eta"]');
+            if (etEl) { etEl.textContent = v.etaTxt || ''; etEl.style.display = v.etaTxt ? '' : 'none'; }
+            setTxt('[data-cm-rq-slot="run-phase"]', v.phaseTxt);
+            setTxt('[data-cm-rq-slot="run-detail"]', v.detailTxt);
+            const barEl = card.querySelector('[data-cm-rq-bar="1"]');
+            if (barEl) barEl.style.width = `${v.pct > 0 ? v.pct : 18}%`;
+        }
+        const gapRoot = document.getElementById('tv-cm-gap-live-root');
+        if (gapRoot && v.run && gapRoot.getAttribute('data-cm-gap-job-id') === v.run.job_id) {
+            const gd = gapRoot.querySelector('[data-cm-gap-slot="detail"]');
+            const gTxt = [v.prog?.detail || v.run.phase || 'Starting on C:\\MT5_Repair…', v.prog?.active_file || '', v.speedTxt, v.runSec ? `${v.runSec}s` : ''].filter(Boolean).join(' · ');
+            if (gd && gd.textContent !== gTxt) gd.textContent = gTxt;
+            const gb = gapRoot.querySelector('[data-cm-gap-bar="1"]');
+            if (gb) gb.style.width = `${v.pct > 0 ? v.pct : 20}%`;
+        }
+        const rbList = document.getElementById('tv-cm-rb-live-list');
+        if (rbList && v.run && rbList.getAttribute('data-cm-rb-job-id') === v.run.job_id && Array.isArray(v.prog?.steps) && v.prog.steps.length && root.TVCacheRebuildStepsUI?.renderStepsHtml) {
+            const nextHtml = root.TVCacheRebuildStepsUI.renderStepsHtml({
+                job: { steps: v.prog.steps, yearStates: v.prog.year_states || [], dlMethod: v.prog.method || v.run.download_method, elapsedSec: v.prog.elapsed_sec || v.runSec, status: 'queued_repair' },
+                esc,
+            });
+            if (rbList.innerHTML !== nextHtml) rbList.innerHTML = nextHtml;
+        }
+        return true;
+    }
+
+    function _notifySmart(st) {
+        if (!st) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const sig = _structSig(st);
+        if (_lastStructSig && sig === _lastStructSig && _patchLiveDomInPlace(st)) return;
+        _lastStructSig = sig;
+        _onUpdateCb?.(st);
+    }
     let _boundWs = null;
     let _onUpdateCb = null;
 
@@ -95,7 +177,7 @@
             const msg = typeof ev?.data === 'string' ? JSON.parse(ev.data) : null;
             if (!msg || msg.type !== 'repair_status') return;
             _applyIncomingStatus(msg, _pollTarget);
-            _onUpdateCb?.(msg);
+            _notifySmart(msg);
         } catch (_) {}
     }
 
@@ -171,7 +253,7 @@
             if (_pollTarget !== target) return;
             const liveNow = _syncWsBinding();
             const j = await fetchStatus(target);
-            _onUpdateCb?.(j);
+            _notifySmart(j);
             const active = Boolean(j?.running_job || (j?.queued_count || 0) > 0);
             if (active && _pollTarget === target) _pollTimer = setTimeout(tick, liveNow ? 10000 : 1500);
             else _pollTimer = null;
@@ -361,17 +443,10 @@
         }
         if (!showEmpty && !run && !queued.length && !reviewJobs.length && !histJobs.length) return '';
 
+        _lastStructSig = _structSig(st);
         const badge = st.installed ? 'Ready' : (st.can_auto_provision ? 'Auto-setup' : 'Unavailable');
-        const prog = run?.progress || null;
-        const runSec = run?.started_at ? Math.max(0, Math.floor(Date.now() / 1000) - Number(run.started_at)) : 0;
-        const diskBytes = Number(prog?.disk_bytes ?? st.media_bytes ?? 0);
-        const speedTxt = run ? fmtSpeed(_calcSpeedBps(run, diskBytes)) : '';
-        const etaSec = Number(prog?.eta_sec || 0);
-        const estTotSec = Number(prog?.est_total_sec || 0);
-        const etaTxt = etaSec > 0 ? `~${fmtDur(etaSec)} left` : '';
-        const pct = prog && Number(prog.total || 0) > 1
-            ? Math.min(100, Math.round((Number(prog.done || 0) / Number(prog.total)) * 100))
-            : (estTotSec > 0 && runSec > 0 ? Math.min(95, Math.round((runSec / estTotSec) * 100)) : 0);
+        const rv = _computeRunView(st);
+        const { prog, runSec, diskBytes, speedTxt, etaTxt, pct, detailTxt, phaseTxt } = rv;
         const activeKey = (x) => `${serverOf(x?.server).toLowerCase()}::${String(x?.symbol || '').toUpperCase()}`;
         const activeSet = new Set([run, ...queued].filter(Boolean).map(activeKey));
         const runHtml = run ? `<div class="cm-rq-run">
@@ -382,15 +457,15 @@
                     ${esc(run.symbol)} · <span style="color:var(--fr-mut);font-weight:600;">${esc(run.server)}</span>
                 </span>
                 <span style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;">
-                    <span class="cm-pill mut" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Elapsed runtime on C:\\MT5_Repair">⏱ ${esc(fmtDur(runSec))}</span>
-                    ${speedTxt ? `<span class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Live disk growth download rate">↓ ${esc(speedTxt)}</span>` : ''}
-                    ${etaTxt ? `<span class="cm-pill ok" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Estimated countdown">${esc(etaTxt)}</span>` : ''}
-                    <span style="font-size:10.5px;color:var(--fr-acc);font-weight:700;white-space:nowrap;">${esc(phaseLbl(run.phase))}${prog?.total ? ` (${prog.done}/${prog.total})` : ''}</span>
+                    <span data-cm-rq-slot="run-elapsed" class="cm-pill mut" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;" title="Elapsed runtime on C:\\MT5_Repair">⏱ ${esc(fmtDur(runSec))}</span>
+                    <span data-cm-rq-slot="run-speed" class="cm-pill info" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;${speedTxt ? '' : 'display:none;'}" title="Live disk growth download rate">${speedTxt ? `↓ ${esc(speedTxt)}` : ''}</span>
+                    <span data-cm-rq-slot="run-eta" class="cm-pill ok" style="height:18px;font-size:9.5px;padding:0 6px;font-variant-numeric:tabular-nums;${etaTxt ? '' : 'display:none;'}" title="Estimated countdown">${esc(etaTxt)}</span>
+                    <span data-cm-rq-slot="run-phase" style="font-size:10.5px;color:var(--fr-acc);font-weight:700;white-space:nowrap;">${esc(phaseTxt)}</span>
                     <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-cancel="${esc(run.job_id)}" style="height:20px;font-size:10px;padding:0 6px;">Cancel</button>
                 </span>
             </div>
-            ${(prog?.detail || diskBytes > 0) ? `<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc([prog?.detail || phaseLbl(run.phase), prog?.active_file ? `${prog.active_file}${prog.active_file_bytes > 0 ? ` (${fmtDisk(prog.active_file_bytes)})` : ''}` : '', prog?.hcc_files > 0 ? `${prog.hcc_files} .hcc` : '', diskBytes > 0 ? `${fmtDisk(diskBytes)} on disk` : '', prog?.phase_note || speedTxt, etaTxt ? `ETA ${etaTxt}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
-            <div class="cm-busy-bar" style="margin-top:4px;"><span style="width:${pct > 0 ? pct : 18}%;"></span></div>
+            <div data-cm-rq-slot="run-detail" style="font-size:10px;color:var(--fr-mut);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(detailTxt)}</div>
+            <div class="cm-busy-bar" style="margin-top:4px;"><span data-cm-rq-bar="1" style="width:${pct > 0 ? pct : 18}%;"></span></div>
         </div>` : '';
 
         const anyHeldPk = reviewJobs.some((x) => x.result?.parked_ready);
@@ -415,9 +490,9 @@
             ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-hist-toggle="1" style="height:20px;font-size:9.5px;padding:0 7px;">${_histOpen ? 'Hide History' : `History (${histJobs.length})`}</button><button type="button" class="cm-btn cm-btn-sm" data-cm-rq-clear-all="1" style="height:20px;font-size:9.5px;padding:0 7px;" title="Clear completed, errored & cancelled logs">Clear</button>`
             : '';
 
-        return `<div class="cm-rq-card">
+        return `<div id="tv-cm-rq-root" class="cm-rq-card">
             <div class="cm-rq-hd">
-                <span><strong>MT5 Repair Queue</strong> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))}${Number(st.media_bytes || 0) > 0 && !run && reviewJobs.length ? ' held' : ''})</span>
+                <span><strong>MT5 Repair Queue</strong><span data-cm-rq-slot="hd-disk"> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))}${Number(st.media_bytes || 0) > 0 && !run && reviewJobs.length ? ' held' : ''})</span></span>
                 <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
                     <span class="cm-hf-stat" style="font-size:9.5px;">Next job:</span>${renderMethodSelectHtml('tv-cm-rq-method-hd')}
                     <span class="cm-hf-stat">${run ? '1 running' : 'Idle'}${queued.length ? ` · ${queued.length} queued` : ''}${reviewJobs.length ? ` · ${reviewJobs.length} review` : ''}</span>
@@ -539,7 +614,7 @@
         getDownloadMethod: () => _dlMethod, setDownloadMethod: (m) => { _dlMethod = normMethod(m); },
         normMethod, methodShort, methodHint, renderMethodSelectHtml,
         fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush, discardReview,
-        renderQueueHtml, bindQueueControls,
+        renderQueueHtml, bindQueueControls, _structSig, _patchLiveDomInPlace,
     };
     if (root) root.TVCacheRepairQueueUI = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

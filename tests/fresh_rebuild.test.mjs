@@ -507,4 +507,12 @@ test('gap_plot renders Before->After repair outcome with SAME .hcc warning and p
     });
     assert.match(aHtml, /Repair All Open \(2 yrs\)/);
     assert.match(aHtml, /data-cm-repair-all-yrs="2018,2021"/);
+
+    // Zero-flicker structural signature stays stable across live progress/speed/ETA ticks
+    const RQ = require('../public/features/cache_manager/repair_queue_ui.js');
+    const s1 = RQ._structSig({ installed: true, running_job: { job_id: 'j1', status: 'running', phase: 'fetching_fresh_hcc', progress: { speed_bps: 1000, done: 0 } }, queued_jobs: [], recent_jobs: [] });
+    const s2 = RQ._structSig({ installed: true, running_job: { job_id: 'j1', status: 'running', phase: 'fetching_fresh_hcc', progress: { speed_bps: 8000000, done: 3 } }, queued_jobs: [], recent_jobs: [] });
+    const s3 = RQ._structSig({ installed: true, running_job: null, queued_jobs: [], recent_jobs: [{ job_id: 'j1', status: 'done' }] });
+    assert.equal(s1, s2, 'progress-only WS ticks must keep same structSig to avoid full-modal redraw flicker');
+    assert.notEqual(s1, s3, 'job completion must change structSig to trigger one structural redraw');
 });

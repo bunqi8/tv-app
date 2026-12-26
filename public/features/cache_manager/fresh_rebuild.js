@@ -589,7 +589,7 @@
                     ${j.status === 'running' ? `<button id="tv-cm-rb-stop" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Stop</button>` : `<button id="tv-cm-rb-close" type="button" class="cm-btn cm-btn-sm">Close Report</button>`}
                 </div>
             </div>
-            <div class="cm-vps-list" style="max-height:none;overflow:visible;">${rows}</div>
+            <div id="tv-cm-rb-live-list" data-cm-rb-job-id="${esc(j.repairJobId || '')}" class="cm-vps-list" style="max-height:none;overflow:visible;">${rows}</div>
             ${gapBox}
             ${j.summary ? `<div style="font-size:10.5px;color:var(--fr-mut);line-height:1.35;">${esc(j.summary)}</div>` : ''}
         </div>`;

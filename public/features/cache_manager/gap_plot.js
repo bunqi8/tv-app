@@ -199,9 +199,9 @@
             const livePct = Number(pr.total || 0) > 0 ? Math.min(100, Math.round((Number(pr.done || 0) / Number(pr.total)) * 100)) : (isLiveRep ? 22 : 0);
             const liveElap = myRep.started_at && isLiveRep ? Math.max(0, Math.floor(Date.now() / 1000) - Number(myRep.started_at)) : 0;
             const liveSpd = Number(pr.speed_bps || 0) >= 1048576 ? `${(Number(pr.speed_bps) / 1048576).toFixed(1)} MB/s` : (Number(pr.speed_bps || 0) >= 1024 ? `${Math.round(Number(pr.speed_bps) / 1024)} KB/s` : '');
-            const liveBarHtml = isLiveRep ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:4px;">
-                <div style="font-size:10.5px;color:var(--fr-fg);">${esc([pr.detail || myRep.phase || 'Starting on C:\\MT5_Repair…', pr.active_file ? `${pr.active_file}` : '', liveSpd, liveElap ? `${liveElap}s` : ''].filter(Boolean).join(' · '))}</div>
-                <div class="cm-busy-bar" style="height:4px;"><span style="width:${livePct || 20}%;"></span></div>
+            const liveBarHtml = isLiveRep ? `<div id="tv-cm-gap-live-root" data-cm-gap-job-id="${esc(myRep.job_id)}" style="margin-top:5px;display:flex;flex-direction:column;gap:4px;">
+                <div data-cm-gap-slot="detail" style="font-size:10.5px;color:var(--fr-fg);">${esc([pr.detail || myRep.phase || 'Starting on C:\\MT5_Repair…', pr.active_file ? `${pr.active_file}` : '', liveSpd, liveElap ? `${liveElap}s` : ''].filter(Boolean).join(' · '))}</div>
+                <div class="cm-busy-bar" style="height:4px;"><span data-cm-gap-bar="1" style="width:${livePct || 20}%;"></span></div>
             </div>` : '';
             const fixBtns = !isLiveRep && myRep.status === 'done' ? [
                 emptyFresh.length ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-anom-bulk-dates="${esc(emptyFresh.join(','))}" data-cm-anom-bulk-st="accepted" style="height:21px;padding:0 7px;font-size:10px;" title="Mark all empty-after-fresh-download dates as Valid closures">Mark ${emptyFresh.length} Empty Valid</button>` : '',
