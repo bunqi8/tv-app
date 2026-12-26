@@ -484,7 +484,7 @@
             const estLine = est && sa?.formatEstimateText ? `<div style="margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(37,99,235,.07);border:1px solid rgba(37,99,235,.22);font-size:10.5px;color:var(--fr-fg);">${esc(sa.formatEstimateText(est))} · ${esc(est.profile)}</div>` : '';
             const rqSt = root.TVCacheRepairQueueUI?.getStatus?.();
             const pendingRev = (!is5s && Array.isArray(rqSt?.recent_jobs)) ? rqSt.recent_jobs.find((x) => x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready) : null;
-            const histCnt = (!is5s && Array.isArray(rqSt?.recent_jobs)) ? rqSt.recent_jobs.filter((x) => !(x?.status === 'done' && x?.result?.verdict === 'needs_review' && x?.result?.parked_ready)).length : 0;
+            const histCnt = (!is5s && Array.isArray(rqSt?.recent_jobs)) ? rqSt.recent_jobs.filter((x) => !(x?.status === 'done' && x?.result?.verdict === 'needs_review')).length : 0;
             const revGateHtml = pendingRev ? `<div style="margin-top:8px;padding:7px 9px;border-radius:7px;background:rgba(217,119,6,.11);border:1px solid rgba(217,119,6,.42);font-size:10.5px;line-height:1.4;">
                 <b>Unfinalized review exists:</b> ${esc(pendingRev.symbol)} (${esc(pendingRev.result?.open_hard_count || 0)} gap(s) · Parquet + MT5 .hcc kept). Choose how to settle it first:
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">

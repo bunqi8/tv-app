@@ -222,7 +222,6 @@
     }
 
     async function clearHistory(target, jobId = '') {
-        if (jobId) _dismissed.add(jobId);
         if (!target?.base) return { ok: false };
         try {
             const resp = await fetch(`${target.base}/api/hf/v3/repair/clear_history`, {
@@ -230,9 +229,10 @@
             });
             const j = await resp.json().catch(() => ({}));
             if (resp.ok && j.status) {
+                if (jobId && Number(j.skipped_reviews || 0) === 0) _dismissed.add(jobId);
                 _status = j.status;
                 if (!jobId) _histOpen = false;
-                return { ok: true, removed: j.removed || 0 };
+                return { ok: true, removed: j.removed || 0, skippedReviews: Number(j.skipped_reviews || 0), data: j };
             }
         } catch (_) {}
         return { ok: false };
@@ -274,6 +274,7 @@
 
     const _HARD_KINDS = new Set(['ext_missing_day', 'mt5_d1_glitch', 'missing_day', 'empty_year']);
     let _lastBanner = '';
+    let _confirmDiscardKey = '';
     function _liveOpenHardCount(j) {
         const srv = serverOf(j?.server || '');
         const cached = srv ? root.TVCacheHfControls?.getCachedAnomalies?.(`MT5@${srv}`, j?.symbol) : null;
@@ -308,16 +309,26 @@
         const pushBtn = parked
             ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-push-parked="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="Commit already-downloaded staged Parquets directly to Hugging Face (no re-download)">${liveHard === 0 ? 'Push to HF (Instant)' : 'Accept All &amp; Push (Instant)'}</button>`
             : `<button type="button" class="cm-btn cm-btn-sm cm-btn-pri" data-cm-rq-accept-push="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" data-cm-rq-yrs="${esc((j.years || []).join(','))}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;" title="No staged Parquet parked for this pre-upgrade run — queues a fresh MT5 rebuild with accepted gaps">Accept &amp; Re-run</button>`;
-        const acts = isRev
-            ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${pushBtn}${parked ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-discard="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 6px;flex-shrink:0;" title="Discard parked Parquets for this run">Discard</button>` : ''}`
+        const rowKey = `${serverOf(j.server).toLowerCase()}::${String(j.symbol || '').toUpperCase()}`;
+        const askDisc = isRev && parked && _confirmDiscardKey === rowKey;
+        const discHtml = parked
+            ? (askDisc
+                ? `<span style="display:inline-flex;gap:4px;align-items:center;flex-shrink:0;"><span style="font-size:9.5px;color:#b45309;font-weight:700;">Delete staged + .hcc?</span><button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-discard-yes="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 6px;">Yes, Discard</button><button type="button" class="cm-btn cm-btn-sm" data-cm-rq-discard-no="1" style="height:20px;font-size:9.5px;padding:0 6px;">Keep</button></span>`
+                : `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-rq-discard="${esc(j.symbol)}" data-cm-rq-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 6px;flex-shrink:0;" title="Discard parked Parquets & held MT5 .hcc (asks confirmation)">Discard</button>`)
             : '';
+        const acts = isRev
+            ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${askDisc ? '' : pushBtn}${discHtml}`
+            : '';
+        const dismissBtn = isRev
+            ? ''
+            : `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-dismiss="${esc(j.job_id)}" title="Dismiss log entry" style="height:20px;width:20px;padding:0;font-size:12px;display:inline-flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0;">×</button>`;
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
             <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isSup ? 'superseded' : (isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : (res.verdict === 'needs_review' ? 'superseded' : j.status)))}</span>
             <span class="cm-pill mut" style="height:16px;font-size:8.5px;padding:0 4px;flex-shrink:0;" title="Repair MT5 method">${esc(methodShort(j.download_method || j.result?.download_method))}</span>
             <span style="font-weight:700;flex-shrink:0;">${esc(j.symbol)}</span>
             <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${typeLbl(j)} · ${extra}${durTxt}${cln}`)}">${esc(typeLbl(j))} · ${esc(extra)}${esc(durTxt)}${esc(cln)}</span>
             ${acts}
-            <button type="button" class="cm-btn cm-btn-sm" data-cm-rq-dismiss="${esc(j.job_id)}" title="Dismiss log entry" style="height:20px;width:20px;padding:0;font-size:12px;display:inline-flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0;">×</button>
+            ${dismissBtn}
         </div>`;
     }
 
@@ -326,7 +337,11 @@
         if (!st) return '';
         const run = st.running_job || null;
         const queued = Array.isArray(st.queued_jobs) ? st.queued_jobs : [];
-        const allRecent = (Array.isArray(st.recent_jobs) ? st.recent_jobs : []).filter((j) => j && !_dismissed.has(j.job_id));
+        const allRecent = (Array.isArray(st.recent_jobs) ? st.recent_jobs : []).filter((j) => {
+            if (!j) return false;
+            const isActiveRev = j.status === 'done' && j.result?.verdict === 'needs_review';
+            return isActiveRev || !_dismissed.has(j.job_id);
+        });
         const seenRev = new Set();
         const reviewJobs = [];
         const histJobs = [];
@@ -442,7 +457,10 @@
         });
         modal.querySelectorAll('[data-cm-rq-clear-all]').forEach((b) => {
             b.onclick = async () => {
-                await clearHistory(target, '');
+                const out = await clearHistory(target, '');
+                if (Number(out?.skippedReviews || 0) > 0) {
+                    _lastBanner = `Cleared ${out.removed || 0} log(s). Kept ${out.skippedReviews} active review(s) safe until Push or Discard.`;
+                }
                 onUpdate?.();
             };
         });
@@ -476,10 +494,21 @@
             };
         });
         modal.querySelectorAll('[data-cm-rq-discard]').forEach((b) => {
-            b.onclick = async () => {
+            b.onclick = () => {
                 const sym = b.getAttribute('data-cm-rq-discard') || '', srv = b.getAttribute('data-cm-rq-srv') || '';
+                _confirmDiscardKey = `${serverOf(srv).toLowerCase()}::${String(sym).toUpperCase()}`;
+                onUpdate?.();
+            };
+        });
+        modal.querySelectorAll('[data-cm-rq-discard-no]').forEach((b) => {
+            b.onclick = () => { _confirmDiscardKey = ''; onUpdate?.(); };
+        });
+        modal.querySelectorAll('[data-cm-rq-discard-yes]').forEach((b) => {
+            b.onclick = async () => {
+                const sym = b.getAttribute('data-cm-rq-discard-yes') || '', srv = b.getAttribute('data-cm-rq-srv') || '';
+                _confirmDiscardKey = '';
                 const out = await discardReview(target, { symbol: sym, server: srv, releaseQueued: false });
-                _lastBanner = out.ok ? `Discarded parked ${sym} review data (HF untouched).` : `Discard failed: ${out.error || 'error'}`;
+                _lastBanner = out.ok ? `Discarded parked ${sym} review data & cleared held MT5 temp (HF untouched).` : `Discard failed: ${out.error || 'error'}`;
                 onUpdate?.();
             };
         });

@@ -170,7 +170,7 @@ test('repair_queue_ui renders MB/s speed, ETA countdown, prior-run review badge,
     assert.match(html, /data-cm-rq-review-sym="BTCUSD"/);
     assert.match(html, /data-cm-rq-review-srv="FivePercentOnline-Real"/);
     assert.match(html, /width:32%/); // 58 / 183 rounded
-    assert.match(html, /display:inline-flex;align-items:center;justify-content:center/);
+    assert.equal(/data-cm-rq-dismiss=/.test(html), false); // Active review row hides × dismiss button!
 
     // Verify fresh_rebuild badge flips from Queued -> Running when stage 1 is active
     const prevRq = globalThis.TVCacheRepairQueueUI;
@@ -363,4 +363,21 @@ test('rebuild_steps_ui renders parallel badge, year chips, active full-width lin
     assert.match(html, /2024 ⏳/);
     assert.match(html, /Checking binance BTCUSDT in parallel/);
     assert.match(html, /1-call warm \.hcc/);
+});
+
+test('repair_queue_ui hides dismiss × button on active review rows and requires discard confirm', () => {
+    const RQ = require('../public/features/cache_manager/repair_queue_ui.js');
+    const html = RQ.renderQueueHtml({
+        installed: true, media_bytes: 341 * 1048576, queued_count: 0, queued_jobs: [],
+        running_job: null,
+        recent_jobs: [{
+            job_id: 'rev_keep', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+            status: 'done', phase: 'awaiting_review', started_at: 1, finished_at: 2,
+            cleanup: { held_for_review: true, remaining_bytes: 341 * 1048576 },
+            result: { verdict: 'needs_review', open_hard_count: 11, parked_ready: true, parked_bytes: 30 * 1048576 },
+        }],
+    });
+    assert.equal(/data-cm-rq-dismiss="rev_keep"/.test(html), false, 'active review row must NOT have × dismiss button');
+    assert.match(html, /data-cm-rq-push-parked="BTCUSD"/);
+    assert.match(html, /data-cm-rq-discard="BTCUSD"/);
 });
