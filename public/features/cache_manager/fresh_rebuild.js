@@ -12,6 +12,9 @@
     let _job = null; // Single active/last-report rebuild job in memory
     let _abort = null;
     let _lastDrawMs = 0;
+    if (root?.TVLazyLoadFeature && !root.TVCacheRebuildStepsUI) {
+        try { root.TVLazyLoadFeature('features/cache_manager/rebuild_steps_ui.js?v=20261226rs1', { immediate: true }).catch(() => {}); } catch (_) {}
+    }
 
     function isMt5Broker(broker) {
         return String(broker || '').toUpperCase().startsWith('MT5');
@@ -179,6 +182,7 @@
             ];
             _maybeRedraw(onUpdate, true);
             const dlMethod = rqUi.getDownloadMethod?.() || 'copy_rates_from_pos';
+            job.dlMethod = dlMethod;
             const enq = await rqUi.enqueue(target, { symbol: job.symbol, server: job.broker, jobType: 'fresh_rebuild', downloadMethod: dlMethod, inceptionYear: Number(job.inceptionYear || 0) });
             if (!enq.ok) {
                 _setStage(0, { status: 'err', detail: enq.error || 'Enqueue failed' });
@@ -421,6 +425,12 @@
         const ph = String(rqJob.phase || '');
         const pr = rqJob.progress || {};
         const res = rqJob.result || {};
+        if (pr.method || rqJob.download_method) job.dlMethod = String(pr.method || rqJob.download_method);
+        if (Number(rqJob.started_at || 0) > 0) job.repairStartedAt = Number(rqJob.started_at);
+        if (Number(pr.elapsed_sec || 0) > 0) job.elapsedSec = Number(pr.elapsed_sec);
+        else if (Number(res.elapsed_sec || 0) > 0) job.elapsedSec = Number(res.elapsed_sec);
+        if (Array.isArray(pr.steps) && pr.steps.length) job.steps = pr.steps;
+        if (Array.isArray(pr.year_states) && pr.year_states.length) job.yearStates = pr.year_states;
         const cln = rqJob.cleanup
             ? (rqJob.cleanup.held_for_review ? `MT5 .hcc kept (${Math.round(Number(rqJob.cleanup.remaining_bytes || 0) / 1048576)} MB) + Parquet kept` : `Wiped ${rqJob.cleanup.removed_files ?? 0} file(s) → ${rqJob.cleanup.remaining_bytes ?? 0} B`)
             : '';
@@ -518,11 +528,15 @@
         const badgeTxt = j.status === 'done' ? '100% Replaced & Verified' : (isRunningRepair ? 'Running on C:\\MT5_Repair' : (j.status === 'queued_repair' ? 'Queued on C:\\MT5_Repair' : (j.status === 'running' ? 'Rebuilding…' : (j.status === 'review_gaps' ? 'Review Gaps to Continue' : (j.status === 'aborted' ? 'Stopped (Untouched)' : 'Aborted (Untouched)')))));
         const iconMap = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
         const clsMap = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
-        const rows = (j.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;">
-            <span class="cm-pill ${clsMap[s.status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;">${iconMap[s.status] || '·'}</span>
-            <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${esc(s.name)}</span>
-            <span class="cm-hf-stat" style="margin-left:auto;text-align:right;">${esc(s.detail)}</span>
-        </div>`).join('');
+        const stepsUi = root.TVCacheRebuildStepsUI;
+        const rows = stepsUi?.renderStepsHtml
+            ? stepsUi.renderStepsHtml({ job: j, esc })
+            : (j.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;flex-wrap:wrap;">
+                <span class="cm-pill ${clsMap[s.status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;">${iconMap[s.status] || '·'}</span>
+                <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${esc(s.name)}</span>
+                <span class="cm-hf-stat" style="margin-left:auto;text-align:right;word-break:break-word;">${esc(s.detail)}</span>
+            </div>`).join('');
+        const hdrMeta = stepsUi?.renderHeaderMetaHtml ? stepsUi.renderHeaderMetaHtml({ job: j, esc }) : '';
         const gapBox = j.status === 'review_gaps' && j.openHard.length ? `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:7px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.32);font-size:10.5px;">
             <b style="color:var(--fr-warn);">Triage ${j.openHard.length} unexplained gap(s) — mark Valid Closure or Real Issue:</b>
             <div class="cm-vps-list" style="max-height:140px;">${j.openHard.slice(0, 12).map((g) => `<div class="cm-vps-row" style="gap:6px;flex-wrap:wrap;">
@@ -542,6 +556,7 @@
                 <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
                     <span class="cm-hf-lbl">${j.mode === '5s' ? 'Fresh 5s Rebuild Report' : 'Fresh Rebuild Report'}</span>
                     <span class="cm-pill ${badgeCls}">${esc(badgeTxt)}</span>
+                    ${hdrMeta}
                     ${j.hfCommitSha ? `<a href="${esc(j.hfRepoUrl)}/commit/${esc(j.hfCommitSha)}" target="_blank" rel="noopener noreferrer" class="cm-hf-a">Commit ${esc(j.hfCommitSha)} ↗</a>` : ''}
                 </div>
                 <div style="display:flex;gap:5px;">

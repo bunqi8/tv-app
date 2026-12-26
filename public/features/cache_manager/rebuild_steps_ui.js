@@ -1,0 +1,90 @@
+/* Modular step-by-step live report renderer for Fresh Rebuild (`window.TVCacheRebuildStepsUI`).
+ * Pure view helper (zero DOM globals, zero localStorage writes, Node-testable). */
+(function (root) {
+    'use strict';
+
+    const ICON = { pending: '○', run: '⏳', ok: '✓', warn: '!', err: '✕', skip: '–' };
+    const CLS = { pending: 'mut', run: 'info', ok: 'ok', warn: 'warn', err: 'err', skip: 'mut' };
+    const YEAR_BG = {
+        ok: 'background:rgba(5,150,105,.13);color:#047857;border-color:rgba(5,150,105,.38);',
+        run: 'background:rgba(37,99,235,.14);color:#1d4ed8;border-color:rgba(37,99,235,.48);font-weight:800;',
+        empty: 'background:rgba(100,116,139,.12);color:var(--fr-mut);border-color:rgba(100,116,139,.3);',
+        pending: 'background:transparent;color:var(--fr-mut);border-color:rgba(100,116,139,.25);',
+    };
+
+    function fmtSec(raw) {
+        const s = Number(raw || 0);
+        if (!Number.isFinite(s) || s <= 0) return '';
+        if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
+        const m = Math.floor(s / 60);
+        return `${m}m ${String(Math.round(s - m * 60)).padStart(2, '0')}s`;
+    }
+
+    function methodBadge(method) {
+        const m = String(method || '').toLowerCase();
+        if (m === 'strategy_tester') return 'Tester M2';
+        if (m === 'ea') return 'EA';
+        if (m === 'copy_rates_from_pos') return 'pos';
+        return '';
+    }
+
+    function renderYearChipsHtml(yearStates, esc) {
+        if (!Array.isArray(yearStates) || !yearStates.length) return '';
+        const chips = yearStates.map((ys) => {
+            const st = String(ys?.s || 'pending');
+            const ic = st === 'ok' ? '✓' : (st === 'run' ? '⏳' : (st === 'empty' ? '·' : ''));
+            return `<span class="mono" title="${esc(`${ys?.y}: ${st}`)}" style="display:inline-flex;align-items:center;gap:2px;padding:1px 5px;border-radius:4px;border:1px solid;font-size:9.5px;line-height:1.35;${YEAR_BG[st] || YEAR_BG.pending}">${esc(ys?.y)}${ic ? ` ${ic}` : ''}</span>`;
+        }).join('');
+        return `<div style="display:flex;flex-wrap:wrap;gap:3px;padding:3px 0 1px 30px;">${chips}</div>`;
+    }
+
+    function renderHeaderMetaHtml({ job, esc }) {
+        const parts = [];
+        const mLbl = methodBadge(job?.dlMethod);
+        if (mLbl) parts.push(`<span class="cm-pill mut" style="height:18px;font-size:9.5px;padding:0 6px;">${esc(mLbl)}</span>`);
+        const elap = Number(job?.elapsedSec || 0) || (
+            job?.repairStartedAt && (job?.status === 'queued_repair' || job?.status === 'running')
+                ? Math.max(0, Math.round(Date.now() / 1000 - Number(job.repairStartedAt)))
+                : (job?.startedAt && job?.finishedAt ? Math.max(0, Math.round((job.finishedAt - job.startedAt) / 1000)) : 0)
+        );
+        const elapTxt = fmtSec(elap);
+        if (elapTxt) parts.push(`<span class="cm-pill mut mono" style="height:18px;font-size:9.5px;padding:0 6px;">⏱ ${esc(elapTxt)}</span>`);
+        return parts.join('');
+    }
+
+    function renderStepsHtml({ job, esc }) {
+        const steps = Array.isArray(job?.steps) && job.steps.length ? job.steps : null;
+        if (!steps) {
+            return (job?.stages || []).map((s) => `<div class="cm-vps-row" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
+                <span class="cm-pill ${CLS[s.status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;flex-shrink:0;">${ICON[s.status] || '·'}</span>
+                <span style="font-weight:700;color:var(--fr-fg);">${esc(s.name)}</span>
+                <span class="cm-hf-stat" style="margin-left:auto;text-align:right;word-break:break-word;">${esc(s.detail)}</span>
+            </div>`).join('');
+        }
+        return steps.map((st, idx) => {
+            const status = String(st?.status || 'pending');
+            const expanded = status === 'run' || status === 'warn' || status === 'err';
+            const secTxt = fmtSec(st?.sec);
+            const parPill = st?.parallel ? `<span class="cm-pill info" style="height:15px;font-size:9px;padding:0 4px;line-height:1;">∥ parallel</span>` : '';
+            const chips = st?.id === 'm1' ? renderYearChipsHtml(job?.yearStates, esc) : '';
+            const detInline = (!expanded && st?.detail) ? `<span class="cm-hf-stat" style="margin-left:auto;text-align:right;word-break:break-word;">${esc(st.detail)}</span>` : '';
+            const detFull = (expanded && st?.detail) ? `<div class="cm-hf-stat" style="width:100%;padding-left:30px;font-size:10.5px;line-height:1.35;color:${status === 'err' ? '#dc2626' : (status === 'warn' ? '#b45309' : 'var(--fr-fg)')};word-break:break-word;">${esc(st.detail)}</div>` : '';
+            return `<div class="cm-vps-row" style="flex-direction:column;align-items:stretch;gap:3px;padding:5px 8px;">
+                <div style="display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap;">
+                    <span class="cm-pill ${CLS[status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;flex-shrink:0;">${ICON[status] || '·'}</span>
+                    <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${idx + 1}. ${esc(st?.label || st?.id)}</span>
+                    ${parPill}
+                    ${expanded && secTxt ? `<span class="cm-hf-stat mono" style="margin-left:auto;">${esc(secTxt)}</span>` : ''}
+                    ${!expanded ? detInline : ''}
+                    ${!expanded && secTxt ? `<span class="cm-hf-stat mono" style="font-size:9.5px;opacity:.85;">${esc(secTxt)}</span>` : ''}
+                </div>
+                ${detFull}
+                ${chips}
+            </div>`;
+        }).join('');
+    }
+
+    const api = { fmtSec, methodBadge, renderYearChipsHtml, renderHeaderMetaHtml, renderStepsHtml };
+    if (root) root.TVCacheRebuildStepsUI = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

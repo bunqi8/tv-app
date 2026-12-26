@@ -336,3 +336,31 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         globalThis.TVCacheHfControls = prevHf;
     }
 });
+
+test('rebuild_steps_ui renders parallel badge, year chips, active full-width line, and method meta', () => {
+    const src = fs.readFileSync(new URL('../public/features/cache_manager/rebuild_steps_ui.js', import.meta.url), 'utf8');
+    assert.equal(/localStorage\.setItem/.test(src), false, 'rebuild_steps_ui must never write localStorage');
+    const RS = require('../public/features/cache_manager/rebuild_steps_ui.js');
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const job = {
+        dlMethod: 'copy_rates_from_pos',
+        elapsedSec: 47.4,
+        status: 'queued_repair',
+        steps: [
+            { id: 'prepare', label: 'Stop & Wipe C:\\MT5_Repair', status: 'ok', sec: 1.2, detail: '0 B clean' },
+            { id: 'd1', label: 'Connect & Fresh 1D', status: 'ok', sec: 38.5, detail: '4,791 bars' },
+            { id: 'ext', label: 'Ext 1D Check', status: 'run', parallel: true, sec: 4.1, detail: 'Checking binance BTCUSDT in parallel…' },
+            { id: 'm1', label: '1m Years', status: 'run', sec: 7.7, detail: 'Year 2024 (2/2) · 1-call warm .hcc' },
+        ],
+        yearStates: [{ y: 2023, s: 'ok' }, { y: 2024, s: 'run' }],
+    };
+    const meta = RS.renderHeaderMetaHtml({ job, esc });
+    assert.match(meta, />pos</);
+    assert.match(meta, /47s/);
+    const html = RS.renderStepsHtml({ job, esc });
+    assert.match(html, /∥ parallel/);
+    assert.match(html, /2023 ✓/);
+    assert.match(html, /2024 ⏳/);
+    assert.match(html, /Checking binance BTCUSDT in parallel/);
+    assert.match(html, /1-call warm \.hcc/);
+});
