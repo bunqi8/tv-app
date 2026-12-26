@@ -292,6 +292,19 @@ test('repair_queue_ui deduplicates review rows, syncs live anomaly counts, and l
         assert.match(afHtml, /2023\.hcc \(28\.9 MB\)/);
         assert.match(afHtml, /12 \.hcc/);
         assert.match(afHtml, /Parquet kept \(30\.8 MB\) · MT5 temp kept \(152\.1 MB\)/);
+
+        // MT5 restart lifecycle phase labels render cleanly
+        const rstHtml = RQ.renderQueueHtml({
+            installed: true, media_bytes: 0, queued_count: 0, queued_jobs: [],
+            running_job: {
+                job_id: 'rst1', job_type: 'fresh_rebuild', server: 'FivePercentOnline-Real', symbol: 'BTCUSD',
+                status: 'running', phase: 'restarting_mt5', started_at: now - 4,
+                progress: { phase: 'restarting_mt5', detail: 'Launching fresh C:\\MT5_Repair (ea)…' },
+            },
+            recent_jobs: [],
+        });
+        assert.match(rstHtml, /Starting C:\\MT5_Repair/);
+        assert.match(rstHtml, /Launching fresh C:\\MT5_Repair \(ea\)/);
         RQ.setDownloadMethod('copy_rates_from_pos');
     } finally {
         globalThis.TVCacheHfControls = prevHf;

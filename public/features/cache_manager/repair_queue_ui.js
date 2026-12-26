@@ -39,13 +39,16 @@
     }[normMethod(m)] || '');
     const phaseLbl = (p) => ({
         queued: 'Queued', preparing: 'Preparing', auto_provisioning: 'Auto-setup',
-        checking_prereq: 'Checking Prereqs', connecting: 'Connecting',
-        warming_tester_m2: 'Tester M2 Warmup', warming_tester_m4: 'Tester M4 Tick Warmup', warming_ea: 'EA Session 2 Pull',
+        stopping_repair_mt5: 'Stopping C:\\MT5_Repair', clearing_target_hcc: 'Deleting Target .hcc & .hc',
+        wiping_repair_disk: 'Wiping C:\\MT5_Repair to 0 B', writing_safe_ini: 'Locking Algo OFF & servers.dat',
+        restarting_mt5: 'Starting C:\\MT5_Repair', checking_prereq: 'Checking Prereqs',
+        connecting: 'Logging in (DPAPI RAM)',
+        warming_tester_m2: 'Strategy Tester M2 Warmup', warming_tester_m4: 'Tester M4 Tick Warmup', warming_ea: 'TVRepairPull EA (Session 2)',
         downloading_1d: 'Downloading 1D', verifying_ext_1d: 'Checking Ext 1D',
         downloading_1m: 'Downloading 1m', downloading_5s: 'Downloading 5s',
         rebuilding_cold: 'Cold Rebuild', fetching_fresh_hcc: 'Fetching .hcc',
         publishing_hf: 'Publishing HF', needs_review: 'Needs Gap Review',
-        holding_for_review: 'Holding for Review', awaiting_review: 'Awaiting Review',
+        holding_for_review: 'Saving .hcc & Parquet for Review', awaiting_review: 'Awaiting Review',
         cleaning: 'Wiping to 0 B', cleaned: 'Cleaned',
     }[String(p || '')] || String(p || ''));
 
@@ -59,6 +62,51 @@
     let _dismissed = new Set();
     let _bwTrack = new Map();
     let _dlMethod = 'copy_rates_from_pos';
+    let _boundWs = null;
+    let _onUpdateCb = null;
+
+    function _getActiveWsEndpoint() {
+        const api = root.MT5API;
+        if (!api) return { ep: null, ws: null };
+        const ep = api.getActiveEndpoint?.() || null;
+        const ws = (api.wsSockets && ep && api.wsSockets.get(ep.id)) || api.ws || null;
+        return { ep, ws: (ws && ws.readyState === 1) ? ws : null };
+    }
+
+    function _applyIncomingStatus(j, target) {
+        if (!j || j.success === false) return null;
+        const prevRun = _status?.running_job;
+        _status = j;
+        if (target) _brokerKey = serverOf(target.brokerNs || target.server || '').toLowerCase();
+        if (j.running_job && _lastBanner && _lastBanner.startsWith('Released ')) _lastBanner = '';
+        if (prevRun && !j.running_job && prevRun.job_id !== _lastDoneSeen) {
+            const fin = (j.recent_jobs || []).find((x) => x.job_id === prevRun.job_id);
+            if (fin) {
+                _lastDoneSeen = fin.job_id;
+                if (_lastBanner.startsWith('Released ')) _lastBanner = '';
+                try { _onJobDoneCb?.(fin); } catch (_) {}
+            }
+        }
+        return j;
+    }
+
+    function _onWsPush(ev) {
+        try {
+            const msg = typeof ev?.data === 'string' ? JSON.parse(ev.data) : null;
+            if (!msg || msg.type !== 'repair_status') return;
+            _applyIncomingStatus(msg, _pollTarget);
+            _onUpdateCb?.(msg);
+        } catch (_) {}
+    }
+
+    function _syncWsBinding() {
+        const { ws } = _getActiveWsEndpoint();
+        if (ws === _boundWs) return Boolean(ws);
+        try { _boundWs?.removeEventListener?.('message', _onWsPush); } catch (_) {}
+        _boundWs = ws;
+        try { _boundWs?.addEventListener?.('message', _onWsPush); } catch (_) {}
+        return Boolean(_boundWs);
+    }
 
     function renderMethodSelectHtml(idAttr = 'tv-cm-rq-method') {
         return `<select id="${esc(idAttr)}" data-cm-rq-method="1" class="cm-inp" style="height:22px;font-size:10px;padding:0 5px;max-width:190px;" title="Default download method for the NEXT job queued on C:\\MT5_Repair (does not change active/past jobs)">
@@ -86,28 +134,28 @@
 
     function stopPolling() {
         if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
+        try { _boundWs?.removeEventListener?.('message', _onWsPush); } catch (_) {}
+        _boundWs = null;
         _pollTarget = null;
     }
 
     async function fetchStatus(target) {
+        // 1. Prefer live WebSocket RPC (instant, zero HTTP tunnel overhead)
+        const { ep, ws } = _getActiveWsEndpoint();
+        if (ws && ep?.id && typeof root.MT5API?.wsRequest === 'function') {
+            _syncWsBinding();
+            try {
+                const wsRes = await root.MT5API.wsRequest(ep.id, { action: 'get_repair_status' }, 3500);
+                if (wsRes && wsRes.success !== false) return _applyIncomingStatus(wsRes, target);
+            } catch (_) {}
+        }
+        // 2. HTTP fallback when WebSocket is unavailable
         if (!target?.base) return null;
         try {
             const resp = await fetch(`${target.base}/api/hf/v3/repair/status`, { headers: target.headers });
             if (!resp.ok) return null;
             const j = await resp.json().catch(() => null);
-            if (j && j.success !== false) {
-                const prevRun = _status?.running_job;
-                _status = j;
-                _brokerKey = serverOf(target.brokerNs || target.server || '').toLowerCase();
-                if (prevRun && !j.running_job && prevRun.job_id !== _lastDoneSeen) {
-                    const fin = (j.recent_jobs || []).find((x) => x.job_id === prevRun.job_id);
-                    if (fin) {
-                        _lastDoneSeen = fin.job_id;
-                        try { _onJobDoneCb?.(fin); } catch (_) {}
-                    }
-                }
-                return j;
-            }
+            return _applyIncomingStatus(j, target);
         } catch (_) {}
         return null;
     }
@@ -115,17 +163,20 @@
     function startPolling(target, onUpdate, onJobDone) {
         if (!target?.base) return;
         _pollTarget = target;
+        if (onUpdate) _onUpdateCb = onUpdate;
         if (onJobDone) _onJobDoneCb = onJobDone;
+        const wsLive = _syncWsBinding();
         if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
         const tick = async () => {
             if (_pollTarget !== target) return;
+            const liveNow = _syncWsBinding();
             const j = await fetchStatus(target);
-            onUpdate?.(j);
+            _onUpdateCb?.(j);
             const active = Boolean(j?.running_job || (j?.queued_count || 0) > 0);
-            if (active && _pollTarget === target) _pollTimer = setTimeout(tick, 1500);
+            if (active && _pollTarget === target) _pollTimer = setTimeout(tick, liveNow ? 10000 : 1500);
             else _pollTimer = null;
         };
-        _pollTimer = setTimeout(tick, 800);
+        _pollTimer = setTimeout(tick, wsLive ? 1200 : 800);
     }
 
     async function withTabLock(lockName, fn) {
