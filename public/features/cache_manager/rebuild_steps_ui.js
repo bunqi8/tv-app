@@ -69,8 +69,8 @@
             const chips = st?.id === 'm1' ? renderYearChipsHtml(job?.yearStates, esc) : '';
             const detInline = (!expanded && st?.detail) ? `<span class="cm-hf-stat" style="margin-left:auto;text-align:right;word-break:break-word;">${esc(st.detail)}</span>` : '';
             const detFull = (expanded && st?.detail) ? `<div class="cm-hf-stat" style="width:100%;padding-left:30px;font-size:10.5px;line-height:1.35;color:${status === 'err' ? '#dc2626' : (status === 'warn' ? '#b45309' : 'var(--fr-fg)')};word-break:break-word;">${esc(st.detail)}</div>` : '';
-            return `<div class="cm-vps-row" style="flex-direction:column;align-items:stretch;gap:3px;padding:5px 8px;">
-                <div style="display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap;">
+            return `<div class="cm-vps-row" style="flex-direction:column;align-items:stretch;gap:3px;padding:5px 8px;box-sizing:border-box;min-width:0;">
+                <div style="display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap;min-width:0;">
                     <span class="cm-pill ${CLS[status] || 'mut'}" style="height:18px;width:22px;padding:0;justify-content:center;font-weight:800;flex-shrink:0;">${ICON[status] || '·'}</span>
                     <span style="font-weight:700;color:var(--fr-fg);white-space:nowrap;">${idx + 1}. ${esc(st?.label || st?.id)}</span>
                     ${parPill}

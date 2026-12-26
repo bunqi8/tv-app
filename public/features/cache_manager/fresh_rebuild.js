@@ -463,6 +463,21 @@
             job.status = needRev ? 'review_gaps' : 'done';
             job.finishedAt = job.finishedAt || Date.now();
             job.hfCommitSha = String(res.published?.commit_sha || '').slice(0, 8);
+            const yrList = Array.isArray(res.years) ? res.years : [];
+            const oneCallN = Number(res.one_call_years || 0);
+            if (yrList.length) {
+                job.yearStates = yrList.map((yr) => ({ y: Number(yr.year), s: Number(yr.bars || 0) > 0 ? 'ok' : 'empty' }));
+            } else if (Array.isArray(job.yearStates) && job.yearStates.length) {
+                job.yearStates = job.yearStates.map((ys) => (ys.s === 'run' ? { ...ys, s: 'ok' } : ys));
+            }
+            if (Array.isArray(job.steps) && job.steps.length) {
+                job.steps = job.steps.map((st) => {
+                    if (st.id === 'm1') return { ...st, status: 'ok', detail: `${yrList.length || job.yearStates?.length || 0} yrs · ${Number(res.total_1m_bars || 0).toLocaleString()} bars${oneCallN ? ` (${oneCallN} 1-call)` : ''}` };
+                    if (st.id === 'ext' && st.status === 'run') return { ...st, status: 'ok', detail: res.ext_daily?.provider ? `${res.ext_daily.provider}: ${Number(res.ext_daily.ext_days || 0).toLocaleString()} dates matched` : 'Completed' };
+                    if (st.id === 'publish') return { ...st, status: needRev ? 'warn' : 'ok', detail: needRev ? `Paused — ${res.open_hard_count || 0} gap(s) held for review (Parquet + .hcc kept)` : `${job.hfCommitSha ? `HF ${job.hfCommitSha}` : 'Committed'}${cln ? ` · ${cln}` : ''}` };
+                    return st.status === 'run' ? { ...st, status: 'ok' } : st;
+                });
+            }
             job.stages[1] = { ...job.stages[1], status: needRev ? 'warn' : 'ok', detail: needRev ? `${res.open_hard_count || 0} missing day(s) need review` : `${Number(res.total_1m_bars || 0).toLocaleString()} bars verified` };
             job.stages[2] = { ...job.stages[2], status: needRev ? 'warn' : 'ok', detail: needRev ? `HF replace paused${cln ? ` · ${cln}` : ''}` : (cln || 'Cleaned') };
             job.summary = needRev
@@ -574,7 +589,7 @@
                     ${j.status === 'running' ? `<button id="tv-cm-rb-stop" type="button" class="cm-btn cm-btn-sm cm-btn-danger">Stop</button>` : `<button id="tv-cm-rb-close" type="button" class="cm-btn cm-btn-sm">Close Report</button>`}
                 </div>
             </div>
-            <div class="cm-vps-list">${rows}</div>
+            <div class="cm-vps-list" style="max-height:none;overflow:visible;">${rows}</div>
             ${gapBox}
             ${j.summary ? `<div style="font-size:10.5px;color:var(--fr-mut);line-height:1.35;">${esc(j.summary)}</div>` : ''}
         </div>`;

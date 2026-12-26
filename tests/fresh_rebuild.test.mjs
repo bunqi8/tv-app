@@ -413,3 +413,45 @@ test('fresh_rebuild re-attaches live running job when tracked duplicate was canc
         FRB.clearJob();
     }
 });
+
+test('fresh_rebuild reconciles stale in-flight steps/year chips when job finishes into needs_review', () => {
+    const prevRq = globalThis.TVCacheRepairQueueUI;
+    try {
+        globalThis.TVCacheRepairQueueUI = {
+            getStatus: () => ({
+                running_job: null,
+                queued_jobs: [],
+                recent_jobs: [{
+                    job_id: 'rev_stale_prog', job_type: 'fresh_rebuild', server: 'FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD',
+                    status: 'done', phase: 'awaiting_review', started_at: 100, finished_at: 359, download_method: 'copy_rates_from_pos',
+                    progress: {
+                        method: 'copy_rates_from_pos',
+                        steps: [
+                            { id: 'd1', label: 'Connect & Fresh 1D', status: 'ok', sec: 164, detail: '4,446 bars' },
+                            { id: 'm1', label: '1m Years', status: 'run', sec: 80, detail: 'Year 2025 (13/13)' },
+                            { id: 'publish', label: 'HF Replace & 0 B Wipe', status: 'pending', sec: 0, detail: 'After 1m + Ext 1D' },
+                        ],
+                        year_states: [{ y: 2019, s: 'ok' }, { y: 2020, s: 'run' }],
+                    },
+                    result: {
+                        verdict: 'needs_review', open_hard_count: 11, total_1m_bars: 2066013, one_call_years: 13,
+                        years: [{ year: 2019, bars: 24843 }, { year: 2020, bars: 24955 }],
+                    },
+                }],
+            }),
+        };
+        const sel = { broker: 'MT5@FIVEPERCENTONLINE-REAL', symbol: 'BTCUSD', res: '1' };
+        FRB.openConfirm(sel, '1d1m');
+        const j = FRB.getJob();
+        j.repairJobId = 'rev_stale_prog';
+        j.stages = [{ name: '1', status: 'ok', detail: '' }, { name: '2', status: 'run', detail: '' }, { name: '3', status: 'pending', detail: '' }];
+        const html = FRB.renderPanelHtml(sel);
+        assert.equal(j.steps.find((s) => s.id === 'm1').status, 'ok');
+        assert.equal(j.steps.find((s) => s.id === 'publish').status, 'warn');
+        assert.deepEqual(j.yearStates, [{ y: 2019, s: 'ok' }, { y: 2020, s: 'ok' }]);
+        assert.match(html, /max-height:none;overflow:visible/);
+    } finally {
+        globalThis.TVCacheRepairQueueUI = prevRq;
+        FRB.clearJob();
+    }
+});
