@@ -430,7 +430,7 @@
 
         // Top tab bar: ONLY show unverified Mark Valid / Weekends when not already cold-verified (zero triple-buttons!)
         const unvWkndN = bUnver.filter((it) => { const d = new Date(`${it.date}T00:00:00Z`); return d.getUTCDay() === 0 || d.getUTCDay() === 6; }).length;
-        const repAllItems = items.filter((it) => it && (it.status === 'open' || it.status === 'issue' || !it.status) && /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')));
+        const repAllItems = actionItems.filter((it) => /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')));
         const repAllYrs = [...new Set(repAllItems.map((it) => Number(String(it.date).slice(0, 4))).filter((y) => y >= 1970))].sort((a, b) => a - b);
         const repAllDts = [...new Set(repAllItems.map((it) => String(it.date)))].sort();
         const barActs = expanded ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;">

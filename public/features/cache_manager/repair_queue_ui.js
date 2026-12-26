@@ -320,13 +320,34 @@
         return { ok: false };
     }
 
-    async function acceptAndPush(target, { symbol, server, acceptAll = true } = {}) {
+    let _mergePlan = null;
+    let _mergeChoices = { keepExtraByPart: {}, pruneOrphanYears: [], busy: false };
+
+    async function previewPush(target, { symbol, server } = {}) {
         if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
         const srv = serverOf(server || target.brokerNs || '');
         try {
-            const resp = await fetch(`${target.base}/api/hf/v3/repair/accept_and_push`, {
+            const resp = await fetch(`${target.base}/api/hf/v3/repair/preview_push`, {
                 method: 'POST', headers: target.headers,
-                body: JSON.stringify({ symbol, server: srv, accept_all: Boolean(acceptAll) }),
+                body: JSON.stringify({ symbol, server: srv }),
+            });
+            const j = await resp.json().catch(() => ({}));
+            if (resp.ok && j.success) return { ok: true, plan: j };
+            return { ok: false, error: j?.error || j?.detail || `HTTP ${resp.status}`, needsRerun: Boolean(j?.needs_rerun) };
+        } catch (err) {
+            return { ok: false, error: String(err?.message || err) };
+        }
+    }
+
+    async function acceptAndPush(target, { symbol, server, acceptAll = true, surgicalMerge = true, keepExtraByPart = null, defaultKeepExtra = true, pruneOrphanYears = [] } = {}) {
+        if (!target?.base || !symbol) return { ok: false, error: 'MT5 worker not connected' };
+        const srv = serverOf(server || target.brokerNs || '');
+        try {
+            const payload = { symbol, server: srv, accept_all: Boolean(acceptAll), surgical_merge: Boolean(surgicalMerge), default_keep_extra: Boolean(defaultKeepExtra) };
+            if (keepExtraByPart && typeof keepExtraByPart === 'object') payload.keep_extra_by_part = keepExtraByPart;
+            if (Array.isArray(pruneOrphanYears) && pruneOrphanYears.length) payload.prune_orphan_years = pruneOrphanYears;
+            const resp = await fetch(`${target.base}/api/hf/v3/repair/accept_and_push`, {
+                method: 'POST', headers: target.headers, body: JSON.stringify(payload),
             });
             const j = await resp.json().catch(() => ({}));
             if (j.status) _status = j.status;
@@ -490,6 +511,7 @@
             ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-hist-toggle="1" style="height:20px;font-size:9.5px;padding:0 7px;">${_histOpen ? 'Hide History' : `History (${histJobs.length})`}</button><button type="button" class="cm-btn cm-btn-sm" data-cm-rq-clear-all="1" style="height:20px;font-size:9.5px;padding:0 7px;" title="Clear completed, errored & cancelled logs">Clear</button>`
             : '';
 
+        const mergeHtml = (_mergePlan && root.TVCacheHfMergeReview?.renderPlanHtml) ? root.TVCacheHfMergeReview.renderPlanHtml(_mergePlan, _mergeChoices) : '';
         return `<div id="tv-cm-rq-root" class="cm-rq-card">
             <div class="cm-rq-hd">
                 <span><strong>MT5 Repair Queue</strong><span data-cm-rq-slot="hd-disk"> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))}${Number(st.media_bytes || 0) > 0 && !run && reviewJobs.length ? ' held' : ''})</span></span>
@@ -499,7 +521,7 @@
                     ${histControls}
                 </span>
             </div>
-            ${runHtml}${qHtml}${revHtml}${_lastBanner ? `<div style="font-size:10px;color:var(--fr-mut);padding:2px 4px;">${esc(_lastBanner)}</div>` : ''}${histHtml}
+            ${runHtml}${qHtml}${revHtml}${mergeHtml}${_lastBanner ? `<div style="font-size:10px;color:var(--fr-mut);padding:2px 4px;">${esc(_lastBanner)}</div>` : ''}${histHtml}
         </div>`;
     }
 
@@ -547,23 +569,94 @@
                 startPolling(target, onUpdate, onJobDone);
             };
         });
+        const _fmtPushBanner = (sym, out) => {
+            const sha = String(out.data?.published?.commit_sha || '').slice(0, 7);
+            const ms = out.data?.merge_summary || {};
+            const bits = [];
+            if (ms.skipped_sha) bits.push(`${ms.skipped_sha} SHA skipped`);
+            if (ms.downloaded_diffed) bits.push(`${ms.downloaded_diffed} diffed`);
+            if (ms.merged_kept_extra?.length) bits.push(`${ms.merged_kept_extra.length} merged`);
+            if (ms.pruned_orphan_years?.length) bits.push(`pruned ${ms.pruned_orphan_years.join(',')}`);
+            return `Pushed ${sym} to HF${sha ? ` (${sha})` : ''}${bits.length ? ` · ${bits.join(' · ')}` : ''} — zero re-download!`;
+        };
         modal.querySelectorAll('[data-cm-rq-push-parked]').forEach((b) => {
             b.onclick = async () => {
                 const sym = b.getAttribute('data-cm-rq-push-parked') || '';
                 const srv = b.getAttribute('data-cm-rq-srv') || '';
-                b.disabled = true; b.textContent = 'Pushing…';
-                _lastBanner = `Publishing parked ${sym} Parquets directly to Hugging Face…`;
+                b.disabled = true; b.textContent = 'Checking SHA…';
+                _lastBanner = `Checking HF SHA-256 for ${sym} (downloads only changed files)…`;
                 onUpdate?.();
-                const out = await acceptAndPush(target, { symbol: sym, server: srv, acceptAll: true });
+                const pv = await previewPush(target, { symbol: sym, server: srv });
+                if (pv.ok && pv.plan?.needs_user_confirm) {
+                    _mergePlan = pv.plan;
+                    _mergeChoices = { keepExtraByPart: {}, pruneOrphanYears: [], busy: false };
+                    _lastBanner = `${sym}: confirm extra HF row(s) / orphan 1m year(s) below before committing.`;
+                    onUpdate?.();
+                    return;
+                }
+                if (!pv.ok && !pv.needsRerun) {
+                    _lastBanner = `HF SHA check failed: ${pv.error || 'error'}`;
+                    onUpdate?.();
+                    return;
+                }
+                _mergePlan = null;
+                _lastBanner = `Publishing ${sym} surgically to Hugging Face…`;
+                onUpdate?.();
+                const out = await acceptAndPush(target, { symbol: sym, server: srv, acceptAll: true, surgicalMerge: pv.ok });
                 if (out.ok) {
-                    const sha = String(out.data?.published?.commit_sha || '').slice(0, 7);
-                    _lastBanner = `Pushed ${sym} directly to HF${sha ? ` (${sha})` : ''} — zero re-download!`;
+                    _lastBanner = _fmtPushBanner(sym, out);
                     root.TVCacheHfControls?.clearAnomaliesCache?.();
                     root.TVCacheHfControls?.clearVpsStatsCache?.();
                     root.TVHfArchiveClient?.clearCache?.();
                     onJobDone?.(out.data);
                 } else {
                     _lastBanner = `Instant push failed: ${out.error || 'error'}`;
+                }
+                onUpdate?.();
+            };
+        });
+        modal.querySelectorAll('[data-cm-hm-keep]').forEach((b) => {
+            b.onclick = () => {
+                const k = b.getAttribute('data-cm-hm-keep') || '';
+                const v = b.getAttribute('data-cm-hm-val') === '1';
+                _mergeChoices.keepExtraByPart = { ..._mergeChoices.keepExtraByPart, [k]: v };
+                onUpdate?.();
+            };
+        });
+        modal.querySelectorAll('[data-cm-hm-orphan]').forEach((chk) => {
+            chk.onchange = () => {
+                const yr = chk.getAttribute('data-cm-hm-orphan') || '';
+                const s = new Set(_mergeChoices.pruneOrphanYears || []);
+                if (chk.checked) s.add(yr); else s.delete(yr);
+                _mergeChoices.pruneOrphanYears = [...s].sort();
+                onUpdate?.();
+            };
+        });
+        modal.querySelectorAll('[data-cm-hm-cancel]').forEach((b) => {
+            b.onclick = () => { _mergePlan = null; _lastBanner = `Cancelled HF push — staged Parquets kept safe.`; onUpdate?.(); };
+        });
+        modal.querySelectorAll('[data-cm-hm-confirm]').forEach((b) => {
+            b.onclick = async () => {
+                if (!_mergePlan) return;
+                const { symbol: sym, server: srv } = _mergePlan;
+                _mergeChoices.busy = true;
+                _lastBanner = `Committing surgical merge for ${sym} to Hugging Face…`;
+                onUpdate?.();
+                const out = await acceptAndPush(target, {
+                    symbol: sym, server: srv, acceptAll: true, surgicalMerge: true,
+                    keepExtraByPart: _mergeChoices.keepExtraByPart, defaultKeepExtra: true,
+                    pruneOrphanYears: _mergeChoices.pruneOrphanYears,
+                });
+                _mergeChoices.busy = false;
+                if (out.ok) {
+                    _mergePlan = null;
+                    _lastBanner = _fmtPushBanner(sym, out);
+                    root.TVCacheHfControls?.clearAnomaliesCache?.();
+                    root.TVCacheHfControls?.clearVpsStatsCache?.();
+                    root.TVHfArchiveClient?.clearCache?.();
+                    onJobDone?.(out.data);
+                } else {
+                    _lastBanner = `Surgical merge push failed: ${out.error || 'error'}`;
                 }
                 onUpdate?.();
             };
@@ -613,7 +706,7 @@
         getStatus: () => _status, getBrokerKey: () => _brokerKey,
         getDownloadMethod: () => _dlMethod, setDownloadMethod: (m) => { _dlMethod = normMethod(m); },
         normMethod, methodShort, methodHint, renderMethodSelectHtml,
-        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, acceptAndPush, discardReview,
+        fetchStatus, startPolling, stopPolling, enqueue, cancel, clearHistory, previewPush, acceptAndPush, discardReview,
         renderQueueHtml, bindQueueControls, _structSig, _patchLiveDomInPlace,
     };
     if (root) root.TVCacheRepairQueueUI = api;
