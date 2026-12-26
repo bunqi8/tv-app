@@ -60,7 +60,7 @@
     let _dlMethod = 'copy_rates_from_pos';
 
     function renderMethodSelectHtml(idAttr = 'tv-cm-rq-method') {
-        return `<select id="${esc(idAttr)}" data-cm-rq-method="1" class="cm-inp" style="height:22px;font-size:10px;padding:0 5px;max-width:190px;" title="Download method strictly for isolated C:\\MT5_Repair (live trading untouched)">
+        return `<select id="${esc(idAttr)}" data-cm-rq-method="1" class="cm-inp" style="height:22px;font-size:10px;padding:0 5px;max-width:190px;" title="Default download method for the NEXT job queued on C:\\MT5_Repair (does not change active/past jobs)">
             <option value="copy_rates_from_pos"${_dlMethod === 'copy_rates_from_pos' ? ' selected' : ''}>pos · Fastest (Default)</option>
             <option value="strategy_tester"${_dlMethod === 'strategy_tester' ? ' selected' : ''}>Strategy Tester (Model=2)</option>
             <option value="ea"${_dlMethod === 'ea' ? ' selected' : ''}>Expert Advisor (EA)</option>
@@ -212,18 +212,23 @@
         return cached.items.filter((it) => it && (it.status === 'open' || it.status === 'issue') && _HARD_KINDS.has(it.kind)).length;
     }
 
-    function _renderJobRow(j, { actionNeed = false, superseded = false } = {}) {
+    function _renderJobRow(j, { actionNeed = false, superseded = false, inHistory = false } = {}) {
         const res = j.result || {};
-        const isRev = j.status === 'done' && res.verdict === 'needs_review';
+        const isSup = res.verdict === 'superseded';
+        const isRev = !inHistory && !isSup && j.status === 'done' && res.verdict === 'needs_review';
         const liveHard = isRev ? _liveOpenHardCount(j) : 0;
-        const parked = Boolean(res.parked_ready);
-        const okCls = isRev ? (liveHard === 0 && parked ? 'ok' : 'warn') : (j.status === 'done' ? 'ok' : (j.status === 'cancelled' ? 'mut' : 'err'));
+        const parked = isRev && Boolean(res.parked_ready);
+        const okCls = isSup ? 'mut' : (isRev ? (liveHard === 0 && parked ? 'ok' : 'warn') : (j.status === 'done' ? 'ok' : (j.status === 'cancelled' ? 'mut' : 'err')));
         const extra = j.job_type === 'fresh_rebuild' && j.result
-            ? (isRev
-                ? (liveHard === 0
-                    ? `${superseded ? 'prior run · ' : ''}${parked ? '0 gaps left · ready to push' : '0 gaps left (resolved)'}`
-                    : `${superseded ? 'prior run · ' : ''}${liveHard} missing day(s) need review${parked ? ' · staged' : ''}`)
-                : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)
+            ? (isSup
+                ? 'replaced by newer run (old data cleared)'
+                : (isRev
+                    ? (liveHard === 0
+                        ? `${superseded ? 'prior run · ' : ''}${parked ? '0 gaps left · ready to push' : '0 gaps left (resolved)'}`
+                        : `${superseded ? 'prior run · ' : ''}${liveHard} missing day(s) need review${parked ? ' · staged' : ''}`)
+                    : (res.verdict === 'needs_review'
+                        ? `superseded (${res.open_hard_count || 0} gap(s), old data cleared)`
+                        : `${res.total_1m_bars ? Number(res.total_1m_bars).toLocaleString() + ' bars' : ''}${res.published?.commit_sha ? ` · HF ${String(res.published.commit_sha).slice(0, 7)}` : ''}`)))
             : (res.recovered_count != null ? `rec=${res.recovered_count}, empty=${res.confirmed_empty_count ?? 0}` : (j.error || j.status));
         const durTxt = (j.started_at && j.finished_at && j.finished_at >= j.started_at) ? ` · ${fmtDur(j.finished_at - j.started_at)}` : '';
         const cln = j.cleanup ? ` · wiped ${fmtDisk(j.cleanup.reclaimed_bytes)} (${j.cleanup.remaining_files ?? 0} left)` : '';
@@ -234,7 +239,7 @@
             ? `${liveHard > 0 ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-review="1" data-cm-rq-review-sym="${esc(j.symbol)}" data-cm-rq-review-srv="${esc(j.server)}" style="height:20px;font-size:9.5px;padding:0 7px;flex-shrink:0;">Review ${liveHard} Gaps</button>` : ''}${pushBtn}`
             : '';
         return `<div class="cm-rq-row" style="${actionNeed ? 'background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);padding:5px 8px;' : 'font-size:10px;'}">
-            <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : j.status)}</span>
+            <span class="cm-pill ${okCls}" style="height:16px;font-size:9px;padding:0 5px;flex-shrink:0;">${esc(isSup ? 'superseded' : (isRev ? (liveHard === 0 && parked ? 'ready' : 'review') : (res.verdict === 'needs_review' ? 'superseded' : j.status)))}</span>
             <span class="cm-pill mut" style="height:16px;font-size:8.5px;padding:0 4px;flex-shrink:0;" title="Repair MT5 method">${esc(methodShort(j.download_method || j.result?.download_method))}</span>
             <span style="font-weight:700;flex-shrink:0;">${esc(j.symbol)}</span>
             <span class="cm-hf-stat" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(`${typeLbl(j)} · ${extra}${durTxt}${cln}`)}">${esc(typeLbl(j))} · ${esc(extra)}${esc(durTxt)}${esc(cln)}</span>
@@ -308,7 +313,7 @@
         </div>`).join('')}</div>` : '';
 
         const revHtml = reviewJobs.length ? `<div class="cm-rq-list">${reviewJobs.map((j) => _renderJobRow(j, { actionNeed: true, superseded: activeSet.has(activeKey(j)) })).join('')}</div>` : '';
-        const histHtml = (_histOpen && histJobs.length) ? `<div class="cm-rq-rec">${histJobs.slice(0, 10).map((j) => _renderJobRow(j)).join('')}</div>` : '';
+        const histHtml = (_histOpen && histJobs.length) ? `<div class="cm-rq-rec">${histJobs.slice(0, 10).map((j) => _renderJobRow(j, { inHistory: true })).join('')}</div>` : '';
         const histControls = histJobs.length
             ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-rq-hist-toggle="1" style="height:20px;font-size:9.5px;padding:0 7px;">${_histOpen ? 'Hide History' : `History (${histJobs.length})`}</button><button type="button" class="cm-btn cm-btn-sm" data-cm-rq-clear-all="1" style="height:20px;font-size:9.5px;padding:0 7px;" title="Clear completed, errored & cancelled logs">Clear</button>`
             : '';
@@ -317,7 +322,7 @@
             <div class="cm-rq-hd">
                 <span><strong>MT5 Repair Queue</strong> · C:\\MT5_Repair (Algo OFF · ${esc(badge)} · ${esc(fmtDisk(st.media_bytes))})</span>
                 <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
-                    ${renderMethodSelectHtml('tv-cm-rq-method-hd')}
+                    <span class="cm-hf-stat" style="font-size:9.5px;">Next job:</span>${renderMethodSelectHtml('tv-cm-rq-method-hd')}
                     <span class="cm-hf-stat">${run ? '1 running' : 'Idle'}${queued.length ? ` · ${queued.length} queued` : ''}${reviewJobs.length ? ` · ${reviewJobs.length} review` : ''}</span>
                     ${histControls}
                 </span>
